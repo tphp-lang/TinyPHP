@@ -29,7 +29,7 @@ if (!is_dir($build)) {
 foreach ($targets as $name => $t) {
     $out = $root . '/build/' . $t['expect'];
     $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
-        . ' ' . escapeshellarg($root . '/tests/cases/01_arith.php')
+        . ' ' . escapeshellarg($root . '/tests/cases/01_syntax.tp')
         . ' -os ' . $t['os'] . ' -arch ' . $t['arch']
         . ' -o ' . escapeshellarg($out) . ' 2>&1';
     shell_exec($cmd);
@@ -51,7 +51,7 @@ foreach ($targets as $name => $t) {
 
 // --no-main：生成代码中不应有 main()
 shell_exec(escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
-    . ' ' . escapeshellarg($root . '/tests/cases/01_arith.php')
+    . ' ' . escapeshellarg($root . '/tests/cases/01_syntax.tp')
     . ' --no-main -o ' . escapeshellarg($root . '/build/cross/nomain.exe') . ' 2>&1');
 $c = (string) file_get_contents($root . '/build/cross/nomain.c');
 if (str_contains($c, 'int main(')) {

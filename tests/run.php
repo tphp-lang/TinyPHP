@@ -5,48 +5,29 @@ declare(strict_types=1);
 /**
  * TinyPHP 测试架。
  *
- * 单文件用例：tests/cases/<name>.php，头部 `// expect:` 块即预期输出；
+ * 单文件用例：tests/cases/<name>.tp，头部 `// expect:` 块即预期输出；
  * `// expect-error: <子串>` 表示期望编译失败且错误信息含该子串；
  * `// expect-panic: <子串>` 表示期望运行时 panic（退出码 1，stderr 含该子串，
  *   不做 mem-stats 断言——panic 直接 exit(1) 不打印统计）。
- * 多文件用例：tests/multi/<name>/ 目录（main.php 为入口，其余 .php 为辅助文件），
- * 预期块写在 main.php 头部。
  *
  * 用法：php tests/run.php [用例名过滤]
  */
 
 $root = dirname(__DIR__);
-// 固定工作目录：`#flag` 的相对路径按 CWD 解析，从别处调用 `php tests/run.php` 也必须行为一致。
-// （`#import` 的包查找与 CWD 无关，只在编译器目录的 ext/ 下查找。）
 chdir($root);
 $php = PHP_BINARY;
 $casesDir = $root . '/tests/cases';
-$multiDir = $root . '/tests/multi';
 $filter = $argv[1] ?? null;
 
 /** @var array<string, array{expected: string, inputs: list<string>}> 名字 → 用例 */
 $cases = [];
 
-foreach (glob($casesDir . '/*.php') ?: [] as $file) {
-    $name = basename($file, '.php');
+foreach (glob($casesDir . '/*.tp') ?: [] as $file) {
+    $name = basename($file, '.tp');
     if ($filter !== null && !str_contains($name, $filter)) {
         continue;
     }
     $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file)];
-}
-
-foreach (glob($multiDir . '/*/main.php') ?: [] as $main) {
-    $name = basename(dirname($main));
-    if ($filter !== null && !str_contains($name, $filter)) {
-        continue;
-    }
-    $inputs = [$main];
-    foreach (glob(dirname($main) . '/*.php') ?: [] as $extra) {
-        if (realpath($extra) !== realpath($main)) {
-            $inputs[] = $extra;
-        }
-    }
-    $cases[$name] = ['expected' => extractExpected($main), 'inputs' => $inputs, 'expectError' => extractExpectError($main), 'expectPanic' => extractExpectPanic($main)];
 }
 
 /** 提取文件头 `// expect-panic: <子串>`（期望运行时 panic：退出码 1）。 */

@@ -8,14 +8,14 @@ namespace Tphp\Pref;
  * 编译选项。
  *
  * 用法（doc/compiler.md）：
- *   php main.php [build|run] [file.php ... | .] [指令]
+ *   php main.php [build|run] [file.tp ... | .] [指令]
  *
- * 动作命令为位置参数（非 .php 后缀的 build/run 词）；缺省 = build。
- * `.` 展开为当前目录的全部 *.php 文件（按名称排序）。
+ * 动作命令为位置参数（非 .tp 后缀的 build/run 词）；缺省 = build。
+ * `.` 展开为当前目录的全部 *.tp 文件（按名称排序）。
  */
 final class Pref
 {
-    /** 动作命令词（位置参数识别；文件必须 .php，天然消歧）。 */
+    /** 动作命令词（位置参数识别；文件必须 .tp，天然消歧）。 */
     public const ACTIONS = ['build', 'run'];
 
     /** 支持的目标平台（自带 TCC 交叉编译器覆盖这些组合）。 */
@@ -26,7 +26,7 @@ final class Pref
     ];
 
     /**
-     * @param list<string> $inputs 输入 .php 文件（`.` 已展开）
+     * @param list<string> $inputs 输入 .tp 文件（`.` 已展开）
      * @param list<string> $cflags 透传给 C 编译器的额外参数
      * @param list<string> $errors 参数用法错误
      */
@@ -79,7 +79,7 @@ final class Pref
             } elseif ($arg === '--no-main') {
                 $noMain = true;
             } elseif ($arg === 'build' || $arg === 'run') {
-                // 动作命令（位置参数；文件必须是 *.php，非 *.php 的动作词无歧义）
+                // 动作命令（位置参数；文件必须是 *.tp，非 *.tp 的动作词无歧义）
                 if ($action === '') {
                     $action = $arg;
                 } else {
@@ -118,16 +118,16 @@ final class Pref
             } elseif (str_starts_with($arg, '-')) {
                 $errors[] = "未知选项：{$arg}";
             } elseif ($arg === '.' || $arg === './') {
-                // 当前目录**递归**收集全部 *.php（跳过 vendor/build/.git 与隐藏目录），按路径排序
-                $files = self::phpFilesRecursive('.');
+                // 当前目录**递归**收集全部 *.tp（跳过 vendor/build/.git 与隐藏目录），按路径排序
+                $files = self::tpFilesRecursive('.');
                 if ($files === []) {
-                    $errors[] = '当前目录没有 .php 文件';
+                    $errors[] = '当前目录没有 .tp 文件';
                 }
                 foreach ($files as $file) {
                     $inputs[] = $file;
                 }
-            } elseif (strtolower(substr($arg, -4)) !== '.php') {
-                $errors[] = "文件必须是 *.php 文件：{$arg}";
+            } elseif (strtolower(substr($arg, -3)) !== '.tp') {
+                $errors[] = "文件必须是 *.tp 文件：{$arg}";
             } else {
                 $inputs[] = $arg;
             }
@@ -140,7 +140,7 @@ final class Pref
         $runFlag = $action === 'run';
 
         if (!$help && !$version && $inputs === []) {
-            $errors[] = '缺少输入文件（一个或多个 .php 文件，或 . 表示当前目录）';
+            $errors[] = '缺少输入文件（一个或多个 .tp 文件，或 . 表示当前目录）';
         }
 
         if (!in_array($cc, ['tcc', 'gcc', 'clang'], true)) {
@@ -160,12 +160,12 @@ final class Pref
     }
 
     /**
-     * 递归收集目录下全部 *.php（`.` 指令）。
+     * 递归收集目录下全部 *.tp（`.` 指令）。
      * 跳过 vendor / build / ext / .git 与任何以 `.` 开头的目录（隐藏），按路径排序保证稳定顺序。
      *
      * @return list<string>
      */
-    private static function phpFilesRecursive(string $dir): array
+    private static function tpFilesRecursive(string $dir): array
     {
         $out = [];
         $skipDirs = ['vendor', 'build', 'ext', '.git'];
@@ -174,7 +174,7 @@ final class Pref
             \RecursiveIteratorIterator::LEAVES_ONLY
         );
         foreach ($it as $f) {
-            if ($f->getExtension() !== 'php') {
+            if ($f->getExtension() !== 'tp') {
                 continue;
             }
             $path = str_replace('\\', '/', $f->getPathname());
@@ -238,7 +238,7 @@ TXT;
         // logo 用中国红（国旗红 #DE2910）；echoRgb 在非终端/管道输出时自动退化为纯文本
         return echoRgb($logo, 222, 41, 16) . <<<TXT
 
-用法: php main.php [命令] [file.php ... | .] [指令]
+用法: php main.php [命令] [file.tp ... | .] [指令]
 
 命令:
     build         编译为可执行文件（默认）

@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 /**
- * `.` 指令测试：递归收集当前目录全部 *.php（含子目录），
+ * `.` 指令测试：递归收集当前目录全部 *.tp（含子目录），
  * 跳过 vendor / build / .git 与隐藏目录，入口按 class Main 判定（产物以入口命名）。
  *
- *   1) 建临时目录树：main.php（入口）+ lib.php + sub/helper.php + ignored/vendor/x.php
+ *   1) 建临时目录树：main.tp（入口）+ lib.tp + sub/helper.tp + ignored/vendor/x.tp
  *   2) 在该目录内 `php main.php run .`
  *   3) 断言：编译成功、输出含子目录文件内容、产物命名取入口、vendor 被跳过
  *
@@ -38,9 +38,7 @@ $cFile = $dir . '/build/main.c';
 @mkdir($dir . '/ignored/vendor', 0777, true);
 @mkdir($dir . '/build', 0777, true);
 
-file_put_contents($dir . '/main.php', <<<'PHP'
-<?php
-
+file_put_contents($dir . '/main.tp', <<<'TP'
 class Main
 {
     public function main(): void
@@ -50,34 +48,28 @@ class Main
         echo sub_helper(), "\n";
     }
 }
-PHP);
+TP);
 
-file_put_contents($dir . '/lib.php', <<<'PHP'
-<?php
-
+file_put_contents($dir . '/lib.tp', <<<'TP'
 function greet(): string
 {
     return "lib-ok";
 }
-PHP);
+TP);
 
-file_put_contents($dir . '/sub/helper.php', <<<'PHP'
-<?php
-
+file_put_contents($dir . '/sub/helper.tp', <<<'TP'
 function sub_helper(): string
 {
     return "sub-ok";
 }
-PHP);
+TP);
 
-// vendor 目录必须被跳过（其中的 PHP 文件不参与编译）
-file_put_contents($dir . '/ignored/vendor/x.php', <<<'PHP'
-<?php
-
+// vendor 目录必须被跳过（其中的 .tp 文件不参与编译）
+file_put_contents($dir . '/ignored/vendor/x.tp', <<<'TP'
 function this_should_not_compile(): void
 {
 }
-PHP);
+TP);
 
 @unlink($exe);
 @unlink($cFile);
@@ -97,9 +89,9 @@ check('vendor 目录被跳过', $c !== '' && !str_contains($c, 'this_should_not_
 
 // 清理
 array_map('unlink', array_merge(
-    glob($dir . '/*.php') ?: [],
-    glob($dir . '/sub/*.php') ?: [],
-    glob($dir . '/ignored/vendor/*.php') ?: [],
+    glob($dir . '/*.tp') ?: [],
+    glob($dir . '/sub/*.tp') ?: [],
+    glob($dir . '/ignored/vendor/*.tp') ?: [],
     [$exe, $cFile],
 ));
 @rmdir($dir . '/sub');

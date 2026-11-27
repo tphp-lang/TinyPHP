@@ -56,7 +56,7 @@ trait ParserExprTrait
         TokenKind::ShrEq,
     ];
 
-    /** 管道右值解析深度：>0 时调用参数中的 ... 是占位符。 */
+    /** 管道右值解析深度：>0 时调用参数中的 ## 是占位符。 */
     private int $pipeRhsDepth = 0;
 
     public function parseExpr(): Expr
@@ -127,7 +127,7 @@ trait ParserExprTrait
         return $rhs;
     }
 
-    /** 管道实参填充：... 占位符处插入左值（仅一次）；无占位符时默认插入首参。 */
+    /** 管道实参填充：## 占位符处插入左值（仅一次）；无占位符时默认插入首参。 */
     private function pipeFill(array $args, Expr $piped): array
     {
         $out = [];
@@ -135,7 +135,7 @@ trait ParserExprTrait
         foreach ($args as $a) {
             if ($a instanceof PlaceholderExpr) {
                 if ($filled) {
-                    $this->errHere('「|>」占位符 ... 在一次管道中只能出现一次');
+                    $this->errHere('「|>」占位符 ## 在一次管道中只能出现一次');
                 }
                 $out[] = $piped;
                 $filled = true;
@@ -382,13 +382,13 @@ trait ParserExprTrait
         $args = [];
         if (!$this->is(TokenKind::Rparen)) {
             while (true) {
-                if ($this->is(TokenKind::Ellipsis)) {
+                if ($this->is(TokenKind::HashHash)) {
                     $t = $this->next();
                     if ($this->pipeRhsDepth === 0) {
-                        $this->errHere('「...」占位符只能在管道 |> 右侧的调用参数中使用');
+                        $this->errHere('「##」占位符只能在管道 |> 右侧的调用参数中使用');
                     }
                     if (!$this->is(TokenKind::Comma) && !$this->is(TokenKind::Rparen)) {
-                        $this->errHere('「...」占位符后只能是 "," 或 ")"');
+                        $this->errHere('「##」占位符后只能是 "," 或 ")"');
                     }
                     $args[] = $this->at(new PlaceholderExpr(), $t->pos);
                 } else {
@@ -590,6 +590,7 @@ trait ParserExprTrait
             case '\\': $i += 2; return '\\';
             case '"': $i += 2; return '"';
             case '$': $i += 2; return '$';
+            case '{': $i += 2; return '{'; // 字面 {（规范 06 章：`\{` 转义）
             default: $i += 1; return '\\'; // 未知转义保留反斜杠（PHP 行为）
         }
     }

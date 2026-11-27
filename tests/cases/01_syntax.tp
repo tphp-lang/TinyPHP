@@ -1,0 +1,35 @@
+// expect:
+// line: // ok
+// block: /* ok */ doc: /** ok */
+// single: no interp $name
+// double: hello Bob
+// brace: Bob!
+// expr: 4
+// escape: JSON: { end
+// int 42
+// double 3.75
+
+// 行注释（//）
+/* 块注释（可跨行）
+   第二行 */
+/** 文档注释 */
+
+class Main
+{
+    public function main(): void
+    {
+        // 三种注释：// 、/* */ 、/** */
+        string $name = "Bob";
+        int $i = 42;
+        double $f = 3.75;
+        echo "line: // ok\n";
+        echo "block: /* ok */ doc: /** ok */\n";
+        echo 'single: no interp $name', "\n";
+        echo "double: hello $name\n";
+        echo "brace: {$name}!\n";
+        echo "expr: {$i - 38}\n";
+        echo "escape: JSON: \{ end\n";
+        echo "int $i\n";
+        echo "double ", $f, "\n";
+    }
+}

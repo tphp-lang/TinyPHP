@@ -200,7 +200,7 @@ final class Parser
     /** 在字符串插值 `{$expr}` 中解析子表达式。 */
     public function parseSubExpr(string $inner, Pos $pos): Expr
     {
-        $tokens = (new Scanner($this->file, '<?php ' . $inner, $this->errors))->scan();
+        $tokens = (new Scanner($this->file, $inner, $this->errors))->scan();
         [$savedToks, $savedI] = [$this->toks, $this->i];
         $this->toks = $tokens;
         $this->i = 0;

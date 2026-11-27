@@ -44,15 +44,9 @@ final class Scanner
     /** @return list<Token> */
     public function scan(): array
     {
-        $this->skipOpenTag();
-
         while (!$this->eof()) {
             $this->skipTrivia();
             if ($this->eof()) {
-                break;
-            }
-            // PHP 结束标签 = 源码结束符：其后内容整体忽略（文件尾标签习惯）
-            if ($this->peek() === '?' && $this->peek(1) === '>') {
                 break;
             }
             $this->tokStart = $this->i;
@@ -96,16 +90,6 @@ final class Scanner
     private function error(string $msg): void
     {
         $this->errors->add($msg, $this->here());
-    }
-
-    /** `<?php` 可选（与旧版一致）：开头有则跳过，整文件即代码。 */
-    private function skipOpenTag(): void
-    {
-        if (substr($this->src, $this->i, 5) === '<?php') {
-            for ($k = 0; $k < 5; $k++) {
-                $this->step();
-            }
-        }
     }
 
     /**
@@ -192,13 +176,6 @@ final class Scanner
                 continue;
             }
             if ($c === '/' && $this->peek(1) === '/') {
-                while (!$this->eof() && $this->peek() !== "\n") {
-                    $this->step();
-                }
-                continue;
-            }
-            if ($c === '#') {
-                // # 行注释（整行忽略）
                 while (!$this->eof() && $this->peek() !== "\n") {
                     $this->step();
                 }
@@ -392,6 +369,16 @@ final class Scanner
             $this->scanHeredoc($start);
             return;
         }
+        if ($c === '#') {
+            // `##` = 管道占位符；单独的 `#` 不是注释（规范只有 //、/* */、/** */ 三种注释）
+            if ($c2 === '#') {
+                $this->step();
+                $this->emit(TokenKind::HashHash, $start);
+            } else {
+                $this->error("未知字符 '#'");
+            }
+            return;
+        }
         if ($c === '@' || $c === '`') {
             $this->error("意外的字符 '{$c}'");
             return;
@@ -499,6 +486,8 @@ final class Scanner
             'break' => TokenKind::KwBreak,
             'continue' => TokenKind::KwContinue,
             'return' => TokenKind::KwReturn,
+            'match' => TokenKind::KwMatch,
+            'goto' => TokenKind::KwGoto,
             'or' => TokenKind::KwOr,
             'function' => TokenKind::KwFunction,
             'fn' => TokenKind::KwFn,
@@ -509,6 +498,7 @@ final class Scanner
             'enum' => TokenKind::KwEnum,
             'case' => TokenKind::KwCase,
             'implements' => TokenKind::KwImplements,
+            'struct' => TokenKind::KwStruct,
             'namespace' => TokenKind::KwNamespace,
             'use' => TokenKind::KwUse,
             'new' => TokenKind::KwNew,
