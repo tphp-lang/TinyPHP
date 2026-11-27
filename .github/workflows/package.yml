@@ -111,9 +111,7 @@ jobs:
           PKG="$(pwd)/release/tphp-${{ matrix.target }}"
           BIN="$PKG/${{ matrix.bin }}"
           mkdir -p build/scratch
-          cat > build/scratch/hello.php <<'EOF'
-          <?php
-
+          cat > build/scratch/hello.tp <<'EOF'
           class Main
           {
               public function main(): void
@@ -123,7 +121,7 @@ jobs:
           }
           EOF
           cd build   # 换到非安装目录运行：安装根必须按可执行文件所在目录解析
-          "$BIN" run scratch/hello.php -o scratch/hello
+          "$BIN" run scratch/hello.tp -o scratch/hello
 
       - uses: actions/upload-artifact@v4
         with:

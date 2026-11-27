@@ -148,8 +148,7 @@ jobs:
           set -e
           cd "$GITHUB_WORKSPACE"
           mkdir -p build/scratch
-          cat > build/scratch/hello.php <<'EOF'
-          <?php
+          cat > build/scratch/hello.tp <<'EOF'
           class Main
           {
               public function main(): void
@@ -159,7 +158,7 @@ jobs:
           }
           EOF
           echo "===== hello (cc=${{ matrix.cc }}) ====="
-          out=$("$PHP_BIN" main.php run build/scratch/hello.php --cc ${{ matrix.cc }} -o build/scratch/hello 2>&1)
+          out=$("$PHP_BIN" main.php run build/scratch/hello.tp --cc ${{ matrix.cc }} -o build/scratch/hello 2>&1)
           echo "$out"
           echo "$out" | grep -q "TINY_OK" || { echo "FAIL: hello 输出不含 TINY_OK"; exit 1; }
           echo "OK: 原生编译运行通过 (cc=${{ matrix.cc }})"
@@ -171,8 +170,7 @@ jobs:
           set -e
           cd "$GITHUB_WORKSPACE"
           mkdir -p build/scratch
-          cat > build/scratch/hello.php <<'EOF'
-          <?php
+          cat > build/scratch/hello.tp <<'EOF'
           class Main
           {
               public function main(): void
@@ -182,7 +180,7 @@ jobs:
           }
           EOF
           echo "===== 交叉编译 ${{ matrix.cross-os }}/${{ matrix.cross-arch }}（tcc 交叉编译器）====="
-          "$PHP_BIN" main.php build build/scratch/hello.php -o build/scratch/hello -os ${{ matrix.cross-os }} -arch ${{ matrix.cross-arch }} --cc tcc
+          "$PHP_BIN" main.php build build/scratch/hello.tp -o build/scratch/hello -os ${{ matrix.cross-os }} -arch ${{ matrix.cross-arch }} --cc tcc
           PROD="build/scratch/hello"
           [ -f "$PROD.exe" ] && PROD="$PROD.exe"
           [ -f "$PROD" ] || { echo "!! 未产出 $PROD"; exit 1; }
