@@ -1,6 +1,6 @@
 # TPHP 语法重构执行计划
 
-> 仓库：`c:\project\tphp\TinyPHP`，分支 `refactor/tp-grammar`（旧版 TinyPHP 保存在 p2/p3 分支）
+> 仓库：`c:\project\tphp\TinyPHP`，**提交直接落在 `main`**（不建临时分支；旧版 TinyPHP 保存在 p2/p3 分支）
 > 基线：MinPHP 编译器架构 + 阶段 1 删除成果；**MinPHP 仓库保持原样，一切提交只发生在本仓库**
 > 规范：`c:\project\tphp\TinyPHPGrammar` 17 章 + 管道 `|>`（占位符 `##`）
 
@@ -64,7 +64,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 ## 五、阶段任务
 
 ### 阶段 0：开分支
-- `git checkout -b refactor/tp-grammar`
+- ~~开分支~~ → 用户指示**直接提交到 main**，不建临时分支
 - 验证：分支正确、工作区干净
 
 ### 阶段 1：删除孤立旧功能
