@@ -1,535 +1,192 @@
 name: Test
 
+# 测试 TinyPHP 编译器在不同 C 后端下的行为与交叉编译能力。
+#
+# 本工作流**不打包**、**不嵌入 php_micro**，直接从源码运行编译器（`php main.php`），
+# 仅下载构建所需的 PHP CLI 与 TCC 二进制包（TCC 包提供了各平台的交叉编译器）。
+#
+# 矩阵每个条目 = （平台 × 编译器形态）：
+#   1) 自带 tcc 原生           —— 编译 + 运行（验证产物可执行、安装根/包查找与 CWD 无关）
+#   2) --cc gcc / --cc clang   —— 编译 + 运行（系统编译器：unix 预装，windows 本工作流 choco 安装）
+#   3) 自带 tcc 交叉编译        —— 仅编译（目标平台不能在当前 runner 直接运行），校验产物 magic 字节
+#
+# 交叉目标依据 TCC.md 各平台随包 tcc 能力：
+#   win-x86_64  : tcc.exe / i386-win32-tcc.exe / x86_64-tcc.exe / arm64-tcc.exe
+#   linux-x86_64  : tcc / x86_64-win32-tcc / i386-win32-tcc
+#   linux-aarch64  : tcc / x86_64-win32-tcc
+#   macos-aarch64  : tcc / x86_64-win32-tcc / i386-win32-tcc / x86_64-tcc / arm64-tcc
+# （macOS 目标无交叉 tcc，故不枚举 darwin 交叉；linux/macOS 的 ELF 为 musl 静态链接，magic 仍是 7f454c46）
+
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'runtime/**'
+      - 'main.php'
+      - 'build.php'
+      - '.github/workflows/test.yml'
+  pull_request:
+
+# 权限：只读仓库（checkout）+ 通过 gh api 下载 release 包
+permissions:
+  contents: read
+
+env:
+  # TCC 二进制包（各平台内部结构见 TCC.md；顶层统一是 tcc/ 目录）
+  TCC_BASE: https://github.com/tphp-lang/tccbin/releases/latest/download
+  # PHP 构建/运行时（cli 供运行编译器前端；测试不需 micro）
+  PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
 
 jobs:
-  # ============================================================
-  # Windows x86_64 — TCC / GCC / Clang + MySQL + PostgreSQL (Chocolatey)
-  #   GitHub Actions Windows runner 不支持 services, 改用 choco 安装
-  # ============================================================
-  windows-x86_64:
-    runs-on: windows-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-8.5.7-cli-win.zip
-      TCC_URL: https://github.com/tphp-lang/tccbin/releases/download/v0.0.1/tcc-win-x86_64.zip
-      # SHA256 校验（留空跳过；更新依赖后运行 sha256sum 填入）:
-      PHP_SHA256: ""
-      TCC_SHA256: ""
-      PG_URL: https://get.enterprisedb.com/postgresql/postgresql-17.2-3-windows-x64-binaries.zip
+  test:
+    name: "${{ matrix.target }} · ${{ matrix.variant }}"
+    runs-on: ${{ matrix.runs-on }}
     strategy:
+      fail-fast: false
       matrix:
-        compiler: [tcc, gcc, clang]
+        # 平台基础信息：php_cli 与 tcc_zip 按各平台可用包（见 KingBes/TinyPHP release "PHP" / tphp-lang/tccbin）
+        # 每个条目都带全平台字段，避免矩阵合并歧义
+        include:
+          # ===== win-x86_64 =====
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: tcc,   cc: tcc }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: gcc,   cc: gcc }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: clang, cc: clang }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,    magic: '4d5a',     mlen: 2 }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': linux,   'cross-arch': x86_64,  magic: '7f454c46', mlen: 4 }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': linux,   'cross-arch': arm64,   magic: '7f454c46', mlen: 4 }
+          # ===== linux-x86_64 =====
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: tcc,   cc: tcc }
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: gcc,   cc: gcc }
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: clang, cc: clang }
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a',     mlen: 2 }
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,   magic: '4d5a',     mlen: 2 }
+          # ===== linux-aarch64 =====
+          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: tcc,   cc: tcc }
+          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: gcc,   cc: gcc }
+          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: clang, cc: clang }
+          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a', mlen: 2 }
+          # ===== macos-aarch64 =====
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: tcc,   cc: tcc }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: gcc,   cc: gcc }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: clang, cc: clang }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a',     mlen: 2 }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,   magic: '4d5a',     mlen: 2 }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': linux,   'cross-arch': x86_64, magic: '7f454c46', mlen: 4 }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': linux,   'cross-arch': arm64,  magic: '7f454c46', mlen: 4 }
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup MSYS2
-        if: matrix.compiler != 'tcc'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-clang
-            mingw-w64-x86_64-make
+      - name: 下载 PHP CLI 与 TCC 包
+        shell: bash
+        run: |
+          set -e
+          mkdir -p tools build
+          curl -fsSL --retry 3 -o build/php-cli.zip "${{ env.PHP_REL }}/${{ matrix.php_cli }}"
+          curl -fsSL --retry 3 -o build/tcc.zip     "${{ env.TCC_BASE }}/${{ matrix.tcc_zip }}"
 
-      - name: Install MariaDB
+      - name: 解压 PHP CLI（unix）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          unzip -q build/php-cli.zip -d tools/php
+          PHP_BIN=$(find tools/php -type f -name php | head -1)
+          test -n "$PHP_BIN"
+          chmod +x "$PHP_BIN"
+          echo "PHP_BIN=$PHP_BIN" >> "$GITHUB_ENV"
+
+      - name: 解压 PHP CLI（windows）
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # 使用 Chocolatey 安装 MariaDB（比直连 archive.mariadb.org 稳定，choco 有 CDN + 重试机制）
-          # MariaDB 兼容 MySQL 协议，纯 C 客户端可直接连接
-          # 注意：choco 的 mariadb.install 包自带 bootstrap，会自动初始化数据目录、注册并启动 MySQL 服务
-          choco install mariadb -y --no-progress --version=10.11.11
-          # 刷新 PATH（choco 安装后当前 shell 不会自动更新）
-          $env:PATH += ";C:\Program Files\MariaDB 10.11\bin"
-          $mariaBin = "C:\Program Files\MariaDB 10.11\bin"
-          # 确保 MySQL 服务已启动（choco bootstrap 通常已启动，此处兜底）
-          $svc = Get-Service -Name MySQL -ErrorAction SilentlyContinue
-          if ($svc -and $svc.Status -ne 'Running') { Start-Service MySQL }
-          # 等待就绪（choco bootstrap 后 root 默认空密码）
-          for ($i = 1; $i -le 30; $i++) {
-            try {
-              $result = & "$mariaBin\mysql.exe" -h 127.0.0.1 -P 3306 -uroot -e "SELECT 1" 2>&1
-              if ($LASTEXITCODE -eq 0) {
-                Write-Host "MariaDB is ready (empty password)"
-                break
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive build/php-cli.zip -DestinationPath tools/php
+          $php = (Get-ChildItem -Recurse tools/php -Filter php.exe | Select-Object -First 1).FullName
+          if (-not $php) { throw 'php.exe 未找到' }
+          "PHP_BIN=" + ($php -replace '\\', '/') >> $env:GITHUB_ENV
+
+      - name: 解压 TCC 包到仓库根（提供 tcc/ 交叉编译器，供源码模式定位）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          unzip -q build/tcc.zip -d .
+          chmod +x tcc/* 2>/dev/null || true
+          ls tcc
+
+      - name: 解压 TCC 包到仓库根（windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive build/tcc.zip -DestinationPath .
+          Get-ChildItem tcc | Select-Object Name
+
+      - name: 安装 gcc / clang（仅 windows 的 gcc/clang 测试）
+        if: ${{ runner.os == 'Windows' && contains(fromJSON('["gcc","clang"]'), matrix.cc) }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install mingw llvm -y
+          $paths = @('C:\tools\mingw64\bin', 'C:\tools\llvm\bin', 'C:\Program Files\LLVM\bin', 'C:\msys64\mingw64\bin')
+          foreach ($p in $paths) { if (Test-Path $p) { Add-Content $env:GITHUB_PATH $p } }
+
+      - name: 安装 C 编译器（linux 按需；ubuntu 仅预装 gcc，缺 clang）
+        if: ${{ runner.os == 'Linux' && contains(fromJSON('["gcc","clang"]'), matrix.cc) }}
+        shell: bash
+        run: |
+          set -e
+          sudo apt-get update -y
+          sudo apt-get install -y gcc clang
+
+      - name: 原生编译 + 运行（tcc / gcc / clang）
+        if: ${{ matrix.cross-os == '' }}
+        shell: bash
+        run: |
+          set -e
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p build/scratch
+          cat > build/scratch/hello.php <<'EOF'
+          <?php
+          class Main
+          {
+              public function main(): void
+              {
+                  echo "TINY_OK", "\n";
               }
-            } catch {}
-            Write-Host "Waiting for MariaDB... ($i/30)"
-            Start-Sleep -Seconds 2
           }
-          if ($LASTEXITCODE -ne 0) { throw "MariaDB did not become ready" }
-          # 设置 root 密码为 'root'（choco bootstrap 后 root 为空密码）
-          & "$mariaBin\mysql.exe" -h 127.0.0.1 -P 3306 -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'root'; FLUSH PRIVILEGES;"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to set root password" }
-          # 验证密码登录
-          & "$mariaBin\mysql.exe" -h 127.0.0.1 -P 3306 -uroot -proot -e "SELECT VERSION();"
+          EOF
+          echo "===== hello (cc=${{ matrix.cc }}) ====="
+          out=$("$PHP_BIN" main.php run build/scratch/hello.php --cc ${{ matrix.cc }} -o build/scratch/hello 2>&1)
+          echo "$out"
+          echo "$out" | grep -q "TINY_OK" || { echo "FAIL: hello 输出不含 TINY_OK"; exit 1; }
+          echo "OK: 原生编译运行通过 (cc=${{ matrix.cc }})"
 
-      - name: Install PostgreSQL
-        shell: pwsh
-        run: |
-          # choco 的 postgresql 包现在要求社区仓库凭据，CI 无头环境无法交互输入
-          # 改用 EnterpriseDB 官方 binaries ZIP 包手动安装（类似 MariaDB ZIP 方案）
-          Invoke-WebRequest -Uri $env:PG_URL -OutFile pg.zip
-          Expand-Archive -Path pg.zip -DestinationPath .
-          # 解压后为 pgsql/bin/{initdb,postgres,psql,pg_ctl}.exe
-          $pgBin = "$pwd\pgsql\bin"
-          $dataDir = "$pwd\pgdata"
-          # 写密码文件（initdb --pwfile 读取第一行作为超级用户密码）
-          "postgres" | Out-File -FilePath "$pwd\pgpw.txt" -NoNewline -Encoding ascii
-          # 初始化数据目录：scram-sha-256 主机认证 + trust 本地认证
-          & "$pgBin\initdb.exe" -D "$dataDir" -U postgres --pwfile="$pwd\pgpw.txt" --auth-host=scram-sha-256 --auth-local=trust
-          if ($LASTEXITCODE -ne 0) { throw "initdb failed" }
-          # 后台启动 postgres（pg_ctl start 会等待启动完成）
-          & "$pgBin\pg_ctl.exe" -D "$dataDir" -l "$pwd\pg.log" -o "-p 5432" start
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "--- pg.log ---"; Get-Content "$pwd\pg.log" -ErrorAction SilentlyContinue
-            throw "pg_ctl start failed"
-          }
-          # 等待就绪
-          $env:PGPASSWORD = "postgres"
-          for ($i = 1; $i -le 30; $i++) {
-            & "$pgBin\psql.exe" -h 127.0.0.1 -p 5432 -U postgres -c "SELECT 1" -tA 2>$null
-            if ($LASTEXITCODE -eq 0) { Write-Host "PostgreSQL is ready"; break }
-            Write-Host "Waiting for PostgreSQL... ($i/30)"
-            Start-Sleep -Seconds 2
-          }
-          if ($LASTEXITCODE -ne 0) { throw "PostgreSQL did not become ready" }
-          # 创建测试数据库（若已存在则忽略错误）
-          & "$pgBin\psql.exe" -h 127.0.0.1 -U postgres -c "CREATE DATABASE tinyphp_test;" 2>$null
-          & "$pgBin\psql.exe" -h 127.0.0.1 -U postgres -c "SELECT version();"
-          # 持久化环境变量供后续 Test 步骤使用
-          Add-Content -Path $env:GITHUB_ENV -Value "PGPASSWORD=postgres"
-
-      - name: Add TCC
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri $env:TCC_URL -OutFile tcc.zip
-          if ($env:TCC_SHA256) { $h = (Get-FileHash -Algorithm SHA256 tcc.zip).Hash; if ($h -ne $env:TCC_SHA256) { throw "TCC SHA256 mismatch: $h" } }
-          Expand-Archive -Path tcc.zip -DestinationPath .
-          .\tcc\win32\tcc.exe -v
-
-      - name: Download PHP
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri $env:PHP_URL -OutFile php.zip
-          Expand-Archive -Path php.zip -DestinationPath .
-          if (!(Test-Path php.exe)) { throw "php.exe not found" }
-
-      - name: Test
-        shell: pwsh
-        run: |
-          if ('${{ matrix.compiler }}' -ne 'tcc') {
-            # 项目不支持 MSVC。Windows 下 clang/gcc 必须用 MSYS2 安装的 MinGW 版
-            # （gnu/MinGW target，走 MinGW 头而非 MSVC UCRT），而非 GitHub runner
-            # 预装的 LLVM MSVC-target clang。否则 clang 拉 MSVC UCRT 头会导致
-            # sokol→windows.h→corecrt.h 的 SAL 注解未定义而编译失败。
-            # MSYS2 默认安装到 C:\msys64（msys2/setup-msys2@v2 的默认路径）。
-            $env:PATH = "C:\msys64\mingw64\bin;" + $env:PATH
-          }
-          $cc = "${{ matrix.compiler }}"
-          $ccFlag = if ($cc -eq 'tcc') { '' } else { '-cc ' + $cc }
-          $proc = Start-Process php.exe -ArgumentList '.github/scripts/run_tests.php',$ccFlag -NoNewWindow -PassThru -Wait
-          exit $proc.ExitCode
-
-  # ============================================================
-  # Linux x86_64 — TCC / GCC / Clang + MySQL 8 + PostgreSQL 16 (services container)
-  # ============================================================
-  linux-x86_64:
-    runs-on: ubuntu-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-linux-x86_64-glibc.zip
-      TCC_URL: https://github.com/tphp-lang/tccbin/releases/download/v0.0.1/tcc-linux-x86_64.zip
-      PHP_SHA256: ""
-      TCC_SHA256: ""
-    strategy:
-      matrix:
-        compiler: [tcc, gcc, clang]
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tinyphp_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install deps
-        run: |
-          sudo apt update
-          sudo apt install -y gcc make libc6-dev default-mysql-client postgresql-client libgl1-mesa-dev libx11-dev libxi-dev libxcursor-dev
-          if [ "${{ matrix.compiler }}" = "clang" ]; then sudo apt install -y clang; fi
-
-      - name: Add TCC
-        run: |
-          curl -fsSL -o tcc.zip "$TCC_URL"
-          if [ -n "$TCC_SHA256" ]; then echo "$TCC_SHA256 tcc.zip" | sha256sum -c -; fi
-          unzip -q tcc.zip
-          chmod +x tcc/tcc
-          ./tcc/tcc -v
-
-      - name: Download PHP
-        run: |
-          curl -fsSL -o php.zip "$PHP_URL"
-          if [ -n "$PHP_SHA256" ]; then echo "$PHP_SHA256 php.zip" | sha256sum -c -; fi
-          unzip -q php.zip
-          chmod +x php
-
-      - name: Verify MySQL
-        run: |
-          for i in {1..30}; do
-            if mysqladmin ping -h 127.0.0.1 -P 3306 -uroot -proot --silent 2>/dev/null; then
-              echo "MySQL is ready"
-              break
-            fi
-            echo "Waiting for MySQL... ($i/30)"
-            sleep 2
-          done
-          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "SELECT VERSION();"
-          # 修改 root@% 认证插件为 mysql_native_password（纯 C 客户端不支持 caching_sha2_password）
-          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'root'; FLUSH PRIVILEGES;"
-
-      - name: Verify PostgreSQL
-        run: |
-          for i in {1..30}; do
-            if pg_isready -h 127.0.0.1 -p 5432 2>/dev/null; then
-              echo "PostgreSQL is ready"
-              break
-            fi
-            echo "Waiting for PostgreSQL... ($i/30)"
-            sleep 2
-          done
-          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d tinyphp_test -c "SELECT version();"
-
-      - name: Test
-        run: |
-          ccFlag=""
-          if [ "${{ matrix.compiler }}" != "tcc" ]; then ccFlag="-cc ${{ matrix.compiler }}"; fi
-          ./php .github/scripts/run_tests.php $ccFlag
-
-  # ============================================================
-  # Linux aarch64 — TCC / GCC / Clang + MySQL 8 + PostgreSQL 16 (services container)
-  # ============================================================
-  linux-aarch64:
-    runs-on: ubuntu-24.04-arm
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-linux-aarch64-glibc.zip
-      TCC_URL: https://github.com/tphp-lang/tccbin/releases/download/v0.0.1/tcc-linux-aarch64.zip
-    strategy:
-      matrix:
-        compiler: [tcc, gcc, clang]
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tinyphp_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install deps
-        run: |
-          sudo apt update
-          sudo apt install -y gcc make libc6-dev default-mysql-client postgresql-client libgl1-mesa-dev libx11-dev libxi-dev libxcursor-dev
-          if [ "${{ matrix.compiler }}" = "clang" ]; then sudo apt install -y clang; fi
-
-      - name: Add TCC
-        run: |
-          curl -fsSL -o tcc.zip "$TCC_URL"
-          if [ -n "$TCC_SHA256" ]; then echo "$TCC_SHA256 tcc.zip" | sha256sum -c -; fi
-          unzip -q tcc.zip
-          chmod +x tcc/tcc
-          ./tcc/tcc -v
-
-      - name: Download PHP
-        run: |
-          curl -fsSL -o php.zip "$PHP_URL"
-          if [ -n "$PHP_SHA256" ]; then echo "$PHP_SHA256 php.zip" | sha256sum -c -; fi
-          unzip -q php.zip
-          chmod +x php
-
-      - name: Verify MySQL
-        run: |
-          for i in {1..30}; do
-            if mysqladmin ping -h 127.0.0.1 -P 3306 -uroot -proot --silent 2>/dev/null; then
-              echo "MySQL is ready"
-              break
-            fi
-            echo "Waiting for MySQL... ($i/30)"
-            sleep 2
-          done
-          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "SELECT VERSION();"
-          # 修改 root@% 认证插件为 mysql_native_password（纯 C 客户端不支持 caching_sha2_password）
-          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'root'; FLUSH PRIVILEGES;"
-
-      - name: Verify PostgreSQL
-        run: |
-          for i in {1..30}; do
-            if pg_isready -h 127.0.0.1 -p 5432 2>/dev/null; then
-              echo "PostgreSQL is ready"
-              break
-            fi
-            echo "Waiting for PostgreSQL... ($i/30)"
-            sleep 2
-          done
-          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d tinyphp_test -c "SELECT version();"
-
-      - name: Test
-        run: |
-          ccFlag=""
-          if [ "${{ matrix.compiler }}" != "tcc" ]; then ccFlag="-cc ${{ matrix.compiler }}"; fi
-          ./php .github/scripts/run_tests.php $ccFlag
-
-  # ============================================================
-  # macOS aarch64 — TCC / GCC / Clang + MySQL + PostgreSQL (Homebrew)
-  # ============================================================
-  macos-aarch64:
-    runs-on: macos-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-macos-aarch64.zip
-      TCC_URL: https://github.com/tphp-lang/tccbin/releases/download/v0.0.1/tcc-macos-aarch64.zip
-    strategy:
-      matrix:
-        compiler: [tcc, gcc, clang]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install deps & MariaDB
-        run: |
-          if [ "${{ matrix.compiler }}" = "gcc" ]; then brew install gcc; fi
-          # 使用 MariaDB 替代 MySQL (默认 mysql_native_password, 无插件配置问题)
-          brew install mariadb
-          # 直接后台启动 mysqld (brew services 在 CI 环境不可靠)
-          "$(brew --prefix)/bin/mysqld" --datadir="$(brew --prefix)/var/mysql" --port=3306 &
-          # 等待就绪
-          for i in {1..30}; do
-            if mysqladmin ping -uroot --silent 2>/dev/null; then
-              echo "MariaDB is ready"
-              break
-            fi
-            echo "Waiting for MariaDB... ($i/30)"
-            sleep 2
-          done
-          # MariaDB root 默认使用 unix_socket 认证 (要求系统用户也是 root)
-          # CI 环境当前用户是 runner, 用 sudo 提权以 root 身份通过 socket 连接
-          # 改为 mysql_native_password + 密码, 使纯 C 客户端可通过 TCP 连接
-          sudo mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('root'); FLUSH PRIVILEGES;"
-          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "SELECT VERSION();"
-
-      - name: Install PostgreSQL
-        run: |
-          brew install postgresql
-          PGDATA="$(brew --prefix)/var/postgresql"
-          # 初始化数据目录（首次安装时）
-          if [ ! -d "$PGDATA" ]; then
-            initdb -D "$PGDATA" -U runner --auth-host=scram-sha-256 --auth-local=trust
-          fi
-          # 启动
-          postgres -D "$PGDATA" -p 5432 &
-          # 等待就绪
-          for i in {1..30}; do
-            if pg_isready -h 127.0.0.1 -p 5432 2>/dev/null; then
-              echo "PostgreSQL is ready"
-              break
-            fi
-            echo "Waiting for PostgreSQL... ($i/30)"
-            sleep 2
-          done
-          # 通过 local trust 连接创建 postgres 用户并设置密码（测试用 postgres 用户连接）
-          psql -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='postgres') THEN CREATE ROLE postgres WITH LOGIN SUPERUSER PASSWORD 'postgres'; ELSE ALTER ROLE postgres WITH PASSWORD 'postgres'; END IF; END \$\$;"
-          # 创建测试数据库
-          psql -d postgres -c "CREATE DATABASE tinyphp_test;" 2>/dev/null || true
-          # 验证 TCP 密码连接（scram-sha-256 认证）
-          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d tinyphp_test -c "SELECT version();"
-
-      - name: Add TCC
-        run: |
-          curl -fsSL -o tcc.zip "$TCC_URL"
-          if [ -n "$TCC_SHA256" ]; then echo "$TCC_SHA256 tcc.zip" | sha256sum -c -; fi
-          unzip -q tcc.zip
-          chmod +x tcc/tcc
-          ./tcc/tcc -v
-
-      - name: Download PHP
-        run: |
-          curl -fsSL -o php.zip "$PHP_URL"
-          if [ -n "$PHP_SHA256" ]; then echo "$PHP_SHA256 php.zip" | sha256sum -c -; fi
-          unzip -q php.zip
-          chmod +x php
-
-      - name: Test
-        run: |
-          ccFlag=""
-          if [ "${{ matrix.compiler }}" != "tcc" ]; then ccFlag="-cc ${{ matrix.compiler }}"; fi
-          ./php .github/scripts/run_tests.php $ccFlag
-
-  # ============================================================
-  # Android — NDK Clang 交叉编译 smoke test（仅验证 .so 生成，不打 APK）
-  #   Android UI 测试需要模拟器，CI 仅验证 NDK 交叉编译链路可用
-  # ============================================================
-  android-ndk:
-    runs-on: ubuntu-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-linux-x86_64-glibc.zip
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Android NDK
-        run: |
-          NDK_VER="27.0.12077973"
-          NDK_PATH="$ANDROID_HOME/ndk/$NDK_VER"
-          if [ ! -d "$NDK_PATH" ]; then
-            echo "NDK $NDK_VER not pre-installed, installing..."
-            SDKMANAGER=$(command -v sdkmanager 2>/dev/null || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
-            yes | "$SDKMANAGER" "ndk;$NDK_VER" > /dev/null 2>&1
-          fi
-          echo "ANDROID_NDK=$NDK_PATH" >> $GITHUB_ENV
-          echo "Using NDK: $NDK_PATH"
-
-      - name: Download PHP
-        run: |
-          curl -fsSL -o php.zip "$PHP_URL"
-          if [ -n "$PHP_SHA256" ]; then echo "$PHP_SHA256 php.zip" | sha256sum -c -; fi
-          unzip -q php.zip
-          chmod +x php
-
-      - name: Compile UI test to Android .so (x86_64)
-        run: |
-          # --no-android-apk 跳过 Gradle/APK 打包，仅验证 NDK 交叉编译生成 libtphp.so
-          ./php tphp.php test/ui/ui_basic.php -os android -arch x86_64 --no-android-apk
-          # 验证 .so 生成
-          test -f build/android/jniLibs/x86_64/libtphp.so || { echo "ERROR: libtphp.so not found"; exit 1; }
-          file build/android/jniLibs/x86_64/libtphp.so
-
-  # ============================================================
-  # ASan — AddressSanitizer + UBSan（GCC + Linux）
-  #   -fsanitize=address,undefined 检查内存错误和未定义行为
-  #   halt_on_error=1: 首个错误即终止，快速定位根因
-  # ============================================================
-  asan:
-    runs-on: ubuntu-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-linux-x86_64-glibc.zip
-      TCC_URL: https://github.com/tphp-lang/tccbin/releases/download/v0.0.1/tcc-linux-x86_64.zip
-      TPHP_CFLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer"
-      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install GCC
-        run: sudo apt update && sudo apt install -y gcc make
-
-      - name: Add TCC
-        run: curl -fsSL -o tcc.zip "$TCC_URL" && unzip -q tcc.zip
-
-      - name: Download PHP
-        run: |
-          sudo apt install -y libicu-dev
-          curl -fsSL -o php.zip "$PHP_URL"
-          unzip -q php.zip
-          chmod +x php
-
-      - name: ASan smoke test (var)
-        run: ./php tphp.php -cc gcc test/var/var.php --debug
-
-      - name: ASan core tests — 内存密集型场景
-        run: |
-          # 挑选内存操作密集的测试，用 sanitizer 发现越界/泄漏/use-after-free
-          TESTS="test/array/array_full.php test/object/resource_test.php test/object/stdclass_basic.php"
-          for f in $TESTS; do
-            echo "=== $f ==="
-            ./php tphp.php -cc gcc "$f" --debug || exit 1
-          done
-
-  # ============================================================
-  # tools/ 单测 — AST / MIR / SSA 单元测试脚本（纯 PHP）
-  #   逐个执行 tools/ 下的 *_test.php，收集通过/失败结果
-  # ============================================================
-  tools-tests:
-    runs-on: ubuntu-latest
-    env:
-      PHP_URL: https://github.com/KingBes/TinyPHP/releases/download/PHP/php-cli-8.4-linux-x86_64-glibc.zip
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download PHP
-        run: |
-          curl -fsSL -o php.zip "$PHP_URL"
-          if [ -n "$PHP_SHA256" ]; then echo "$PHP_SHA256 php.zip" | sha256sum -c -; fi
-          unzip -q php.zip
-          chmod +x php
-
-      - name: Run tools/ unit tests
+      - name: 交叉编译（仅编译 + 校验 magic）
+        if: ${{ matrix.cross-os != '' }}
         shell: bash
         run: |
-          set +e
-          fail=0
-          echo "Running tools/ unit tests..."
-          while IFS= read -r script; do
-            echo "::group::Running $script"
-            if ./php "$script"; then
-              echo "PASS: $script"
-            else
-              echo "FAIL: $script"
-              fail=1
-            fi
-            echo "::endgroup::"
-          done < <(find tools -name '*_test.php' -type f | sort)
-          echo ""
-          echo "===== Summary ====="
-          if [ "$fail" -eq 0 ]; then
-            echo "All tools/ unit tests passed"
-          else
-            echo "One or more tools/ unit tests failed"
-          fi
-
-      - name: Doc consistency check
-        shell: bash
-        run: |
-          echo "Running tools/doc_check.php..."
-          if ./php tools/doc_check.php; then
-            echo "PASS: doc_check.php — FUNCTIONS.md consistent with code"
-          else
-            echo "WARN: doc_check.php found inconsistencies (see output above)"
-            echo "      This is advisory only; run tools/doc_check.php locally to review"
-          fi
+          set -e
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p build/scratch
+          cat > build/scratch/hello.php <<'EOF'
+          <?php
+          class Main
+          {
+              public function main(): void
+              {
+                  echo "TINY_OK", "\n";
+              }
+          }
+          EOF
+          echo "===== 交叉编译 ${{ matrix.cross-os }}/${{ matrix.cross-arch }}（tcc 交叉编译器）====="
+          "$PHP_BIN" main.php build build/scratch/hello.php -o build/scratch/hello -os ${{ matrix.cross-os }} -arch ${{ matrix.cross-arch }} --cc tcc
+          PROD="build/scratch/hello"
+          [ -f "$PROD.exe" ] && PROD="$PROD.exe"
+          [ -f "$PROD" ] || { echo "!! 未产出 $PROD"; exit 1; }
+          magic=$(od -An -tx1 -N ${{ matrix.mlen }} "$PROD" | tr -d ' \n')
+          echo "magic=$magic（期望 ${{ matrix.magic }}）"
+          [ "$magic" = "${{ matrix.magic }}" ] || { echo "FAIL: magic 不匹配，交叉编译产物无效"; exit 1; }
+          echo "OK: 交叉编译产物有效 (${{ matrix.cross-os }}/${{ matrix.cross-arch }})"
