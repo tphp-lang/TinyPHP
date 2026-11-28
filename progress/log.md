@@ -111,3 +111,17 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 - 独立复测：4 探针逐一通过、run/cross/dot 全绿、`php -l` 通过；`...` 既有用法
   （可变参数/一等可调用路径）逐字节对比未受影响。
 - 注：struct 尚不能顶层声明（Parser 无该分支），顶层文案暂不含 struct——阶段 4 落地 struct 解析时同步补。
+
+### tests 清理与入口改造（用户 review 指出，均已完成）
+- **清理**：根目录探针 exe 2 枚 + `build/` 全部产物（约 90 个，均 gitignore 可再生）；
+  `tests/legacy/` 按计划保留作阶段 9 参考。
+- **入口机制提前落地**（原阶段 4 任务 1）：`class Main` → 全局 `function main(): void`，
+  严格按规范 01 章「入口规则和 C 语言一样」。
+  - Builder 入口正则改列首 `^function\s+main\s*\(`（防类内同名方法误判）；Checker `validateEntry`
+    改查全局符号表（无参数、返回 void）；Gen 生成 `int main(void)` 薄包装调 `tphp_main()`；
+    argc/argv 构造器入口机制（规范未定义）随删。
+  - 连带改造：`01_syntax.tp`、4 个 examples、`dot.php` 临时用例、CI workflow 内嵌冒烟。
+  - 验证：run/cross/dot 全绿；5 探针过（正常运行 / 仅 class Main 报错 / 多入口报错 /
+    返回类型错 / 带参报错）；grep src `class Main|Main::|tphp_args_array` 零命中；examples 逐个编译通过。
+  - 备注：docs/README 仍写 class Main（阶段 10 统一改）；入口正则列首匹配意味着顶层
+    `function main` 若缩进书写会漏判入口文件，但 Checker 校验仍正确，规范示例均为列首。

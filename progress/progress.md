@@ -11,7 +11,7 @@
 | 1 | 删除孤立旧功能（phpc/包管理/trait/throw/map/shared + 桥接内置） | ✅ | `bce27f3`（含从 MinPHP 迁入的基线） |
 | 2 | 文件模型与词法（.tp 后缀、无 PHP 标签、`##` 占位符、match/goto/struct 关键字、`\{` 插值转义、旧用例归档）+ 11-28 补漏（`\'`/heredoc 顶格/enum 文案/三点措辞） | ✅ | `4fbe787`、`26404b2` |
 | 3 | 类型系统（i8~u64 一等化、float=f32、删 c.*/double/callable/object、T[]/?T/!T/fn 类型语法） | ⬜ **未开工** | — |
-| 4 | 声明与入口（function main、struct、const/enum/namespace 核对） | ⬜ | — |
+| 4 | 声明与入口（**function main 入口已于 11-28 提前完成**；struct、const/enum/namespace 核对待做） | 🔄 部分 | — |
 | 5 | 语句与控制流（match/goto/in/for 六式、删 while/switch/foreach/echo） | ⬜ | — |
 | 6 | 错误处理（?T 收窄、?->、or{}、error()、删 throw 语义） | ⬜ | — |
 | 7 | 表达式与运算符（14 级优先级、`##` 管道、删位运算与 `**`） | ⬜ | — |
