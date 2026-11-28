@@ -22,6 +22,7 @@ use Tphp\Ast\expr\InvokeExpr;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NameExpr;
 use Tphp\Ast\expr\NewExpr;
+use Tphp\Ast\expr\StructLit;
 use Tphp\Ast\expr\NullLit;
 use Tphp\Ast\expr\OrExpr;
 use Tphp\Ast\expr\PlaceholderExpr;
@@ -301,6 +302,12 @@ trait ParserExprTrait
                 $e = $this->at(new CallExpr($e->name, $args), $e->pos);
                 continue;
             }
+            // struct 字面量（规范 17 章）：Point{x: 1.0, y: 2.0} / Point{1.0, 2.0}
+            if ($kind === TokenKind::Lbrace && $e instanceof NameExpr) {
+                $this->next();
+                $e = $this->at($this->parseStructLitRest($e->name, $e->pos), $e->pos);
+                continue;
+            }
             // $f(args)：fn 类型变量调用
             if ($kind === TokenKind::Lparen && $e instanceof VarExpr) {
                 $this->next();
@@ -315,6 +322,27 @@ trait ParserExprTrait
             }
             return $e;
         }
+    }
+
+    /** struct 字面量体（'{' 已消费）：name: expr, ... / expr, ... → '}'。 */
+    private function parseStructLitRest(string $class, ?Pos $pos): StructLit
+    {
+        $fields = [];
+        if (!$this->is(TokenKind::Rbrace)) {
+            while (true) {
+                $name = null;
+                if ($this->peekKind() === TokenKind::Ident && $this->peekKindAt(1) === TokenKind::Colon) {
+                    $name = $this->next()->lit;
+                    $this->next(); // :
+                }
+                $fields[] = ['name' => $name, 'value' => $this->parseExpr()];
+                if (!$this->match(TokenKind::Comma)) {
+                    break;
+                }
+            }
+        }
+        $this->expect(TokenKind::Rbrace, "'}'");
+        return new StructLit($class, $fields);
     }
 
     /** 闭包：function (params) [use ($a, &$b)] [: T] { body }。 */
@@ -349,7 +377,7 @@ trait ParserExprTrait
         $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $this->expect(TokenKind::FatArrow, "'=>'");
         if ($this->is(TokenKind::Lbrace)) {
-            $body = $this->parseBracedBlock(); // 块体：须自带 return（Checker 校验）
+            $body = $this->parseBracedBlock(true); // fn 块体：末表达式即返回值，分号可省（规范 04 章）
             return $this->at(new ClosureExpr($params, $ret, $body, [], true), $pos);
         }
         $expr = $this->parseTernary();

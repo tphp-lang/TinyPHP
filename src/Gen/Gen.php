@@ -133,8 +133,9 @@ final class Gen
             return 'tphp_opt_' . $this->optTag($elem);
         }
         $name = $this->table->cnames[$code] ?? 'void';
-        // 引用类型（数组/类）在 C 中以指针表示
-        if ($kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType) {
+        // 引用类型（数组/类）在 C 中以指针表示；struct 是值类型（纯字段结构体）
+        if ($kind === TypeKind::ArrayOf
+            || ($kind === TypeKind::ClassType && !$this->table->classByCode($code)?->isStruct)) {
             return $name . '*';
         }
         return $name;
@@ -161,6 +162,25 @@ final class Gen
             return $this->table->nullableElemOf($code);
         }
         return $code;
+    }
+
+    /** struct 零值中需要显式初始化的字段返回零表达式；平凡字段（标量/指针）返回 null 自动零。 */
+    private function trivialZero(int $type): ?string
+    {
+        if ($this->table->isString($type)) {
+            return 'tphp_str_empty()';
+        }
+        if ($this->table->isNullable($type) && !$this->isRefLike($this->table->nullableElemOf($type))) {
+            $elem = $this->table->nullableElemOf($type);
+            if ($this->table->isString($elem)) {
+                return '(tphp_opt_String){false, tphp_str_empty()}';
+            }
+            return '(tphp_opt_' . $this->optTag($elem) . '){false}';
+        }
+        if ($this->table->isClass($type) && $this->table->classByCode($type)?->isStruct) {
+            return $this->zeroValue($type);
+        }
+        return null;
     }
 
     /** ?T 赋值回绕：T → {true, v}；null → {false}；?T 同型 / 引用型直接透传。 */
@@ -279,6 +299,21 @@ final class Gen
             return 'tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), 0, ' . $flags . ')';
         }
         if ($this->table->isClass($code)) {
+            $class = $this->table->classByCode($code);
+            if ($class?->isStruct) {
+                // struct 零值：非平凡字段逐个给默认（String 需 tphp_str_empty；标量/指针自动零）
+                $parts = [];
+                foreach ($class->props as $prop) {
+                    if ($prop->isStatic) {
+                        continue;
+                    }
+                    $z = $this->trivialZero($prop->type);
+                    if ($z !== null) {
+                        $parts[] = '.' . Names::localVar($prop->name) . ' = ' . $z;
+                    }
+                }
+                return '((' . ($this->table->cnames[$code] ?? 'void') . '){ ' . implode(', ', $parts) . ' })';
+            }
             return 'NULL';
         }
         if ($kind === TypeKind::FnType) {

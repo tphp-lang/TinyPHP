@@ -46,22 +46,14 @@ trait ParserDeclTrait
                 $decls[] = $this->parseEnumDecl();
                 continue;
             }
-            if ($this->is(TokenKind::KwFinal) || $this->is(TokenKind::KwAbstract)) {
-                // final class / abstract class（前置修饰符；同一修饰符重复或同用报错）
-                $isFinal = $this->match(TokenKind::KwFinal);
-                $isAbstract = !$isFinal && $this->match(TokenKind::KwAbstract);
-                if (!$this->match(TokenKind::KwClass)) {
-                    $this->errHere('final / abstract 仅可用于类声明与方法声明');
-                    $this->next();
-                    continue;
-                }
-                $declared = true;
-                $decls[] = $this->parseClassRest($isFinal, $isAbstract);
-                continue;
-            }
             if ($this->match(TokenKind::KwClass)) {
                 $declared = true;
-                $decls[] = $this->parseClassRest(false, false);
+                $decls[] = $this->parseClassRest();
+                continue;
+            }
+            if ($this->match(TokenKind::KwStruct)) {
+                $declared = true;
+                $decls[] = $this->parseClassRest(isStruct: true);
                 continue;
             }
             if ($this->match(TokenKind::KwConst)) {
@@ -79,7 +71,14 @@ trait ParserDeclTrait
                 $this->next();
                 continue;
             }
-            $this->errHere('顶层只允许 namespace / use / function / class / interface / enum / const 声明');
+            // const 关键字可省略（规范 07 章）：大写名字开头、后跟 : 类型 或 = 值
+            if ($this->is(TokenKind::Ident)
+                && ($this->peekKindAt(1) === TokenKind::Eq || $this->peekKindAt(1) === TokenKind::Colon)) {
+                $declared = true;
+                $decls[] = $this->parseConstRest();
+                continue;
+            }
+            $this->errHere('顶层只允许 namespace / use / function / class / struct / interface / enum / const 声明');
             $this->next();
         }
         return $decls;
@@ -257,27 +256,22 @@ trait ParserDeclTrait
     }
 
     /** 顶层常量：const [TYPE] NAME = 字面量;（类型注解可选，与旧版一致）。 */
+    /** 顶层常量（规范 07 章）：[const] NAME [: Type] [= 字面量];（const 可省略；无值取类型默认值）。 */
     private function parseConstRest(): ConstDecl
     {
         $kwTok = $this->peek();
-        $typeRef = $this->peekIsConstTypeStart() ? $this->parseTypeRef() : null;
         $nameTok = $this->expect(TokenKind::Ident, '常量名');
-        $this->expect(TokenKind::Eq, "'='");
-        $value = $this->parseUnary(); // 字面量 + 一元（Checker 校验）
+        $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $value = null;
+        if ($this->match(TokenKind::Eq)) {
+            $value = $this->parseUnary(); // 字面量 + 一元（Checker 校验）
+        } elseif ($typeRef === null) {
+            $this->errHere('常量必须给出值或显式类型（无类型无值无法确定类型）');
+        }
         $this->expect(TokenKind::Semicolon, "';'");
         $decl = new ConstDecl($nameTok->lit, $typeRef, $value);
         $decl->pos = $kwTok->pos;
         return $decl;
-    }
-
-    /** const 声明处是否有类型注解：内置类型关键字。 */
-    private function peekIsConstTypeStart(): bool
-    {
-        $kind = $this->peekKind();
-        return in_array($kind, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
-            TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
-            TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
-            TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString], true);
     }
 
     private function parseFunctionRest(): object
@@ -296,19 +290,41 @@ trait ParserDeclTrait
     {
         $this->expect(TokenKind::Lparen, "'('");
         $params = [];
+        $seenVariadic = false;
         if (!$this->is(TokenKind::Rparen)) {
             while (true) {
+                // 可变参数两种写法（规范 04 章）：...type $rest / type ...$rest
+                $isVariadic = false;
+                if ($this->match(TokenKind::Ellipsis)) {
+                    $isVariadic = true;
+                }
                 $typeRef = $this->parseTypeRef();
+                if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
+                    $isVariadic = true;
+                }
+                if ($isVariadic && $seenVariadic) {
+                    $this->errHere('可变参数只能是最后一个参数（只能有一个）');
+                }
+                $seenVariadic = $seenVariadic || $isVariadic;
                 $name = substr($this->expect(TokenKind::Var, '参数名')->lit, 1);
                 $hasDefault = false;
                 $default = null;
                 if ($this->match(TokenKind::Eq)) {
-                    $hasDefault = true;
-                    $default = $this->parseExpr();
+                    if ($isVariadic) {
+                        $this->errHere('可变参数不能带默认值（实参个数本来就为零到多）');
+                        $this->parseExpr();
+                    } else {
+                        $hasDefault = true;
+                        $default = $this->parseExpr();
+                    }
                 }
-                $params[] = new Param($typeRef, $name, $hasDefault, $default);
+                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic);
                 if (!$this->match(TokenKind::Comma)) {
                     break;
+                }
+                if ($seenVariadic && !$this->is(TokenKind::Rparen)) {
+                    $this->errHere('可变参数必须是最后一个参数');
+                    // 继续解析以消费后续参数（尽量多报错）
                 }
             }
         }
@@ -316,13 +332,19 @@ trait ParserDeclTrait
         return $params;
     }
 
-    private function parseClassRest(bool $isFinal, bool $isAbstract): object
+    private function parseClassRest(bool $isStruct = false): object
     {
-        $nameTok = $this->expect(TokenKind::Ident, '类名');
+        $nameTok = $this->expect(TokenKind::Ident, $isStruct ? 'struct 名' : '类名');
         $name = $nameTok->lit;
-        $extends = $this->match(TokenKind::KwExtends)
-            ? $this->resolveClassName($this->parseQualifiedName())
-            : null;
+        $extends = null;
+        if ($this->match(TokenKind::KwExtends)) {
+            if ($isStruct) {
+                $this->errHere('struct 不能继承（规范 17 章：值语义复合类型）');
+                $this->resolveClassName($this->parseQualifiedName()); // 消费，尽量多报错
+            } else {
+                $extends = $this->resolveClassName($this->parseQualifiedName());
+            }
+        }
         $implements = [];
         if ($this->match(TokenKind::KwImplements)) {
             do {
@@ -332,7 +354,7 @@ trait ParserDeclTrait
         $this->expect(TokenKind::Lbrace, "'{'");
         [$props, $methods, $classConsts] = $this->parseMemberList();
         $this->expect(TokenKind::Rbrace, "'}'");
-        $decl = new ClassDecl($name, $extends, $props, $methods, $classConsts, $implements, $isFinal, $isAbstract);
+        $decl = new ClassDecl($name, $extends, $props, $methods, $classConsts, $implements, $isStruct);
         $decl->pos = $nameTok->pos;
         return $decl;
     }
@@ -388,9 +410,7 @@ trait ParserDeclTrait
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
             $vis = 'public';
             $isStatic = false;
-            $isAbstractMember = false;
-            $isFinalMember = false;
-            // 成员修饰符（任意顺序：vis / static / abstract / final）
+            // 成员修饰符（任意顺序：vis / static；规范 12 章无 final/abstract）
             while (true) {
                 if ($this->match(TokenKind::KwPublic)) {
                     $vis = 'public';
@@ -400,25 +420,13 @@ trait ParserDeclTrait
                     $vis = 'protected';
                 } elseif ($this->match(TokenKind::KwStatic)) {
                     $isStatic = true;
-                } elseif ($this->match(TokenKind::KwAbstract)) {
-                    $isAbstractMember = true;
-                } elseif ($this->match(TokenKind::KwFinal)) {
-                    $isFinalMember = true;
                 } else {
                     break;
                 }
             }
 
             if ($this->match(TokenKind::KwConst)) {
-                if ($isAbstractMember) {
-                    $this->errHere('abstract 不能修饰类常量（PHP 亦不允许）');
-                }
-                if ($isFinalMember && $vis === 'private') {
-                    // 对齐 PHP（zend_compile.c:9035）：private 常量对其它类不可见，final 无意义
-                    $this->errHere('private 常量不能声明 final（对其它类不可见，final 无意义）');
-                }
-                // final 类常量：PHP 8.1+ 语法；本语言常量本就不可被子类重定义，语义天然满足
-                // 类常量：类型必填（与旧版一致）
+                // 类常量：类型必填（const 后置可省略形式属阶段 4-b）
                 $typeRef = $this->parseTypeRef();
                 $cnameTok = $this->expect(TokenKind::Ident, '常量名');
                 $this->expect(TokenKind::Eq, "'='");
@@ -434,25 +442,17 @@ trait ParserDeclTrait
                 $mnameTok = $this->expect(TokenKind::Ident, '方法名');
                 $params = $this->parseParamList();
                 $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
-                if ($isAbstractMember) {
-                    // 抽象方法：声明以 ';' 结束，无函数体
-                    $this->expect(TokenKind::Semicolon, "';'（抽象方法无函数体）");
-                    $body = [];
-                } else {
-                    $body = $this->parseBracedBlock();
-                }
-                $method = new ClassMethod($vis, $isStatic, $mnameTok->lit, $params, $ret, $body, $isAbstractMember, $isFinalMember);
+                $body = $this->parseBracedBlock();
+                $method = new ClassMethod($vis, $isStatic, $mnameTok->lit, $params, $ret, $body);
                 $method->pos = $mnameTok->pos;
                 $methods[] = $method;
                 continue;
             }
 
-            if ($isAbstractMember) {
-                $this->errHere('abstract 只能修饰方法');
-            }
-            // final 属性：PHP 8.4+ 语法；本语言本就禁止属性遮蔽，语义天然满足
-            $typeRef = $this->parseTypeRef();
-            $pname = substr($this->expect(TokenKind::Var, '属性名')->lit, 1);
+            $this->match(TokenKind::KwVar); // 规范 12 章：属性 var 可省略（type [var] $prop = value）
+            $typeRef = $this->peekKind()->isTypeStart() ? $this->parseTypeRef() : null; // 类型可省略（按值推导）
+            $pnameTok = $this->expect(TokenKind::Var, '属性名');
+            $pname = substr($pnameTok->lit, 1);
             $hasDefault = false;
             $default = null;
             if ($this->match(TokenKind::Eq)) {
@@ -461,7 +461,7 @@ trait ParserDeclTrait
             }
             $this->expect(TokenKind::Semicolon, "';'");
             $prop = new ClassProp($vis, $isStatic, $typeRef, $pname, $hasDefault, $default);
-            $prop->pos = $typeRef->pos;
+            $prop->pos = $typeRef?->pos ?? $pnameTok->pos;
             $props[] = $prop;
         }
         return [$props, $methods, $classConsts];

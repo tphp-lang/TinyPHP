@@ -15,7 +15,7 @@ final class ClassProp extends Node
     public function __construct(
         public readonly string $vis,
         public readonly bool $isStatic,
-        public readonly TypeRef $typeRef,
+        public readonly ?TypeRef $typeRef, // 类型可省略（规范 12 章按值推导；struct 字段必须有类型 17 章）
         public readonly string $name,
         public readonly bool $hasDefault,
         public readonly ?Expr $default,

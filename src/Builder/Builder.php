@@ -78,6 +78,12 @@ final class Builder
             return $this->report($errors);
         }
 
+        // namespace 目录映射校验（规范 10 章）：子目录文件必须声明与路径一致的 namespace，
+        // 根目录文件不声明。根 = 全部输入文件的公共目录（单文件即其所在目录）。
+        if (!$this->validateNamespaceMapping($files)) {
+            return 1;
+        }
+
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
         (new Checker($table, $errors))->check($files, $entryPath, $this->pref->noMain);
         $this->printWarnings($errors);
@@ -146,6 +152,50 @@ final class Builder
         fwrite(STDERR, $errors->report());
         fwrite(STDERR, '共 ' . $errors->count() . " 个错误\n");
         return 1;
+    }
+
+    /**
+     * namespace 目录映射校验（规范 10 章，目录映射是强制的）：
+     * 子目录文件必须声明与路径一致的 namespace（Lib/Calc.tp → namespace Lib;），
+     * 根目录文件不声明 namespace；缺失或不一致均为编译错误。
+     * 根 = 全部输入文件的公共目录（单文件编译即其所在目录，根内文件相对路径为 basename）。
+     */
+    private function validateNamespaceMapping(array $files): bool
+    {
+        if (count($files) <= 1) {
+            return true; // 单文件编译不做映射校验（无目录结构语义）
+        }
+        $paths = array_map(
+            static fn ($f) => str_replace('\\', '/', $f->path),
+            $files,
+        );
+        // 最长公共目录前缀（按 / 分段比较）
+        $rootSegs = explode('/', $paths[0]);
+        array_pop($rootSegs);
+        foreach (array_slice($paths, 1) as $p) {
+            $segs = explode('/', $p);
+            array_pop($segs);
+            $k = 0;
+            while ($k < count($rootSegs) && $k < count($segs) && $rootSegs[$k] === $segs[$k]) {
+                $k++;
+            }
+            $rootSegs = array_slice($rootSegs, 0, $k);
+        }
+        $rootLen = count($rootSegs);
+        foreach ($files as $file) {
+            $rel = explode('/', str_replace('\\', '/', $file->path));
+            $rel = array_slice($rel, $rootLen, -1); // 去根前缀与文件名 → 目录段
+            $expected = implode('\\', $rel);
+            if ($file->namespace !== $expected) {
+                $msg = $expected === ''
+                    ? "namespace 映射不一致：{$file->path} 在根目录，不能声明 namespace"
+                    : "namespace 映射不一致：{$file->path} 目录要求 namespace {$expected}，实际声明"
+                      . ($file->namespace === '' ? '（缺失）' : " {$file->namespace}");
+                fwrite(STDERR, "TinyPHP: {$msg}\n");
+                return false; // 报告一次即可，避免逐文件刷屏
+            }
+        }
+        return true;
     }
 
     /** 警告不阻断编译，统一在检查完成后输出。 */

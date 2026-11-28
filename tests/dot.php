@@ -39,6 +39,8 @@ $cFile = $dir . '/build/main.c';
 @mkdir($dir . '/build', 0777, true);
 
 file_put_contents($dir . '/main.tp', <<<'TP'
+use function sub\sub_helper;
+
 function main(): void
 {
     echo "main-ok\n";
@@ -55,6 +57,8 @@ function greet(): string
 TP);
 
 file_put_contents($dir . '/sub/helper.tp', <<<'TP'
+namespace sub;
+
 function sub_helper(): string
 {
     return "sub-ok";

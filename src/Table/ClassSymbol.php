@@ -32,14 +32,11 @@ final class ClassSymbol
     /** 枚举类：case 单例集（对象恒等、->name/->value 只读、from/tryFrom/cases 合成方法） */
     public bool $isEnum = false;
 
+    /** struct（规范 17 章）：值语义，C 表示为纯字段结构体（无对象头/虚表） */
+    public bool $isStruct = false;
+
     /** 枚举 backing 类型码（I_INT / I_STRING）或 null（纯枚举） */
     public ?int $enumBacking = null;
-
-    /** final 类：不可被继承 */
-    public bool $isFinal = false;
-
-    /** abstract 类：不可实例化，可含抽象方法 */
-    public bool $isAbstract = false;
 
     /** 诊断显示名（null = 用 $name）；匿名类显示为「匿名类」，不泄漏合成名。 */
     public ?string $displayName = null;

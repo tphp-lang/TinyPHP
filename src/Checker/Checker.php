@@ -210,6 +210,10 @@ final class Checker
             $di = $t->interfaceByCode($dst);
             if ($t->isClass($src)) {
                 $sc = $t->classByCode($src);
+                // struct → 接口需要装箱（规范 17 章）：机制属后续阶段，暂不支持
+                if ($sc !== null && $sc->isStruct) {
+                    return false;
+                }
                 return $sc !== null && $di !== null && $this->classImplements($sc, $di);
             }
             if ($t->isInterface($src)) {

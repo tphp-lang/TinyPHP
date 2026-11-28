@@ -60,7 +60,7 @@ trait GenDeclTrait
                     // 遍历方法符号（body 挂在符号上）
                     foreach ($class->methods as $fn) {
                         // 抽象方法无函数体：不生成实现（子类必须提供，vtable 槽由其填充）
-                        if (!$fn->isAbstract && $fn->body !== null) {
+                        if ($fn->body !== null) {
                             $items[] = [$fn, $fn->body, $class];
                         }
                     }
@@ -145,7 +145,8 @@ trait GenDeclTrait
     {
         $this->begin('consts');
         foreach ($this->table->consts as $const) {
-            $this->w('#define ' . Names::constMacro($const->name) . ' ' . $this->genExpr($const->value));
+            $this->w('#define ' . Names::constMacro($const->name) . ' '
+                . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
         }
         foreach ($this->classesTopo() as $class) {
             foreach ($class->consts as $const) {
@@ -177,13 +178,18 @@ trait GenDeclTrait
             foreach ($classes as $class) {
                 $struct = Names::classStruct($class->name);
                 $this->w('typedef struct ' . $struct . ' ' . $struct . ';');
+                if ($class->isStruct) {
+                    continue; // struct 无 vtable（静态派发，无 instanceof）
+                }
                 // 所有类都生成 vtable 类型（instanceof 需要 vt 恒非 NULL；含仅类型头的空 vtable）
                 $vt = Names::vtableType($class->name);
                 $this->w('typedef struct ' . $vt . ' ' . $vt . ';');
             }
             $this->w('');
             foreach ($classes as $class) {
-                $this->emitVtableStruct($class);
+                if (!$class->isStruct) {
+                    $this->emitVtableStruct($class);
+                }
             }
             $this->w('');
             foreach ($classes as $class) {
@@ -203,8 +209,11 @@ trait GenDeclTrait
                 $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ' = ' . $init . ';');
             }
         }
-        // instanceof 类型元信息：祖先类 id 链（含自身）+ 接口 id 集（含经父类/接口继承的闭包）
+        // instanceof 类型元信息：祖先类 id 链（含自身）+ 接口 id 集（struct 无虚表，不参与）
         foreach ($classes as $class) {
+            if ($class->isStruct) {
+                continue;
+            }
             $chain = [];
             for ($c = $class; $c !== null; $c = $c->parent) {
                 $chain[] = $c->code;
@@ -324,6 +333,47 @@ trait GenDeclTrait
         $struct = Names::classStruct($class->name);
         $this->w('struct ' . $struct . ' {');
         $this->indent = 1;
+        if ($class->isStruct) {
+            // struct（规范 17 章）：纯字段值结构体，无对象头/引用计数头
+            foreach ($class->props as $prop) {
+                if ($prop->isStatic) {
+                    continue;
+                }
+                $this->w($this->cType($prop->type) . ' ' . Names::localVar($prop->name) . ';');
+            }
+            $this->indent = 0;
+            $this->w('};');
+            if ($this->structNeedsRc($class)) {
+                // 含堆字段的 struct：拷贝引用计数字段（值语义赋值/传参/返回成对调用）
+                $fields = [];
+                foreach ($class->props as $prop) {
+                    if (!$prop->isStatic && $this->isHeapType($prop->type)) {
+                        $fields[] = ['name' => Names::localVar($prop->name), 'type' => $prop->type];
+                    }
+                }
+                $this->w('');
+                $this->w('static void ' . $this->structRcHelper($class, true) . '(' . $struct . ' *p)');
+                $this->w('{');
+                $this->indent = 1;
+                foreach ($fields as $f) {
+                    $this->w($this->fieldRefStmt('p->' . $f['name'], $f['type']));
+                }
+                $this->indent = 0;
+                $this->w('}');
+                $this->w('');
+                $this->w('static void ' . $this->structRcHelper($class, false) . '(' . $struct . ' *p)');
+                $this->w('{');
+                $this->indent = 1;
+                foreach ($fields as $f) {
+                    $this->w($this->fieldUnrefStmt('p->' . $f['name'], $f['type']));
+                }
+                $this->indent = 0;
+                $this->w('}');
+                $this->w('');
+            }
+            $this->w('');
+            return;
+        }
         $this->w('TPHP_OBJECT_HEAD');
         if ($class->isEnum) {
             // 枚举 case：name（全部）+ value（backed）；均为 .rodata 字面量，无堆字段
@@ -388,6 +438,9 @@ trait GenDeclTrait
     {
         $any = false;
         foreach ($this->classesTopo() as $class) {
+            if ($class->isStruct) {
+                continue; // struct→接口装箱属后续阶段
+            }
             foreach ($this->classInterfaces($class) as $iface) {
                 if (!$any) {
                     $this->w('/* ---- 接口 itab 实例 ---- */');
@@ -464,14 +517,17 @@ trait GenDeclTrait
                     $this->w('static Array* ' . Names::method($class->name, 'cases') . '(void);');
                     continue;
                 }
+                if ($class->isStruct) {
+                    continue; // struct 构造走值语义 ctor（genConstruction），无对象 new 辅助
+                }
                 $this->w($this->newHelperSignature($class) . ';');
             }
             // 所有类都生成 vtable（含仅类型头的空 vtable）——instanceof 依赖 vt 恒非 NULL；
-            // 抽象类不被实例化：其 vtable 无对象引用（槽位可能指向无体方法），跳过实例
+            // struct 无虚表（静态派发），跳过 vtable/itab 实例
             $this->w('');
             $this->w('/* ---- vtable 实例 ---- */');
             foreach ($classes as $class) {
-                if (!$class->isAbstract) {
+                if (!$class->isStruct) {
                     $this->emitVtableInstance($class);
                 }
             }
@@ -486,7 +542,9 @@ trait GenDeclTrait
             return $this->cType($fn->ret) . ' ' . $name . '(' . $this->paramListC($fn) . ')';
         }
         $owner = $fn->ownerClass;
-        $params = [$this->cType($owner->code) . '_self'];
+        // class：cType 已含 *；struct：值类型，self 取指针（显式补 *）
+        $selfC = $this->cType($owner->code) . ($owner->isStruct ? '*' : '');
+        $params = [$selfC . ' _self'];
         foreach ($fn->params as $param) {
             $params[] = $this->cType($param->type) . ' ' . Names::localVar($param->name);
         }
@@ -522,9 +580,8 @@ trait GenDeclTrait
                 $this->genEnumMembers($class);
                 continue;
             }
-            if ($class->isAbstract) {
-                // 抽象类不可实例化：不生成 new 辅助（其 vtable 实例亦已跳过）
-                continue;
+            if ($class->isStruct) {
+                continue; // struct 无对象构造辅助（genConstruction 值语义路径）
             }
             $this->genNewHelper($class);
         }
@@ -803,7 +860,7 @@ trait GenDeclTrait
         return $out;
     }
 
-    /** 字段释放语句（数组/对象/接口）。 */
+    /** 字段释放语句（数组/对象/接口/含堆字段的 struct）。 */
     private function fieldUnrefStmt(string $path, int $type): string
     {
         if ($this->table->isArray($type)) {
@@ -812,7 +869,48 @@ trait GenDeclTrait
         if ($this->table->isInterface($type)) {
             return 'if (' . $path . '.obj) tphp_object_unref(' . $path . '.obj);';
         }
+        if ($this->table->isClass($type) && $this->table->classByCode($type)?->isStruct) {
+            if ($this->structNeedsRc($this->table->classByCode($type))) {
+                return $this->structRcHelper($this->table->classByCode($type), false) . '(&(' . $path . '));';
+            }
+            return '';
+        }
         return 'if (' . $path . ') tphp_object_unref(' . $path . ');';
+    }
+
+    /** 字段 incref 语句（与 fieldUnrefStmt 成对）。 */
+    private function fieldRefStmt(string $path, int $type): string
+    {
+        if ($this->table->isArray($type)) {
+            return 'if (' . $path . ') tphp_arr_ref(' . $path . ');';
+        }
+        if ($this->table->isInterface($type)) {
+            return 'if (' . $path . '.obj) tphp_object_ref(' . $path . '.obj);';
+        }
+        if ($this->table->isClass($type) && $this->table->classByCode($type)?->isStruct) {
+            if ($this->structNeedsRc($this->table->classByCode($type))) {
+                return $this->structRcHelper($this->table->classByCode($type), true) . '(&(' . $path . '));';
+            }
+            return '';
+        }
+        return 'if (' . $path . ') tphp_object_ref(' . $path . ');';
+    }
+
+    /** struct 拷贝引用计数助手名（ref=true → incref）。 */
+    public function structRcHelper(ClassSymbol $class, bool $ref): string
+    {
+        return ($ref ? 'tphp_rc_ref_' : 'tphp_rc_unref_') . Names::mangle($class->name);
+    }
+
+    /** struct 是否含需要引用计数的堆字段（数组/接口/类/含堆字段的嵌套 struct）。 */
+    public function structNeedsRc(ClassSymbol $class): bool
+    {
+        foreach ($class->props as $prop) {
+            if (!$prop->isStatic && $this->isHeapType($prop->type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function emitPropDefaults(ClassSymbol $class): void

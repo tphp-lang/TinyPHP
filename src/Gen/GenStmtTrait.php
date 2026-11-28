@@ -39,6 +39,11 @@ trait GenStmtTrait
         $this->rcStmtBegin();
 
         if ($s instanceof ExprStmt) {
+            if ($s->tailReturn) {
+                // fn 块体末表达式隐式返回（规范 04 章）：与显式 return 同路径（所有权/清理一致）
+                $this->genReturn(new \Tphp\Ast\stmt\ReturnStmt($s->expr));
+                return;
+            }
             if ($s->expr instanceof CallExpr && $s->expr->name === 'unset') {
                 $this->genUnsetStmt($s->expr);
             } elseif ($s->expr instanceof AssignExpr) {
@@ -344,6 +349,10 @@ trait GenStmtTrait
         $this->w('for (' . $init . '; ' . $cond . '; ' . $post . ') {');
         $this->indent++;
         $this->rcScopeBegin('loop');
+        if ($s->init instanceof LocalDecl) {
+            // 循环局部声明的变量也在本作用域登记（数组元素等堆类型退出时释放）
+            $this->rcDeclareLocal(Names::localVar($s->init->name), $s->init->varType);
+        }
         $this->genStmtsRaw($s->body);
         $this->rcScopeEnd();
         $this->indent--;
@@ -402,7 +411,7 @@ trait GenStmtTrait
         if ($elem === Type::I_INT) {
             return 'int32_t ' . $val . ' = tphp_arr_get_int(' . $arr . ', ' . $i . ');';
         }
-        if ($elem === Type::I_DOUBLE) {
+        if ($elem === Type::I_F64) {
             return 'double ' . $val . ' = tphp_arr_get_double(' . $arr . ', ' . $i . ');';
         }
         if ($elem === Type::I_FLOAT) {

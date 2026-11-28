@@ -99,8 +99,11 @@ trait CheckDeclTrait
                 if ($decl->isAnon) {
                     $sym->displayName = '匿名类';
                 }
+                if ($decl->isStruct) {
+                    $sym->isStruct = true;
+                }
                 $this->table->addClass($sym);
-                $this->registerCSymbol('tphp_class_' . Type::mangleName($fq), $fq, $decl->pos);
+                $this->registerCSymbol(($decl->isStruct ? 'tphp_struct_' : 'tphp_class_') . Type::mangleName($fq), $fq, $decl->pos);
             }
         }
     }
@@ -184,13 +187,24 @@ trait CheckDeclTrait
                     $this->error("常量 '{$fq}' 重复定义", $decl->pos);
                     continue;
                 }
+                // 规范 07 章：常量名首字母必须大写（首字母小写的标识符按变量处理）
+                $first = mb_substr($decl->name, 0, 1);
+                if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+                    $this->error("常量名 '{$decl->name}' 首字母必须大写（首字母小写的标识符按变量处理）", $decl->pos);
+                    continue;
+                }
+                if ($decl->typeRef === null && $decl->value === null) {
+                    // 规范 07 章：无类型无值 → 编译错误
+                    $this->error("常量 '{$decl->name}' 必须给出值或用 : 声明类型", $decl->pos);
+                    continue;
+                }
                 $type = $decl->typeRef !== null
                     ? $this->resolveTypeRef($decl->typeRef)
                     : $this->inferLiteralType($decl->value);
                 if (!$this->validConstType($type, $decl->typeRef !== null, $decl->pos)) {
                     continue;
                 }
-                if (!$this->literalMatchesType($decl->value, $type)) {
+                if ($decl->value !== null && !$this->literalMatchesType($decl->value, $type)) {
                     $this->error(
                         "常量值类型与 {$this->table->displayName($type)} 不匹配",
                         $decl->value->pos,
@@ -223,9 +237,12 @@ trait CheckDeclTrait
         return false;
     }
 
-    /** 从字面量推断常量类型。 */
-    private function inferLiteralType(Expr $e): int
+    /** 从字面量推断常量类型（无值为 NONE → 已由调用方报错）。 */
+    private function inferLiteralType(?Expr $e): int
     {
+        if ($e === null) {
+            return Type::NONE;
+        }
         if ($e instanceof IntLit) {
             return Type::I_INT;
         }
@@ -255,16 +272,12 @@ trait CheckDeclTrait
                     continue;
                 }
                 $sym = $this->table->classes[$prefix . $decl->name];
-                $sym->isFinal = $decl->isFinal;
-                $sym->isAbstract = $decl->isAbstract;
                 if ($decl->extends !== null) {
                     $parent = $this->table->classes[$decl->extends] ?? null;
                     if ($parent === null) {
                         $this->error("父类 '{$decl->extends}' 不存在", $decl->pos);
                     } elseif ($parent === $sym || $parent->isSubclassOf($sym)) {
                         $this->error("类 '{$decl->name}' 存在循环继承", $decl->pos);
-                    } elseif ($parent->isFinal) {
-                        $this->error("不能继承 final 类 '{$parent->name}'", $decl->pos);
                     } else {
                         $sym->parent = $parent;
                     }
@@ -310,7 +323,6 @@ trait CheckDeclTrait
                     $sym = $this->table->classes[$this->fqPrefix($file) . $decl->name] ?? null;
                     if ($sym !== null) {
                         $this->validateImplements($sym);
-                        $this->validateAbstractMembers($sym);
                     }
                 }
             }
@@ -397,66 +409,66 @@ trait CheckDeclTrait
 
     private function registerProp(ClassSymbol $sym, object $prop): void
     {
+        $pos = $prop->typeRef?->pos ?? $prop->pos;
         if (isset($sym->props[$prop->name])) {
-            $this->error("属性 '{$prop->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $prop->typeRef->pos);
+            $this->error("属性 '{$prop->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $pos);
             return;
         }
         if ($sym->findProp($prop->name) !== null) {
             $this->error(
                 "属性 '\${$prop->name}' 与父类中继承的属性冲突（本语言不允许属性遮蔽）",
-                $prop->typeRef->pos,
+                $pos,
             );
             return;
         }
-        $type = $this->resolveTypeRef($prop->typeRef);
+        if ($prop->typeRef === null) {
+            if ($sym->isStruct) {
+                // 规范 17 章：struct 字段必须有类型（大小编译期确定）
+                $this->error("struct 字段 \${$prop->name} 必须声明类型（值语义要求大小编译期确定）", $pos);
+                return;
+            }
+            // 规范 12 章：类型可省略（按值推导）——必须有默认值
+            if (!$prop->hasDefault || $prop->default === null) {
+                $this->error("属性 \${$prop->name} 省略类型时必须给出默认值（用于推导）", $pos);
+                return;
+            }
+            $type = $this->inferLiteralType($prop->default);
+            if ($type === Type::NONE) {
+                $this->error("属性 \${$prop->name} 的默认值必须是标量字面量（用于推导类型）", $pos);
+                return;
+            }
+        } else {
+            $type = $this->resolveTypeRef($prop->typeRef);
+            if ($sym->isStruct && $type === $sym->code) {
+                // 规范 17 章：struct 按值包含自身无意义（无限大小）
+                $this->error("struct 字段 \${$prop->name} 不能按值包含自身类型", $pos);
+                return;
+            }
+        }
         if ($prop->hasDefault) {
             if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
-                $this->error('属性默认值必须是标量或 null 字面量', $prop->typeRef->pos);
+                $this->error('属性默认值必须是标量或 null 字面量', $pos);
             } elseif (!$this->literalMatchesType($prop->default, $type)) {
                 $this->error(
                     "属性默认值类型与 {$this->table->displayName($type)} 不匹配",
-                    $prop->typeRef->pos,
+                    $prop->default->pos,
                 );
             }
         }
-        $var = new VarSymbol($prop->name, $type, $prop->typeRef->pos, $prop->vis, $prop->isStatic);
+        $var = new VarSymbol($prop->name, $type, $pos, $prop->vis, $prop->isStatic);
         $var->hasDefault = $prop->hasDefault;
         $var->default = $prop->default;
         $var->owner = $sym;
         $sym->props[$prop->name] = $var;
     }
 
-    /**
-     * 抽象成员校验：并集自身与父链的方法（最近声明优先），
-     * 仍为 abstract 的即为"未实现"——非抽象类有未实现项则报错。
-     */
-    private function validateAbstractMembers(ClassSymbol $sym): void
-    {
-        $nearest = [];
-        for ($c = $sym; $c !== null; $c = $c->parent) {
-            foreach ($c->methods as $name => $m) {
-                if (!isset($nearest[$name])) {
-                    $nearest[$name] = $m; // 子类覆盖优先
-                }
-            }
-        }
-        $missing = [];
-        foreach ($nearest as $name => $m) {
-            if ($m->isAbstract) {
-                $missing[] = $name . '()';
-            }
-        }
-        if ($missing !== [] && !$sym->isAbstract) {
-            $this->error(
-                "类 {$this->clsLabel($sym)} 有未实现的抽象方法：" . implode('、', $missing)
-                . '（需实现全部抽象方法，或将类声明为 abstract）',
-                $sym->pos,
-            );
-        }
-    }
-
     private function registerMethod(ClassSymbol $sym, object $method): void
-    {        if (isset($sym->methods[$method->name])) {
+    {
+        if ($sym->isStruct && $method->name === '__destruct') {
+            $this->error('struct 不能定义 __destruct（值语义无引用计数，规范 17 章）', $method->pos);
+            return;
+        }
+        if (isset($sym->methods[$method->name])) {
             $this->error("方法 '{$method->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $method->ret?->pos);
             return;
         }
@@ -469,41 +481,13 @@ trait CheckDeclTrait
             isCtor: $method->name === '__construct',
             isDtor: $method->name === '__destruct',
             vis: $method->vis,
-            isAbstract: $method->isAbstract ?? false,
-            isFinal: $method->isFinal ?? false,
         );
-        if ($fn->isAbstract) {
-            if ($fn->vis === 'private') {
-                $this->error("抽象方法 '{$method->name}' 不能是 private（子类无法实现）", $method->ret?->pos);
-            }
-            // 抽象构造器 / 析构器合法（PHP 语义，zend_compile.c 无相应禁止）：子类必须给出实现
-        } elseif ($fn->isFinal && $fn->vis === 'private' && !$fn->isCtor) {
-            // 对齐 PHP（zend_compile.c:8259）：private 方法永远不被重写，final 冗余。
-            // PHP 仅对构造函数豁免（!zend_is_constructor），此处保持一致。
-            $this->errors->warn(
-                "private 方法 '{$method->name}' 声明为 final 没有意义（private 方法不参与重写）",
-                $method->ret?->pos,
-            );
-        }
         $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
         $fn->mayPanic = $method->ret?->mayPanic ?? false;
         $this->registerParams($fn, $method->params);
         $fn->body = $method->body;
         $fn->ordinal = ++$this->methodOrdinal;
         $sym->methods[$method->name] = $fn;
-        // 重写校验：父链上的同名方法不可为 final
-        if ($sym->parent !== null) {
-            $inherited = $sym->parent->findMethod($method->name);
-            if ($inherited !== null && $inherited->isFinal) {
-                $this->error(
-                    "不能重写 final 方法 {$inherited->ownerClass->name}::{$method->name}()",
-                    $method->ret?->pos,
-                );
-            }
-            if ($inherited !== null && $inherited->isAbstract && $fn->isAbstract) {
-                // 子类仍抽象：允许（继续由更下层实现）
-            }
-        }
     }
 
     /** @param list<object> $params */
@@ -531,6 +515,15 @@ trait CheckDeclTrait
                 }
             }
             $sym = new ParamSymbol($type, $param->name, $param->hasDefault, $param->default, $param->typeRef->pos);
+            if ($param->isVariadic) {
+                if ($type === Type::NONE || $type === Type::I_VOID || $this->table->isNullable($type)) {
+                    $this->error('可变参数类型无效（不能是 void / 可空类型）', $param->typeRef->pos);
+                }
+                // 函数体内按数组访问（规范 04 章）；实参校验用元素类型
+                $sym->isVariadic = true;
+                $sym->variadicElem = $type;
+                $sym->type = $this->table->arrayOf($type);
+            }
             $fn->params[] = $sym;
         }
     }
@@ -751,7 +744,7 @@ trait CheckDeclTrait
                     $this->curClass = $sym;
                     // 遍历方法符号：body 挂在符号上
                     foreach ($sym->methods as $fn) {
-                        if ($fn->isAbstract || $fn->body === null) {
+                        if ($fn->body === null) {
                             continue; // 抽象方法无函数体
                         }
                         $this->checkFnBody($fn, $fn->body);
@@ -762,7 +755,7 @@ trait CheckDeclTrait
                     $sym = $this->table->classes[$this->fqPrefix($file) . $decl->name];
                     $this->curClass = $sym;
                     foreach ($sym->methods as $fn) {
-                        if ($fn->isAbstract || $fn->body === null) {
+                        if ($fn->body === null) {
                             continue;
                         }
                         $this->checkFnBody($fn, $fn->body);

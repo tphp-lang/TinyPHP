@@ -1,0 +1,10 @@
+// expect:
+// 42 20 10
+
+function main(): void
+{
+    $d1 = fn(int $x): int => { $x * 2 };
+    $d2 = fn(int $x): int => { $x * 2; };
+    $d3 = fn(int $x): int => { return $x * 2; };
+    echo $d1(21), " ", $d2(10), " ", $d3(5), "\n";
+}

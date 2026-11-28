@@ -279,6 +279,30 @@ trait CheckStmtTrait
         }
 
         if ($s instanceof LocalDecl) {
+            if ($s->typeRef === null) {
+                // var $x = expr（无类型）：按值推断（规范 03 章无类型有值）
+                if ($s->init === null) {
+                    $this->error("变量 '\${$s->name}' 必须给出值或用 : 声明类型", $s->pos);
+                    $s->varType = Type::NONE;
+                    return;
+                }
+                $vt = $this->checkExpr($s->init);
+                if ($vt === Type::NONE || $vt === Type::I_ARRAY) {
+                    $s->varType = Type::NONE;
+                    return; // 值检查已报错 / 空数组无上下文
+                }
+                $vs = new VarSymbol($s->name, $vt, $s->pos);
+                if ($s->init instanceof ClosureExpr) {
+                    $vs->closureFn = $this->closureFns[$s->init] ?? null;
+                }
+                if (isset($this->boxedNames[$s->name])) {
+                    $vs->boxed = true;
+                    $s->boxed = true;
+                }
+                $this->scope->vars[$s->name] = $vs;
+                $s->varType = $vt;
+                return;
+            }
             $type = $this->resolveTypeRef($s->typeRef);
             $s->varType = $type;
             if ($this->table->isVoid($type)) {
@@ -288,8 +312,9 @@ trait CheckStmtTrait
                 $this->error("变量 '\${$s->name}' 在同一作用域重复声明", $s->pos);
             }
             if ($s->init === null
-                && ($this->table->isClass($type) || $this->table->isInterface($type))) {
-                // 规范 12/13 章：对象/接口没有默认值，必须初始化（可空语义请写 ?T）
+                && ($this->table->isClass($type) || $this->table->isInterface($type))
+                && !$this->table->classByCode($type)?->isStruct) {
+                // 规范 12/13 章：对象/接口没有默认值，必须初始化（可空语义请写 ?T；struct 有零值豁免）
                 $this->error(
                     $this->table->displayName($type) . ' 类型变量必须初始化'
                     . '（对象/接口没有默认值；可能为空请声明为 ?' . $this->table->displayName($type) . '）',

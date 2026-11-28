@@ -29,6 +29,7 @@ use Tphp\Ast\expr\StaticCall;
 use Tphp\Ast\expr\StaticConst;
 use Tphp\Ast\expr\StaticProp;
 use Tphp\Ast\expr\StrLit;
+use Tphp\Ast\expr\StructLit;
 use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Ast\expr\ThisExpr;
 use Tphp\Ast\expr\UnaryExpr;
@@ -147,6 +148,9 @@ trait CheckExprTrait
         }
         if ($e instanceof CastExpr) {
             return $this->checkCast($e);
+        }
+        if ($e instanceof StructLit) {
+            return $this->checkStructLit($e);
         }
         if ($e instanceof NameExpr) {
             if ($e->fnAdapter !== null) {
@@ -409,6 +413,33 @@ trait CheckExprTrait
         $this->scope = $savedScope;
         $this->curFn = $savedFn;
 
+        // fn 块体隐式返回（规范 04 章）：末表达式即返回值（无显式 return 时；仅 fn）
+        if ($e->isArrow && $closureFn->ret !== Type::I_VOID) {
+            $hasReturn = false;
+            foreach ($e->body as $st) {
+                if ($st instanceof ReturnStmt) {
+                    $hasReturn = true;
+                    break;
+                }
+            }
+            if (!$hasReturn) {
+                $last = $e->body === [] ? null : $e->body[count($e->body) - 1];
+                if ($last instanceof ExprStmt && $last->expr->type !== Type::NONE) {
+                    if ($closureFn->ret === Type::NONE) {
+                        $closureFn->ret = $last->expr->type;
+                    } elseif (!$this->assignable($closureFn->ret, $last->expr->type)) {
+                        $this->error(
+                            'fn 块体末表达式类型与返回类型不匹配：期望 '
+                            . $this->table->displayName($closureFn->ret) . '，得到 '
+                            . $this->table->displayName($last->expr->type),
+                            $last->expr->pos,
+                        );
+                    }
+                    $last->tailReturn = true;
+                }
+            }
+        }
+
         $ret = $closureFn->ret;
         if ($ret === Type::NONE) {
             $ret = Type::I_VOID; // 箭头闭包体无 return
@@ -597,6 +628,11 @@ trait CheckExprTrait
             );
             return Type::I_BOOL;
         }
+        if ($this->table->classByCode($objT)?->isStruct) {
+            // struct 是值类型（无对象头/虚表）；运行期类型判定随装箱机制落地（后续阶段）
+            $this->error('instanceof 暂不支持 struct（值类型无虚表）', $e->obj->pos);
+            return Type::I_BOOL;
+        }
         $cls = $this->table->classes[$e->class] ?? null;
         $iface = $this->table->ifaces[$e->class] ?? null;
         if ($cls === null && $iface === null) {
@@ -646,9 +682,6 @@ trait CheckExprTrait
             $sc = $this->table->classByCode($objT);
             if ($sc !== null && $this->classImplements($sc, $iface)) {
                 return true;
-            }
-            if ($sc !== null && $sc->isFinal) {
-                return false; // final 类无子类：不会再有人实现该接口
             }
             return null; // 子类可能实现
         }
@@ -1254,6 +1287,13 @@ trait CheckExprTrait
             }
         }
         if ($fn === null) {
+            // Point(...) ≡ new Point(...)（规范 17 章，struct 与 class 皆可用）
+            $cls = $this->table->classes[$e->name] ?? null;
+            if ($cls !== null && !$cls->isEnum) {
+                $e->isCtorCall = true;
+                $e->class = $e->name;
+                return $this->checkConstruction($cls, $e->args, $e->pos, $cls->name);
+            }
             $this->error("未定义的函数 '{$e->name}()'", $e->pos);
             return Type::NONE;
         }
@@ -1339,10 +1379,22 @@ trait CheckExprTrait
     private function checkArgs(FnSymbol $fn, array $args, ?Pos $pos): void
     {
         $n = count($args);
-        if ($n > count($fn->params)) {
-            $this->error("'{$fn->name}()' 参数过多", $pos);
-        }
         foreach ($fn->params as $i => $param) {
+            if ($param->isVariadic) {
+                // 剩余实参全部收进数组；允许为零个（规范 04 章 sum()）
+                for ($j = $i; $j < $n; $j++) {
+                    $at = $this->checkExpr($args[$j]);
+                    if (!$this->assignableExpr($param->variadicElem, $args[$j])) {
+                        $this->error(
+                            "'{$fn->name}()' 第 " . ($j + 1) . " 个参数类型不匹配：期望 "
+                            . $this->table->displayName($param->variadicElem) . '，得到 '
+                            . $this->table->displayName($at) . $this->narrowHint($param->variadicElem, $at),
+                            $args[$j]->pos,
+                        );
+                    }
+                }
+                return;
+            }
             if ($i < $n) {
                 // fn 类型形参 + 具名函数实参 → 校验签名并打适配标记（规范 04 章 apply(1, 2, sub)）
                 if ($this->table->isFnType($param->type) && $args[$i] instanceof NameExpr) {
@@ -1361,8 +1413,57 @@ trait CheckExprTrait
                 $this->error("'{$fn->name}()' 缺少参数 \${$param->name}", $pos);
             }
         }
+        if ($n > count($fn->params)) {
+            $this->error("'{$fn->name}()' 参数过多", $pos);
+        }
     }
 
+    /** struct 字面量（规范 17 章）：按名/位置两形式；未给出的字段取零值（决策见计划第六节）。 */
+    private function checkStructLit(StructLit $e): int
+    {
+        $cls = $this->table->classes[$e->class] ?? null;
+        if ($cls === null || !$cls->isStruct) {
+            $this->error("{$e->class} 不是 struct（{...} 字面量仅用于值语义 struct，规范 17 章）", $e->pos);
+            return Type::NONE;
+        }
+        $instance = [];
+        foreach ($cls->props as $p) {
+            if (!$p->isStatic) {
+                $instance[] = $p;
+            }
+        }
+        $positional = false;
+        $seen = [];
+        foreach ($e->fields as $i => $f) {
+            if ($f['name'] === null) {
+                $positional = true;
+            } elseif ($positional) {
+                $this->error('struct 字面量不能混用按名与位置形式', $e->pos);
+                return Type::NONE;
+            }
+            $prop = $f['name'] !== null ? $cls->findProp($f['name']) : ($instance[$i] ?? null);
+            if ($prop === null) {
+                $this->error($f['name'] !== null
+                    ? "struct {$cls->name} 没有字段 \${$f['name']}"
+                    : "struct {$cls->name} 位置实参过多（第 " . ($i + 1) . " 个）", $f['value']->pos);
+                continue;
+            }
+            if (isset($seen[$prop->name])) {
+                $this->error("struct 字面量重复字段 \${$prop->name}", $f['value']->pos);
+                continue;
+            }
+            $seen[$prop->name] = true;
+            $vt = $this->checkExpr($f['value']);
+            if (!$this->assignableExpr($prop->type, $f['value'])) {
+                $this->error(
+                    'struct 字段类型不匹配：期望 ' . $this->table->displayName($prop->type)
+                    . '，得到 ' . $this->table->displayName($vt),
+                    $f['value']->pos,
+                );
+            }
+        }
+        return $cls->code;
+    }
     private function checkNew(NewExpr $e): int
     {
         if (isset($this->table->ifaces[$e->class])) {
@@ -1374,22 +1475,24 @@ trait CheckExprTrait
             $this->error("未定义的类 '{$e->class}'", $e->pos);
             return Type::NONE;
         }
+        return $this->checkConstruction($class, $e->args, $e->pos, $e->class);
+    }
+
+    /** 构造检查（new / 直接调用两种形式共用，规范 17 章）。 */
+    private function checkConstruction(ClassSymbol $class, array $args, ?Pos $pos, string $label): int
+    {
         if ($class->isEnum) {
-            $this->error("枚举 '{$e->class}' 不能实例化（case 是唯一的实例）", $e->pos);
+            $this->error("枚举 '{$label}' 不能实例化（case 是唯一的实例）", $pos);
             return Type::NONE;
         }
-        if ($class->isAbstract) {
-            $this->error("抽象类 '{$e->class}' 不能实例化", $e->pos);
-            return Type::NONE;
-        }
-        $ctor = $class->findMethod('__construct'); // 子类可继承父类构造器
+        $ctor = $class->findMethod('__construct'); // struct 无继承：仅自身构造器
         if ($ctor !== null) {
             if (!$this->canAccess($ctor->ownerClass, $ctor->vis)) {
-                $this->error("类 {$class->name} 的构造器不可访问", $e->pos);
+                $this->error("类 {$class->name} 的构造器不可访问", $pos);
             }
-            $this->checkArgs($ctor, $e->args, $e->pos);
-        } elseif ($e->args !== []) {
-            $this->error("类 {$class->name} 没有 __construct，不能传参数", $e->pos);
+            $this->checkArgs($ctor, $args, $pos);
+        } elseif ($args !== []) {
+            $this->error("类 {$class->name} 没有 __construct，不能传参数", $pos);
         }
         return $class->code;
     }
@@ -1486,10 +1589,6 @@ trait CheckExprTrait
         }
         if (!$fn->isStatic && !$fn->isCtor) {
             $this->error("不能用 :: 调用实例方法，请使用 ->{$e->method}()", $e->pos);
-        }
-        if ($fn->isAbstract) {
-            // 抽象方法无实现（PHP 为运行时错误，这里编译期拦截）
-            $this->error("不能调用抽象方法 {$fn->ownerClass->name}::{$e->method}()（无实现）", $e->pos);
         }
         if (!$this->canAccess($fn->ownerClass, $fn->vis)) {
             $this->error("无法访问 {$fn->ownerClass->name} 的 {$fn->vis} 方法 {$e->method}()", $e->pos);

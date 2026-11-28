@@ -177,3 +177,53 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 ### 暂停点
 - 阶段 3 全部完成并随本轮提交；下次从 **阶段 4** 开工（任务清单见 tasks.md）。
 - 遗留小项（`??` 旧文案、非空返回路径分析、dump 格式）已记 tasks.md 未决表。
+
+## 2026-11-28（续四：阶段 4 基本完成）
+
+### 阶段 4-a~d
+- **final/abstract 删除**（计划阶段 4 项）：KwFinal/KwAbstract 与 Parser 修饰符、
+  Checker（继承/重写/抽象成员校验/实例化/静态调用）、Gen（vt 槽/new 辅助/vtable 实例）
+  全链路删除；`final class` 等 PHP 层关键字不受影响。
+- **变量声明格式**（规范 03 章）：`$age:int = 18` 类型后置冒号**替换** PHP 式类型前置
+  （不并存）；`var` 前缀等价（新增 KwVar）；无类型必须带值（推断声明）。
+  for 初始化 `$i = 0` 语义化为循环局部推断声明（作用域限本次循环，genFor 登记 RC）。
+- **const 名前形式**（规范 07 章）：`[const] NAME[:类型] [= 值]` —— const 可省略
+  （大写名开头 + :/= 前瞻）、类型后置、无值取类型默认值（无类型无值编译错误）、
+  首字母大写强制；局部 const 同步改形。
+- **fn 块体隐式返回**（规范 04 章）：末表达式即返回值（分号可省，仅 fn；显式 return 优先）；
+  Checker 打 ExprStmt.tailReturn，Gen 与显式 return 同路径（所有权一致）。
+- **可变参数**（规范 04 章）：`int ...$nums` 与 `...int $nums` 两种写法、必须最后一个、
+  仅一个、必须标类型（缺类型编译错误）、不能带默认值；函数体内按 T[] 访问；
+  Checker 尾参逐个按元素类型校验、空调用合法；Gen 尾参收集为独立语句注入
+  （同 rcHoist 语义，语句尾释放，leaks=0）。
+
+### 阶段 4-e：struct 全套（规范 17 章）
+- 声明：`struct Name { members }`（ClassDecl.isStruct 复用符号机制）；禁继承、禁
+  __destruct、字段必须有类型（17 章）、按值自包含禁止；implements 声明合法。
+- **三种构造**：`Point(3.0, 4.0)` ≡ `new Point(...)`（CallExpr.isCtorCall）≡ 
+  零值初始化 + 构造器；`Point{x: 1.0}` 按名 / `Point{1.0, 2.0}` 位置（StructLit AST，
+  C99 指定初始化器，缺字段取零值——补充决策）；`$z:Point;` 零值豁免必须初始化规则。
+- **值语义**：cType 无指针；emitClassStruct 无对象头；含堆字段 struct 生成
+  tphp_rc_ref_/unref_ 字段级引用计数助手（isHeapType(struct)=structNeedsRc，
+  赋值/传参/返回/作用域退出全路径复用 RC 机制）；字段访问 struct 值用点号
+  （$this 仍箭头）；方法静态派发 self 传指针（非左值接收者先入临时）。
+- struct 数组：元素走 raw 值存储（elemFlags 0）；含堆字段元素的数组释放留阶段 8。
+- 顺手修复：Gen 遗留 `Type::I_DOUBLE` 常量引用（f64 数组路径——冒烟未覆盖，
+  struct 数组探针暴露）；rcRefStmt 改走 rcRefText 统一分发。
+
+### 阶段 4-f（部分）
+- use 分组/别名/use function/use const：探针实测**已支持**（`use function Lib\{add as a}`、
+  `use const Lib\{MAX}` 跨命名空间调用全通）。
+- **namespace 目录映射校验**（规范 10 章强制规则）：Builder 新增 validateNamespaceMapping
+  ——子目录文件 namespace 必须与目录段一致、根目录文件禁止声明；不一致中止编译。
+  dot.php fixtures 同步更新（sub/helper.tp 加 namespace sub;、main.tp 加 use function）。
+
+### 验收
+- 冒烟 **11 用例**全绿（新增 03_fnblock / 03_variadic / 03_struct）+ cross 5 + dot 7。
+- struct 引用计数探针（数组字段/赋值拷贝/struct 数组）leaks=0。
+- 全量回归 + 映射不一致探针（正确报错并中止）。
+
+### 暂停点
+- 阶段 4 余项：interface 核对（阶段 9 一并）、2 项待用户 review（构造器属性提升、
+  常量类型范围）、struct 装箱/instanceof（阶段 8）。详见 tasks.md。
+- 下次：**阶段 5 语句与控制流**（match 全模式 + for 六式 + 删旧控制流）。

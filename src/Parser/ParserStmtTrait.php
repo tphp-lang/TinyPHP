@@ -26,7 +26,7 @@ use Tphp\Token\TokenKind;
 /** 语句解析：控制流 / echo / 局部声明 / 表达式语句。 */
 trait ParserStmtTrait
 {
-    private function parseStmt(): Stmt
+    private function parseStmt(bool $allowBareTail = false): Stmt
     {
         $t = $this->peek();
         $kind = $t->kind;
@@ -48,9 +48,11 @@ trait ParserStmtTrait
             default => null,
         };
         if ($stmt === null) {
-            // 表达式语句：expr ';'
+            // 表达式语句：expr ';'（fn 块体的末表达式可省分号，规范 04 章）
             $expr = $this->parseExpr();
-            $this->expect(TokenKind::Semicolon, "';'");
+            if (!($allowBareTail && $this->is(TokenKind::Rbrace))) {
+                $this->expect(TokenKind::Semicolon, "';'");
+            }
             $stmt = new ExprStmt($expr);
         }
         $stmt->pos ??= $t->pos;
@@ -102,8 +104,13 @@ trait ParserStmtTrait
 
         $init = null;
         if (!$this->is(TokenKind::Semicolon)) {
-            if ($this->peekKind()->isTypeStart()) {
+            if ($this->stmtStartsDecl()) {
                 $init = $this->parseLocalDecl(false);
+            } elseif ($this->peekKind() === TokenKind::Var && $this->peekKindAt(1) === TokenKind::Eq) {
+                // for ($i = 0; ...)：循环局部推断声明（规范 09 章 C 式三段；作用域限本次循环）
+                $name = substr($this->next()->lit, 1);
+                $this->expect(TokenKind::Eq, "'='");
+                $init = new LocalDecl(null, $name, $this->parseExpr());
             } else {
                 $init = new ExprStmt($this->parseExpr());
             }
@@ -223,13 +230,18 @@ trait ParserStmtTrait
     }
 
     /**
-     * 局部变量声明：Type $name (= expr)? ';'。
+     * 局部变量声明（规范 03 章）：[var] $name [: Type] (= expr)? ';'。
      * for 循环初始化段用 $consumeSemi=false。
      */
     private function parseLocalDecl(bool $consumeSemi = true): Stmt
     {
-        $typeRef = $this->parseTypeRef();
-        $name = substr($this->expect(TokenKind::Var, '变量名')->lit, 1);
+        $hasVar = $this->match(TokenKind::KwVar);
+        $nameTok = $this->expect(TokenKind::Var, '变量名');
+        $name = substr($nameTok->lit, 1);
+        $typeRef = null;
+        if ($this->match(TokenKind::Colon)) {
+            $typeRef = $this->parseTypeRef();
+        }
         $init = null;
         if ($this->match(TokenKind::Eq)) {
             $init = $this->parseExpr();
@@ -237,80 +249,31 @@ trait ParserStmtTrait
         if ($consumeSemi) {
             $this->expect(TokenKind::Semicolon, "';'");
         }
-        return new LocalDecl($typeRef, $name, $init);
+        $decl = new LocalDecl($typeRef, $name, $init);
+        $decl->pos = $nameTok->pos;
+        return $decl;
     }
 
     /**
-     * 语句是否为局部变量声明。
-     * Ident / ? / fn 开头时需要前瞻区分：`Dog $d`、`?int $x`、`int[] $a`、
-     * `fn(int): int $f` 是声明；`Counter::$x` / `foo()` / `fn() => 1` 是表达式语句。
+     * 语句是否为局部变量声明（规范 03 章后置类型格式）。
+     * `$name:Type ...` / `var $name ...` 是声明；`$name = ...`（推断声明）与
+     * `$name[i] = ...` 走表达式语句路径。
      */
     private function stmtStartsDecl(): bool
     {
         $kind = $this->peekKind();
-        if ($kind === TokenKind::Ident) {
-            return $this->peekKindAt(1) === TokenKind::Var;
+        if ($kind === TokenKind::KwVar) {
+            return true;
         }
-        if ($kind === TokenKind::Question || $kind === TokenKind::KwFn) {
-            return $this->typeDeclLookahead(1);
-        }
-        return $kind->isTypeStart();
+        return $kind === TokenKind::Var && $this->peekKindAt(1) === TokenKind::Colon;
     }
 
-    /**
-     * 从 offset 起前瞻一段「类型 token 序列」后是否紧跟变量名。
-     * 类型 token 集：内置类型关键字 / Ident / \ / ? / : / []；`(` 按配对整体跳过
-     *（fn 类型参数与括号组合）。`fn() => 1` 这类表达式因 `=>` 不在集合内而返回 false。
-     */
-    private function typeDeclLookahead(int $offset): bool
-    {
-        $i = $offset;
-        while (true) {
-            $k = $this->peekKindAt($i);
-            if ($k === TokenKind::Var) {
-                return true;
-            }
-            if ($k === TokenKind::Lparen || $k === TokenKind::Lbracket) {
-                // 配对整体跳过（fn 参数列表 / T[] 后缀 / 括号组合）
-                $close = $k === TokenKind::Lparen ? TokenKind::Rparen : TokenKind::Rbracket;
-                $depth = 0;
-                while (true) {
-                    $ki = $this->peekKindAt($i);
-                    if ($ki === TokenKind::Eof) {
-                        return false;
-                    }
-                    if ($ki === $k) {
-                        $depth++;
-                    } elseif ($ki === $close) {
-                        $depth--;
-                        if ($depth === 0) {
-                            $i++;
-                            break;
-                        }
-                    }
-                    $i++;
-                }
-                continue;
-            }
-            if (in_array($k, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
-                TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
-                TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
-                TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString, TokenKind::KwVoid,
-                TokenKind::KwNull, TokenKind::KwSelf, TokenKind::Ident, TokenKind::Backslash,
-                TokenKind::Question, TokenKind::Colon, TokenKind::KwFn], true)) {
-                $i++;
-                continue;
-            }
-            return false;
-        }
-    }
-
-    /** 函数内常量：const [TYPE] NAME = 字面量; */
+    /** 函数内常量（规范 07 章）：const NAME [: Type] = 字面量; */
     private function parseLocalConst(): Stmt
     {
         $this->expect(TokenKind::KwConst, "'const'");
-        $typeRef = $this->peekIsConstTypeStart() ? $this->parseTypeRef() : null;
         $name = $this->expect(TokenKind::Ident, '常量名')->lit;
+        $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
         $this->expect(TokenKind::Eq, "'='");
         $value = $this->parseUnary(); // 字面量 + 一元（Checker 校验）
         $this->expect(TokenKind::Semicolon, "';'");
@@ -318,12 +281,12 @@ trait ParserStmtTrait
     }
 
     /** @return list<object> */
-    private function parseBracedBlock(): array
+    private function parseBracedBlock(bool $allowBareTail = false): array
     {
         $this->expect(TokenKind::Lbrace, "'{'");
         $stmts = [];
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
-            $stmts[] = $this->parseStmt();
+            $stmts[] = $this->parseStmt($allowBareTail);
         }
         $this->expect(TokenKind::Rbrace, "'}'");
         return $stmts;

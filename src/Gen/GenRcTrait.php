@@ -36,9 +36,18 @@ trait GenRcTrait
     public function isHeapType(int $code): bool
     {
         $code = $this->derefNullable($code);
-        return $this->table->isArray($code)
-            || $this->table->isClass($code)
-            || $this->table->isInterface($code);
+        if ($this->table->isArray($code) || $this->table->isInterface($code)) {
+            return true;
+        }
+        if ($this->table->isClass($code)) {
+            $class = $this->table->classByCode($code);
+            if ($class === null) {
+                return false;
+            }
+            // struct 是值类型：仅含堆字段（数组/接口/类/嵌套 struct）时需要字段级引用计数
+            return $class->isStruct ? $this->structNeedsRc($class) : true;
+        }
+        return false;
         // fn 类型（Callable）是值结构，按值拷贝，不走引用计数
     }
 
@@ -70,12 +79,7 @@ trait GenRcTrait
 
     private function rcRefStmt(string $c, int $t): void
     {
-        $t = $this->derefNullable($t);
-        if ($this->table->isArray($t)) {
-            $this->w('tphp_arr_ref(' . $c . ');');
-        } else {
-            $this->w('tphp_object_ref(' . $this->rcHeapPath($c, $t) . ');');
-        }
+        $this->w($this->rcRefText($c, $t) . ';');
     }
 
     private function rcUnrefText(string $c, int $t): string
@@ -83,6 +87,12 @@ trait GenRcTrait
         $t = $this->derefNullable($t);
         if ($this->table->isArray($t)) {
             return 'tphp_arr_unref(' . $c . ')';
+        }
+        if ($this->table->isClass($t)) {
+            $cls = $this->table->classByCode($t);
+            if ($cls?->isStruct) {
+                return $this->structRcHelper($cls, false) . '(&(' . $c . '))';
+            }
         }
         return 'tphp_object_unref(' . $this->rcHeapPath($c, $t) . ')';
     }
@@ -239,6 +249,13 @@ trait GenRcTrait
     {
         if ($this->table->isArray($t)) {
             return 'tphp_arr_ref(' . $c . ')';
+        }
+        if ($this->table->isClass($t)) {
+            $cls = $this->table->classByCode($t);
+            if ($cls?->isStruct) {
+                // struct 值拷贝：字段级 incref（&c 必须是左值：变量/字段/元素）
+                return $this->structRcHelper($cls, true) . '(&(' . $c . '))';
+            }
         }
         return 'tphp_object_ref(' . $this->rcHeapPath($c, $t) . ')';
     }

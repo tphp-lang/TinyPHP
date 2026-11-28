@@ -1,0 +1,61 @@
+// expect:
+// 25
+// 1 2
+// 6
+// 0
+// 6 box
+// 1
+
+struct Point
+{
+    public f64 $x;
+    public f64 $y;
+
+    public function __construct(f64 $x, f64 $y)
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    public function lengthSq(): f64
+    {
+        $l = $this->x * $this->x + $this->y * $this->y;
+        return $l;
+    }
+}
+
+struct Box
+{
+    public int[] $items;
+    public string $name;
+
+    public function total(): int
+    {
+        $t = 0;
+        for ($i = 0; $i < len($this->items); $i++) {
+            $t += $this->items[$i];
+        }
+        return $t;
+    }
+}
+
+function make(): Box
+{
+    return Box{items: [1, 2, 3], name: "box"};
+}
+
+function main(): void
+{
+    $p:Point = Point(3.0, 4.0);
+    echo $p->lengthSq(), "\n";
+    $q = Point{x: 1.0, y: 2.0};
+    echo $q->x, " ", $q->y, "\n";
+    $r = new Point(5.0, 6.0);
+    echo $r->y, "\n";
+    $z:Point;
+    echo $z->x, "\n";
+    $b = make();
+    echo $b->total(), " ", $b->name, "\n";
+    $arr:Box[] = [Box{items: [1], name: "x"}];
+    echo len($arr), "\n";
+}

@@ -9,7 +9,7 @@ use Tphp\Ast\Stmt;
 use Tphp\Ast\TypeRef;
 use Tphp\Type\Type;
 
-/** 局部变量声明：int $x = 1; / int[] $a;（未初始化取类型默认值）。 */
+/** 局部变量声明（规范 03 章）：$x:int = 1; / var $x = 1; / int[] $a;（未初始化取类型默认值）。 */
 final class LocalDecl extends Stmt
 {
     /** Checker 回填的已解析类型码，Gen 直接使用。 */
@@ -19,7 +19,7 @@ final class LocalDecl extends Stmt
     public bool $boxed = false;
 
     public function __construct(
-        public readonly TypeRef $typeRef,
+        public readonly ?TypeRef $typeRef,
         public readonly string $name,
         public readonly ?Expr $init,
     ) {

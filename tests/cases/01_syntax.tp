@@ -17,9 +17,9 @@
 function main(): void
 {
     // 三种注释：// 、/* */ 、/** */
-    string $name = "Bob";
-    int $i = 42;
-    f64 $f = 3.75;
+    $name:string = "Bob";
+    $i:int = 42;
+    $f:f64 = 3.75;
     echo "line: // ok\n";
     echo "block: /* ok */ doc: /** ok */\n";
     echo 'single: no interp $name', "\n";

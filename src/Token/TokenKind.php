@@ -68,6 +68,7 @@ enum TokenKind
     case KwNull;
     case KwEcho;
     case KwOr;
+    case KwVar;      // var $x = 1（变量声明的可选前缀，规范 03 章）
 
     // 类型关键字（规范 05 章：i8~u64、f32/f64、int/float 为别名）
     case KwInt;
@@ -84,8 +85,6 @@ enum TokenKind
     case KwF64;
     case KwBool;
     case KwString;
-    case KwFinal;
-    case KwAbstract;
     case KwInstanceof;
     case KwVoid;
 

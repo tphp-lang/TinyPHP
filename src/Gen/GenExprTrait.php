@@ -30,6 +30,7 @@ use Tphp\Ast\expr\StaticCall;
 use Tphp\Ast\expr\StaticConst;
 use Tphp\Ast\expr\StaticProp;
 use Tphp\Ast\expr\StrLit;
+use Tphp\Ast\expr\StructLit;
 use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Ast\expr\ThisExpr;
 use Tphp\Ast\expr\UnaryExpr;
@@ -80,6 +81,9 @@ trait GenExprTrait
         }
         if ($e instanceof InterpStr) {
             return $this->genInterp($e);
+        }
+        if ($e instanceof StructLit) {
+            return $this->genStructLit($e);
         }
         if ($e instanceof NameExpr && $e->fnAdapter !== null) {
             return $this->genNamedFnAdapter($e);
@@ -212,7 +216,7 @@ trait GenExprTrait
         if ($elem === Type::I_INT) {
             return 'tphp_arr_push_int(' . $arr . ', ' . $value . ')';
         }
-        if ($elem === Type::I_DOUBLE) {
+        if ($elem === Type::I_F64) {
             return 'tphp_arr_push_double(' . $arr . ', ' . $value . ')';
         }
         if ($elem === Type::I_FLOAT) {
@@ -227,7 +231,7 @@ trait GenExprTrait
         if ($this->table->isArray($elem)) {
             return 'tphp_arr_push_arr(' . $arr . ', ' . $value . ')';
         }
-        if ($this->table->isClass($elem)) {
+        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'tphp_arr_push_obj(' . $arr . ', ' . $value . ')';
         }
         if ($item !== null && $this->needsIfaceWrap($item, $elem)) {
@@ -256,7 +260,7 @@ trait GenExprTrait
         if ($elem === Type::I_INT) {
             return 'tphp_arr_get_int(' . $base . ', ' . $idx . ')';
         }
-        if ($elem === Type::I_DOUBLE) {
+        if ($elem === Type::I_F64) {
             return 'tphp_arr_get_double(' . $base . ', ' . $idx . ')';
         }
         if ($elem === Type::I_FLOAT) {
@@ -271,7 +275,7 @@ trait GenExprTrait
         if ($this->table->isArray($elem)) {
             return 'tphp_arr_get_arr(' . $base . ', ' . $idx . ')';
         }
-        if ($this->table->isClass($elem)) {
+        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             $struct = Names::classStruct($this->table->className($elem));
             return '((' . $struct . '*)tphp_arr_get_obj(' . $base . ', ' . $idx . '))';
         }
@@ -770,7 +774,7 @@ trait GenExprTrait
         if ($elem === Type::I_INT) {
             return 'tphp_arr_set_int(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
-        if ($elem === Type::I_DOUBLE) {
+        if ($elem === Type::I_F64) {
             return 'tphp_arr_set_double(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
         if ($elem === Type::I_FLOAT) {
@@ -785,7 +789,7 @@ trait GenExprTrait
         if ($this->table->isArray($elem)) {
             return 'tphp_arr_set_arr(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
-        if ($this->table->isClass($elem)) {
+        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'tphp_arr_set_obj(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
         // 其他标量元素：取地址写入
@@ -825,8 +829,8 @@ trait GenExprTrait
             return 'tphp_arr_set_int(' . $base . ', ' . $idx . ', ' . $next . ')';
         }
 
-        if ($elem === Type::I_DOUBLE || $elem === Type::I_FLOAT) {
-            $fn = $elem === Type::I_DOUBLE ? ['tphp_arr_get_double', 'tphp_arr_set_double'] : ['tphp_arr_get_float', 'tphp_arr_set_float'];
+        if ($elem === Type::I_F64 || $elem === Type::I_FLOAT) {
+            $fn = $elem === Type::I_F64 ? ['tphp_arr_get_double', 'tphp_arr_set_double'] : ['tphp_arr_get_float', 'tphp_arr_set_float'];
             $get = $fn[0] . '(' . $base . ', ' . $idx . ')';
             if ($op === TokenKind::PowEq) {
                 $next = 'pow((double)(' . $get . '), (double)(' . $value . '))';
@@ -851,6 +855,10 @@ trait GenExprTrait
 
     private function genCall(CallExpr $e): string
     {
+        if ($e->isCtorCall) {
+            // Point(...) ≡ new Point(...)（规范 17 章）
+            return $this->genConstruction($this->table->classes[$e->class], $e->args);
+        }
         if ($e->name === 'unset') {
             return '0'; // unset 是语句构造；表达式位置由 Checker(返回 void)拦截，这里仅兜底避免非法 C
         }
@@ -872,7 +880,7 @@ trait GenExprTrait
         $paramTypes = $fn !== null && !$fn->isBuiltin
             ? array_map(fn ($p) => $p->type, $fn->params)
             : null;
-        $args = $this->genArgs($e->args, $paramTypes);
+        $args = $this->genArgs($e->args, $paramTypes, $this->variadicOf($fn));
         return $this->fnName($e->name) . '(' . $args . ')';
     }
 
@@ -883,7 +891,7 @@ trait GenExprTrait
         if ($t === Type::I_INT) {
             return 'tphp_dump_int(' . $text . ')';
         }
-        if ($t === Type::I_DOUBLE) {
+        if ($t === Type::I_F64) {
             return 'tphp_dump_double(' . $text . ')';
         }
         if ($t === Type::I_FLOAT) {
@@ -972,7 +980,7 @@ trait GenExprTrait
         if ($elem === Type::I_INT) {
             return 'printf("%d", tphp_arr_get_int(a, i))';
         }
-        if ($elem === Type::I_DOUBLE) {
+        if ($elem === Type::I_F64) {
             return 'printf("%.14g", tphp_arr_get_double(a, i))';
         }
         if ($elem === Type::I_FLOAT) {
@@ -987,18 +995,26 @@ trait GenExprTrait
         if ($this->table->isArray($elem)) {
             return $this->dumpFnFor($this->table->arrayElemOf($elem)) . '(tphp_arr_get_arr(a, i))';
         }
-        if ($this->table->isClass($elem)) {
+        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'printf("object(' . Names::mangle($this->table->className($elem)) . ')")';
         }
         $ctype = $this->elemCType($elem);
         return '{ ' . $ctype . ' __ev; tphp_arr_get_raw(a, i, &__ev); printf("%lld", (long long)__ev); }';
     }
 
-    /** @param list<Expr> $args @param list<int>|null $paramTypes 形参类型（接口形参需要 itab 包装） */
-    private function genArgs(array $args, ?array $paramTypes = null): string
+    /**
+     * @param list<Expr> $args @param list<int>|null $paramTypes 形参类型（接口形参需要 itab 包装）
+     * @param array{index: int, elem: int}|null $variadic 可变参数（规范 04 章）：index 起的尾参收集进 T[] 数组
+     */
+    private function genArgs(array $args, ?array $paramTypes = null, ?array $variadic = null): string
     {
         $texts = [];
+        $vi = $variadic['index'] ?? -1;
+        $n = count($args);
         foreach ($args as $i => $arg) {
+            if ($vi >= 0 && $i >= $vi) {
+                break; // 尾参统一收集为数组
+            }
             // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）
             $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
                 ? $this->rcHoist($arg)
@@ -1011,12 +1027,99 @@ trait GenExprTrait
             }
             $texts[] = $text;
         }
+        if ($vi >= 0) {
+            $elem = $variadic['elem'];
+            $flags = $this->table->arrayElemFlags($this->table->arrayOf($elem));
+            $arrT = $this->tmp('va');
+            // 收集数组作为独立语句注入（同 rcHoist 语义）：调用消费它，语句尾释放本份
+            $this->w('Array* ' . $arrT . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
+                . ($n - $vi) . ', ' . $flags . ');');
+            for ($j = $vi; $j < $n; $j++) {
+                $arg = $args[$j];
+                $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
+                    ? $this->rcHoist($arg)
+                    : $this->genExpr($arg);
+                $this->w($this->pushCall($arrT, $elem, $text, $arg) . ';');
+            }
+            $this->rcStmtReleases[] = [$arrT, $this->table->arrayOf($elem)];
+            $texts[] = $arrT;
+        }
         return implode(', ', $texts);
+    }
+
+    /** 可变参数信息（index = 形参位次，elem = 元素类型码）；无则 null。 */
+    private function variadicOf(?FnSymbol $fn): ?array
+    {
+        if ($fn === null || $fn->isBuiltin) {
+            return null;
+        }
+        foreach ($fn->params as $i => $p) {
+            if ($p->isVariadic) {
+                return ['index' => $i, 'elem' => $p->variadicElem];
+            }
+        }
+        return null;
     }
 
     private function genNew(NewExpr $e): string
     {
-        return Names::newHelper($e->class) . '(' . $this->genArgs($e->args) . ')';
+        $class = $this->table->classes[$e->class] ?? null;
+        if ($class?->isStruct) {
+            return $this->genConstruction($class, $e->args);
+        }
+        $ctor = $class?->findMethod('__construct');
+        return Names::newHelper($e->class) . '('
+            . $this->genArgs($e->args, $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor)) . ')';
+    }
+
+    /** struct 构造（规范 17 章）：零值初始化 + 用户构造器，值出栈。 */
+    private function genConstruction(ClassSymbol $class, array $args): string
+    {
+        $struct = Names::classStruct($class->name);
+        $ctor = $class->findMethod('__construct');
+        $paramTypes = $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null;
+        $argsText = $this->genArgs($args, $paramTypes, $this->variadicOf($ctor));
+        $ctorCall = $ctor !== null
+            ? Names::method($class->name, '__construct') . '(&__s' . ($argsText !== '' ? ', ' . $argsText : '') . '); '
+            : '';
+        return '({ ' . $struct . ' __s = ' . $this->zeroValue($class->code) . '; ' . $ctorCall . '__s; })';
+    }
+
+    /** struct 字面量（规范 17 章）：C99 指定初始化器；未给出的字段取零值。 */
+    private function genStructLit(StructLit $e): string
+    {
+        $cls = $this->table->classByCode($e->type);
+        $declared = [];
+        foreach ($cls->props as $p) {
+            if (!$p->isStatic) {
+                $declared[] = $p;
+            }
+        }
+        $map = [];
+        foreach ($e->fields as $i => $f) {
+            $prop = $f['name'] !== null ? $cls->findProp($f['name']) : $declared[$i];
+            $map[$prop->name] = $f['value'];
+        }
+        $parts = [];
+        foreach ($cls->props as $p) {
+            if ($p->isStatic) {
+                continue;
+            }
+            if (isset($map[$p->name])) {
+                $arg = $map[$p->name];
+                $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
+                    ? $this->rcHoist($arg)
+                    : $this->genExpr($arg);
+                if ($this->table->isNullable($p->type)) {
+                    $text = $this->nullableWrap($text, $p->type, $arg);
+                }
+                $parts[] = '.' . Names::localVar($p->name) . ' = ' . $text;
+            } else {
+                $z = $this->trivialZero($p->type);
+                $parts[] = '.' . Names::localVar($p->name) . ' = ' . ($z ?? '0');
+            }
+        }
+        return '((' . $this->cType($e->type) . '){ ' . implode(', ', $parts) . ' })';
     }
 
     // ------------------------------------------------------------------ 成员访问
@@ -1025,6 +1128,12 @@ trait GenExprTrait
     private function genPropFetch(PropFetch $e): string
     {
         $objText = $this->genExpr($e->obj);
+        $ot = $e->obj->type;
+        if ($this->table->isClass($ot) && $this->table->classByCode($ot)?->isStruct
+            && !($e->obj instanceof ThisExpr)) {
+            // struct 值接收者：字段用点访问（$this 在方法内是指针 self，仍用箭头）
+            return $objText . '.' . Names::localVar($e->name);
+        }
 
         $this->emitNullCheck($e->obj, $objText);
         return $objText . '->' . Names::localVar($e->name);
@@ -1033,6 +1142,9 @@ trait GenExprTrait
     /** 基础表达式是简单变量/this 时，提前生成空指针检查行。 */
     private function emitNullCheck(Expr $base, string $baseText): void
     {
+        if ($this->table->isClass($base->type) && $this->table->classByCode($base->type)?->isStruct) {
+            return; // struct 值不可能为 null
+        }
         if ($base instanceof VarExpr || $base instanceof ThisExpr
             || $base instanceof PropFetch || $base instanceof MethodCall) {
             // or 上下文：链中间调用失败会使接收者为零值（NULL），此时不应 panic，
@@ -1056,7 +1168,7 @@ trait GenExprTrait
         if ($this->table->isInterface($ot)) {
             $iface = $this->table->interfaceByCode($ot);
             $sig = $iface->findMethod($e->name);
-            $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null);
+            $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null, $this->variadicOf($sig));
             if ($e->obj instanceof VarExpr || $e->obj instanceof ThisExpr) {
                 $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('对 null 接口调用方法') . ';');
                 $call = '((const ' . Names::itabType($iface->name) . ' *)(' . $objText . '.itab))->'
@@ -1074,8 +1186,17 @@ trait GenExprTrait
         $recv = $this->table->classByCode($e->obj->type);
         $fn = $recv->findMethod($e->name);
         $owner = $fn->ownerClass;
-        $args = $this->castedSelf($objText, $recv, $owner) . $this->genArgsSuffix($e->args,
-            array_map(fn ($p) => $p->type, $fn->params));
+        // struct 值接收者：静态派发，self 传指针（不做向上转型——struct 无继承）
+        if ($recv->isStruct && !($e->obj instanceof VarExpr)
+            && !($e->obj instanceof ThisExpr) && !($e->obj instanceof PropFetch)) {
+            // 非左值接收者（下标元素/调用返回值）先入临时，保证可取地址
+            $objText = $this->rcHoist($e->obj);
+        }
+        $selfArg = $recv->isStruct
+            ? '&(' . $objText . ')'
+            : $this->castedSelf($objText, $recv, $owner);
+        $args = $selfArg . $this->genArgsSuffix($e->args,
+            array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn));
 
         if ($this->isLeaf($recv)) {
             // 无子类：直接调用
@@ -1096,9 +1217,9 @@ trait GenExprTrait
         return '(' . $this->cType($owner->code) . ')(' . $objText . ')';
     }
 
-    private function genArgsSuffix(array $args, ?array $paramTypes = null): string
+    private function genArgsSuffix(array $args, ?array $paramTypes = null, ?array $variadic = null): string
     {
-        $texts = $this->genArgs($args, $paramTypes);
+        $texts = $this->genArgs($args, $paramTypes, $variadic);
         return $texts !== '' ? ', ' . $texts : '';
     }
 
@@ -1168,10 +1289,10 @@ trait GenExprTrait
         if ($fn->isCtor) {
             // parent::__construct(...) / self::__construct(...)
             $call = Names::method($owner->name, '__construct')
-                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($e->args) . ')';
+                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($e->args, array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
             return $this->wrapFailable($call, Type::I_VOID);
         }
-        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($e->args) . ')';
+        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($e->args, array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
         return $this->wrapFailable($call, $fn->ret);
     }
 

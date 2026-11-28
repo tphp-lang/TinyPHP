@@ -1,7 +1,7 @@
 // expect-error: 需先判空
 function main(): void
 {
-    ?int $m = 5;
-    int $x = $m;
+    $m:?int = 5;
+    $x:int = $m;
     echo $x;
 }

@@ -15,6 +15,7 @@
 // 255
 // 7
 // 42
+// 5
 
 function sub(int $a, int $b): int
 {
@@ -33,37 +34,37 @@ function makeAdder(int $n): fn(int): int
 
 function main(): void
 {
-    // 类型默认值（规范 05 章）
-    bool $b;
-    int[] $arr;
-    string $s;
+    // 类型默认值（规范 05 章，声明格式 03 章：类型后置冒号）
+    $b:bool;
+    $arr:int[];
+    $s:string;
     echo $b, " ", len($arr), "\n";
     echo "[", $s, "]\n";
 
     // ?T 默认 null；可空值仅可与 null 比较（规范 14 章）
-    ?int $none;
-    ?int $maybe = 18;
+    $none:?int;
+    $maybe:?int = 18;
     echo $none == null, "\n";
     echo $maybe != null, "\n";
 
     // 别名同码：int = i32（规范 05 章）
-    int $alias = 42;
-    i32 $same = $alias;
+    $alias:int = 42;
+    $same:i32 = $alias;
     echo $same, "\n";
 
     // 隐式宽化赋值：值域子集（u16 → i32）
-    u16 $small = 300;
-    i32 $wider = $small;
+    $small:u16 = 300;
+    $wider:i32 = $small;
     echo $wider, "\n";
 
     // 混合运算提升（规范 16 章表：u32+i32→i64、i32+f64→f64）
-    u32 $x = 4000000000;
-    i32 $y = 2;
-    i64 $sum = $x + $y;
+    $x:u32 = 4000000000;
+    $y:i32 = 2;
+    $sum:i64 = $x + $y;
     echo $sum, "\n";
-    i32 $i = 10;
-    f64 $d = 2.5;
-    f64 $r = $i + $d;
+    $i:i32 = 10;
+    $d:f64 = 2.5;
+    $r:f64 = $i + $d;
     echo $r, "\n";
 
     // (T) 强制转换（规范 05/16 章）
@@ -74,12 +75,16 @@ function main(): void
     echo (u8)200, "\n";
 
     // u8 算术（边界内；溢出 panic 属阶段 7）
-    u8 $m = 250;
-    u8 $n = 5;
+    $m:u8 = 250;
+    $n:u8 = 5;
     echo $m + $n, "\n";
 
     // fn 类型 + 具名函数作实参（规范 04 章）
     echo apply(10, 3, sub), "\n";
-    fn(int): int $add5 = makeAdder(5);
+    $add5:fn(int): int = makeAdder(5);
     echo $add5(37), "\n";
+
+    // var 前缀等价（规范 03 章）
+    var $v = 5;
+    echo $v, "\n";
 }

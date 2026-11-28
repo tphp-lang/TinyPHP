@@ -13,6 +13,12 @@ final class ParamSymbol
     /** 被 use (&$var) 引用捕获：入口落地为堆盒子（Checker 预扫描回填） */
     public bool $boxed = false;
 
+    /** ... 可变参数（规范 04 章）：函数体内类型为 elem 的 T[] */
+    public bool $isVariadic = false;
+
+    /** 可变参数元素类型码 */
+    public int $variadicElem = 0;
+
     public function __construct(
         public int $type = 0,
         public readonly string $name = '',

@@ -298,7 +298,7 @@ final class Table
         return $this->nextClass++;
     }
 
-    /** 注册类符号到类型表。 */
+    /** 注册类符号到类型表（struct 同走此路径；C 结构体名同前缀，值语义由 cType 区分）。 */
     public function addClass(ClassSymbol $class): void
     {
         $this->classes[$class->name] = $class;
@@ -343,6 +343,10 @@ final class Table
             return 1;
         }
         if ($this->isClass($elem)) {
+            // struct 元素按裸值存储（字段级引用计数属后续阶段）
+            if ($this->classByCode($elem)?->isStruct) {
+                return 0;
+            }
             return 2;
         }
         if ($this->isNullable($elem)) {

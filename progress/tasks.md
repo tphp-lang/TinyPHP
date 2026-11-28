@@ -1,48 +1,45 @@
 # 任务记录
 
-> 2026-11-28：阶段 3（类型系统）**完成**。冒烟 8 用例 + cross/dot 回归全绿，
-> 决策已录入计划第六节。下一步：阶段 4（声明与入口，除已完成的入口项外全部待做）。
+> 2026-11-28：阶段 4（声明与入口）基本完成。冒烟 11 用例 + cross/dot 全绿。
+> 余项：interface 核对（self 延迟绑定/属性契约核对）+ 2 项待用户 review。
 
-## 当前任务：阶段 4 — 声明与入口（未开工）
+## 当前任务：阶段 5 — 语句与控制流（未开工）
 
-完整描述见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 4，
-任务分解如下（规范依据：03 变量 / 04 函数 / 07 常量 / 10 命名空间 / 11 枚举 / 12 类 / 13 接口 / 17 结构体）：
+完整描述见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 5，
+任务分解如下（规范依据：09 控制流 / 16 运算符）：
 
-1. ~~入口改全局 `function main(): void`~~ ✅ 已提前完成（`016da71`）
-2. **struct 声明新增**：字段/方法/构造/静态/常量/实现接口；禁析构与继承；值语义；
-   字面量构造 `Point{x: 1.0}` / 位置形式 / `new` 等价（计划任务 8）；递归按值包含（含 ?T）禁止
-3. **变量声明格式**（03 章）：`$age:int = 18` 类型后置冒号 + 可选 `var` 关键字；
-   **替换** PHP 式 `int $age = 18`（不并存），冒烟同步改写（01_syntax 也用类型前置，需一并改）
-4. **可变参数**（04 章）：`function sum(int ...$nums)` —— parseParamList 识别 `...`
-   （Ellipsis token 已保留），必须最后一个、仅一个、必须标类型，与 `&` 互斥
-5. **fn 块体隐式返回**（04 章）：`fn(int $x): int => { …末表达式 }` 块体末表达式即返回值
-6. **const 核对**（07 章）：const 可省略、类型后置、大写命名、类常量 const 后置形式；
-   常量类型范围（数组/对象）需 review 定界（计划任务 9）
-7. **interface/class 核对**：接口 self 延迟绑定、属性契约、常量覆盖（计划任务 10）；
-   构造器属性提升是否纳入需 review（计划任务 11）
-8. **namespace 目录映射**（10 章）：编译期校验路径一致；`use`/`use function`/`use const`
-   分组与 `as`
-9. 删 `final`/`abstract`（阶段 4 清单项，含 KwFinal/KwAbstract 与 Parser/Checker/Gen 散点）
+1. **match**：语句式/表达式式、字面/范围/常量范围/类名/else 模式、分支体可选花括号、
+   **穷尽性编译检查**；范围模式的反引号字符字面量 `` `0`..`9` ``（Scanner 新增 token）
+2. if 表达式；`goto`/标签（同函数校验，goto 关键字已有）
+3. `in`/`!in`（优先级 7；数组按元素值、字符串按子串、左侧类型须一致）
+4. `for` 六式（C 式三段已可用；范围 `0..4 as $i`/`for(true)`/for 表达式待做——
+   `..` 区间无 token，需新增；`as`/`=>` 形式待做）
+5. 删 while/do-while/switch/foreach（含 KwWhile/KwDo/KwSwitch/KwForeach 全链路）；
+   `echo`→`println`；`var_dump`→`dump`（输出格式按规范 04 章重写）
+6. `..` 区间 token 化（两 Dot 合并或独立 token）；区间仅限 for/match
 
-**验收**：`tests/run.php` 全绿（01/02 用例改 `$age:int` 后置形式）、cross/dot 全绿、
-grep src `KwFinal|KwAbstract` 零命中、struct 冒烟（字段/方法/字面量构造/零值）。
+**验收**：`tests/run.php` 全绿 + cross/dot 全绿；grep src `KwWhile|KwSwitch|KwForeach|KwDo|KwEcho` 零命中。
 
-## 后续阶段
-
-见 [progress.md](progress.md) 阶段 5~10 一览与计划文件第五节任务分解。
-
-## 未决事项 / 注意点
-
-> 阶段 3 期间发现/遗留（按处理时机排列）：
+## 阶段 4 余项（下次顺手）
 
 | 事项 | 处理时机 |
 | :--- | :--- |
-| `f(...)` 一等可调用旧形式已删，**Ellipsis token 保留**；Scanner 对 `??`/`?->` 的旧报错文案（"不支持 ?? 与 ?-> 运算符"）在 `??T` 场景先于 Parser 触发——阶段 6 实现 `?->` 时统一调整 | 阶段 4/6 |
-| `??T`/`?void`/`!?int` 等 Parser 报错已按 14 章落地；`const X:?int` 的「常量不允许可空」校验已实现，但 `NAME:类型` 常量形式本身属阶段 4 | 阶段 4 |
-| 非空返回类型「必须有 return 值」的路径分析未实现（规范 04/14 章；?T 隐式 return null 的 Gen 兜底已由 zeroValue 覆盖） | 阶段 6（与 or/收窄一起做控制流分析） |
+| interface 核对：接口中 `self` 指实现类（延迟绑定）验证、接口属性契约（声明不占存储/带默认值实现类沿用）核对 | 阶段 9 全量用例时一并核对（机制已在，用规范示例验证） |
+| 构造器属性提升 `__construct(public string $name)`——规范以注释形式出现，**待用户 review** 是否纳入 | 待 review |
+| 常量类型范围：07 章写「数组、对象等任何类型」，当前仅标量——**待用户 review** 定界 | 待 review |
+| struct→接口赋值（装箱）、struct 的 instanceof——Checker 已拦截报错，机制随阶段 8 | 阶段 8 |
+| struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种）——标量字段 struct 数组已可用 | 阶段 8/9 |
+| `dump` 对 struct/枚举的输出格式（当前 struct 元素 dump 打印为 %lld 兜底） | 阶段 5（var_dump→dump 时统一） |
+| 匿名类 `new class(...)`——规范无，未删（靠 legacy 兼容）；建议随阶段 9 删除 | 阶段 9 |
+| `f(...)` 已删但 Scanner 对 `??`/`?->` 的旧文案先于 Parser 触发；`const NAME:类型` 已实现（顶层+局部） | 阶段 6 |
+
+## 未决事项 / 注意点
+
+| 事项 | 处理时机 |
+| :--- | :--- |
+| 非空返回类型「必须有 return 值」的路径分析未实现（?T 隐式 return null 兜底已由 zeroValue 覆盖） | 阶段 6 |
 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 现有能力） | 不做（除非规范定稿） |
-| `??int` 场景 Scanner 先报旧文案（见上）；`dump` 对 fn 类型打印 "callable"（阶段 5 var_dump→dump 时统一重写输出格式） | 阶段 5/8 |
-| `runtime/tphp_object.h` 的 cmem 统计成死代码（恒 0/0） | 阶段 10 统一决定去留 |
-| `tphp_str_c` 无调用方但保留（04_string 回归注释引用它） | 阶段 10 与文档一起处理 |
-| `tests/legacy/` 63 个旧用例 + multi：阶段 9 按新语法重建时作参考 | 阶段 9 |
-| README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删；doc/type.md 有 map 残留） | 阶段 10 |
+| `runtime/tphp_object.h` 的 cmem 统计成死代码 | 阶段 10 |
+| `tphp_str_c` 无调用方但保留 | 阶段 10 |
+| `tests/legacy/` 旧用例阶段 9 重建时作参考 | 阶段 9 |
+| README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删） | 阶段 10 |

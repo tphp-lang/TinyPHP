@@ -1,0 +1,25 @@
+// expect:
+// 6 30 0
+// a: 3
+// b: 0
+
+function sum(int ...$nums): int
+{
+    $t = 0;
+    for ($i = 0; $i < len($nums); $i++) {
+        $t += $nums[$i];
+    }
+    return $t;
+}
+
+function mix(string $label, int ...$vals): void
+{
+    echo $label, ": ", len($vals), "\n";
+}
+
+function main(): void
+{
+    echo sum(1, 2, 3), " ", sum(10, 20), " ", sum(), "\n";
+    mix("a", 1, 2, 3);
+    mix("b");
+}
