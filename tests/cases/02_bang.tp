@@ -3,7 +3,7 @@
 
 function risky(): !
 {
-    echo "risky ok\n";
+    print("risky ok\n");
 }
 
 function main(): void

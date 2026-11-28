@@ -227,3 +227,26 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 - 阶段 4 余项：interface 核对（阶段 9 一并）、2 项待用户 review（构造器属性提升、
   常量类型范围）、struct 装箱/instanceof（阶段 8）。详见 tasks.md。
 - 下次：**阶段 5 语句与控制流**（match 全模式 + for 六式 + 删旧控制流）。
+
+## 2026-11-28（续五：阶段 5 部分完成——删旧控制流 + println/print/dump）
+
+### 删除（规范 09 章：无 while/do-while/switch/foreach）
+- KwWhile/KwDo/KwSwitch/KwForeach/KwEcho 五关键字 + WhileStmt/DoWhileStmt/
+  SwitchStmt/ForeachStmt/EchoStmt/CaseClause 六 AST 节点 + Parser/Checker/Gen
+  对应分支与函数全链删除；grep src 零残留。
+
+### echo → println/print（规范 04 章）
+- println($v)：打印值 + 换行；print($v)：打印值不换行；单参数任意类型
+  （数组/对象递归打印语义属阶段 8，暂限标量并报错提示）。
+- var_dump → dump（dump(depth) 深度参数与格式化输出属阶段 8，当前沿用简单 dump）。
+- 冒烟 11 用例、dot.php fixtures、CI 两处内嵌用例、examples 01/02 同步改写；
+  examples 03/04 留阶段 9（依赖数组方法）。
+
+### 验收
+- run 11 / cross 5 / dot 7 全绿；examples 01/02 编译运行正确（FizzBuzz/阶乘）。
+- grep src `KwWhile|KwSwitch|KwForeach|KwDo|KwEcho|var_dump|EchoStmt` 零命中。
+
+### 暂停点
+- 阶段 5 余项（下次继续，任务清单见 tasks.md）：match 全模式（含反引号字符字面量、
+  穷尽性检查）、if 表达式、goto/标签、for 六式（as/$k=>$v/范围 0..4 —— 需 `..` token）、
+  in/!in、`..` 仅限 for/match。

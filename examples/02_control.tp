@@ -1,5 +1,5 @@
 
-// 控制流：if / while / for / foreach / switch
+// 控制流：if / for（match 与 for 六式的完整形式随阶段 5/9 落地）
 
 function fizzbuzz(int $n): string
 {
@@ -15,29 +15,17 @@ function fizzbuzz(int $n): string
 
 function main(): void
 {
-    for (int $i = 1; $i <= 15; $i++) {
-        echo fizzbuzz($i), " ";
+    for ($i = 1; $i <= 15; $i++) {
+        print(fizzbuzz($i));
+        print(" ");
     }
-    echo "\n";
+    println("");
 
-    // 阶乘：while
-    int $n = 10;
-    int $acc = 1;
-    while ($n > 1) {
+    // 阶乘：for 循环局部变量
+    $acc = 1;
+    for ($n = 10; $n > 1; $n--) {
         $acc *= $n;
-        $n--;
     }
-    echo "10! = ", $acc, "\n";
-
-    // switch：PHP 语义，不隐式穿透
-    switch (2026) {
-        case 2000:
-            echo "millennium\n";
-            break;
-        case 2026:
-            echo "this year\n";
-            break;
-        default:
-            echo "?\n";
-    }
+    print("10! = ");
+    println($acc);
 }

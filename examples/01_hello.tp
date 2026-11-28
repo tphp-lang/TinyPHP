@@ -1,9 +1,10 @@
-
 function main(): void
 {
-    echo "hello world\n";
-    echo "TinyPHP", " -> ", "C", "\n";
+    println("hello world");
+    print("TinyPHP");
+    println(" -> C");
     $n = 6 * 7;
-    echo "6 * 7 = ", $n, "\n";
-    var_dump("hello");
+    print("6 * 7 = ");
+    println($n);
+    dump("hello");
 }

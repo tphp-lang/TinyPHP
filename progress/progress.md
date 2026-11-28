@@ -12,7 +12,7 @@
 | 2 | 文件模型与词法 + 11-28 补漏 | ✅ | `4fbe787`、`26404b2` |
 | 3 | 类型系统（i8~u64 一等化、float=f32、?T/!T/fn 类型/T[]、提升与溢出 panic、具名函数实参） | ✅ | `b856d3d` |
 | 4 | 声明与入口：**final/abstract 删除、`$age:int` 后置声明 + var、const 名前形式（const 可省略/无值取默认）、fn 块体隐式返回、可变参数 `...`、struct 全套（三种构造/值语义引用计数/struct 数组）、namespace 目录映射校验**；interface 核对留余项（见 tasks.md） | 🔄 基本完成 | 本轮提交 |
-| 5 | 语句与控制流（match 全模式含反引号字面量、for 六式、in/!in、goto、if 表达式；删 while/switch/foreach/echo） | ⬜ | — |
+| 5 | 语句与控制流：**删 while/do-while/switch/foreach、echo→println/print、var_dump→dump 已完成**；余项：match 全模式/if 表达式/goto/for 六式/in!in/..区间 | 🔄 部分 | 本轮提交 |
 | 6 | 错误处理（?T 收窄、?->、or{}、error()、非空返回路径分析） | ⬜ | — |
 | 7 | 表达式与运算符（14 级优先级、`##` 管道、删位运算/`**`/`.` 拼接、引用参数 `&`） | ⬜ | — |
 | 8 | 内置方法与函数（数组 ~40、字符串 ~25、print/printf/dump/TPHP_VERSION、struct→接口装箱） | ⬜ | — |

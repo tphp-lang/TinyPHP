@@ -20,13 +20,15 @@ function main(): void
     $name:string = "Bob";
     $i:int = 42;
     $f:f64 = 3.75;
-    echo "line: // ok\n";
-    echo "block: /* ok */ doc: /** ok */\n";
-    echo 'single: no interp $name', "\n";
-    echo "double: hello $name\n";
-    echo "brace: {$name}!\n";
-    echo "expr: {$i - 38}\n";
-    echo "escape: JSON: \{ end\n";
-    echo "int $i\n";
-    echo "double ", $f, "\n";
+    println("line: // ok");
+    println("block: /* ok */ doc: /** ok */");
+    println('single: no interp $name');
+    println("double: hello $name");
+    println("brace: {$name}!");
+    println("expr: {$i - 38}");
+    println("escape: JSON: \{ end");
+    print("int ");
+    println($i);
+    print("double ");
+    println($f);
 }

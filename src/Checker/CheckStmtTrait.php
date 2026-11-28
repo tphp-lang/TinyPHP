@@ -10,17 +10,12 @@ use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\stmt\BlockStmt;
 use Tphp\Ast\stmt\BreakStmt;
 use Tphp\Ast\stmt\ContinueStmt;
-use Tphp\Ast\stmt\DoWhileStmt;
-use Tphp\Ast\stmt\EchoStmt;
 use Tphp\Ast\stmt\ExprStmt;
-use Tphp\Ast\stmt\ForeachStmt;
 use Tphp\Ast\stmt\ForStmt;
 use Tphp\Ast\stmt\IfStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
-use Tphp\Ast\stmt\SwitchStmt;
-use Tphp\Ast\stmt\WhileStmt;
 use Tphp\Table\ConstSymbol;
 use Tphp\Table\Scope;
 use Tphp\Table\VarSymbol;
@@ -62,19 +57,6 @@ trait CheckStmtTrait
             return;
         }
 
-        if ($s instanceof EchoStmt) {
-            foreach ($s->parts as $part) {
-                $t = $this->checkExpr($part);
-                if (!$this->table->isScalar($t)) {
-                    $this->error(
-                        'echo 不支持 ' . $this->table->displayName($t) . ' 类型',
-                        $part->pos,
-                    );
-                }
-            }
-            return;
-        }
-
         if ($s instanceof IfStmt) {
             $this->requireBool($s->cond, 'if 条件');
             // then 分支：条件为真 ⇒ 条件中的 instanceof 事实成立，仅在该子作用域内生效
@@ -88,25 +70,6 @@ trait CheckStmtTrait
             if ($neg !== null && $this->alwaysTerminates($s->then)) {
                 $this->writeNarrow($neg['name'], $neg['class'], $neg['cStorageType'], $neg['pos']);
             }
-            return;
-        }
-
-        if ($s instanceof WhileStmt) {
-            $this->requireBool($s->cond, 'while 条件');
-            // 每轮都以条件为真进入循环体 ⇒ 条件中的 instanceof 事实在体内成立
-            $facts = $this->narrowFacts($s->cond);
-            $this->loopDepth++;
-            $this->checkStmtsScoped($s->body, $facts);
-            $this->loopDepth--;
-            return;
-        }
-
-        if ($s instanceof DoWhileStmt) {
-            // 循环体先于条件执行：首轮进入时条件未必成立，故不做收窄
-            $this->loopDepth++;
-            $this->checkStmtsScoped($s->body);
-            $this->loopDepth--;
-            $this->requireBool($s->cond, 'do-while 条件');
             return;
         }
 
@@ -130,61 +93,6 @@ trait CheckStmtTrait
             $this->checkStmts($s->body);
             $this->loopDepth--;
             $this->scope = $saved;
-            return;
-        }
-
-        if ($s instanceof ForeachStmt) {
-            $arrType = $this->checkExpr($s->arr);
-            if (!$this->table->isArray($arrType)) {
-                $this->error('foreach 只能遍历数组，得到 ' . $this->table->displayName($arrType), $s->arr->pos);
-                return;
-            }
-            $elem = $this->table->arrayElemOf($arrType);
-            $saved = $this->scope;
-            $this->scope = new Scope($saved, $saved->fn);
-            if ($s->keyVar !== '') {
-                if ($s->keyVar === $s->valVar) {
-                    $this->error('foreach 的键变量与值变量不能同名', $s->pos);
-                }
-                $this->scope->vars[$s->keyVar] = new VarSymbol($s->keyVar, Type::I_INT, $s->pos);
-            }
-            $this->scope->vars[$s->valVar] = new VarSymbol($s->valVar, $elem, $s->pos);
-            $this->loopDepth++;
-            $this->checkStmts($s->body);
-            $this->loopDepth--;
-            $this->scope = $saved;
-            return;
-        }
-
-        if ($s instanceof SwitchStmt) {
-            $condType = $this->checkExpr($s->cond);
-            if (!$this->table->isScalar($condType)) {
-                $this->error('switch 条件必须是标量', $s->cond->pos);
-                return;
-            }
-            $hasDefault = false;
-            foreach ($s->cases as $case) {
-                if ($case->cond === null) {
-                    if ($hasDefault) {
-                        $this->error('switch 只能有一个 default', $s->pos);
-                    }
-                    $hasDefault = true;
-                    continue;
-                }
-                $caseType = $this->checkExpr($case->cond);
-                if (!$this->comparable($condType, $caseType)) {
-                    $this->error(
-                        'case 表达式类型 ' . $this->table->displayName($caseType)
-                        . ' 与 switch 条件 ' . $this->table->displayName($condType) . ' 不可比较',
-                        $case->cond->pos,
-                    );
-                }
-            }
-            $this->switchDepth++;
-            foreach ($s->cases as $case) {
-                $this->checkStmtsScoped($case->stmts);
-            }
-            $this->switchDepth--;
             return;
         }
 

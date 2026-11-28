@@ -8,19 +8,13 @@ use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\stmt\BlockStmt;
 use Tphp\Ast\stmt\BreakStmt;
-use Tphp\Ast\stmt\CaseClause;
 use Tphp\Ast\stmt\ContinueStmt;
-use Tphp\Ast\stmt\DoWhileStmt;
-use Tphp\Ast\stmt\EchoStmt;
 use Tphp\Ast\stmt\ExprStmt;
-use Tphp\Ast\stmt\ForeachStmt;
 use Tphp\Ast\stmt\ForStmt;
 use Tphp\Ast\stmt\IfStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
-use Tphp\Ast\stmt\SwitchStmt;
-use Tphp\Ast\stmt\WhileStmt;
 use Tphp\Token\TokenKind;
 
 /** 语句解析：控制流 / echo / 局部声明 / 表达式语句。 */
@@ -33,15 +27,10 @@ trait ParserStmtTrait
 
         $stmt = match (true) {
             $kind === TokenKind::KwIf => $this->parseIf(),
-            $kind === TokenKind::KwWhile => $this->parseWhile(),
-            $kind === TokenKind::KwDo => $this->parseDoWhile(),
             $kind === TokenKind::KwFor => $this->parseFor(),
-            $kind === TokenKind::KwForeach => $this->parseForeach(),
-            $kind === TokenKind::KwSwitch => $this->parseSwitch(),
             $kind === TokenKind::KwBreak => $this->parseBreakOrContinue(true),
             $kind === TokenKind::KwContinue => $this->parseBreakOrContinue(false),
             $kind === TokenKind::KwReturn => $this->parseReturn(),
-            $kind === TokenKind::KwEcho => $this->parseEcho(),
             $kind === TokenKind::KwConst => $this->parseLocalConst(),
             $kind === TokenKind::Lbrace => $this->parseBlockStmt(),
             $this->stmtStartsDecl() => $this->parseLocalDecl(),
@@ -74,27 +63,6 @@ trait ParserStmtTrait
             $else = $this->parseBracedBlock();
         }
         return new IfStmt($cond, $then, $else);
-    }
-
-    private function parseWhile(): Stmt
-    {
-        $this->expect(TokenKind::KwWhile, "'while'");
-        $this->expect(TokenKind::Lparen, "'('");
-        $cond = $this->parseExpr();
-        $this->expect(TokenKind::Rparen, "')'");
-        return new WhileStmt($cond, $this->parseBracedBlock());
-    }
-
-    private function parseDoWhile(): Stmt
-    {
-        $this->expect(TokenKind::KwDo, "'do'");
-        $body = $this->parseBracedBlock();
-        $this->expect(TokenKind::KwWhile, "'while'");
-        $this->expect(TokenKind::Lparen, "'('");
-        $cond = $this->parseExpr();
-        $this->expect(TokenKind::Rparen, "')'");
-        $this->expect(TokenKind::Semicolon, "';'");
-        return new DoWhileStmt($body, $cond);
     }
 
     private function parseFor(): Stmt
@@ -132,52 +100,6 @@ trait ParserStmtTrait
         return new ForStmt($init, $cond, $post, $this->parseBracedBlock());
     }
 
-    private function parseForeach(): Stmt
-    {
-        $this->expect(TokenKind::KwForeach, "'foreach'");
-        $this->expect(TokenKind::Lparen, "'('");
-        $arr = $this->parseExpr();
-        $this->expect(TokenKind::KwAs, "'as'");
-
-        $first = substr($this->expect(TokenKind::Var, '循环变量')->lit, 1);
-        $keyVar = '';
-        $valVar = $first;
-        if ($this->match(TokenKind::FatArrow)) {
-            $keyVar = $first;
-            $valVar = substr($this->expect(TokenKind::Var, '值变量')->lit, 1);
-        }
-        $this->expect(TokenKind::Rparen, "')'");
-        return new ForeachStmt($arr, $keyVar, $valVar, $this->parseBracedBlock());
-    }
-
-    private function parseSwitch(): Stmt
-    {
-        $this->expect(TokenKind::KwSwitch, "'switch'");
-        $this->expect(TokenKind::Lparen, "'('");
-        $cond = $this->parseExpr();
-        $this->expect(TokenKind::Rparen, "')'");
-        $this->expect(TokenKind::Lbrace, "'{'");
-
-        $cases = [];
-        while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
-            if ($this->match(TokenKind::KwCase)) {
-                $cond2 = $this->parseExpr();
-                $this->expect(TokenKind::Colon, "':'");
-                $cases[] = new CaseClause($cond2, $this->parseCaseBody());
-                continue;
-            }
-            if ($this->match(TokenKind::KwDefault)) {
-                $this->expect(TokenKind::Colon, "':'");
-                $cases[] = new CaseClause(null, $this->parseCaseBody());
-                continue;
-            }
-            $this->errHere("switch 中期望 case 或 default");
-            $this->next();
-        }
-        $this->expect(TokenKind::Rbrace, "'}'");
-        return new SwitchStmt($cond, $cases);
-    }
-
     /** case 体内的语句，直到下一个 case / default / 右花括号。 */
     private function parseCaseBody(): array
     {
@@ -205,17 +127,6 @@ trait ParserStmtTrait
         }
         $this->expect(TokenKind::Semicolon, "';'");
         return new ReturnStmt($expr);
-    }
-
-    private function parseEcho(): Stmt
-    {
-        $this->expect(TokenKind::KwEcho, "'echo'");
-        $parts = [$this->parseExpr()];
-        while ($this->match(TokenKind::Comma)) {
-            $parts[] = $this->parseExpr();
-        }
-        $this->expect(TokenKind::Semicolon, "';'");
-        return new EchoStmt($parts);
     }
 
     private function parseBlockStmt(): Stmt

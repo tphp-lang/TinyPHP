@@ -3,5 +3,5 @@ function main(): void
 {
     $s:string = "age = ";
     $a:int = 18;
-    echo $s + $a;
+    print($s + $a);
 }

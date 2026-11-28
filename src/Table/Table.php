@@ -86,7 +86,9 @@ final class Table
 
         // 内置极小函数集（阶段 5/8 重排为规范内置：println/print/printf/strval/...）
         $this->fns['len'] = new FnSymbol('len', isBuiltin: true);
-        $this->fns['var_dump'] = new FnSymbol('var_dump', isBuiltin: true);
+        $this->fns['dump'] = new FnSymbol('dump', isBuiltin: true);
+        $this->fns['println'] = new FnSymbol('println', isBuiltin: true);
+        $this->fns['print'] = new FnSymbol('print', isBuiltin: true);
         $this->fns['unset'] = new FnSymbol('unset', isBuiltin: true); // 类实例属性删除（语言构造）
         $this->fns['implode'] = new FnSymbol('implode', isBuiltin: true); // 字符串累加的 O(n) 正解工具
     }

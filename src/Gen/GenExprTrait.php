@@ -127,8 +127,8 @@ trait GenExprTrait
             $arr = $this->genExpr($e->args[1]);
             return 'tphp_str_implode(' . $sep . ', ' . $arr . ')';
         }
-        // 内置函数（len/var_dump）不会失败；用户函数统一包装错误传播
-        if ($e->name === 'len' || $e->name === 'var_dump') {
+        // 内置函数（len/dump/println/print）不会失败；用户函数统一包装错误传播
+        if ($e->name === 'len' || $e->name === 'dump' || $e->name === 'println' || $e->name === 'print') {
             return $call;
         }
         return $this->wrapFailable($call, $e->type);
@@ -872,8 +872,18 @@ trait GenExprTrait
                 ? '((' . $arg . ').length)'
                 : 'tphp_len_arr(' . $arg . ')';
         }
-        if ($e->name === 'var_dump') {
+        if ($e->name === 'dump') {
             return $this->genDumpCall($e->args[0]);
+        }
+        if ($e->name === 'println' || $e->name === 'print') {
+            // 规范 04 章：print 打印值；println 追加换行
+            $arg = $this->isFreshProducer($e->args[0]) && $this->isHeapType($e->args[0]->type)
+                ? $this->rcHoist($e->args[0])
+                : $this->genExpr($e->args[0]);
+            $echo = $this->echoStmt($arg, $e->args[0]->type);
+            return $e->name === 'println'
+                ? '({ ' . $echo . "; putchar('\\n'); })"
+                : '({ ' . $echo . '; })';
         }
 
         $fn = $this->table->fns[$e->name] ?? null;

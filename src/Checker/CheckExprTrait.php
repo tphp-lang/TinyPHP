@@ -1359,6 +1359,26 @@ trait CheckExprTrait
             return Type::I_STRING;
         }
 
+        if ($fn->name === 'println' || $fn->name === 'print') {
+            // 规范 04 章：单参数任意类型（数组/对象的递归打印语义属阶段 8，暂限标量）
+            if (count($e->args) !== 1) {
+                $this->error("{$fn->name}() 只接受一个参数", $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::I_VOID;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            if (!$this->table->isScalar($t)) {
+                $this->error(
+                    "{$fn->name}() 仅支持标量（得到 " . $this->table->displayName($t)
+                    . '；数组/对象打印语义属后续阶段）',
+                    $e->args[0]->pos,
+                );
+            }
+            return Type::I_VOID;
+        }
+
         if (count($e->args) !== 1) {
             $this->error("{$fn->name}() 只接受一个参数", $e->pos);
             foreach ($e->args as $arg) {

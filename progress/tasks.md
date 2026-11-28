@@ -43,3 +43,14 @@
 | `tphp_str_c` 无调用方但保留 | 阶段 10 |
 | `tests/legacy/` 旧用例阶段 9 重建时作参考 | 阶段 9 |
 | README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删） | 阶段 10 |
+
+## 下轮任务：阶段 5 余项（match/控制流新件）
+
+1. **match**（最大件）：语句式/表达式式、字面/范围/常量范围/类名/else 模式、
+   分支体可选花括号、**穷尽性编译检查**；范围模式反引号字符字面量 `` `0`..`9` ``
+   （Scanner 新增 BacktickChar token）；`..` 区间 token（两 Dot 合并或独立 token）
+2. if 表达式（末表达式为值）+ `in`/`!in`（优先级 7）
+3. goto/标签（`loop:` 标签解析 + goto 同函数校验）
+4. for 六式补全：`for($arr as $v)`、`$k => $v`、范围 `0..4 as $i`（C 式三段已可用、
+   for(true) 已可用）、for 表达式
+5. 验收：run/cross/dot 全绿 + match/goto/in 新冒烟用例

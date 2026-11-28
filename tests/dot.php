@@ -43,9 +43,9 @@ use function sub\sub_helper;
 
 function main(): void
 {
-    echo "main-ok\n";
-    echo greet(), "\n";
-    echo sub_helper(), "\n";
+    println("main-ok");
+    println(greet());
+    println(sub_helper());
 }
 TP);
 

@@ -3,5 +3,5 @@ function main(): void
 {
     $m:?int = 5;
     $x:int = $m;
-    echo $x;
+    print($x);
 }

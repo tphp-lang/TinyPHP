@@ -14,12 +14,18 @@ function sum(int ...$nums): int
 
 function mix(string $label, int ...$vals): void
 {
-    echo $label, ": ", len($vals), "\n";
+    print($label);
+    print(": ");
+    println(len($vals));
 }
 
 function main(): void
 {
-    echo sum(1, 2, 3), " ", sum(10, 20), " ", sum(), "\n";
+    print(sum(1, 2, 3));
+    print(" ");
+    print(sum(10, 20));
+    print(" ");
+    println(sum());
     mix("a", 1, 2, 3);
     mix("b");
 }

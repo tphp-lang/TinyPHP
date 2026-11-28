@@ -27,12 +27,8 @@ enum TokenKind
     case KwIf;
     case KwElseIf;
     case KwElse;
-    case KwWhile;
-    case KwDo;
     case KwFor;
-    case KwForeach;
     case KwAs;
-    case KwSwitch;
     case KwCase;
     case KwDefault;
     case KwBreak;
@@ -66,7 +62,6 @@ enum TokenKind
     case KwTrue;
     case KwFalse;
     case KwNull;
-    case KwEcho;
     case KwOr;
     case KwVar;      // var $x = 1（变量声明的可选前缀，规范 03 章）
 

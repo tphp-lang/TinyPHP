@@ -151,7 +151,7 @@ jobs:
           cat > build/scratch/hello.tp <<'EOF'
           function main(): void
           {
-              echo "TINY_OK", "\n";
+              println("TINY_OK");
           }
           EOF
           echo "===== hello (cc=${{ matrix.cc }}) ====="
@@ -170,7 +170,7 @@ jobs:
           cat > build/scratch/hello.tp <<'EOF'
           function main(): void
           {
-              echo "TINY_OK", "\n";
+              println("TINY_OK");
           }
           EOF
           echo "===== 交叉编译 ${{ matrix.cross-os }}/${{ matrix.cross-arch }}（tcc 交叉编译器）====="

@@ -2,5 +2,5 @@
 function main(): void
 {
     $a:int = 1;
-    echo $a == null;
+    print($a == null);
 }

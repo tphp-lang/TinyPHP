@@ -47,15 +47,19 @@ function make(): Box
 function main(): void
 {
     $p:Point = Point(3.0, 4.0);
-    echo $p->lengthSq(), "\n";
+    println($p->lengthSq());
     $q = Point{x: 1.0, y: 2.0};
-    echo $q->x, " ", $q->y, "\n";
+    print($q->x);
+    print(" ");
+    println($q->y);
     $r = new Point(5.0, 6.0);
-    echo $r->y, "\n";
+    println($r->y);
     $z:Point;
-    echo $z->x, "\n";
+    println($z->x);
     $b = make();
-    echo $b->total(), " ", $b->name, "\n";
+    print($b->total());
+    print(" ");
+    println($b->name);
     $arr:Box[] = [Box{items: [1], name: "x"}];
-    echo len($arr), "\n";
+    println(len($arr));
 }

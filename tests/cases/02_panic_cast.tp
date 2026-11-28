@@ -2,5 +2,5 @@
 function main(): void
 {
     $v:u8 = (u8)300;
-    echo $v;
+    print($v);
 }

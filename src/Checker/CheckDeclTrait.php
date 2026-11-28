@@ -33,18 +33,13 @@ use Tphp\Ast\expr\StrLit;
 use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\stmt\BlockStmt;
-use Tphp\Ast\stmt\DoWhileStmt;
-use Tphp\Ast\stmt\EchoStmt;
 use Tphp\Ast\stmt\ExprStmt;
-use Tphp\Ast\stmt\ForeachStmt;
 use Tphp\Ast\stmt\ForStmt;
 use Tphp\Ast\stmt\IfStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
 use Tphp\Ast\stmt\Stmt;
-use Tphp\Ast\stmt\SwitchStmt;
-use Tphp\Ast\stmt\WhileStmt;
 use Tphp\Table\ClassSymbol;
 use Tphp\Table\ConstSymbol;
 use Tphp\Table\FnSymbol;
@@ -818,12 +813,6 @@ trait CheckDeclTrait
             if ($s->else !== null) {
                 $this->scanStmts($s->else);
             }
-        } elseif ($s instanceof WhileStmt) {
-            $this->scanExpr($s->cond);
-            $this->scanStmts($s->body);
-        } elseif ($s instanceof DoWhileStmt) {
-            $this->scanStmts($s->body);
-            $this->scanExpr($s->cond);
         } elseif ($s instanceof ForStmt) {
             if ($s->init !== null) {
                 $this->scanStmt($s->init);
@@ -835,24 +824,9 @@ trait CheckDeclTrait
                 $this->scanExpr($s->post);
             }
             $this->scanStmts($s->body);
-        } elseif ($s instanceof ForeachStmt) {
-            $this->scanExpr($s->arr);
-            $this->scanStmts($s->body);
-        } elseif ($s instanceof SwitchStmt) {
-            $this->scanExpr($s->cond);
-            foreach ($s->cases as $c) {
-                if ($c->cond !== null) {
-                    $this->scanExpr($c->cond);
-                }
-                $this->scanStmts($c->stmts);
-            }
         } elseif ($s instanceof ReturnStmt) {
             if ($s->expr !== null) {
                 $this->scanExpr($s->expr);
-            }
-        } elseif ($s instanceof EchoStmt) {
-            foreach ($s->parts as $p) {
-                $this->scanExpr($p);
             }
         } elseif ($s instanceof ExprStmt) {
             $this->scanExpr($s->expr);

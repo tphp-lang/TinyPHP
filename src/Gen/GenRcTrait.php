@@ -58,7 +58,7 @@ trait GenRcTrait
             return $this->isHeapType($e->type);
         }
         if ($e instanceof CallExpr) {
-            return $e->name !== 'len' && $e->name !== 'var_dump' && $this->isHeapType($e->type);
+            return $e->name !== 'len' && $e->name !== 'dump' && $e->name !== 'println' && $e->name !== 'print' && $this->isHeapType($e->type);
         }
         if ($e instanceof MethodCall) {
             return $this->isHeapType($e->type);
