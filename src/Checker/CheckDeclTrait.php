@@ -697,35 +697,17 @@ trait CheckDeclTrait
 
     private function validateEntry(string $entryPath): void
     {
-        $main = $this->table->classes['Main'] ?? null;
-        if ($main === null) {
-            $this->error('程序入口必须包含全局命名空间的 class Main', new Pos($entryPath, 1, 1));
-            return;
-        }
-        // 构造器可声明为无参或 (int $argc, array<string> $argv)——命令行参数入口（旧版 tphp 惯例）
-        $ctor = $main->methods['__construct'] ?? null;
-        if ($ctor !== null && $ctor->params !== []) {
-            $ok = count($ctor->params) === 2
-                && $ctor->params[0]->type === Type::I_INT
-                && $this->table->isArray($ctor->params[1]->type)
-                && $this->table->arrayElemOf($ctor->params[1]->type) === Type::I_STRING;
-            if (!$ok) {
-                $this->error(
-                    'Main::__construct 的参数签名必须是 (int $argc, array<string> $argv) 或无参',
-                    $ctor->pos,
-                );
-            }
-        }
-        $fn = $main->methods['main'] ?? null;
+        // 入口 = 全局命名空间的 function main(): void（规范 01.语法：入口规则和 C 一样）
+        $fn = $this->table->fns['main'] ?? null;
         if ($fn === null) {
-            $this->error('class Main 必须定义 main() 方法', $main->pos);
+            $this->error('程序入口必须是全局 function main(): void', new Pos($entryPath, 1, 1));
             return;
         }
         if ($fn->params !== []) {
-            $this->error('main() 不能有参数', $fn->pos);
+            $this->error('function main() 不能有参数（规范入口签名为 function main(): void）', $fn->pos);
         }
         if ($fn->ret !== Type::I_VOID) {
-            $this->error('main() 的返回类型必须是 void', $fn->pos);
+            $this->error('function main() 的返回类型必须是 void', $fn->pos);
         }
     }
 

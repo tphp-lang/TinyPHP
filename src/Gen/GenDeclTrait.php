@@ -834,46 +834,25 @@ trait GenDeclTrait
 
     // ------------------------------------------------------------------ main
 
+    /** C 入口包装：调用全局 function main（编译为 tphp_main）。规范入口不带参数。 */
     private function emitMain(): void
     {
         $this->begin('main');
-        $main = $this->table->classes['Main'] ?? null;
-        $fn = $main?->findMethod('main');
-        $ctor = $main !== null ? $this->effectiveCtor($main) : null;
-        $needsArgs = $ctor !== null && $ctor[0]->params !== [];
+        $fn = $this->table->fns['main'] ?? null;
         if ($fn === null) {
+            // validateEntry 已在非 --no-main 模式报错；此处兜底生成可链接的空入口
             $this->w('int main(void)');
             $this->w('{');
             $this->w('    return 0;');
             $this->w('}');
             return;
         }
-        $this->w($needsArgs ? 'int main(int argc, char **argv)' : 'int main(void)');
+        $this->w('int main(void)');
         $this->w('{');
         // 闭包环境/引用盒子的回收必须先于内存统计（析构会递减捕获的堆引用）
         $this->w('    atexit(tphp_env_free_all);');
-        if ($fn->isStatic) {
-            $this->w('    ' . Names::method('Main', 'main') . '();');
-            $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
-        } else {
-            $ctorArgs = '';
-            $arrVar = '';
-            if ($needsArgs) {
-                $arrVar = 'Array* __args = tphp_args_array(argc, argv);';
-                $ctorArgs = 'argc, __args';
-            }
-            if ($arrVar !== '') {
-                $this->w('    ' . $arrVar);
-            }
-            $this->w('    ' . Names::classStruct('Main') . '* __m = ' . Names::newHelper('Main') . '(' . $ctorArgs . ');');
-            if ($arrVar !== '') {
-                // 调用方创建引用的释放（形参由构造器自持）
-                $this->w('    tphp_arr_unref(__args);');
-            }
-            $this->w('    ' . Names::method('Main', 'main') . '(__m);');
-            $this->w('    tphp_object_unref(__m);');
-            $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
-        }
+        $this->w('    ' . $this->fnName('main') . '();');
+        $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
         $this->w('    return 0;');
         $this->w('}');
     }

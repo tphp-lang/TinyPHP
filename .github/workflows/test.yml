@@ -149,12 +149,9 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           mkdir -p build/scratch
           cat > build/scratch/hello.tp <<'EOF'
-          class Main
+          function main(): void
           {
-              public function main(): void
-              {
-                  echo "TINY_OK", "\n";
-              }
+              echo "TINY_OK", "\n";
           }
           EOF
           echo "===== hello (cc=${{ matrix.cc }}) ====="
@@ -171,12 +168,9 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           mkdir -p build/scratch
           cat > build/scratch/hello.tp <<'EOF'
-          class Main
+          function main(): void
           {
-              public function main(): void
-              {
-                  echo "TINY_OK", "\n";
-              }
+              echo "TINY_OK", "\n";
           }
           EOF
           echo "===== 交叉编译 ${{ matrix.cross-os }}/${{ matrix.cross-arch }}（tcc 交叉编译器）====="

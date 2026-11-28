@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * `.` 指令测试：递归收集当前目录全部 *.tp（含子目录），
- * 跳过 vendor / build / .git 与隐藏目录，入口按 class Main 判定（产物以入口命名）。
+ * 跳过 vendor / build / .git 与隐藏目录，入口按全局 function main 判定（产物以入口命名）。
  *
  *   1) 建临时目录树：main.tp（入口）+ lib.tp + sub/helper.tp + ignored/vendor/x.tp
  *   2) 在该目录内 `php main.php run .`
@@ -39,14 +39,11 @@ $cFile = $dir . '/build/main.c';
 @mkdir($dir . '/build', 0777, true);
 
 file_put_contents($dir . '/main.tp', <<<'TP'
-class Main
+function main(): void
 {
-    public function main(): void
-    {
-        echo "main-ok\n";
-        echo greet(), "\n";
-        echo sub_helper(), "\n";
-    }
+    echo "main-ok\n";
+    echo greet(), "\n";
+    echo sub_helper(), "\n";
 }
 TP);
 

@@ -112,12 +112,9 @@ jobs:
           BIN="$PKG/${{ matrix.bin }}"
           mkdir -p build/scratch
           cat > build/scratch/hello.tp <<'EOF'
-          class Main
+          function main(): void
           {
-              public function main(): void
-              {
-                  echo "packaged-ok", "\n";
-              }
+              echo "packaged-ok", "\n";
           }
           EOF
           cd build   # 换到非安装目录运行：安装根必须按可执行文件所在目录解析

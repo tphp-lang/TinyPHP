@@ -66,7 +66,7 @@ final class Gen
         if (!$this->noMain) {
             $this->emitMain();
             if ($this->memStats) {
-                // 在 main 体开头插入统计开关（兼容 main(void) 与 main(int, char**) 两种签名）
+                // 在 main 体开头插入统计开关
                 $main = $this->sections['main'];
                 $pos = strpos($main, "\n{");
                 if ($pos !== false) {

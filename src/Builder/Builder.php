@@ -32,7 +32,7 @@ final class Builder
             }
         }
 
-        // 多文件（与旧版机制一致）：入口 = 含全局 class Main 的文件（可只有一个），
+        // 多文件（与旧版机制一致）：入口 = 含全局 function main 的文件（可只有一个），
         // 第一个参数仅用于输出命名；解析顺序为辅助文件在前、入口在后。
         $entryIndex = null;
         $sources = [];
@@ -42,9 +42,10 @@ final class Builder
                 fwrite(STDERR, "TinyPHP: 无法读取 {$input}\n");
                 return 1;
             }
-            if (preg_match('/^\s*class\s+Main\b/m', $src) === 1) {
+            // 顶层 function main（列首，避免把类内无修饰符的 main 方法误判为入口）
+            if (preg_match('/^function\s+main\s*\(/m', $src) === 1) {
                 if ($entryIndex !== null) {
-                    fwrite(STDERR, "TinyPHP: 错误：发现多个包含 class Main 的入口文件（{$this->pref->inputs[$entryIndex]} 与 {$input}）\n");
+                    fwrite(STDERR, "TinyPHP: 错误：发现多个包含 function main 的入口文件（{$this->pref->inputs[$entryIndex]} 与 {$input}）\n");
                     return 1;
                 }
                 $entryIndex = $idx;
@@ -56,7 +57,7 @@ final class Builder
         $table = new Table();
         $parser = new Parser($errors);
 
-        // 解析顺序：CLI 辅助文件 → 入口（含 class Main）最后
+        // 解析顺序：CLI 辅助文件 → 入口（含全局 function main）最后
         $ordered = array_keys($sources);
         if ($entryIndex !== null) {
             $ordered = array_diff($ordered, [$entryIndex]);
@@ -88,7 +89,7 @@ final class Builder
 
         // 输出路径：可执行文件默认当前目录（根目录）；C 源码默认放 build/ 目录。
         // -o 显式指定输出路径时，C 源码与产物同目录。
-        // 命名用入口文件（含全局 class Main 的文件；`.` 展开等场景下与参数顺序无关）。
+        // 命名用入口文件（含全局 function main 的文件；`.` 展开等场景下与参数顺序无关）。
         $base = pathinfo($this->pref->inputs[$entryIndex ?? 0], PATHINFO_FILENAME);
         $exePath = $this->pref->output ?? $base . ($this->pref->os === 'windows' ? '.exe' : '');
         $exeDir = dirname($exePath);

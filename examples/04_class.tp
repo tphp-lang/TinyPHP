@@ -57,18 +57,15 @@ class Counter
     }
 }
 
-class Main
+function main(): void
 {
-    public function main(): void
-    {
-        // 多态数组：经 vtable 动态分发
-        array<Shape> $shapes = [new Circle(2.0), new Rect(3.0, 4.0)];
-        foreach ($shapes as $shape) {
-            echo $shape->describe(), "\n";
-        }
-
-        Counter $a = new Counter();
-        Counter $b = new Counter();
-        echo "实例数: ", Counter::$instances, "\n";
+    // 多态数组：经 vtable 动态分发
+    array<Shape> $shapes = [new Circle(2.0), new Rect(3.0, 4.0)];
+    foreach ($shapes as $shape) {
+        echo $shape->describe(), "\n";
     }
+
+    Counter $a = new Counter();
+    Counter $b = new Counter();
+    echo "实例数: ", Counter::$instances, "\n";
 }

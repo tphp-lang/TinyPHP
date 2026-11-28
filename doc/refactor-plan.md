@@ -95,7 +95,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 - 验证：冒烟（各类型声明/默认值/`(T)` 转换/溢出 panic）
 
 ### 阶段 4：声明与入口
-1. 入口改全局 `function main(): void`（Builder L48 正则 + validateEntry）
+1. ~~入口改全局 `function main(): void`（Builder L48 正则 + validateEntry）~~ **已于 2026-11-28 提前完成**（Builder 列首正则 + validateEntry 查全局符号表 + Gen `int main(void)` 薄包装；argc/argv 构造器机制规范未定义，随删）
 2. `struct` 声明新增（字段/方法/构造/静态/常量/实现接口；禁析构与继承；值语义）
 3. 核对并改造：const（`[const] NAME[:类型]`、大写命名）、enum（默认递增/值唯一/`->name/value/values()`/禁 new）、interface（属性契约/常量/静态方法/`extends` 单个）、class（属性声明形式、类常量覆盖规则、`dump(depth)` 生成）
 4. namespace 目录映射（10 章，编译期校验路径一致）；`use`/`use function`/`use const` 分组与 `as`
