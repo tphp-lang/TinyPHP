@@ -79,7 +79,7 @@ trait ParserDeclTrait
                 $this->next();
                 continue;
             }
-            $this->errHere('顶层只允许 namespace / use / function / class / interface / const 声明');
+            $this->errHere('顶层只允许 namespace / use / function / class / interface / enum / const 声明');
             $this->next();
         }
         return $decls;

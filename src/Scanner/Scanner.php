@@ -94,7 +94,9 @@ final class Scanner
 
     /**
      * Heredoc / Nowdoc（<<<Label / <<<'Label'）。
-     * 内容自下一行起，到以 Label 开头（允许缩进）的行结束；
+     * 内容自下一行起，到 `Label;` 结束行结束——结束标识必须顶格独占一行
+     * （从行首开始，前后不能衔接任何空白和字符），且标识后紧跟分号
+     * （规范 06 章 EOF 规则 1/3）；
      * heredoc → DStrLit（支持插值），nowdoc → NowdocLit（原文，无转义处理）。
      */
     private function scanHeredoc(Pos $start): void
@@ -134,11 +136,12 @@ final class Scanner
         if (!$this->eof()) {
             $this->step(); // 行尾
         }
-        // 收集行直到 label 行（允许缩进；label 后的 `;` 归还给语句层）
+        // 收集行直到 `label;` 结束行：结束标识必须行首顶格、独占一行，
+        // 标识后紧跟分号（规范 06 章 EOF 规则 1/3）；形似但不合规的结束行报错。
         $lines = [];
         $closed = false;
-        $closeSemi = false;
         while (!$this->eof()) {
+            $linePos = $this->here();
             $lineStart = $this->i;
             while (!$this->eof() && $this->peek() !== "\n") {
                 $this->step();
@@ -147,11 +150,22 @@ final class Scanner
             if (!$this->eof()) {
                 $this->step(); // 行尾
             }
-            $bare = ltrim($line);
-            if (rtrim($bare, "; \t") === $label) {
+            if ($line === $label . ';') {
                 $closed = true;
-                $closeSemi = str_ends_with(rtrim($bare), ';');
                 break;
+            }
+            // 形似结束行（缩进 / 分号前有空白 / 缺分号 / 结束行后带其他内容）→ 报错
+            $bare = ltrim($line);
+            if (str_starts_with($bare, $label)) {
+                $rest = substr($bare, strlen($label));
+                if (preg_match('/^[ \t]*$/', $rest) === 1 || preg_match('/^[ \t]*;/', $rest) === 1) {
+                    $this->errors->add(
+                        "heredoc 结束标识必须顶格独占一行，标识后紧跟分号（期望 '{$label};'）",
+                        $linePos,
+                    );
+                    $closed = true; // 按结束行恢复，避免级联解析错误
+                    break;
+                }
             }
             $lines[] = $line;
         }
@@ -162,9 +176,7 @@ final class Scanner
         // 先内容（pos = 开标签处），后结束行的 `;`（归还给语句层）
         $content = implode("\n", $lines);
         $this->tokens[] = new Token($nowdoc ? TokenKind::NowdocLit : TokenKind::DStrLit, $content, $start);
-        if ($closeSemi) {
-            $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
-        }
+        $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
     }
 
     private function skipTrivia(): void

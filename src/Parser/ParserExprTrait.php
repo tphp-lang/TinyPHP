@@ -190,6 +190,14 @@ trait ParserExprTrait
     {
         $left = $this->parseUnary();
         while (true) {
+            // 左操作数后出现 `...`：表达式中把 `...` 当区间运算符误用
+            // （规范 16 章易错点表：`0...n` 三个点不是区间）。
+            // `f(...)` 一等可调用 / 可变参数前缀不经过此路径（前者 Ellipsis 在表达式起始位由 parsePostfix 处理，后者在参数表）。
+            if ($this->peekKind() === TokenKind::Ellipsis) {
+                $this->errHere('三个点不是区间（区间是 ..）');
+                $this->next();
+                continue;
+            }
             $prec = $this->binPrec($this->peekKind());
             if ($prec === 0 || $prec < $minPrec) {
                 return $left;
@@ -591,6 +599,7 @@ trait ParserExprTrait
             case '"': $i += 2; return '"';
             case '$': $i += 2; return '$';
             case '{': $i += 2; return '{'; // 字面 {（规范 06 章：`\{` 转义）
+            case '\'': $i += 2; return '\''; // 单引号（规范 06 章转义表：`\'` → `'`）
             default: $i += 1; return '\\'; // 未知转义保留反斜杠（PHP 行为）
         }
     }

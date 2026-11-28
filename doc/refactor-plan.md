@@ -36,7 +36,7 @@ Scanner → Parser → Checker → Gen → TCC 编译并运行，测试全绿。
 | `map<K,V>` 类型（Map 归标准库） | Table mapOf、runtime/tphp_map.h、相关用例 |
 | `while`/`do-while`/`switch`/`foreach` | Parser/Checker/Gen 对应分支（for/match 取代） |
 | `echo` → `println`、`var_dump()` → `dump()`、`len()` → `->length()` | 语句/内置符号表 |
-| 位运算 `& | ^ << >>`、`**`、数组 `+` 拼接、`?:`、`===` | Parser/Checker 运算符分支 |
+| 位运算 `& | ^ << >>`、`**`、数组 `+` 拼接、**字符串 `.` 拼接（`..` 区间保留）**、`?:`、`===` | Parser/Checker 运算符分支 |
 | `final`/`abstract`、`unset`、`object` 类型 | 12 章无此三者；`object` 换 instanceof/`?T` 流收窄（机制保留） |
 | `shared` 子命令与 `#[export]`（phpc 关联） | Pref、tests/shared.php |
 | `class Main` 入口 → `function main` | Builder L48 正则、Checker validateEntry |
@@ -83,6 +83,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 4. 管道占位符 token：`PipeRight/Ellipsis` → `##`
 5. 字符串插值核对（`{$expr}`、`\{`、单引号不插值），缺则补
 6. 旧用例移入 `tests/legacy/`
+7. 【阶段2补漏 2026-11-28，抽查问题 5~8】`\'` 双引号转义、heredoc 结束标识强制顶格独占一行、顶层报错文案补 `enum`、`0...5` 报「三个点不是区间」（规范 06/16 措辞）
 - 验证：冒烟用例（.tp + 无标签 + 注释/字符串/插值/数字字面量）编译运行
 
 ### 阶段 3：类型系统
@@ -98,7 +99,10 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 2. `struct` 声明新增（字段/方法/构造/静态/常量/实现接口；禁析构与继承；值语义）
 3. 核对并改造：const（`[const] NAME[:类型]`、大写命名）、enum（默认递增/值唯一/`->name/value/values()`/禁 new）、interface（属性契约/常量/静态方法/`extends` 单个）、class（属性声明形式、类常量覆盖规则、`dump(depth)` 生成）
 4. namespace 目录映射（10 章，编译期校验路径一致）；`use`/`use function`/`use const` 分组与 `as`
-- 验证：冒烟（四类声明 + 新入口跑通）
+5. 【计划级补录 2026-11-28，经用户 review】变量声明格式（03 章）：`$age:int = 18` 类型后置冒号 + 可选 `var` 关键字；按规范**替换**现有 PHP 式 `int $age = 18`（不并存），冒烟同步改写
+6. 【同上】可变参数（04 章）：`function sum(int ...$nums)` —— parseParamList 识别 `...`（Ellipsis token 保留复用），必须最后一个、仅一个、必须标类型，与 `&` 互斥
+7. 【同上】fn 块体隐式返回（04 章）：`fn(int $x): int => { …末表达式 }` 块体末表达式即返回值（仅 fn；function 匿名与具名仍须显式 return）
+- 验证：冒烟（四类声明 + 新入口跑通、`$age:int` 声明、可变参数、fn 块体隐式返回）
 
 ### 阶段 5：语句与控制流
 1. `match`：语句式/表达式式、字面/范围/常量范围/类名/else 模式、分支体可选花括号、**穷尽性编译检查**（无 else 未覆盖 → 编译错误）
@@ -118,9 +122,10 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 ### 阶段 7：表达式与运算符
 1. 14 级优先级落地（`|>`=12、`or`=13、赋值=14）
 2. 管道 `##` 脱糖：首参插入/占位符/接收者禁含调用/左结合链式/与 or 组合
-3. 删位运算、`**`、数组 `+`、`?:`、`===`（Parser 拒绝并给替代写法提示）
+3. 删位运算、`**`、数组 `+`、**字符串 `.` 拼接**、`?:`、`===`（Parser 拒绝并给替代写法提示）
 4. `&` 引用细则（禁 `?T`/默认值/与 `...` 组合、实参必须变量、string 禁引用）
 5. `++/--` 溢出 panic、除零 panic、`int/int` 向零截断、string `+` 规则、比较规则、`(T)` 溢出 panic、`..` 仅 for/match
+6. 【计划级补录 2026-11-28，经用户 review】字符串拼接方向翻转（06/16 章）：落地 `string + string` 拼接（混合类型报「需显式转换 strval」，提示语按规范）、**删除 `.` 拼接运算符**（`..` 区间与 `->` 不受影响）
 - 验证：冒烟（运算符全套）；`19_pipe` 按 `##` 重建
 
 ### 阶段 8：内置方法与函数
