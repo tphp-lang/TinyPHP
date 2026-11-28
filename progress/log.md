@@ -125,3 +125,10 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
     返回类型错 / 带参报错）；grep src `class Main|Main::|tphp_args_array` 零命中；examples 逐个编译通过。
   - 备注：docs/README 仍写 class Main（阶段 10 统一改）；入口正则列首匹配意味着顶层
     `function main` 若缩进书写会漏判入口文件，但 Checker 校验仍正确，规范示例均为列首。
+
+### 暂停点（阶段 3 启动即中断）
+- 阶段 3（类型系统）代理启动后仅完成规范阅读与基线探针（`build/probe_default.tp`：
+  默认参数 + `.` 拼接现状摸底），**源码零改动**（`tphp_array.h` 显示 M 为换行符虚状态，内容与 HEAD 一致）。
+- 探针与 build 产物已清理，工作区干净 @ `e2fcf15`。
+- 下次（或接手 AI）：**直接重开阶段 3，无需 resume 该代理**；任务清单见
+  [tasks.md](tasks.md)「当前任务」与计划第五节阶段 3，规范依据 05/14/15/16/04 五章。
