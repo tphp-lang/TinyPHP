@@ -132,3 +132,48 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 - 探针与 build 产物已清理，工作区干净 @ `e2fcf15`。
 - 下次（或接手 AI）：**直接重开阶段 3，无需 resume 该代理**；任务清单见
   [tasks.md](tasks.md)「当前任务」与计划第五节阶段 3，规范依据 05/14/15/16/04 五章。
+
+## 2026-11-28（续三：复查 + 阶段 3 完成）
+
+### 三项复查（用户追加要求）
+- **阶段 0~1 复查**：trait/包管理/throw/map/shared/phpc 全链路 grep 零残留
+  （phpc 命中均为 `$c->parent` 之类误匹配）；发现并清理旧版遗留 `test/`（单数）
+  目录（8 个 exe + 空目录，全部 gitignore，git 状态本就不可见）。
+- **阶段 2 复查**：正探针（转义表 7 项、heredoc/nowdoc/自定义标识、插值边缘、
+  0x/0b/科学计数法）+ 负探针 8 项（`<?php`、单 `#`、`##` 越位、`0...5`、
+  heredoc 缩进/尾随空白/缺分号、`.php` 后缀）全部符合规范文案。
+  信息项：`1_000` 数字分隔符不支持（与「沿用现状」决策一致，记录备查）。
+- **计划完善性复查**（两份勘察：规范 17 章穷尽清单 + 实现 102 文件盘点）：
+  发现 7 项计划遗漏，已按轮次补录 refactor-plan（任务 8~11 及阶段 5/8 各条）：
+  `print` 内置、printf 全转换符集、TPHP_VERSION、具名函数作 fn 实参、
+  match 反引号字符字面量、struct 字面量构造、const/interface 细节核对；
+  2 项标注「需 review」：构造器属性提升、常量类型范围。
+
+### 阶段 3 完成（类型系统）
+- **Type/Table 重排**：i8~u64/f32/f64 一等化（IntType/FloatType/FnType/Nullable 四种
+  TypeKind）；`int`=i32、`float`=f32 别名同码；`c.*`、CPointer、Object、`array<T>`、
+  callable、double 全链路删除；KwI8~KwU64/KwF32/KwF64 新关键字。
+- **新类型语法**：`?T`（?int[] = ?(int[])；括号组合 (?int)[]）、`!T`/`: !` 简写
+  （FnSymbol.mayPanic）、`fn(T, U): R` 函数类型、`T[]` 后缀。
+- **Checker 语义**：null 只赋 ?T（?X←?Y/提升/收窄方向表）；数值提升 = 值域并集
+  最小容纳 + 同位宽异号取更宽有符号 + 字面量值域吸附；i64×u64 编译错误；
+  除零 panic 扩到全部整型；对象/接口无默认值必须初始化；T[] 默认空数组；
+  常量禁可空；非可空与 null 比较禁止。
+- **闭包衔接**：闭包静态类型 = fnTypeOf(params, ret)；closureSig/retClosureSig/
+  f(...) 适配器签名侧信道全链路删除；具名函数作 fn 类型实参（`apply(1, 2, sub)`）
+  经 NameExpr.fnAdapter 标记 + Gen 全局适配 thunk 落地（规范 04 章）。
+- **Gen**：?T 双表示（引用 = 同指针 / 值类型 = tphp_opt_* tag 结构，prelude 预置
+  12 个 typedef）；赋值/传参/返回/数组元素/声明初始化全路径回绕；?T 与 null 比较
+  读 ok 标志；`(T)` 溢出 panic 助手 tphp_cast_i8~u64 + tphp_cast_ifromf；
+  混合精度运算按结果类型转型（C 侧 u32+i32→i64 落地）；string + string 拼接。
+- **过程事故（已恢复）**：一次 Gen 批量改造脚本因 nowdoc 终止符被变量插值破坏，
+  误将脚本文本注入 GenExprTrait.php——`git checkout` 恢复该文件后改用 Edit 工具
+  重做全部 Gen 改动，其余文件经 git status 复核未受影响。
+- **验收**：冒烟 8 用例（02_types 覆盖默认值/别名/提升/(T)/?T/fn 类型/具名函数实参；
+  02_bang 验证 `: !`；02_panic_cast 验证 (u8)300 panic；02_err×4 验证
+  null 赋值/收窄方向/null 比较/string↔数值）+ cross 5 + dot 7 **全绿**；
+  grep `KwDouble|KwCallable|KwObject|c\.i8|array<`（语言层面）src/ 零残留。
+
+### 暂停点
+- 阶段 3 全部完成并随本轮提交；下次从 **阶段 4** 开工（任务清单见 tasks.md）。
+- 遗留小项（`??` 旧文案、非空返回路径分析、dump 格式）已记 tasks.md 未决表。

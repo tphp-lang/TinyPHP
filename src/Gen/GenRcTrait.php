@@ -35,10 +35,11 @@ trait GenRcTrait
 
     public function isHeapType(int $code): bool
     {
+        $code = $this->derefNullable($code);
         return $this->table->isArray($code)
             || $this->table->isClass($code)
-            || $this->table->isInterface($code)
-            || $this->table->isObject($code);
+            || $this->table->isInterface($code);
+        // fn 类型（Callable）是值结构，按值拷贝，不走引用计数
     }
 
     /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量）。 */
@@ -69,6 +70,7 @@ trait GenRcTrait
 
     private function rcRefStmt(string $c, int $t): void
     {
+        $t = $this->derefNullable($t);
         if ($this->table->isArray($t)) {
             $this->w('tphp_arr_ref(' . $c . ');');
         } else {
@@ -78,6 +80,7 @@ trait GenRcTrait
 
     private function rcUnrefText(string $c, int $t): string
     {
+        $t = $this->derefNullable($t);
         if ($this->table->isArray($t)) {
             return 'tphp_arr_unref(' . $c . ')';
         }
@@ -245,7 +248,7 @@ trait GenRcTrait
     {
         if ($this->table->isArray($elem)) {
             $this->w('tphp_arr_ref(' . $c . ');');
-        } elseif ($this->table->isClass($elem) || $this->table->isInterface($elem) || $this->table->isObject($elem)) {
+        } elseif ($this->table->isClass($elem) || $this->table->isInterface($elem)) {
             $this->w('tphp_object_ref(' . $this->rcHeapPath($c, $elem) . ');');
         }
     }

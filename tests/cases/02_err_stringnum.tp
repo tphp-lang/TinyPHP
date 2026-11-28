@@ -1,0 +1,7 @@
+// expect-error: 需显式 strval
+function main(): void
+{
+    string $s = "age = ";
+    int $a = 18;
+    echo $s + $a;
+}

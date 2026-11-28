@@ -1,0 +1,6 @@
+// expect-panic: cast overflow
+function main(): void
+{
+    u8 $v = (u8)300;
+    echo $v;
+}

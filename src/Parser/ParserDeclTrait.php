@@ -152,7 +152,7 @@ trait ParserDeclTrait
             $this->expect(TokenKind::KwFunction, "'function' 或 'case'");
             $mnameTok = $this->expect(TokenKind::Ident, '方法名');
             $params = $this->parseParamList();
-            $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+            $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
             $body = $this->parseBracedBlock();
             $method = new ClassMethod($vis, $isStatic, $mnameTok->lit, $params, $ret, $body);
             $method->pos = $mnameTok->pos;
@@ -246,7 +246,7 @@ trait ParserDeclTrait
             $this->expect(TokenKind::KwFunction, "'function'");
             $mname = $this->expect(TokenKind::Ident, '方法名')->lit;
             $params = $this->parseParamList();
-            $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+            $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
             $this->expect(TokenKind::Semicolon, "';'（接口方法只有签名，没有方法体）");
             $methods[] = new InterfaceMethod($mname, $params, $ret);
         }
@@ -270,22 +270,21 @@ trait ParserDeclTrait
         return $decl;
     }
 
-    /** const 声明处是否有类型注解：内置类型关键字或 c.* 别名（Ident . Ident）。 */
+    /** const 声明处是否有类型注解：内置类型关键字。 */
     private function peekIsConstTypeStart(): bool
     {
         $kind = $this->peekKind();
-        if (in_array($kind, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwDouble,
-            TokenKind::KwBool, TokenKind::KwString], true)) {
-            return true;
-        }
-        return $kind === TokenKind::Ident && $this->peekKindAt(1) === TokenKind::Dot;
+        return in_array($kind, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
+            TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
+            TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
+            TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString], true);
     }
 
     private function parseFunctionRest(): object
     {
         $nameTok = $this->expect(TokenKind::Ident, '函数名');
         $params = $this->parseParamList();
-        $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $body = $this->parseBracedBlock();
         $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body);
         $decl->pos = $nameTok->pos;
@@ -434,7 +433,7 @@ trait ParserDeclTrait
             if ($this->match(TokenKind::KwFunction)) {
                 $mnameTok = $this->expect(TokenKind::Ident, '方法名');
                 $params = $this->parseParamList();
-                $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+                $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
                 if ($isAbstractMember) {
                     // 抽象方法：声明以 ';' 结束，无函数体
                     $this->expect(TokenKind::Semicolon, "';'（抽象方法无函数体）");
@@ -468,38 +467,87 @@ trait ParserDeclTrait
         return [$props, $methods, $classConsts];
     }
 
-    /** 类型闭合格：array<array<int>> 的 >> 需要拆成两个 >。 */
-    private function expectTypeGt(): void
+    /**
+     * 类型引用（规范 05/14 章）：内置类型 / T[] 后缀 / ?T 前缀 / fn(T): R / void / 类名。
+     *
+     * @param bool $afterBang 处于 `!T` 的 T 位置：禁止再出现 `?`（!?int 非法）
+     */
+    private function parseTypeRef(bool $afterBang = false): TypeRef
     {
-        if ($this->is(TokenKind::Gt)) {
+        $t = $this->peek();
+        $nullable = false;
+        if (!$afterBang && $t->kind === TokenKind::Question) {
             $this->next();
-            return;
+            $nt = $this->peek();
+            if ($nt->kind === TokenKind::Question) {
+                $this->errHere('?? 是非法的重复前缀（可空类型不存在嵌套）');
+                $this->next();
+                return new TypeRef('<error>')->withPos($t->pos);
+            }
+            if (!$nt->kind->isTypeStart()) {
+                $this->errHere("'?' 后必须跟类型");
+                $this->next();
+                return new TypeRef('<error>')->withPos($t->pos);
+            }
+            $nullable = true;
         }
-        if ($this->is(TokenKind::Shr)) {
-            // 把 >> 拆开：替换为单个 >，不前进——下一层闭合适用它
-            $t = $this->peek();
-            $this->toks[$this->i] = new Token(TokenKind::Gt, '>', $t->pos);
-            return;
+
+        $ref = $this->parseTypePrimary($afterBang);
+
+        // T[] 数组后缀（可连用：int[][]）
+        while ($this->is(TokenKind::Lbracket)) {
+            $this->next();
+            $this->expect(TokenKind::Rbracket, "']'（T[] 数组后缀）");
+            $ref = new TypeRef('array', $ref);
         }
-        $this->expect(TokenKind::Gt, "'>'");
+
+        if ($nullable) {
+            if ($ref->name === 'void') {
+                $this->errHere('?void 不成立（void 不是值类型）');
+            }
+            $ref = new TypeRef($ref->name, $ref->elem, true, false, $ref->fnParams, $ref->fnRet);
+        }
+        return $ref->withPos($t->pos);
     }
 
-    /** 类型引用：内置类型 / array<T> / callable / void / c.* 别名 / 类名。 */
-    private function parseTypeRef(): TypeRef
+    /** 返回类型：额外允许 `!T` panic 标记与 `: !` 简写（= !void），见规范 14 章。 */
+    private function parseReturnType(): TypeRef
+    {
+        $t = $this->peek();
+        if ($t->kind !== TokenKind::Not) {
+            return $this->parseTypeRef();
+        }
+        $this->next();
+        if (!$this->peek()->kind->isTypeStart()) {
+            // `: !` 简写 = !void（后随函数体 / 抽象方法分号）
+            return new TypeRef('void', null, false, true)->withPos($t->pos);
+        }
+        $ref = $this->parseTypeRef(afterBang: true);
+        return new TypeRef($ref->name, $ref->elem, $ref->nullable, true, $ref->fnParams, $ref->fnRet)->withPos($t->pos);
+    }
+
+    /** 单个类型主单元：内置关键字 / fn 类型 / 括号组合 / 类名。 */
+    private function parseTypePrimary(bool $afterBang): TypeRef
     {
         $t = $this->peek();
         $kind = $t->kind;
         $simple = match ($kind) {
             TokenKind::KwInt => 'int',
             TokenKind::KwFloat => 'float',
-            TokenKind::KwDouble => 'double',
+            TokenKind::KwI8 => 'i8',
+            TokenKind::KwI16 => 'i16',
+            TokenKind::KwI32 => 'i32',
+            TokenKind::KwI64 => 'i64',
+            TokenKind::KwU8 => 'u8',
+            TokenKind::KwU16 => 'u16',
+            TokenKind::KwU32 => 'u32',
+            TokenKind::KwU64 => 'u64',
+            TokenKind::KwF32 => 'f32',
+            TokenKind::KwF64 => 'f64',
             TokenKind::KwBool => 'bool',
             TokenKind::KwString => 'string',
-            TokenKind::KwCallable => 'callable',
             TokenKind::KwVoid => 'void',
-            TokenKind::KwObject => 'object',
             TokenKind::KwSelf => 'self', // : self 链式返回（Checker 解析为声明类）
-            TokenKind::KwNull => 'null', // null 类型 = C 的 void*
             default => null,
         };
         if ($simple !== null) {
@@ -507,12 +555,28 @@ trait ParserDeclTrait
             return new TypeRef($simple)->withPos($t->pos);
         }
 
-        if ($kind === TokenKind::KwArray) {
+        if ($kind === TokenKind::KwFn) {
+            return $this->parseFnTypeRef();
+        }
+
+        if ($kind === TokenKind::Question) {
+            // ?!int / 裸 ? 出现在 T 位置
+            $this->errHere($afterBang ? '! 与 ? 不能组合（!?int 非法）' : '? 与 ! 不能组合（?!int 非法）');
             $this->next();
-            $this->expect(TokenKind::Lt, "'<'（array<T> 必须指定元素类型）");
-            $elem = $this->parseTypeRef();
-            $this->expectTypeGt();
-            return new TypeRef('array', $elem)->withPos($t->pos);
+            return new TypeRef('<error>')->withPos($t->pos);
+        }
+        if ($kind === TokenKind::Not) {
+            $this->errHere('! 只能出现在返回类型位置（: !T）');
+            $this->next();
+            return new TypeRef('<error>')->withPos($t->pos);
+        }
+
+        if ($kind === TokenKind::Lparen) {
+            // 括号组合：(?int)[] 数组元素可空
+            $this->next();
+            $inner = $this->parseTypeRef();
+            $this->expect(TokenKind::Rparen, "')'");
+            return $inner;
         }
 
         if ($kind === TokenKind::Ident) {
@@ -522,33 +586,38 @@ trait ParserDeclTrait
             if ($name === 'self') {
                 return new TypeRef('self')->withPos($t->pos);
             }
-            $hasBackslash = false;
             while ($this->is(TokenKind::Backslash)) {
                 $this->next();
                 $name .= '\\' . $this->expect(TokenKind::Ident, '名字')->lit;
-                $hasBackslash = true;
             }
-            while ($this->is(TokenKind::Dot)) {
-                $save = $this->i;
-                $this->next();
-                if (!$this->is(TokenKind::Ident)) {
-                    $this->i = $save;
-                    break;
-                }
-                $name .= '.' . $this->next()->lit;
-            }
-            // c.* 别名（c.i8）不做命名空间解析
-            $hasDot = str_contains($name, '.');
-            $ref = new TypeRef($hasBackslash || $hasDot ? $name : $this->resolveClassName($name));
-            // 指针后缀：c.char* / Color*（仅类型上下文）
-            while ($this->match(TokenKind::Star)) {
-                $ref = new TypeRef($ref->name, $ref->elem, true);
-            }
-            return $ref->withPos($t->pos);
+            return new TypeRef($this->resolveClassName($name))->withPos($t->pos);
         }
 
         $this->errHere('期望类型');
         $this->next();
         return new TypeRef('<error>')->withPos($t->pos);
+    }
+
+    /** fn(T, U): R 函数类型；参数只写类型（不带 $ 变量名）。 */
+    private function parseFnTypeRef(): TypeRef
+    {
+        $t = $this->expect(TokenKind::KwFn, "'fn'");
+        $this->expect(TokenKind::Lparen, "'('");
+        $params = [];
+        if (!$this->is(TokenKind::Rparen)) {
+            while (true) {
+                if ($this->is(TokenKind::Var)) {
+                    $this->errHere('fn 类型参数只写类型，不带 $ 变量名');
+                }
+                $params[] = $this->parseTypeRef();
+                if (!$this->match(TokenKind::Comma)) {
+                    break;
+                }
+            }
+        }
+        $this->expect(TokenKind::Rparen, "')'");
+        $this->expect(TokenKind::Colon, "':'（fn 类型必须写返回类型）");
+        $ret = $this->parseTypeRef();
+        return new TypeRef('fn', null, false, false, $params, $ret)->withPos($t->pos);
     }
 }

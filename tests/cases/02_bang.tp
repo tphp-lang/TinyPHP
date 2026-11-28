@@ -1,0 +1,12 @@
+// expect:
+// risky ok
+
+function risky(): !
+{
+    echo "risky ok\n";
+}
+
+function main(): void
+{
+    risky();
+}

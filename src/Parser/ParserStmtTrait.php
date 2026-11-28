@@ -242,25 +242,67 @@ trait ParserStmtTrait
 
     /**
      * 语句是否为局部变量声明。
-     * Ident 开头时需要前瞻区分：`Dog $d = ...` 是声明，
-     * `Counter::$x = ...` / `foo()` 是表达式语句。
+     * Ident / ? / fn 开头时需要前瞻区分：`Dog $d`、`?int $x`、`int[] $a`、
+     * `fn(int): int $f` 是声明；`Counter::$x` / `foo()` / `fn() => 1` 是表达式语句。
      */
     private function stmtStartsDecl(): bool
     {
         $kind = $this->peekKind();
         if ($kind === TokenKind::Ident) {
-            $i = 1;
-            // c.i8 $x = ...（c.* 别名）
-            if ($this->peekKindAt($i) === TokenKind::Dot && $this->peekKindAt($i + 1) === TokenKind::Ident) {
-                $i += 2;
-            }
-            // 指针后缀：Dog* / c.char*（可多个星）
-            while ($this->peekKindAt($i) === TokenKind::Star) {
-                $i++;
-            }
-            return $this->peekKindAt($i) === TokenKind::Var;
+            return $this->peekKindAt(1) === TokenKind::Var;
+        }
+        if ($kind === TokenKind::Question || $kind === TokenKind::KwFn) {
+            return $this->typeDeclLookahead(1);
         }
         return $kind->isTypeStart();
+    }
+
+    /**
+     * 从 offset 起前瞻一段「类型 token 序列」后是否紧跟变量名。
+     * 类型 token 集：内置类型关键字 / Ident / \ / ? / : / []；`(` 按配对整体跳过
+     *（fn 类型参数与括号组合）。`fn() => 1` 这类表达式因 `=>` 不在集合内而返回 false。
+     */
+    private function typeDeclLookahead(int $offset): bool
+    {
+        $i = $offset;
+        while (true) {
+            $k = $this->peekKindAt($i);
+            if ($k === TokenKind::Var) {
+                return true;
+            }
+            if ($k === TokenKind::Lparen || $k === TokenKind::Lbracket) {
+                // 配对整体跳过（fn 参数列表 / T[] 后缀 / 括号组合）
+                $close = $k === TokenKind::Lparen ? TokenKind::Rparen : TokenKind::Rbracket;
+                $depth = 0;
+                while (true) {
+                    $ki = $this->peekKindAt($i);
+                    if ($ki === TokenKind::Eof) {
+                        return false;
+                    }
+                    if ($ki === $k) {
+                        $depth++;
+                    } elseif ($ki === $close) {
+                        $depth--;
+                        if ($depth === 0) {
+                            $i++;
+                            break;
+                        }
+                    }
+                    $i++;
+                }
+                continue;
+            }
+            if (in_array($k, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
+                TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
+                TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
+                TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString, TokenKind::KwVoid,
+                TokenKind::KwNull, TokenKind::KwSelf, TokenKind::Ident, TokenKind::Backslash,
+                TokenKind::Question, TokenKind::Colon, TokenKind::KwFn], true)) {
+                $i++;
+                continue;
+            }
+            return false;
+        }
     }
 
     /** 函数内常量：const [TYPE] NAME = 字面量; */

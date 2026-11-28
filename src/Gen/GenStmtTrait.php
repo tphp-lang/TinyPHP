@@ -211,13 +211,9 @@ trait GenStmtTrait
             && $this->table->isClass($s->init->type) && $type !== $s->init->type) {
             $init = '(' . $this->cType($type) . ')(' . $init . ')';
         }
-        // object 声明：类实例零成本指针转型；接口值取 .obj 解包
-        if ($s->init !== null && $this->table->isObject($type)) {
-            if ($this->needsIfaceUnwrap($s->init, $type)) {
-                $init = $this->genIfaceUnwrap($init);
-            } elseif ($this->table->isClass($s->init->type)) {
-                $init = '(' . $this->cType($type) . ')(' . $init . ')';
-            }
+        // ?T 声明初始化：T 提升 / null 直出（值类型 tag 结构回绕；引用型同指针）
+        if ($s->init !== null && $this->table->isNullable($type)) {
+            $init = $this->nullableWrap($init, $type, $s->init);
         }
         // 接口声明：null → {0}；类实例 → 包 itab 胖指针
         if ($this->table->isInterface($type)) {
@@ -265,13 +261,9 @@ trait GenStmtTrait
                 $text = $this->genIfaceWrap($s->expr, $text, $this->curRet);
             }
         }
-        // 返回 object 而表达式是接口：取 .obj 解包；类是零成本指针转型
-        if ($this->table->isObject($this->curRet)) {
-            if ($this->needsIfaceUnwrap($s->expr, $this->curRet)) {
-                $text = $this->genIfaceUnwrap($text);
-            } elseif ($this->table->isClass($s->expr->type)) {
-                $text = '(' . $this->cType($this->curRet) . ')(' . $text . ')';
-            }
+        // 返回 ?T：值类型 tag 回绕（引用型同指针；引用型 null → NULL 直出）
+        if ($this->table->isNullable($this->curRet)) {
+            $text = $this->nullableWrap($text, $this->curRet, $s->expr);
         }
         $heap = $this->isHeapType($s->expr->type);
         if ($heap && $s->expr instanceof \Tphp\Ast\expr\VarExpr) {
@@ -429,11 +421,7 @@ trait GenStmtTrait
             $struct = Names::classStruct($this->table->className($elem));
             return $struct . '* ' . $val . ' = (' . $struct . '*)tphp_arr_get_obj(' . $arr . ', ' . $i . ');';
         }
-        if ($this->table->isObject($elem)) {
-            return $this->elemCType($elem) . ' ' . $val . ' = (' . $this->elemCType($elem)
-                . ')tphp_arr_get_obj(' . $arr . ', ' . $i . ');';
-        }
-        // c.* 标量：按原始字节读取
+        // 其他标量：按原始字节读取
         $ctype = $this->elemCType($elem);
         return $ctype . ' ' . $val . ";\n"
             . $this->indentText() . 'tphp_arr_get_raw(' . $arr . ', ' . $i . ', &' . $val . ');';

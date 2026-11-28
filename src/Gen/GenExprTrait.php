@@ -56,6 +56,9 @@ trait GenExprTrait
     /** @var list<array{int, string}> 待生成的 dump 函数体（嵌套时延后） */
     private array $pendingDumps = [];
 
+    /** @var array<string, bool> 已生成的具名函数适配 thunk */
+    private array $fnAdapterEmitted = [];
+
     // ------------------------------------------------------------------ 分发
 
     private function genExpr(Expr $e): string
@@ -77,6 +80,9 @@ trait GenExprTrait
         }
         if ($e instanceof InterpStr) {
             return $this->genInterp($e);
+        }
+        if ($e instanceof NameExpr && $e->fnAdapter !== null) {
+            return $this->genNamedFnAdapter($e);
         }
         if ($e instanceof VarExpr) {
             return $this->varReadText($e);
@@ -200,6 +206,9 @@ trait GenExprTrait
 
     private function pushCall(string $arr, int $elem, string $value, ?Expr $item = null): string
     {
+        if ($this->table->isNullable($elem)) {
+            $value = $this->nullableWrap($value, $elem, $item);
+        }
         if ($elem === Type::I_INT) {
             return 'tphp_arr_push_int(' . $arr . ', ' . $value . ')';
         }
@@ -219,13 +228,6 @@ trait GenExprTrait
             return 'tphp_arr_push_arr(' . $arr . ', ' . $value . ')';
         }
         if ($this->table->isClass($elem)) {
-            return 'tphp_arr_push_obj(' . $arr . ', ' . $value . ')';
-        }
-        if ($this->table->isObject($elem)) {
-            // object 元素复用对象指针通路；接口值需先取 .obj 解包
-            if ($item !== null && $this->needsIfaceUnwrap($item, $elem)) {
-                $value = $this->genIfaceUnwrap($value);
-            }
             return 'tphp_arr_push_obj(' . $arr . ', ' . $value . ')';
         }
         if ($item !== null && $this->needsIfaceWrap($item, $elem)) {
@@ -273,10 +275,7 @@ trait GenExprTrait
             $struct = Names::classStruct($this->table->className($elem));
             return '((' . $struct . '*)tphp_arr_get_obj(' . $base . ', ' . $idx . '))';
         }
-        if ($this->table->isObject($elem)) {
-            return '((' . $this->elemCType($elem) . ')tphp_arr_get_obj(' . $base . ', ' . $idx . '))';
-        }
-        // c.* 标量：语句表达式读取
+        // 其他标量（i8~u64 / f32/f64 之外的路径冗余兜底）：语句表达式读取
         $ctype = $this->elemCType($elem);
         return '({ ' . $ctype . ' __e; tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__e); __e; })';
     }
@@ -327,11 +326,12 @@ trait GenExprTrait
             case TokenKind::Percent:
                 // 整数除法/取模：右值为 0 在 C 下是硬件异常/UB，插 panic 检查
                 //（浮点走 IEEE 除零语义，不查）。右值为非零字面量时零开销直出。
-                if ($lt === Type::I_INT && $rt === Type::I_INT
+                if ($this->table->isIntLike($lt) && $this->table->isIntLike($rt)
                     && !($e->right instanceof IntLit && $e->right->value !== 0)) {
                     $msg = $op === TokenKind::Slash ? 'division by zero' : 'modulo by zero';
-                    return '({ int32_t __d = (' . $r . '); if (__d == 0) { tphp_panic("' . $msg
-                        . '"); } (' . $l . ') ' . $this->opText($op) . ' __d; })';
+                    $ct = $this->cType($e->type);
+                    return '({ ' . $ct . ' __d = (' . $ct . ')(' . $r . '); if (__d == 0) { tphp_panic("'
+                        . $msg . '"); } (' . $ct . ')(' . $l . ') ' . $this->opText($op) . ' __d; })';
                 }
                 return '((' . $l . ') ' . $this->opText($op) . ' (' . $r . '))';
 
@@ -342,6 +342,10 @@ trait GenExprTrait
                 if ($this->table->isInterface($lt) || $this->table->isInterface($rt)) {
                     return $this->ifaceCompare($lt, $rt, $l, $r, $e);
                 }
+                $opt = $this->nullableValueVsNull($lt, $rt, $e, $l, $r);
+                if ($opt !== null) {
+                    return '(!(' . $opt . ').ok)'; // 值型 ?T == null：ok=false 即为 null
+                }
                 if ($lt === Type::I_STRING || $rt === Type::I_STRING) {
                     return 'tphp_str_eq(' . $l . ', ' . $r . ')';
                 }
@@ -351,6 +355,10 @@ trait GenExprTrait
                 if ($this->table->isInterface($lt) || $this->table->isInterface($rt)) {
                     // ifaceCompare 已按 $e->op 生成 != ，不能再取反（否则双重否定）
                     return $this->ifaceCompare($lt, $rt, $l, $r, $e);
+                }
+                $opt = $this->nullableValueVsNull($lt, $rt, $e, $l, $r);
+                if ($opt !== null) {
+                    return '(bool)(' . $opt . ').ok'; // 值型 ?T != null：ok=true 即有值
                 }
                 if ($lt === Type::I_STRING || $rt === Type::I_STRING) {
                     return '(!tphp_str_eq(' . $l . ', ' . $r . '))';
@@ -372,13 +380,17 @@ trait GenExprTrait
                 }
                 return '(' . $l . ' ' . $this->opText($op) . ' ' . $r . ')';
 
-            default:
-                // c.* 浮点混入时统一按 f64 运算
-                if ($e->type === Type::I_DOUBLE
-                    && ($this->isCTypeName($lt) || $this->isCTypeName($rt))) {
-                    return '((double)(' . $l . ') ' . $this->opText($op) . ' (double)(' . $r . '))';
+            case TokenKind::Plus:
+                if ($lt === Type::I_STRING && $rt === Type::I_STRING) {
+                    return 'tphp_str_concat(' . $l . ', ' . $r . ')'; // string + string = 拼接（规范 06/16 章）
                 }
-                return '((' . $l . ') ' . $this->opText($op) . ' (' . $r . '))';
+                // fallthrough
+            default:
+                // 混合精度提升（u32+i32→i64、i32×f32→f32）：操作数按结果类型转型
+                $ct = $this->cType($e->type);
+                $lc = $lt !== $e->type ? '(' . $ct . ')(' . $l . ')' : '(' . $l . ')';
+                $rc = $rt !== $e->type ? '(' . $ct . ')(' . $r . ')' : '(' . $r . ')';
+                return '(' . $lc . ' ' . $this->opText($op) . ' ' . $rc . ')';
         }
     }
 
@@ -486,11 +498,6 @@ trait GenExprTrait
         }
         $lines[] = $this->indentText() . '})';
         return implode("\n", $lines);
-    }
-
-    private function isCTypeName(int $code): bool
-    {
-        return $this->table->kindOf($code) === \Tphp\Table\TypeKind::Ctype;
     }
 
     private function opText(TokenKind $op): string
@@ -640,7 +647,7 @@ trait GenExprTrait
             $this->rcUnrefStmt($lv, $ft);      // 先释放旧值
             if ($this->table->isInterface($ft)) {
                 $this->w($lv . ' = (TphpIface){ NULL, NULL };');
-            } elseif ($this->table->isCallable($ft)) {
+            } elseif ($this->table->isFnType($ft)) {
                 $this->w($lv . ' = (Callable){0};');
             } else {
                 $this->w($lv . ' = NULL;');
@@ -680,22 +687,18 @@ trait GenExprTrait
                 && $e->type !== $e->value->type) {
                 $value = '(' . $this->cType($e->type) . ')(' . $value . ')';
             }
-            // 类 → object：零成本指针转型（对象头位于偏移 0）
-            if ($this->table->isObject($e->type) && $this->table->isClass($e->value->type)) {
-                $value = '(' . $this->cType($e->type) . ')(' . $value . ')';
-            }
-            // 接口 → object：取胖指针的 .obj 解包
-            if ($this->needsIfaceUnwrap($e->value, $e->type)) {
-                $value = $this->genIfaceUnwrap($value);
-            }
             // 类 → 接口：包 itab 胖指针
             if ($this->needsIfaceWrap($e->value, $e->type)) {
                 $value = $this->genIfaceWrap($e->value, $value, $e->type);
             }
-            // callable / 接口 ← null 需要 zero 结构体而不是 NULL 指针
-            if (($this->table->isCallable($e->type) || $this->table->isInterface($e->type))
+            // fn 类型 / 接口 ← null 需要 zero 结构体而不是 NULL 指针
+            if (($this->table->isFnType($e->type) || $this->table->isInterface($e->type))
                 && $e->value instanceof NullLit) {
                 return $lv . ' = ' . $this->zeroOfRef($e->type);
+            }
+            // ?T ← T / null：值类型 tag 结构回绕（引用型 ?T 同指针，无需包装）
+            if ($this->table->isNullable($e->type)) {
+                $value = $this->nullableWrap($value, $e->type, $e->value);
             }
             if (!$this->isHeapType($e->type)) {
                 return $lv . ' = ' . $value;
@@ -761,6 +764,9 @@ trait GenExprTrait
         $base = $this->genExpr($target->base);
         $idx = $this->genExpr($target->index);
         $elem = $this->table->arrayElemOf($target->base->type);
+        if ($this->table->isNullable($elem)) {
+            $value = $this->nullableWrap($value, $elem, $valueExpr);
+        }
         if ($elem === Type::I_INT) {
             return 'tphp_arr_set_int(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
@@ -782,13 +788,7 @@ trait GenExprTrait
         if ($this->table->isClass($elem)) {
             return 'tphp_arr_set_obj(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
-        if ($this->table->isObject($elem)) {
-            if ($valueExpr !== null && $this->needsIfaceUnwrap($valueExpr, $elem)) {
-                $value = $this->genIfaceUnwrap($value);
-            }
-            return 'tphp_arr_set_obj(' . $base . ', ' . $idx . ', ' . $value . ')';
-        }
-        // c.* 标量元素
+        // 其他标量元素：取地址写入
         $ctype = $this->elemCType($elem);
         return '({ ' . $ctype . ' __wv = (' . $value . '); tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__wv); })';
     }
@@ -1006,8 +1006,8 @@ trait GenExprTrait
             if ($paramTypes !== null && isset($paramTypes[$i]) && $this->needsIfaceWrap($arg, $paramTypes[$i])) {
                 $text = $this->genIfaceWrap($arg, $text, $paramTypes[$i]);
             }
-            if ($paramTypes !== null && isset($paramTypes[$i]) && $this->needsIfaceUnwrap($arg, $paramTypes[$i])) {
-                $text = $this->genIfaceUnwrap($text);
+            if ($paramTypes !== null && isset($paramTypes[$i]) && $this->table->isNullable($paramTypes[$i])) {
+                $text = $this->nullableWrap($text, $paramTypes[$i], $arg);
             }
             $texts[] = $text;
         }
@@ -1191,16 +1191,57 @@ trait GenExprTrait
         return $this->table->isInterface($targetType) && $this->table->isClass($value->type);
     }
 
-    /** 接口 → object 需要取胖指针的 `.obj`（对象指针）。 */
-    private function needsIfaceUnwrap(Expr $value, int $targetType): bool
+    /**
+     * 具名函数适配 fn 类型形参（规范 04 章 apply(1, 2, sub)）：
+     * 每个（函数 × 签名）生成一个全局 thunk，参数与返回按目标 fn 签名直传。
+     */
+    private function genNamedFnAdapter(NameExpr $e): string
     {
-        return $this->table->isObject($targetType) && $this->table->isInterface($value->type);
+        $sig = $e->fnAdapter;
+        $key = Names::mangle($e->name) . '_' . implode('_', $sig['params']) . '_' . $sig['ret'];
+        $sym = 'tphp_fnadapter_' . $key;
+        if (!isset($this->fnAdapterEmitted[$key])) {
+            $this->fnAdapterEmitted[$key] = true;
+            $paramsC = [];
+            $argsC = [];
+            foreach ($sig['params'] as $i => $pt) {
+                $ct = $this->cType($pt);
+                $paramsC[] = $ct . ' a' . $i;
+                $argsC[] = 'a' . $i;
+            }
+            $paramsC[] = 'void* __env';
+            $plist = implode(', ', $paramsC);
+            $retC = $this->cType($sig['ret']);
+            $call = Names::fn($e->name) . '(' . implode(', ', $argsC) . ')';
+            $body = $sig['ret'] === Type::I_VOID ? $call . ';' : 'return (' . $retC . ')(' . $call . ');';
+            $this->sections['protos'] .= 'static ' . $retC . ' ' . $sym . '(' . $plist . ");\n";
+            $this->sections['closures'] .= 'static ' . $retC . ' ' . $sym . '(' . $plist . ")\n{\n    (void)__env;\n    " . $body . "\n}\n\n";
+        }
+        return '(Callable){ (void *)' . $sym . ', (void *)0 }';
     }
 
-    /** 零成本读取接口胖指针的 `.obj` 字段，得到裸对象指针。 */
-    private function genIfaceUnwrap(string $text): string
+    /**
+     * 值型 ?T 与 null 的比较：返回 tag 结构一侧的文本；不构成该形态返回 null。
+     * （引用型 ?T 与 null 是普通指针比较，走默认通路。）
+     */
+    private function nullableValueVsNull(int $lt, int $rt, BinaryExpr $e, string $l, string $r): ?string
     {
-        return '(' . $text . ').obj';
+        $nullSide = $lt === Type::I_NULL || $e->left instanceof NullLit;
+        $nullSideR = $rt === Type::I_NULL || $e->right instanceof NullLit;
+        if ($nullSide && !$nullSideR && $this->isNullableValue($rt)) {
+            return $r;
+        }
+        if ($nullSideR && !$nullSide && $this->isNullableValue($lt)) {
+            return $l;
+        }
+        return null;
+    }
+
+    /** 值型 ?T（tag 结构，非指针）。 */
+    private function isNullableValue(int $code): bool
+    {
+        return $this->table->isNullable($code)
+            && !$this->isRefLike($this->table->nullableElemOf($code));
     }
 
     private function genCast(CastExpr $e): string
@@ -1221,25 +1262,40 @@ trait GenExprTrait
             }
             return '((' . $src . ') != 0)';
         }
-        if ($tt === Type::I_ARRAY) {
-            return 'NULL';
+        if ($this->table->isIntLike($tt)) {
+            // 整型转换：超范围 panic（规范 16 章）；浮点/字符串源先转 double 再查范围
+            $cc = $this->table->cnames[$tt];
+            if ($this->table->isFloatLike($st) || $st === Type::I_STRING) {
+                $v = $st === Type::I_STRING ? 'tphp_str_to_double(' . $src . ')' : '(double)(' . $src . ')';
+                return $this->castFromDouble($cc, $v);
+            }
+            $fn = match ($cc) {
+                'int8_t' => 'tphp_cast_i8', 'int16_t' => 'tphp_cast_i16', 'int32_t' => 'tphp_cast_i32',
+                'int64_t' => 'tphp_cast_i64', 'uint8_t' => 'tphp_cast_u8', 'uint16_t' => 'tphp_cast_u16',
+                'uint32_t' => 'tphp_cast_u32', 'uint64_t' => 'tphp_cast_u64',
+                default => 'tphp_cast_i32',
+            };
+            return $fn . '((int64_t)(' . $src . '))';
         }
-        if ($this->table->isCallable($tt)) {
-            return '(Callable){0}';
-        }
-        if ($this->table->isCPointer($tt)) {
-            // c.ptr / 指针 → 指针
+        if ($this->table->isFloatLike($tt)) {
             return '((' . $this->cType($tt) . ')(' . $src . '))';
         }
-        if ($this->table->isIntLike($tt) || $this->table->isFloatLike($tt)) {
-            $ctype = $this->cType($tt);
-            if ($st === Type::I_STRING) {
-                // 字符串 → 数值：整型走 strtol，浮点走 strtod
-                $conv = $this->table->isIntLike($tt) ? 'tphp_str_to_int' : 'tphp_str_to_double';
-                return '((' . $ctype . ')' . $conv . '(' . $src . '))';
-            }
-            return '((' . $ctype . ')(' . $src . '))';
-        }
         return '(' . $src . ')';
+    }
+
+    /** 浮点/字符串 → 整型：向零截断后范围检查（u64 需单独处理负值）。 */
+    private function castFromDouble(string $cc, string $v): string
+    {
+        return match ($cc) {
+            'int8_t' => 'tphp_cast_i8(tphp_cast_ifromf(' . $v . ', -128, 127))',
+            'int16_t' => 'tphp_cast_i16(tphp_cast_ifromf(' . $v . ', -32768, 32767))',
+            'int32_t' => 'tphp_cast_i32(tphp_cast_ifromf(' . $v . ', INT32_MIN, INT32_MAX))',
+            'int64_t' => 'tphp_cast_ifromf(' . $v . ', INT64_MIN, INT64_MAX)',
+            'uint8_t' => 'tphp_cast_u8(tphp_cast_ifromf(' . $v . ', 0, UINT8_MAX))',
+            'uint16_t' => 'tphp_cast_u16(tphp_cast_ifromf(' . $v . ', 0, UINT16_MAX))',
+            'uint32_t' => 'tphp_cast_u32(tphp_cast_ifromf(' . $v . ', 0, UINT32_MAX))',
+            'uint64_t' => '(((' . $v . ') < 0.0) ? (tphp_panic("cast overflow: 负值不能转换为 u64"), (uint64_t)0) : tphp_cast_u64((int64_t)(' . $v . ')))',
+            default => '(int64_t)(' . $v . ')',
+        };
     }
 }

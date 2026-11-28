@@ -1,0 +1,6 @@
+// expect-error: 不可比较
+function main(): void
+{
+    int $a = 1;
+    echo $a == null;
+}

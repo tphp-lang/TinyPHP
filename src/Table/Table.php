@@ -9,7 +9,8 @@ use Tphp\Type\Type;
 /**
  * 全局符号表。
  *
- * 持有全部类型信息：内置类型、c.* 别名、array<T> 实例、类。
+ * 持有全部类型信息：内置类型（i8~u64/f32/f64/bool/string/void/null）、
+ * 派生类型实例（T[] / fn(...): R / ?T）、类与接口。
  * Checker 与 Gen 之间只传递 int 类型和这张表——没有任何平行的类型定义。
  */
 final class Table
@@ -17,23 +18,29 @@ final class Table
     /** @var array<int, TypeKind> 类型码 → 种类 */
     public array $kinds = [];
 
-    /** @var array<int, string> 类型码 → C 类型名（数组为 Array*，类为 tphp_class_X*） */
+    /** @var array<int, string> 类型码 → C 类型名（数组为 Array，类为 tphp_class_X） */
     public array $cnames = [];
 
-    /** @var array<string, int> 类型名 → 类型码 */
+    /** @var array<string, int> 类型名 → 类型码（不含派生类型实例） */
     public array $byName = [];
 
-    /** @var array<int, int> array<T> 码 → 元素类型码 */
+    /** @var array<int, int> T[] 码 → 元素类型码 */
     public array $arrayElems = [];
+
+    /** @var array<int, int> ?T 码 → 元素类型码 */
+    public array $nullableElems = [];
+
+    /** @var array<int, list<int>> fn 类型码 → 参数类型码 */
+    public array $fnParams = [];
+
+    /** @var array<int, int> fn 类型码 → 返回类型码 */
+    public array $fnRets = [];
 
     /** @var array<string, ClassSymbol> 类名 → 符号 */
     public array $classes = [];
 
     /** @var array<string, InterfaceSymbol> 接口名 → 符号 */
     public array $ifaces = [];
-
-    /** @var array<string, int> C 指针类型缓存：'T*' → 类型码 */
-    private array $pointers = [];
 
     /** @var array<string, FnSymbol> 函数名 → 符号（含内置 len/dump） */
     public array $fns = [];
@@ -55,32 +62,29 @@ final class Table
     }
 
     private int $nextClass = Type::I_CLASS_BASE;
-    private int $nextCtype = Type::I_CTYPE_BASE;
+    private int $nextDerived = Type::I_DERIVED_BASE;
+
+    /** @var array<int, int> T[] / ?T 实例缓存：元素码 → 实例码 */
+    private array $arrCache = [];
+    private array $nullableCache = [];
+
+    /** @var array<string, int> fn 类型实例缓存：签名键 → 实例码 */
+    private array $fnCache = [];
 
     public function __construct()
     {
         foreach (Type::BUILTIN_NAMES as $code => $name) {
             $this->registerBuiltin($code, $name);
         }
-        // 'double' 是 float（f64）的别名（PHP (double) 强转习惯）
-        $this->byName['double'] = Type::I_DOUBLE;
+        // 语言别名（规范 05 章）：i32/f32 与 int/float 是同一类型码的两种写法
+        foreach (Type::ALIAS_NAMES as $name => $code) {
+            $this->byName[$name] = $code;
+        }
         $this->cnames[Type::I_STRING] = 'String';
         $this->cnames[Type::I_ARRAY] = 'Array';
         $this->cnames[Type::I_NULL] = 'void*'; // null 类型 = C 空指针
 
-        // object：裸对象指针（种类 Object，C 名 TphpObjHead*；Gen 的 cType 会补 *）
-        $this->kinds[Type::I_OBJECT] = TypeKind::Object;
-        $this->cnames[Type::I_OBJECT] = 'TphpObjHead';
-
-        // c.* 别名（doc/type.md）
-        foreach (Type::C_ALIASES as $name => $cname) {
-            $code = $this->nextCtype++;
-            $this->kinds[$code] = TypeKind::Ctype;
-            $this->cnames[$code] = $cname;
-            $this->byName[$name] = $code;
-        }
-
-        // 内置极小函数集
+        // 内置极小函数集（阶段 5/8 重排为规范内置：println/print/printf/strval/...）
         $this->fns['len'] = new FnSymbol('len', isBuiltin: true);
         $this->fns['var_dump'] = new FnSymbol('var_dump', isBuiltin: true);
         $this->fns['unset'] = new FnSymbol('unset', isBuiltin: true); // 类实例属性删除（语言构造）
@@ -89,49 +93,118 @@ final class Table
 
     private function registerBuiltin(int $code, string $name): void
     {
-        $this->kinds[$code] = TypeKind::Builtin;
+        $this->kinds[$code] = isset(Type::INT_TYPES[$code])
+            ? TypeKind::IntType
+            : (isset(Type::FLOAT_TYPES[$code]) ? TypeKind::FloatType : TypeKind::Builtin);
         $this->byName[$name] = $code;
-        // C 类型名按代码映射：float（f64）的 C 类型是 double，c.f32（f32）的 C 类型是 float
         $this->cnames[$code] = match ($code) {
-            Type::I_INT => 'int32_t',
-            Type::I_FLOAT => 'float',
-            Type::I_DOUBLE => 'double',
+            Type::I_I8 => 'int8_t',
+            Type::I_I16 => 'int16_t',
+            Type::I_I32 => 'int32_t',
+            Type::I_I64 => 'int64_t',
+            Type::I_U8 => 'uint8_t',
+            Type::I_U16 => 'uint16_t',
+            Type::I_U32 => 'uint32_t',
+            Type::I_U64 => 'uint64_t',
+            Type::I_F32 => 'float',
+            Type::I_F64 => 'double',
             Type::I_BOOL => 'bool',
             Type::I_VOID => 'void',
-            Type::I_CALLABLE => 'Callable',
             default => $name,
         };
     }
 
     // ------------------------------------------------------------- 类型操作
 
-    /** 按名字解析内置类型 / c.* 别名（不含类与 array<T>）。 */
+    /** 按名字解析内置类型（不含类与派生类型实例）。 */
     public function findNamed(string $name): ?int
     {
         return $this->byName[$name] ?? null;
     }
 
-    /** 取出（或注册）array<T> 类型码，同一元素类型只注册一次。 */
+    /** 取出（或注册）T[] 类型码，同一元素类型只注册一次。 */
     public function arrayOf(int $elem): int
     {
         if ($elem === Type::NONE) {
             return Type::I_ARRAY;
         }
-        $key = 'array<' . $elem . '>';
-        if (isset($this->byName[$key])) {
-            return $this->byName[$key];
+        if (isset($this->arrCache[$elem])) {
+            return $this->arrCache[$elem];
         }
-        $code = $this->nextCtype++;
+        $code = $this->nextDerived++;
         $this->kinds[$code] = TypeKind::ArrayOf;
         $this->cnames[$code] = 'Array';
         $this->arrayElems[$code] = $elem;
-        $this->byName[$key] = $code;
+        $this->arrCache[$elem] = $code;
         return $code;
     }
 
     public function arrayElemOf(int $code): int
     {
         return $this->arrayElems[$code] ?? Type::NONE;
+    }
+
+    /** 取出（或注册）?T 类型码。引用类型 = 可空指针；值类型 = tag 结构。 */
+    public function nullableOf(int $elem): int
+    {
+        if (isset($this->nullableCache[$elem])) {
+            return $this->nullableCache[$elem];
+        }
+        $code = $this->nextDerived++;
+        $this->kinds[$code] = TypeKind::Nullable;
+        $this->nullableElems[$code] = $elem;
+        $this->nullableCache[$elem] = $code;
+        return $code;
+    }
+
+    public function nullableElemOf(int $code): int
+    {
+        return $this->nullableElems[$code] ?? Type::NONE;
+    }
+
+    /** 取出（或注册）fn(T, U): R 函数类型码。 */
+    public function fnTypeOf(array $params, int $ret): int
+    {
+        $key = 'fn(' . implode(',', $params) . '):' . $ret;
+        if (isset($this->fnCache[$key])) {
+            return $this->fnCache[$key];
+        }
+        $code = $this->nextDerived++;
+        $this->kinds[$code] = TypeKind::FnType;
+        $this->cnames[$code] = 'Callable'; // 运行时统一两字段结构（fn 指针 + env）
+        $this->fnParams[$code] = $params;
+        $this->fnRets[$code] = $ret;
+        $this->fnCache[$key] = $code;
+        return $code;
+    }
+
+    public function fnParamsOf(int $code): array
+    {
+        return $this->fnParams[$code] ?? [];
+    }
+
+    public function fnRetOf(int $code): int
+    {
+        return $this->fnRets[$code] ?? Type::NONE;
+    }
+
+    /** fn 类型签名是否完全一致（参数逐一同型 + 返回同型；fn 类型不变型）。 */
+    public function fnSigEqual(int $a, int $b): bool
+    {
+        if ($a === $b) {
+            return true;
+        }
+        $pa = $this->fnParamsOf($a);
+        $pb = $this->fnParamsOf($b);
+        if (count($pa) !== count($pb) || $this->fnRetOf($a) !== $this->fnRetOf($b)) {
+            return false;
+        }
+        foreach ($pa as $i => $p) {
+            if ($p !== $pb[$i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------- 分类判定
@@ -143,26 +216,12 @@ final class Table
 
     public function isIntLike(int $code): bool
     {
-        if ($code === Type::I_INT) {
-            return true;
-        }
-        if ($this->kindOf($code) !== TypeKind::Ctype) {
-            return false;
-        }
-        $name = array_search($code, $this->byName, true);
-        return is_string($name) && in_array($name, Type::C_INT_ALIASES, true);
+        return $this->kindOf($code) === TypeKind::IntType;
     }
 
     public function isFloatLike(int $code): bool
     {
-        if ($code === Type::I_FLOAT || $code === Type::I_DOUBLE) {
-            return true;
-        }
-        if ($this->kindOf($code) !== TypeKind::Ctype) {
-            return false;
-        }
-        $name = array_search($code, $this->byName, true);
-        return is_string($name) && in_array($name, Type::C_FLOAT_ALIASES, true);
+        return $this->kindOf($code) === TypeKind::FloatType;
     }
 
     public function isNumeric(int $code): bool
@@ -170,7 +229,7 @@ final class Table
         return $this->isIntLike($code) || $this->isFloatLike($code);
     }
 
-    /** 标量：可隐式转字符串的值（echo / . 拼接）。 */
+    /** 标量：可隐式转字符串的值（echo / 插值）。 */
     public function isScalar(int $code): bool
     {
         return $this->isNumeric($code) || $code === Type::I_BOOL || $code === Type::I_STRING;
@@ -201,26 +260,23 @@ final class Table
         return $this->kindOf($code) === TypeKind::ClassType;
     }
 
-    /** object：裸对象指针（未收窄处无成员布局）。 */
-    public function isObject(int $code): bool
+    public function isNullable(int $code): bool
     {
-        return $this->kindOf($code) === TypeKind::Object;
+        return $this->kindOf($code) === TypeKind::Nullable;
     }
 
-    public function isCallable(int $code): bool
+    public function isFnType(int $code): bool
     {
-        return $code === Type::I_CALLABLE;
+        return $this->kindOf($code) === TypeKind::FnType;
     }
 
-    /** 引用类型：可以赋 null 的类型（指针/胖指针语义）。 */
+    /** 引用类型：堆引用语义（赋值共享）。可空性由 ?T 包装表达，与本判定无关。 */
     public function isRefType(int $code): bool
     {
         return $this->isArray($code)
             || $this->isClass($code)
             || $this->isInterface($code)
-            || $this->isObject($code)
-            || $this->isCallable($code)
-            || $code === Type::I_NULL;
+            || $this->isFnType($code);
     }
 
     public function className(int $code): string
@@ -265,37 +321,6 @@ final class Table
         return $this->kindOf($code) === TypeKind::InterfaceType;
     }
 
-    /** 取出（或注册）C 指针类型 T*。cname 使用基础类型的 C 名。 */
-    public function pointerOf(string $baseName, ?int $baseCode = null): int
-    {
-        $key = $baseName . '*';
-        if (isset($this->pointers[$key])) {
-            return $this->pointers[$key];
-        }
-        $code = $this->nextCtype++;
-        $cBase = $baseCode !== null && isset($this->cnames[$baseCode])
-            ? $this->cnames[$baseCode]
-            : (str_starts_with($baseName, 'c.')
-                // 裸 c.<name>*：引用 C 头文件里的 struct tag → struct <name>*
-                // （typedef 类型请用 c.ptr 强转）
-                ? 'struct ' . substr($baseName, 2)
-                : Type::mangleName($baseName));
-        // string 借用不可写：c.char* 以 const char* 表示
-        if ($cBase === 'char') {
-            $cBase = 'const char';
-        }
-        $this->kinds[$code] = TypeKind::CPointer;
-        $this->cnames[$code] = $cBase . '*';
-        $this->byName[$key] = $code;
-        $this->pointers[$key] = $code;
-        return $code;
-    }
-
-    public function isCPointer(int $code): bool
-    {
-        return $this->kindOf($code) === TypeKind::CPointer;
-    }
-
     public function interfaceByCode(int $code): ?InterfaceSymbol
     {
         return $this->isInterface($code)
@@ -320,8 +345,19 @@ final class Table
         if ($this->isClass($elem)) {
             return 2;
         }
-        if ($this->isObject($elem)) {
-            return 2; // object 元素同为对象指针，参与引用计数
+        if ($this->isNullable($elem)) {
+            // ?T 元素：引用型（数组/类/接口）与 T 同类；值型（int/string 等）为裸值
+            $inner = $this->nullableElemOf($elem);
+            if ($this->isArray($inner)) {
+                return 1;
+            }
+            if ($this->isClass($inner)) {
+                return 2;
+            }
+            if ($this->isInterface($inner)) {
+                return 3;
+            }
+            return 0;
         }
         if ($this->isInterface($elem)) {
             return 3;
@@ -342,12 +378,15 @@ final class Table
                 }
             }
         }
-        $found = array_search($code, $this->byName, true);
-        if (is_string($found) && $found !== '' && !str_starts_with($found, 'array<')) {
-            return $found;
-        }
         if ($this->isArray($code)) {
-            return 'array<' . $this->displayName($this->arrayElemOf($code)) . '>';
+            return $this->displayName($this->arrayElemOf($code)) . '[]';
+        }
+        if ($this->isNullable($code)) {
+            return '?' . $this->displayName($this->nullableElemOf($code));
+        }
+        if ($this->isFnType($code)) {
+            $ps = array_map(fn ($p) => $this->displayName($p), $this->fnParamsOf($code));
+            return 'fn(' . implode(', ', $ps) . '): ' . $this->displayName($this->fnRetOf($code));
         }
         if ($this->isClass($code)) {
             return $this->className($code);

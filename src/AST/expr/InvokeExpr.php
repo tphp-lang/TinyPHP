@@ -6,7 +6,7 @@ namespace Tphp\Ast\expr;
 
 use Tphp\Ast\Expr;
 
-/** 闭包调用：$f(args)。callee 必须是 VarExpr（callable 变量）。sig 由 Checker 回填。 */
+/** fn 类型变量调用：$f(args)。sig 由 Checker 按 fn 类型回填。 */
 final class InvokeExpr extends Expr
 {
     /** @var array{ret: int, params: list<int>}|null */

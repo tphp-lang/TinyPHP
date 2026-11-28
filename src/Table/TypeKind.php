@@ -7,11 +7,12 @@ namespace Tphp\Table;
 /** 类型条目的种类。 */
 enum TypeKind
 {
-    case Builtin;
-    case Ctype;       // c.* 别名，直接映射 C 原生标量
-    case ArrayOf;     // array<T> 实例
+    case Builtin;     // void / bool / string / null / 裸数组
+    case IntType;     // 整型族一等类型（i8~u64，含 int=i32）
+    case FloatType;   // 浮点族一等类型（f32/f64，含 float=f32）
+    case ArrayOf;     // T[] 实例
+    case FnType;      // fn(T, U): R 函数类型（替代旧 callable）
+    case Nullable;    // ?T 可空类型（引用类型 = 可空指针；值类型 = tag 结构）
     case ClassType;
     case InterfaceType;
-    case CPointer;    // c.T* / X* 派生指针类型
-    case Object;      // object：裸对象指针 TphpObjHead*
 }

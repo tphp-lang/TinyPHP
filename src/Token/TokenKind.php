@@ -69,19 +69,25 @@ enum TokenKind
     case KwEcho;
     case KwOr;
 
-    // 类型关键字
+    // 类型关键字（规范 05 章：i8~u64、f32/f64、int/float 为别名）
     case KwInt;
     case KwFloat;
-    case KwDouble;
+    case KwI8;
+    case KwI16;
+    case KwI32;
+    case KwI64;
+    case KwU8;
+    case KwU16;
+    case KwU32;
+    case KwU64;
+    case KwF32;
+    case KwF64;
     case KwBool;
     case KwString;
-    case KwArray;
     case KwFinal;
     case KwAbstract;
     case KwInstanceof;
-    case KwCallable;
     case KwVoid;
-    case KwObject;
 
     // 标点
     case Lparen;
@@ -141,12 +147,13 @@ enum TokenKind
     case ShlEq;
     case ShrEq;
 
-    /** 是否可作为类型声明的起始 Token。 */
+    /** 是否可作为类型声明的起始 Token（? 前缀与 fn 类型由 parseTypeRef 单独处理）。 */
     public function isTypeStart(): bool
     {
         return match ($this) {
-            self::KwInt, self::KwFloat, self::KwDouble, self::KwBool, self::KwString,
-            self::KwArray, self::KwCallable, self::KwVoid, self::KwNull, self::KwObject, self::Ident => true,
+            self::KwInt, self::KwFloat, self::KwI8, self::KwI16, self::KwI32, self::KwI64,
+            self::KwU8, self::KwU16, self::KwU32, self::KwU64, self::KwF32, self::KwF64,
+            self::KwBool, self::KwString, self::KwVoid, self::KwNull, self::Ident => true,
             default => false,
         };
     }

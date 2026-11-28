@@ -238,10 +238,6 @@ trait CheckStmtTrait
                     $s->expr->pos,
                 );
             }
-            // callable 返回 + 闭包字面量：签名挂到函数（调用点经 retClosureSig 流向接收变量）
-            if ($this->table->isCallable($ret) && $s->expr instanceof ClosureExpr) {
-                $this->curFn->retClosureSig = $s->expr->sig;
-            }
             return;
         }
 
@@ -253,7 +249,7 @@ trait CheckStmtTrait
         if ($s instanceof LocalConstStmt) {
             $type = $s->typeRef !== null ? $this->resolveTypeRef($s->typeRef) : Type::NONE;
             if ($type !== Type::NONE && !$this->table->isScalar($type)) {
-                $this->error('常量类型必须是标量（int/float/double/bool/string 或 c.* 标量）', $s->pos);
+                $this->error('常量类型必须是标量（int/i8~u64/float/f32/f64/bool/string）', $s->pos);
                 return;
             }
             if (!$this->isLiteralScalar($s->value) && $this->inferLiteralType($s->value) === Type::NONE) {
@@ -291,6 +287,15 @@ trait CheckStmtTrait
             if ($this->scope->findLocal($s->name) !== null) {
                 $this->error("变量 '\${$s->name}' 在同一作用域重复声明", $s->pos);
             }
+            if ($s->init === null
+                && ($this->table->isClass($type) || $this->table->isInterface($type))) {
+                // 规范 12/13 章：对象/接口没有默认值，必须初始化（可空语义请写 ?T）
+                $this->error(
+                    $this->table->displayName($type) . ' 类型变量必须初始化'
+                    . '（对象/接口没有默认值；可能为空请声明为 ?' . $this->table->displayName($type) . '）',
+                    $s->pos,
+                );
+            }
             if ($s->init !== null) {
                 if ($s->init instanceof ArrayLit && $this->table->isArray($type)) {
                     // 数组字面量借目标元素类型做上下文检查
@@ -302,7 +307,8 @@ trait CheckStmtTrait
                     if (!$this->assignableExpr($type, $s->init)) {
                         $this->error(
                             '初始化类型不匹配：期望 ' . $this->table->displayName($type)
-                            . '，得到 ' . $this->table->displayName($t) . $this->narrowHint($type, $t),
+                            . '，得到 ' . $this->table->displayName($t)
+                            . $this->narrowHint($type, $t) . $this->nullAssignHint($type, $s->init),
                             $s->init->pos,
                         );
                     }
@@ -310,7 +316,7 @@ trait CheckStmtTrait
             }
             $vs = new VarSymbol($s->name, $type, $s->pos);
             if ($s->init instanceof ClosureExpr) {
-                $vs->closureSig = $s->init->sig;
+                $vs->closureFn = $this->closureFns[$s->init] ?? null;
             }
             if (isset($this->boxedNames[$s->name])) {
                 $vs->boxed = true;

@@ -162,6 +162,7 @@ trait CheckDeclTrait
                     }
                     $fn = new FnSymbol($method->name, $method->ret?->pos);
                     $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
+                    $fn->mayPanic = $method->ret?->mayPanic ?? false;
                     $this->registerParams($fn, $method->params);
                     $sym->methods[$method->name] = $fn;
                 }
@@ -207,13 +208,18 @@ trait CheckDeclTrait
         if ($type === Type::NONE) {
             return false; // 类型解析已报错
         }
+        if ($this->table->isNullable($type)) {
+            // 规范 14 章：常量值不可变，null 常量没有意义
+            $this->error('常量不允许可空类型（const X:?int = null 编译不通过）', $pos);
+            return false;
+        }
         if ($explicit && $this->table->isScalar($type)) {
             return true;
         }
         if (!$explicit) {
             return $this->table->isScalar($type);
         }
-        $this->error('常量类型必须是标量（int/float/double/bool/string 或 c.* 标量）', $pos);
+        $this->error('常量类型必须是标量（int/i8~u64/float/f32/f64/bool/string）', $pos);
         return false;
     }
 
@@ -224,7 +230,7 @@ trait CheckDeclTrait
             return Type::I_INT;
         }
         if ($e instanceof FloatLit) {
-            return Type::I_DOUBLE;
+            return Type::I_F64;
         }
         if ($e instanceof StrLit) {
             return Type::I_STRING;
@@ -480,6 +486,7 @@ trait CheckDeclTrait
             );
         }
         $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
+        $fn->mayPanic = $method->ret?->mayPanic ?? false;
         $this->registerParams($fn, $method->params);
         $fn->body = $method->body;
         $fn->ordinal = ++$this->methodOrdinal;
@@ -688,6 +695,7 @@ trait CheckDeclTrait
                 }
                 $fn = new FnSymbol($fq, $decl->pos);
                 $fn->ret = $decl->ret !== null ? $this->resolveTypeRef($decl->ret) : Type::I_VOID;
+                $fn->mayPanic = $decl->ret?->mayPanic ?? false;
                 $this->registerParams($fn, $decl->params);
                 $this->table->fns[$fq] = $fn;
                 $this->registerCSymbol('tphp_' . Type::mangleName($fq), $fq, $decl->pos);
@@ -775,7 +783,6 @@ trait CheckDeclTrait
 
         foreach ($fn->params as $param) {
             $sym = new VarSymbol($param->name, $param->type, $param->pos);
-            $sym->closureSig = $param->closureSig;
             if (isset($this->boxedNames[$param->name])) {
                 $sym->boxed = true;
                 $param->boxed = true;
@@ -970,7 +977,7 @@ trait CheckDeclTrait
             return $type === Type::I_BOOL;
         }
         if ($inner instanceof NullLit) {
-            return $this->table->isRefType($type);
+            return $this->table->isNullable($type); // null 只能赋给 ?T
         }
         return false;
     }

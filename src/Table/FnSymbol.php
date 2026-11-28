@@ -17,8 +17,8 @@ final class FnSymbol
     /** @var list<ParamSymbol> */
     public array $params = [];
 
-    /** 返回类型为 callable 且 return 闭包字面量时记录其签名（sig 预流动遍回填）。 */
-    public ?array $retClosureSig = null;
+    /** `!T` / `: !` 返回类型：可能 panic（规范 14/15 章；阶段 6 接 err 传播）。 */
+    public bool $mayPanic = false;
 
     public function __construct(
         public readonly string $name,

@@ -6,6 +6,9 @@ namespace Tphp\Checker;
 
 use Tphp\Ast\Expr;
 use Tphp\Ast\expr\FloatLit;
+use Tphp\Ast\expr\IntLit;
+use Tphp\Ast\expr\NullLit;
+use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\File;
 use Tphp\Ast\expr\PropFetch;
 use Tphp\Ast\expr\TernaryExpr;
@@ -20,6 +23,7 @@ use Tphp\Table\Scope;
 use Tphp\Table\Table;
 use Tphp\Table\VarSymbol;
 use Tphp\Token\Pos;
+use Tphp\Token\TokenKind;
 use Tphp\Type\Type;
 
 /**
@@ -53,7 +57,7 @@ final class Checker
     /** 闭包签名预流动遍：只传播签名数据（错误丢弃），正式检查在其后。 */
     public bool $sigOnly = false;
 
-    /** @var \SplObjectStorage<ClosureExpr, FnSymbol> 闭包字面量 → FnSymbol（跨两遍记忆化：调用点回填的 callable 形参签名在 pass 2 存活） */
+    /** @var \SplObjectStorage<ClosureExpr, FnSymbol> 闭包字面量 → FnSymbol（跨两遍记忆化：类型码由参数声明决定，幂等） */
     private \SplObjectStorage $closureFns;
 
     public function __construct(
@@ -103,97 +107,161 @@ final class Checker
             }
             return $this->curClass->code;
         }
+        if ($ref->name === 'fn') {
+            // fn(T, U): R 函数类型
+            $params = [];
+            foreach ($ref->fnParams ?? [] as $p) {
+                $pc = $this->resolveTypeRef($p);
+                if ($pc === Type::NONE || $pc === Type::I_VOID) {
+                    $this->error('fn 类型的参数类型无效（不能是 void）', $p->pos);
+                    return Type::NONE;
+                }
+                $params[] = $pc;
+            }
+            $ret = $ref->fnRet !== null ? $this->resolveTypeRef($ref->fnRet) : Type::I_VOID;
+            if ($ret === Type::NONE) {
+                return Type::NONE;
+            }
+            return $this->table->fnTypeOf($params, $ret);
+        }
         if ($ref->name === 'array') {
             if ($ref->elem === null) {
                 return Type::I_ARRAY;
             }
             $elem = $this->resolveTypeRef($ref->elem);
             if ($elem === Type::NONE || $elem === Type::I_VOID) {
-                $this->error('array<T> 的元素类型无效', $ref->pos);
+                $this->error('T[] 的元素类型无效', $ref->pos);
                 return Type::NONE;
             }
-            return $this->table->arrayOf($elem);
-        }
-        // C 指针类型：T*（c.char* 等）
-        if ($ref->pointer) {
-            $baseCode = $this->table->findNamed($ref->name);
-            if ($baseCode !== null || str_contains($ref->name, '.')) {
-                return $this->table->pointerOf($ref->name, $baseCode);
-            }
-            $this->error("未知指针类型 '{$ref->name}*'", $ref->pos);
-            return Type::NONE;
+            $code = $this->table->arrayOf($elem);
+            return $ref->nullable ? $this->table->nullableOf($code) : $code;
         }
         $code = $this->table->findNamed($ref->name);
-        if ($code !== null) {
-            return $code;
+        if ($code === null) {
+            $class = $this->table->classes[$ref->name] ?? null;
+            if ($class !== null) {
+                $code = $class->code;
+            } else {
+                $iface = $this->table->ifaces[$ref->name] ?? null;
+                if ($iface !== null) {
+                    $code = $iface->code;
+                }
+            }
         }
-        $class = $this->table->classes[$ref->name] ?? null;
-        if ($class !== null) {
-            return $class->code;
+        if ($code === null) {
+            if ($ref->name !== '<error>') {
+                $this->error("未知类型 '{$ref->name}'", $ref->pos);
+            }
+            return Type::NONE;
         }
-        $iface = $this->table->ifaces[$ref->name] ?? null;
-        if ($iface !== null) {
-            return $iface->code;
+        if ($ref->nullable) {
+            // ?void 解析层已报错，这里不再重复；?null 不存在（null 是字面量不是类型）
+            if ($code === Type::I_VOID) {
+                return Type::NONE;
+            }
+            return $this->table->nullableOf($code);
         }
-        if ($ref->name !== '<error>') {
-            $this->error("未知类型 '{$ref->name}'", $ref->pos);
-        }
-        return Type::NONE;
+        return $code;
     }
 
-    /** 赋值/传参/返回的兼容性判定。 */
+    /** 赋值/传参/返回的兼容性判定（规范 14 章赋值方向表 + 05 章数值域）。 */
     private function assignable(int $dst, int $src): bool
     {
         if ($dst === $src) {
             return true;
         }
+        $t = $this->table;
+        // null 字面量 → ?T
         if ($src === Type::I_NULL) {
-            return $this->table->isRefType($dst);
+            return $t->isNullable($dst);
         }
-        // object 是「任意对象引用」的顶层类型：任意类/接口/object 均可赋给它
-        if ($dst === Type::I_OBJECT) {
-            return $this->table->isClass($src) || $this->table->isInterface($src) || $src === Type::I_OBJECT;
+        $dstN = $t->nullableElemOf($dst);
+        $srcN = $t->nullableElemOf($src);
+        // ?X ← ?Y：元素间兼容即可（含 ?X ← ?X 同码提前返回）
+        if ($dstN !== Type::NONE && $srcN !== Type::NONE) {
+            return $this->assignable($dstN, $srcN);
         }
-        // 空数组字面量可赋给任何 array<T>
-        if ($src === Type::I_ARRAY && $this->table->isArray($dst)) {
+        // ?X ← X：自动提升（T 的值 → ?T 变量）
+        if ($dstN !== Type::NONE) {
+            return $this->assignable($dstN, $src);
+        }
+        // X ← ?Y 禁止：必须先判空收窄（规范 14 章）
+        if ($srcN !== Type::NONE) {
+            return false;
+        }
+        // 空数组字面量可赋给任何 T[]
+        if ($src === Type::I_ARRAY && $t->isArray($dst)) {
             return true;
         }
-        if ($this->table->isIntLike($dst) && $this->table->isIntLike($src)) {
-            return $src === Type::I_INT; // int 可宽化到任何整型别名；别名之间需显式强转
+        // 数值：源值域 ⊆ 目标值域（整数→浮点视为可容纳）
+        if ($t->isNumeric($dst) && $t->isNumeric($src)) {
+            return $this->narrowableNumeric($dst, $src);
         }
-        if ($this->table->isFloatLike($dst) && $this->table->isIntLike($src)) {
-            return true; // 整数 → 浮点宽化
+        // fn 类型：签名完全一致（不变型）
+        if ($t->isFnType($dst) && $t->isFnType($src)) {
+            return $t->fnSigEqual($dst, $src);
         }
-        if ($dst === Type::I_DOUBLE && $src === Type::I_FLOAT) {
-            return true;
-        }
-        // c.f32 → float(f64) 是宽化；反方向收窄会损失精度，仅字面量豁免（见 assignableExpr）
-        if ($this->table->isClass($dst) && $this->table->isClass($src)) {
-            $sc = $this->table->classByCode($src);
-            return $sc !== null && $sc->isSubclassOf($this->table->classByCode($dst));
+        if ($t->isClass($dst) && $t->isClass($src)) {
+            $sc = $t->classByCode($src);
+            return $sc !== null && $sc->isSubclassOf($t->classByCode($dst));
         }
         // 类 → 其实现的接口；接口 → 其父接口
-        if ($this->table->isInterface($dst)) {
-            $di = $this->table->interfaceByCode($dst);
-            if ($this->table->isClass($src)) {
-                $sc = $this->table->classByCode($src);
+        if ($t->isInterface($dst)) {
+            $di = $t->interfaceByCode($dst);
+            if ($t->isClass($src)) {
+                $sc = $t->classByCode($src);
                 return $sc !== null && $di !== null && $this->classImplements($sc, $di);
             }
-            if ($this->table->isInterface($src)) {
-                $si = $this->table->interfaceByCode($src);
+            if ($t->isInterface($src)) {
+                $si = $t->interfaceByCode($src);
                 return $si !== null && $di !== null && $si->isSubinterfaceOf($di);
             }
         }
         return false;
     }
 
-    /** 表达式侧的兼容性判定：float → c.f32 收窄仅浮点字面量豁免（编译期取值，无计算误差传播）。 */
+    /** 隐式数值赋值：整数族按位宽与符号收纳，浮点只放宽。 */
+    private function narrowableNumeric(int $dst, int $src): bool
+    {
+        $t = $this->table;
+        if ($t->isFloatLike($dst)) {
+            return true; // 整数/浮点 → 更宽浮点（f32 ← 整数与 f32；f64 ← 一切数值）
+        }
+        if ($t->isFloatLike($src)) {
+            return false; // 浮点 → 整数必须显式 (T)
+        }
+        $bitsDst = self::INT_BITS[$dst];
+        $bitsSrc = self::INT_BITS[$src];
+        $signedDst = $dst <= Type::I_I64;
+        $signedSrc = $src <= Type::I_I64;
+        if ($signedDst === $signedSrc) {
+            return $bitsDst >= $bitsSrc;
+        }
+        // 无符号 → 有符号：有符号位宽必须严格大于（u8→i16 ✓；u8→i8 ✗；u32→i64 ✓）
+        return $signedDst && $bitsDst > $bitsSrc;
+    }
+
+    /** 各整型的位宽（符号由是否 ≤ I_I64 判定）。 */
+    private const INT_BITS = [
+        Type::I_I8 => 8, Type::I_I16 => 16, Type::I_I32 => 32, Type::I_I64 => 64,
+        Type::I_U8 => 8, Type::I_U16 => 16, Type::I_U32 => 32, Type::I_U64 => 64,
+    ];
+
+    /** 表达式侧的兼容性判定：字面量按编译期取值豁免（无误差传播）。 */
     private function assignableExpr(int $dst, Expr $src): bool
     {
         if ($this->assignable($dst, $src->type)) {
             return true;
         }
-        return $dst === Type::I_FLOAT && $src->type === Type::I_DOUBLE && $this->isFloatLiteral($src);
+        if ($dst === Type::I_F32 && $src->type === Type::I_F64 && $this->isFloatLiteral($src)) {
+            return true; // f64 浮点字面量 → f32（编译期取值）
+        }
+        // 整数字面量按值域吸附：u16 $x = 300、i8 $y = -100（规范 03 章按值检查）
+        $v = $this->intLiteralValue($src);
+        if ($v !== null && $this->table->isIntLike($dst) && $this->intLiteralFits($v, $dst)) {
+            return true;
+        }
+        return false;
     }
 
     /** 浮点字面量（含两个分支均为浮点字面量的三元表达式）。 */
@@ -205,12 +273,25 @@ final class Checker
         return $e instanceof TernaryExpr && $e->then instanceof FloatLit && $e->else instanceof FloatLit;
     }
 
-    /** float → c.f32 收窄被拒绝时的提示。 */
+    /** f64 → f32 收窄被拒绝时的提示。 */
     private function narrowHint(int $dst, int $src): string
     {
-        return $dst === Type::I_FLOAT && $src === Type::I_DOUBLE
-            ? '（float → c.f32 会损失精度，需显式 (c.f32) 强转）'
+        return $dst === Type::I_F32 && $src === Type::I_F64
+            ? '（f64 → f32 会损失精度，需显式 (f32) 强转）'
             : '';
+    }
+
+    /** null/可空值赋给非空类型被拒绝时的提示（规范 14 章赋值方向表）。 */
+    private function nullAssignHint(int $dst, Expr $value): string
+    {
+        $dn = $this->table->displayName($dst);
+        if ($value instanceof NullLit && !$this->table->isNullable($dst)) {
+            return '（null 不能赋给 ' . $dn . '，需声明为 ?' . $dn . '）';
+        }
+        if ($this->table->isNullable($value->type) && !$this->table->isNullable($dst)) {
+            return '（可空值需先判空收窄再赋给 ' . $dn . '）';
+        }
+        return '';
     }
 
     /** 直接自引用（$o->f = $o / $this->f = $this）必然形成引用循环，给出告警。 */
@@ -251,7 +332,6 @@ final class Checker
      * 返回收窄后的具体类 code；不构成合法收窄时返回 null。
      *
      * 硬边界：只能收窄回具体类。
-     *  - object（顶层对象引用）→ 任意具体类：C 表示同为裸对象指针，零成本
      *  - 类 K → K 自身或 K 的子类（实例集合的子集，无需运行期判定）
      *  - 接口 I → 实现 I 的具体类（C 变量为接口胖指针，读取需 .obj 解包）
      *  - 目标为接口：不做（class×interface → itab 需运行期查表，违反零运行时）
@@ -261,9 +341,6 @@ final class Checker
         $target = $this->table->classByCode($classCode);
         if ($target === null) {
             return null; // 目标不是具体类（如接口）→ 不收窄
-        }
-        if ($this->table->isObject($staticType)) {
-            return $classCode;
         }
         if ($this->table->isClass($staticType)) {
             $sc = $this->table->classByCode($staticType);
@@ -299,7 +376,6 @@ final class Checker
         if ($old !== null) {
             $sym->boxed = $old->boxed;
             $sym->isCapture = $old->isCapture;
-            $sym->closureSig = $old->closureSig;
             $sym->closureFn = $old->closureFn;
         }
         $this->scope->vars[$name] = $sym;
@@ -315,47 +391,39 @@ final class Checker
         }
     }
 
-    /** == != 的可比较性。 */
+    /** == != 的可比较性（规范 16 章：数值混合提升、string 字节序、可空仅对 null）。 */
     private function comparable(int $a, int $b): bool
     {
-        if ($this->table->isNumeric($a) && $this->table->isNumeric($b)) {
+        $t = $this->table;
+        if ($t->isNumeric($a) && $t->isNumeric($b)) {
             return true;
         }
         if ($a === $b) {
             return true;
         }
-        if ($a === Type::I_NULL || $b === Type::I_NULL) {
-            $other = $a === Type::I_NULL ? $b : $a;
-            if ($this->table->isRefType($other)) {
-                return true;
-            }
-            // 引用类型之外（如 C 指针）：继续向下判断
+        if ($t->isNullable($a) || $t->isNullable($b)) {
+            // 可空值只能与 null 字面量比较（== null / != null）
+            $other = $t->isNullable($a) ? $b : $a;
+            return $other === Type::I_NULL;
         }
-        if ($this->table->isClass($a) && $this->table->isClass($b)) {
-            $ca = $this->table->classByCode($a);
-            $cb = $this->table->classByCode($b);
+        if ($a === Type::I_NULL || $b === Type::I_NULL) {
+            return false; // 非可空类型与 null 比较无意义（null 只能赋给 ?T）
+        }
+        if ($t->isClass($a) && $t->isClass($b)) {
+            $ca = $t->classByCode($a);
+            $cb = $t->classByCode($b);
             return $ca !== null && $cb !== null
                 && ($ca->isSubclassOf($cb) || $cb->isSubclassOf($ca));
         }
-        if ($this->table->isInterface($a) && $this->table->isInterface($b)) {
+        if ($t->isInterface($a) && $t->isInterface($b)) {
             if ($a === $b) {
                 return true;
             }
             // 子接口/父接口变量可比较：同一对象可经两种接口类型持有（生成代码按 .obj 指针比较）
-            $ia = $this->table->interfaceByCode($a);
-            $ib = $this->table->interfaceByCode($b);
+            $ia = $t->interfaceByCode($a);
+            $ib = $t->interfaceByCode($b);
             return ($ib !== null && $ib->isSubinterfaceOf($ia))
                 || ($ia !== null && $ia->isSubinterfaceOf($ib));
-        }
-        // C 指针（c.ptr / T*）与 null 互比
-        $cptr = $this->table->findNamed('c.ptr');
-        if ($this->table->isCPointer($a) || $this->table->isCPointer($b)) {
-            return $a === Type::I_NULL || $b === Type::I_NULL
-                || ($this->table->isCPointer($a) && $this->table->isCPointer($b));
-        }
-        if ($cptr !== null && ($a === $cptr || $b === $cptr)) {
-            return $a === Type::I_NULL || $b === Type::I_NULL
-                || $this->table->isCPointer($a) || $this->table->isCPointer($b);
         }
         return false;
     }
@@ -363,51 +431,112 @@ final class Checker
     /** < > <= >= 的可比较性（比 == 更严格）。 */
     private function orderable(int $a, int $b): bool
     {
-        if ($this->table->isNumeric($a) && $this->table->isNumeric($b)) {
+        $t = $this->table;
+        if ($t->isNumeric($a) && $t->isNumeric($b)) {
             return true;
         }
         return $a === Type::I_STRING && $b === Type::I_STRING;
     }
 
-    /** 数值运算的结果类型；不可组合返回 NONE。 */
+    /**
+     * 数值运算的结果类型；不可组合返回 NONE。
+     * 规范 16 章：混合运算提升到范围更宽/精度更高的类型；u32×i32→i64（有符号优先）。
+     */
     private function numericPromote(int $a, int $b): int
     {
         if ($a === $b) {
             return $a;
         }
-        $intA = $this->table->isIntLike($a);
-        $intB = $this->table->isIntLike($b);
+        $t = $this->table;
+        $intA = $t->isIntLike($a);
+        $intB = $t->isIntLike($b);
         if ($intA && $intB) {
-            if ($a === Type::I_INT) {
-                return $b;
-            }
-            if ($b === Type::I_INT) {
-                return $a;
-            }
-            return Type::NONE; // 两个不同的 c.* 整型需显式强转
+            return $this->promoteInts($a, $b);
         }
         if ($intA !== $intB) {
-            $floatSide = $intA ? $b : $a;
-            return $this->floatResultOf($floatSide);
+            // 整数加入浮点侧的精度（规范表：i32+f32→f32、i64+f64→f64）
+            return $intA ? $b : $a;
         }
-        if ($this->table->isFloatLike($a) && $this->table->isFloatLike($b)) {
-            if ($a === Type::I_DOUBLE || $b === Type::I_DOUBLE) {
-                return Type::I_DOUBLE;
-            }
-            if ($a === Type::I_FLOAT && $b === Type::I_FLOAT) {
-                return Type::I_FLOAT;
-            }
-            return $this->floatResultOf($a); // 混入 c.* 浮点按 f64 处理
-        }
-        return Type::NONE;
+        return Type::I_F64; // f32 × f64 → f64（f32×f32 / f64×f64 同码已提前返回）
     }
 
-    private function floatResultOf(int $t): int
+    /** 整族混合提升：值域并集的最小容纳类型；同位宽异号取更宽有符号（规范 u32×i32→i64）。 */
+    private function promoteInts(int $a, int $b): int
     {
-        if ($t === Type::I_FLOAT) {
-            return Type::I_FLOAT;
+        $bitsA = self::INT_BITS[$a];
+        $bitsB = self::INT_BITS[$b];
+        $signedA = $a <= Type::I_I64;
+        $signedB = $b <= Type::I_I64;
+        if ($signedA === $signedB) {
+            return $bitsA >= $bitsB ? $a : $b;
         }
-        return Type::I_DOUBLE; // c.* 浮点与 float(f64) 混算统一提升为 f64
+        $signed = $signedA ? $a : $b;
+        $unsigned = $signedA ? $b : $a;
+        $bitsS = $signedA ? $bitsA : $bitsB;
+        $bitsU = $signedA ? $bitsB : $bitsA;
+        if ($bitsS > $bitsU) {
+            return $signed; // 有符号侧值域已覆盖无符号侧
+        }
+        // 同位宽异号：并集含负值与无符号上界 → 上一级有符号
+        return match ($signed) {
+            Type::I_I8 => Type::I_I16,
+            Type::I_I16 => Type::I_I32,
+            Type::I_I32 => Type::I_I64,
+            default => Type::NONE, // i64 × u64：无整型可容纳并集 → 需显式强转
+        };
+    }
+
+    /** 二元数值运算的提升（字面量感知）：u8 + 1 → u8（复合赋值不做隐式收窄的前提）。 */
+    private function numericPromoteExpr(int $a, Expr $ea, int $b, Expr $eb): int
+    {
+        if ($this->table->isIntLike($a) && $this->table->isIntLike($b)) {
+            $va = $this->intLiteralValue($ea);
+            if ($va !== null && $this->intLiteralFits($va, $b)) {
+                return $b;
+            }
+            $vb = $this->intLiteralValue($eb);
+            if ($vb !== null && $this->intLiteralFits($vb, $a)) {
+                return $a;
+            }
+        }
+        if ($this->table->isFloatLike($a) && $this->table->isFloatLike($b)) {
+            // 浮点字面量吸附：f32 与 1.5（f64 字面量）运算仍为 f32
+            if ($a === Type::I_F32 && $this->isFloatLiteral($eb)) {
+                return $a;
+            }
+            if ($b === Type::I_F32 && $this->isFloatLiteral($ea)) {
+                return $b;
+            }
+        }
+        return $this->numericPromote($a, $b);
+    }
+
+    /** 整数字面量取值（解一层正负号）；非字面量返回 null。 */
+    private function intLiteralValue(Expr $e): ?int
+    {
+        if ($e instanceof IntLit) {
+            return $e->value;
+        }
+        if ($e instanceof UnaryExpr && $e->op === TokenKind::Minus && $e->expr instanceof IntLit) {
+            return -$e->expr->value;
+        }
+        return null;
+    }
+
+    /** 整数字面量是否落在目标整型的值域内。 */
+    private function intLiteralFits(int $v, int $type): bool
+    {
+        return match ($type) {
+            Type::I_I8 => $v >= -128 && $v <= 127,
+            Type::I_I16 => $v >= -32768 && $v <= 32767,
+            Type::I_I32 => $v >= -2147483648 && $v <= 2147483647,
+            Type::I_I64 => $v >= -(2 ** 63) && $v <= 2 ** 63 - 1,
+            Type::I_U8 => $v >= 0 && $v <= 255,
+            Type::I_U16 => $v >= 0 && $v <= 65535,
+            Type::I_U32 => $v >= 0 && $v <= 4294967295,
+            Type::I_U64 => $v >= 0 && ((float) $v <= 18446744073709551615.0), // >2^63 字面量以浮点比较
+            default => false,
+        };
     }
 
     /** 三元/数组元素统合的公共类型。 */
@@ -416,16 +545,32 @@ final class Checker
         if ($a === $b) {
             return $a;
         }
-        if ($this->table->isNumeric($a) && $this->table->isNumeric($b)) {
+        $t = $this->table;
+        if ($t->isNumeric($a) && $t->isNumeric($b)) {
             return $this->numericPromote($a, $b);
         }
-        if ($a === Type::I_NULL || $b === Type::I_NULL) {
-            $other = $a === Type::I_NULL ? $b : $a;
-            return $this->table->isRefType($other) ? $other : Type::NONE;
+        // 可空统合：null / ?X / X → ?X
+        $na = $t->nullableElemOf($a);
+        $nb = $t->nullableElemOf($b);
+        if ($na !== Type::NONE || $nb !== Type::NONE || $a === Type::I_NULL || $b === Type::I_NULL) {
+            $elemA = $na !== Type::NONE ? $na : ($a === Type::I_NULL ? Type::NONE : $a);
+            $elemB = $nb !== Type::NONE ? $nb : ($b === Type::I_NULL ? Type::NONE : $b);
+            if ($elemA === Type::NONE && $elemB === Type::NONE) {
+                return Type::I_NULL;
+            }
+            if ($elemA === Type::NONE) {
+                $elemA = $elemB;
+            } elseif ($elemB !== Type::NONE && !$this->assignable($elemA, $elemB)) {
+                return Type::NONE; // 元素类型不统一
+            }
+            if ($elemA === Type::I_VOID) {
+                return Type::NONE;
+            }
+            return $t->nullableOf($elemA);
         }
-        if ($this->table->isClass($a) && $this->table->isClass($b)) {
-            $ca = $this->table->classByCode($a);
-            $cb = $this->table->classByCode($b);
+        if ($t->isClass($a) && $t->isClass($b)) {
+            $ca = $t->classByCode($a);
+            $cb = $t->classByCode($b);
             if ($ca !== null && $cb !== null && $cb->isSubclassOf($ca)) {
                 return $a;
             }
@@ -434,18 +579,18 @@ final class Checker
             }
         }
         // 类与接口统合为接口；子接口统合为父接口
-        if ($this->table->isInterface($a) || $this->table->isInterface($b)) {
-            if ($this->table->isClass($a) && $this->table->isInterface($b)
-                && $this->classImplements($this->table->classByCode($a), $this->table->interfaceByCode($b))) {
+        if ($t->isInterface($a) || $t->isInterface($b)) {
+            if ($t->isClass($a) && $t->isInterface($b)
+                && $this->classImplements($t->classByCode($a), $t->interfaceByCode($b))) {
                 return $b;
             }
-            if ($this->table->isInterface($a) && $this->table->isClass($b)
-                && $this->classImplements($this->table->classByCode($b), $this->table->interfaceByCode($a))) {
+            if ($t->isInterface($a) && $t->isClass($b)
+                && $this->classImplements($t->classByCode($b), $t->interfaceByCode($a))) {
                 return $a;
             }
-            if ($this->table->isInterface($a) && $this->table->isInterface($b)) {
-                $ia = $this->table->interfaceByCode($a);
-                $ib = $this->table->interfaceByCode($b);
+            if ($t->isInterface($a) && $t->isInterface($b)) {
+                $ia = $t->interfaceByCode($a);
+                $ib = $t->interfaceByCode($b);
                 if ($ib !== null && $ib->isSubinterfaceOf($ia)) {
                     return $a;
                 }
@@ -457,33 +602,24 @@ final class Checker
         return Type::NONE;
     }
 
-    /** 显式强转允许矩阵。 */
+    /** 显式强转允许矩阵（规范 16 章支持的目标类型）。 */
     private function allowedCast(int $dst, int $src): bool
     {
         if ($dst === $src) {
             return true;
         }
-        // C 侧指针 → CPointer（unsafe 显式转型）
-        if ($this->table->isCPointer($dst)) {
-            return $this->table->isCPointer($src);
+        $t = $this->table;
+        if ($t->isIntLike($dst)) {
+            return $t->isNumeric($src) || $src === Type::I_BOOL || $src === Type::I_STRING;
         }
-        if ($this->table->isCPointer($src)) {
-            return false; // 指针 → 标量不允许
-        }
-        if ($this->table->isIntLike($dst)) {
-            return $this->table->isNumeric($src) || $src === Type::I_BOOL || $src === Type::I_STRING;
-        }
-        if ($this->table->isFloatLike($dst)) {
-            return $this->table->isNumeric($src) || $src === Type::I_BOOL || $src === Type::I_STRING;
+        if ($t->isFloatLike($dst)) {
+            return $t->isNumeric($src) || $src === Type::I_BOOL || $src === Type::I_STRING;
         }
         if ($dst === Type::I_STRING) {
-            return $this->table->isScalar($src);
+            return $t->isScalar($src);
         }
         if ($dst === Type::I_BOOL) {
-            return $this->table->isScalar($src);
-        }
-        if ($dst === Type::I_ARRAY || $dst === Type::I_CALLABLE) {
-            return $src === Type::I_NULL;
+            return $t->isNumeric($src) || $src === Type::I_STRING;
         }
         return false;
     }

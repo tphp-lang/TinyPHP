@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tphp\Gen;
 
+use Tphp\Ast\Expr;
+use Tphp\Ast\expr\NullLit;
 use Tphp\Errors\Errors;
 use Tphp\Table\ClassSymbol;
 use Tphp\Table\FnSymbol;
@@ -121,13 +123,61 @@ final class Gen
         if ($code === Type::NONE) {
             return 'void';
         }
-        $name = $this->table->cnames[$code] ?? 'void';
-        // 引用类型（数组/类/object）在 C 中以指针表示
         $kind = $this->table->kindOf($code);
-        if ($kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType || $kind === TypeKind::Object) {
+        if ($kind === TypeKind::Nullable) {
+            // ?T：引用类型 = 可空指针；值类型 = tag 结构（见计划第六节决策）
+            $elem = $this->table->nullableElemOf($code);
+            if ($this->isRefLike($elem)) {
+                return $this->cType($elem); // 指针本体，null = NULL
+            }
+            return 'tphp_opt_' . $this->optTag($elem);
+        }
+        $name = $this->table->cnames[$code] ?? 'void';
+        // 引用类型（数组/类）在 C 中以指针表示
+        if ($kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType) {
             return $name . '*';
         }
         return $name;
+    }
+
+    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型。 */
+    private function isRefLike(int $code): bool
+    {
+        $kind = $this->table->kindOf($code);
+        return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
+            || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;
+    }
+
+    /** ?T 值类型 tag 结构的类型后缀（如 int32_t / String）。 */
+    private function optTag(int $elem): string
+    {
+        return str_replace([' ', '*'], ['_', 'p'], $this->table->cnames[$elem] ?? 'void');
+    }
+
+    /** 可空引用型去包装：?T → T（下游按元素种类的指针/胖指针通路处理）。 */
+    public function derefNullable(int $code): int
+    {
+        if ($this->table->isNullable($code) && $this->isRefLike($this->table->nullableElemOf($code))) {
+            return $this->table->nullableElemOf($code);
+        }
+        return $code;
+    }
+
+    /** ?T 赋值回绕：T → {true, v}；null → {false}；?T 同型 / 引用型直接透传。 */
+    private function nullableWrap(string $value, int $dstNullable, ?Expr $src): string
+    {
+        $elem = $this->table->nullableElemOf($dstNullable);
+        if ($this->isRefLike($elem)) {
+            return $value; // 可空指针，null = NULL
+        }
+        $tag = 'tphp_opt_' . $this->optTag($elem);
+        if ($src instanceof NullLit) {
+            return '(' . $tag . '){false}';
+        }
+        if ($src !== null && $this->table->isNullable($src->type)) {
+            return $value; // ?T → ?T 同型拷贝
+        }
+        return '(' . $tag . '){true, ' . $value . '}';
     }
 
     /** 数组元素的 C 类型（不带指针）。 */
@@ -145,34 +195,27 @@ final class Gen
         if ($type === Type::I_STRING) {
             return $text;
         }
-        if ($type === Type::I_INT) {
-            return 'tphp_str_of_int(' . $text . ')';
-        }
         if ($type === Type::I_BOOL) {
             return 'tphp_str_of_bool(' . $text . ')';
         }
-        if ($type === Type::I_FLOAT) {
-            return 'tphp_str_of_float((double)(' . $text . '))';
-        }
-        if ($type === Type::I_DOUBLE) {
+        if ($type === Type::I_F64) {
             return 'tphp_str_of_double(' . $text . ')';
         }
-        // c.* 家族
-        $name = $this->table->displayName($type);
-        if (in_array($name, ['c.i64', 'c.longlong', 'c.long'], true)) {
-            return 'tphp_str_of_long((long long)(' . $text . '))';
+        if ($type === Type::I_F32) {
+            return 'tphp_str_of_float((double)(' . $text . '))';
         }
-        if (in_array($name, ['c.u64', 'c.ulonglong', 'c.ulong'], true)) {
-            return 'tphp_str_of_ulong((unsigned long long)(' . $text . '))';
-        }
-        if (in_array($name, ['c.u8', 'c.u16', 'c.u32', 'c.ushort', 'c.uint', 'c.u128'], true)) {
-            return 'tphp_str_of_ulong((unsigned long long)(uint64_t)(' . $text . '))';
-        }
-        if (in_array($name, ['c.i128'], true)) {
-            return 'tphp_str_of_long((long long)(int64_t)(' . $text . '))';
-        }
-        if ($this->table->isFloatLike($type)) {
-            return 'tphp_str_of_double((double)(' . $text . '))';
+        if ($this->table->isIntLike($type)) {
+            $c = $this->table->cnames[$type];
+            if ($c === 'uint8_t' || $c === 'uint16_t' || $c === 'uint32_t') {
+                return 'tphp_str_of_ulong((unsigned long long)(uint64_t)(' . $text . '))';
+            }
+            if ($c === 'uint64_t') {
+                return 'tphp_str_of_ulong((unsigned long long)(' . $text . '))';
+            }
+            if ($c === 'int64_t') {
+                return 'tphp_str_of_long((long long)(' . $text . '))';
+            }
+            return 'tphp_str_of_int((int32_t)(' . $text . '))';
         }
         return 'tphp_str_of_int((int32_t)(' . $text . '))';
     }
@@ -182,31 +225,27 @@ final class Gen
         if ($type === Type::I_STRING) {
             return 'tphp_echo_str(' . $text . ')';
         }
-        if ($type === Type::I_INT) {
-            return 'tphp_echo_int(' . $text . ')';
-        }
         if ($type === Type::I_BOOL) {
             return 'tphp_echo_bool(' . $text . ')';
         }
-        if ($type === Type::I_FLOAT) {
-            return 'tphp_echo_float(' . $text . ')';
-        }
-        if ($type === Type::I_DOUBLE) {
+        if ($type === Type::I_F64) {
             return 'tphp_echo_double(' . $text . ')';
         }
-        // c.* 家族：按位宽选 printf
-        $name = $this->table->displayName($type);
-        if (in_array($name, ['c.i64', 'c.longlong', 'c.long', 'c.i128'], true)) {
-            return $this->printfExpr('%lld', '(long long)(' . $text . ')');
+        if ($type === Type::I_F32) {
+            return 'tphp_echo_float(' . $text . ')';
         }
-        if (in_array($name, ['c.u64', 'c.ulonglong', 'c.ulong'], true)) {
-            return $this->printfExpr('%llu', '(unsigned long long)(' . $text . ')');
-        }
-        if (in_array($name, ['c.u8', 'c.u16', 'c.u32', 'c.ushort', 'c.uint', 'c.u128'], true)) {
-            return $this->printfExpr('%u', '(unsigned int)(' . $text . ')');
-        }
-        if ($this->table->isFloatLike($type)) {
-            return $this->printfExpr('%.14g', '(double)(' . $text . ')');
+        if ($this->table->isIntLike($type)) {
+            $c = $this->table->cnames[$type];
+            if ($c === 'uint64_t') {
+                return $this->printfExpr('%llu', '(unsigned long long)(' . $text . ')');
+            }
+            if ($c === 'uint8_t' || $c === 'uint16_t' || $c === 'uint32_t') {
+                return $this->printfExpr('%u', '(unsigned int)(' . $text . ')');
+            }
+            if ($c === 'int64_t') {
+                return $this->printfExpr('%lld', '(long long)(' . $text . ')');
+            }
+            return 'tphp_echo_int(' . $text . ')';
         }
         return 'tphp_echo_int((int32_t)(' . $text . '))';
     }
@@ -225,16 +264,30 @@ final class Gen
         if ($this->table->isString($code)) {
             return 'tphp_str_empty()';
         }
-        if ($this->table->isArray($code) || $this->table->isClass($code) || $this->table->isObject($code) || $code === Type::I_NULL) {
+        $kind = $this->table->kindOf($code);
+        if ($kind === TypeKind::Nullable) {
+            $elem = $this->table->nullableElemOf($code);
+            if ($this->isRefLike($elem)) {
+                return 'NULL'; // 可空指针
+            }
+            return '(tphp_opt_' . $this->optTag($elem) . '){false}'; // ?T 默认 null
+        }
+        if ($this->table->isArray($code)) {
+            // 规范 05 章：T[] 默认空数组
+            $elem = $this->table->arrayElemOf($code);
+            $flags = $this->table->arrayElemFlags($code);
+            return 'tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), 0, ' . $flags . ')';
+        }
+        if ($this->table->isClass($code)) {
             return 'NULL';
         }
-        if ($this->table->isCallable($code)) {
+        if ($kind === TypeKind::FnType) {
             return '(Callable){0}';
         }
         if ($this->table->isInterface($code)) {
             return '{0}';
         }
-        if ($this->table->isCPointer($code)) {
+        if ($code === Type::I_NULL) {
             return 'NULL';
         }
         if ($this->table->isFloatLike($code)) {

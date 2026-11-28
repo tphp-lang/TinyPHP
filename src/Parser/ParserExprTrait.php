@@ -301,22 +301,11 @@ trait ParserExprTrait
                 $e = $this->at(new CallExpr($e->name, $args), $e->pos);
                 continue;
             }
-            // $f(args)：callable 变量调用
+            // $f(args)：fn 类型变量调用
             if ($kind === TokenKind::Lparen && $e instanceof VarExpr) {
                 $this->next();
                 $args = $this->parseArgs();
                 $e = $this->at(new InvokeExpr($e, $args), $e->pos);
-                continue;
-            }
-            // f(...)：一等可调用 → fn(arg0) => f(arg0)（签名 Checker 从函数表推导）
-            if ($kind === TokenKind::Ellipsis && $e instanceof NameExpr) {
-                $this->next();
-                $arg0 = new Param(new TypeRef('<adapter>'), 'arg0');
-                $call = new CallExpr($e->name, [new VarExpr('arg0')]);
-                $rs = new ReturnStmt($call);
-                $c = new ClosureExpr([$arg0], null, [$rs], [], false);
-                $c->adapterOf = $e->name;
-                $e = $this->at($c, $e->pos);
                 continue;
             }
             if ($kind === TokenKind::DoubleColon && $e instanceof NameExpr) {
@@ -346,7 +335,7 @@ trait ParserExprTrait
             }
             $this->expect(TokenKind::Rparen, "')'");
         }
-        $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $body = $this->parseBracedBlock();
         return $this->at(new ClosureExpr($params, $ret, $body, $captures), $pos);
     }
@@ -357,7 +346,7 @@ trait ParserExprTrait
         $pos = $this->peek()->pos;
         $this->expect(TokenKind::KwFn, "'fn'");
         $params = $this->parseParamList();
-        $ret = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $this->expect(TokenKind::FatArrow, "'=>'");
         if ($this->is(TokenKind::Lbrace)) {
             $body = $this->parseBracedBlock(); // 块体：须自带 return（Checker 校验）
@@ -505,25 +494,14 @@ trait ParserExprTrait
         }
     }
 
-    /** '(' 之后是不是强转类型：内置类型关键字、c.* 别名（Ident . Ident）或类型名（Ident 后跟 ) 或 *）。 */
+    /** '(' 之后是不是强转类型（规范 16 章：数值 / string / bool，无类与数组）。 */
     private function peekIsCast(): bool
     {
         $nxt = $this->peekKindAt(1);
-        if (in_array($nxt, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwDouble,
-            TokenKind::KwBool, TokenKind::KwString], true)) {
-            return true;
-        }
-        if ($nxt === TokenKind::Ident && $this->peekKindAt(2) === TokenKind::Dot) {
-            return true; // c.i8 / c.ptr 等
-        }
-        // 类型名 / 类型名* / c.ptr：Ident 后跟 ) 或 *
-        if ($nxt === TokenKind::Ident) {
-            $after = $this->peekKindAt(2);
-            if ($after === TokenKind::Rparen || $after === TokenKind::Star) {
-                return true;
-            }
-        }
-        return false;
+        return in_array($nxt, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
+            TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
+            TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
+            TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString], true);
     }
 
     private function parseArrayLit(): Expr

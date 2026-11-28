@@ -8,8 +8,11 @@ namespace Tphp\Type;
  * 编译期类型编码（u32 编码设计）。
  *
  * 一个类型就是一个 int：低段是类型索引，索引的具体信息（种类、
- * C 类型名、数组元素）全部由 Table 统一持有——这是整个编译器
+ * C 类型名、数组/函数/可空的组成）全部由 Table 统一持有——这是整个编译器
  * 关于"类型是什么"的唯一事实来源，不设第二处平行定义。
+ *
+ * 一等类型（规范 05 章）：i8~u64、f32/f64、bool、string、void、null；
+ * int 是 i32 的别名、float 是 f32 的别名（同一类型码）。
  */
 final class Type
 {
@@ -18,81 +21,63 @@ final class Type
 
     // 内置类型的固定索引
     public const I_VOID = 1;
-    public const I_INT = 2;       // int32_t
-    public const I_FLOAT = 3;     // c.f32（32 位；C 类型 float）
-    public const I_DOUBLE = 4;    // float（64 位，PHP 语义；'double' 为别名；C 类型 double）
-    public const I_BOOL = 5;
-    public const I_STRING = 6;    // String 值类型（SSO）
-    public const I_ARRAY = 7;     // Array*（真正的 array<T> 码由 Table 分配）
-    public const I_CALLABLE = 8;
-    public const I_NULL = 9;      // null 字面量的类型，只能赋给引用类型
-    public const I_OBJECT = 11;   // object：裸对象指针 TphpObjHead*（未收窄处不可成员访问）
+    public const I_BOOL = 2;
+    public const I_STRING = 3;    // String 值类型（SSO）
+    public const I_NULL = 4;      // null 字面量的类型，只能赋给 ?T
+    public const I_I8 = 5;
+    public const I_I16 = 6;
+    public const I_I32 = 7;       // 语言名 int
+    public const I_I64 = 8;
+    public const I_U8 = 9;
+    public const I_U16 = 10;
+    public const I_U32 = 11;
+    public const I_U64 = 12;
+    public const I_F32 = 13;      // 语言名 float
+    public const I_F64 = 14;
+    public const I_ARRAY = 15;    // 裸数组（空数组字面量的过渡类型；T[] 实例码由 Table 分配）
 
-    /** 类类型索引从这里开始分配 */
+    /** int / float 别名 = 同一类型码（规范 05 章） */
+    public const I_INT = self::I_I32;
+    public const I_FLOAT = self::I_F32;
+
+    /** 类/接口类型索引从这里开始分配 */
     public const I_CLASS_BASE = 16;
 
-    /** c.* 别名索引从这里开始分配 */
-    public const I_CTYPE_BASE = 256;
+    /** 派生类型实例（T[] / fn(...): R / ?T）索引从这里开始分配 */
+    public const I_DERIVED_BASE = 256;
 
-    /**
-     * doc/type.md 的 c.* 定宽类型 → C 类型名单一映射。
-     * 键即语言中的类型名。
-     */
-    public const C_ALIASES = [
-        'c.i8' => 'int8_t',
-        'c.u8' => 'uint8_t',
-        'c.i16' => 'int16_t',
-        'c.u16' => 'uint16_t',
-        'c.i32' => 'int32_t',
-        'c.u32' => 'uint32_t',
-        'c.i64' => 'int64_t',
-        'c.u64' => 'uint64_t',
-        'c.i128' => '__int128',
-        'c.u128' => 'unsigned __int128',
-        'c.char' => 'char',
-        'c.short' => 'short',
-        'c.ushort' => 'unsigned short',
-        'c.uint' => 'unsigned int',
-        'c.long' => 'long',
-        'c.ulong' => 'unsigned long',
-        'c.longlong' => 'long long',
-        'c.ulonglong' => 'unsigned long long',
-        'c.longdouble' => 'long double',
-        'c.f16' => '_Float16',
-        'c.f80' => 'long double',
-        'c.f128' => '_Float128',
-        'c.f64' => 'double',
-        'c.ptr' => 'void*',
+    /** 整型族（I_I32 的规范显示名是 int）。 */
+    public const INT_TYPES = [
+        self::I_I8 => 'i8',
+        self::I_I16 => 'i16',
+        self::I_I32 => 'int',
+        self::I_I64 => 'i64',
+        self::I_U8 => 'u8',
+        self::I_U16 => 'u16',
+        self::I_U32 => 'u32',
+        self::I_U64 => 'u64',
     ];
 
-    /** 整数族 c.* 别名（参与整数运算规则）。 */
-    public const C_INT_ALIASES = [
-        'c.i8', 'c.u8', 'c.i16', 'c.u16', 'c.i32', 'c.u32', 'c.i64', 'c.u64',
-        'c.i128', 'c.u128', 'c.char', 'c.short', 'c.ushort', 'c.uint',
-        'c.long', 'c.ulong', 'c.longlong', 'c.ulonglong',
+    /** 浮点族（I_F32 的规范显示名是 float）。 */
+    public const FLOAT_TYPES = [
+        self::I_F32 => 'float',
+        self::I_F64 => 'f64',
     ];
 
-    /** 浮点族 c.* 别名。 */
-    public const C_FLOAT_ALIASES = ['c.f16', 'c.f32', 'c.f64', 'c.f80', 'c.f128', 'c.longdouble'];
+    /** 同一类型码的第二个名字：显式写 i32/f32 与别名 int/float 等价。 */
+    public const ALIAS_NAMES = [
+        'i32' => self::I_I32,
+        'f32' => self::I_F32,
+    ];
 
-    /**
-     * 代码 → 语言显示名（displayName 的单一来源）。
-     *
-     * 浮点分层对齐 PHP 语义：float = 64 位（f64），'double' 为其别名；
-     * 32 位浮点是 C 侧存储类型，语言名归入 c.* 位宽命名（c.f32）。
-     */
+    /** 代码 → 规范显示名（displayName 的单一来源）。 */
     public const BUILTIN_NAMES = [
         self::I_VOID => 'void',
-        self::I_INT => 'int',
-        self::I_FLOAT => 'c.f32',
-        self::I_DOUBLE => 'float',
         self::I_BOOL => 'bool',
         self::I_STRING => 'string',
-        self::I_ARRAY => 'array',
-        self::I_CALLABLE => 'callable',
         self::I_NULL => 'null',
-        self::I_OBJECT => 'object',
-    ];
+        self::I_ARRAY => 'array',
+    ] + self::INT_TYPES + self::FLOAT_TYPES;
 
     /** 命名空间分隔符内联进 C 符号：Lib\Calc → Lib_Calc。 */
     public static function mangleName(string $name): string

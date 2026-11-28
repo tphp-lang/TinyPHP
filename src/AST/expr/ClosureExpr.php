@@ -38,6 +38,6 @@ final class ClosureExpr extends Expr
     /** Gen 回填：闭包编号（env 结构体 / thunk 命名用） */
     public ?int $closureId = null;
 
-    /** 一等可调用适配器：f(...) → fn(arg0) => f(arg0)，值为函数名（Checker 从函数表推导签名） */
-    public ?string $adapterOf = null;
+    /** 具名函数适配 fn 类型实参（规范 04 章 apply(1, 2, sub)）：Checker 生成，签名直接给定 */
+    public ?array $sigOverride = null;
 }

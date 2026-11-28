@@ -86,13 +86,14 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 7. 【阶段2补漏 2026-11-28，抽查问题 5~8】`\'` 双引号转义、heredoc 结束标识强制顶格独占一行、顶层报错文案补 `enum`、`0...5` 报「三个点不是区间」（规范 06/16 措辞）
 - 验证：冒烟用例（.tp + 无标签 + 注释/字符串/插值/数字字面量）编译运行
 
-### 阶段 3：类型系统
-1. Type/Table 重排：内置索引改为 `i8~u64/f32/f64/int/float(=f32)/bool/string/void/null`；删 `c.*`、`double`、`map`、`callable`；`BUILTIN_NAMES` float 改 32 位
-2. `?T` 表示设计：引用类型 = 可空指针；值类型 = tag 结构（动手前定稿并记录决策）
-3. `!T`：FnSymbol 返回类型标记；`fn(T): U` 闭包类型（替代 callable）
-4. 数值提升表按 16 章（`u32+i32→i64` 等）；string 与数值不互转
-5. 默认值表：对象/接口无默认值必须初始化；struct 字段零值
-- 验证：冒烟（各类型声明/默认值/`(T)` 转换/溢出 panic）
+### 阶段 3：类型系统 ✅（2026-11-28 完成，提交见 progress）
+1. ~~Type/Table 重排：内置索引改为 `i8~u64/f32/f64/int/float(=f32)/bool/string/void/null`；删 `c.*`、`double`、`map`、`callable`；`BUILTIN_NAMES` float 改 32 位~~ ✅（`c.*`/CPointer/Object/`array<T>`/callable 全链路删除；新增 IntType/FloatType/FnType/Nullable 四种 TypeKind）
+2. ~~`?T` 表示设计~~ ✅ 引用 = 同一指针、值类型 = tag 结构（决策已录入第六节）；`??T`/`?void`/`!?int` 报错文案按 14 章
+3. ~~`!T`：FnSymbol 返回类型标记；`fn(T): U` 闭包类型（替代 callable）~~ ✅（`: !`/`: !void`/`: !T` 均可用，mayPanic 已挂 FnSymbol；闭包静态类型 = fnTypeOf(params, ret)，签名侧信道 closureSig/retClosureSig/f(...) 适配器全链路删除）
+4. ~~数值提升表按 16 章~~ ✅（值域并集最小容纳 + 同位宽异号取更宽有符号 + 字面量吸附；除零 panic 扩到全部整型；`(T)` 溢出 panic 运行时助手 tphp_cast_* 入 prelude）
+5. ~~默认值表~~ ✅（对象/接口无默认值必须初始化；T[] 默认空数组 tphp_arr_new；?T 默认 null）
+6. 【计划级补录·已随阶段 3 落地】具名函数作 fn 类型实参（规范 04 章 `apply(1, 2, sub)`）：checkArgs 校验签名后打 NameExpr.fnAdapter 标记，Gen 生成全局适配 thunk（`tphp_fnadapter_*`）；`f(...)` 旧形式已删，Ellipsis token 保留待阶段 4 可变参数
+- 验证 ✅：`tests/cases/01_syntax + 02_types + 02_bang + 02_panic_cast(expect-panic) + 02_err_{null,narrow,nullcmp,stringnum}(expect-error)` 共 8 用例 + cross 5 + dot 7 全绿；grep `KwDouble|KwCallable|KwObject|c\.i8|array<`（语言层面）src/ 零残留
 
 ### 阶段 4：声明与入口
 1. ~~入口改全局 `function main(): void`（Builder L48 正则 + validateEntry）~~ **已于 2026-11-28 提前完成**（Builder 列首正则 + validateEntry 查全局符号表 + Gen `int main(void)` 薄包装；argc/argv 构造器机制规范未定义，随删）
@@ -102,14 +103,19 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 5. 【计划级补录 2026-11-28，经用户 review】变量声明格式（03 章）：`$age:int = 18` 类型后置冒号 + 可选 `var` 关键字；按规范**替换**现有 PHP 式 `int $age = 18`（不并存），冒烟同步改写
 6. 【同上】可变参数（04 章）：`function sum(int ...$nums)` —— parseParamList 识别 `...`（Ellipsis token 保留复用），必须最后一个、仅一个、必须标类型，与 `&` 互斥
 7. 【同上】fn 块体隐式返回（04 章）：`fn(int $x): int => { …末表达式 }` 块体末表达式即返回值（仅 fn；function 匿名与具名仍须显式 return）
+8. 【第二轮补录 2026-11-28】struct 字面量构造（17 章）：`Point{x: 1.0, y: 2.0}` 按名 / `Point{1.0, 2.0}` 位置形式；`new Point(...)` ≡ `Point(...)`（不表示堆分配）；struct 递归按值包含（含 `?T` 形式）禁止、struct 无 `__destruct`、禁继承可 implements（implements 装箱）
+9. 【第二轮补录 2026-11-28】const 核对补充（07 章）：`const` 可省略（顶层 `NAME = "x"` 合法）、类型后置 `NAME[:类型]`、大写命名强制；类常量 const 后置（`public string const TYPE`）与顶层形式不通用；**常量类型范围规范写「数组、对象等任何类型」——支持程度需 review 定界**（当前实现仅标量）
+10. 【第二轮补录 2026-11-28】interface 核对补充（13 章）：接口中 `self` 指实现类（延迟绑定，实现类签名须保持写 self）；接口属性契约（声明不占存储、带默认值实现类可沿用）；接口常量覆盖（实现类可覆盖、经接口名访问恒为原值）；接口无零值（`$a:InterfaceA;` 编译错误——阶段 3 已落地）
+11. 【第二轮补录 2026-11-28，需 review】构造器属性提升（12 章）：`__construct(public string $name)` 在规范中以注释形式出现——是否纳入 v1 由用户定
 - 验证：冒烟（四类声明 + 新入口跑通、`$age:int` 声明、可变参数、fn 块体隐式返回）
 
 ### 阶段 5：语句与控制流
 1. `match`：语句式/表达式式、字面/范围/常量范围/类名/else 模式、分支体可选花括号、**穷尽性编译检查**（无 else 未覆盖 → 编译错误）
 2. if 表达式；`goto`/标签（同函数校验）
-3. `in`/`!in`（优先级 7）
-4. `for` 六式：`for($a as $v)`、`$k => $v`、范围 `0..4 as $i`、C 式三段、`for(true)`、for 表达式（值 = 末表达式）
+3. `in`/`!in`（优先级 7；字符串按子串、数组按元素值、左侧类型须与容器元素一致）
+4. `for` 六式：`for($a as $v)`、`$k => $v`、范围 `0..4 as $i`（闭区间含 high）、C 式三段、`for(true)`、for 表达式（值 = 末表达式）
 5. 删 while/do-while/switch/foreach；`echo`→`println`；`var_dump`→`dump`
+6. 【第二轮补录 2026-11-28】match 范围模式的**反引号字符字面量**（09 章：`` `0`..`9` => "digit" ``）——新词法形态，Scanner 需新增反引号 char token；`..` 仅限 for 与 match（表达式赋值编译错误，16 章）
 - 验证：冒烟（控制流全套）
 
 ### 阶段 6：错误处理
@@ -129,11 +135,11 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 - 验证：冒烟（运算符全套）；`19_pipe` 按 `##` 重建
 
 ### 阶段 8：内置方法与函数
-1. 数组方法 ~40：Checker 方法表特判 + Gen 映射 + tphp_array.h C 实现；初始化形式 `T[]{"length"=>n,"initial"=>v}`/`{"capacity"=>n}`、`$arr[]=v`
-2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制
-3. 字符串方法 ~27：tphp_string.h 扩充（charLength/substr 字符 vs substrBytes/lines 等 UTF-8 语义）
-4. 内置函数：`println`、`printf`（编译期校验 `%d/%s/%.2f/%5d/%-5d/%05d` 类型与个数）、`strval/intval/floatval/boolval/sqrt/error/clone`
-5. `dump(depth)` 自动生成（class/struct/enum；`println(对象)` = 类名）
+1. 数组方法 ~40：Checker 方法表特判 + Gen 映射 + tphp_array.h C 实现；初始化形式 `T[]{"length"=>n,"initial"=>v}`/`{"capacity"=>n}`、`$arr[]=v`；可空返回语义按规范（`pop/get/min/max/find → ?T`、`indexOf/findIndex → ?int`，空数组 `sum→0`、`any→false`、`all→true`、`reduce→init`）
+2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制（fn 类型）
+3. 字符串方法 ~25（06 章）：length/charLength/isEmpty/contains/startsWith/endsWith/indexOf/lastIndexOf（→?int）/substr（字符，切片钳制）/substrBytes/slice(start,?end)/split/chars/lines/trim/trimStart/trimEnd/toUpper/toLower（仅 ASCII）/replace/repeat/padStart/padEnd
+4. 内置函数：`println`、`print`（【第二轮补录】04 章 print 与 println 双内置）、`printf`（【第二轮补录】转换符全集 `%d %s %f %e %x %X %o %c %%` + 修饰 `%5d %-5d %05d %.2f %8.2f`，编译期校验类型与个数）、`strval/intval/floatval/boolval/sqrt/error/clone`、`TPHP_VERSION` 预定义常量（【第二轮补录】07 章）；内置不可重定义、不可作值传递
+5. `dump(depth)` 自动生成（class/struct；**enum 不提供 dump**——【第二轮补录】打印格式固定 `Color::Red`、枚举数组 `[Red, Green]`）；`println(对象)` = 类名（静态类型为接口时打运行时真实类名）
 - 验证：冒烟；**README 最小示例（Point/sum/get or{}）原样跑通**
 
 ### 阶段 9：测试与示例重建
@@ -156,12 +162,22 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 | :--- | :--- |
 | match 穷尽性 | 编译期检查：无 `else` 且模式未覆盖 → 编译错误（符合「编译期查清」原则） |
 | panic 输出格式/退出码 | 沿用 MinPHP 现有 panic 格式与退出码（规范标注待定） |
-| 数字字面量形态、标识符字符集 | 沿用 MinPHP 现有能力，不增不减 |
+| 数字字面量形态、标识符字符集 | 沿用 MinPHP 现有能力，不增不减（0x/0b/科学计数法可用；`1_000` 分隔符无） |
 | goto 限制 | 同函数内；允许跳出循环（C 语义）；不可达代码告警沿用 |
 | printf 细节 | 按 04 章示例集实现，编译期校验格式与实参 |
 | namespace 目录映射 | 按 10 章编译期校验文件路径与命名空间一致 |
-| `?T` 值类型内存表示 | 阶段 3 动手前定稿（引用 = 可空指针；值类型 = tag 结构），记录到 doc |
 | `unset`（4b96b50 新增）、`object` 类型、`final`/`abstract` | 规范均无 → 删除；流收窄机制保留用于 `instanceof`/`?T` |
+
+### 阶段 3 落地新增决策（2026-11-28，随实现定稿）
+
+| 开放问题 | 决策 |
+| :--- | :--- |
+| **`?T` 值类型内存表示** | **引用类型（数组/类/接口/fn）= 同一指针**（null = NULL，零成本）；**值类型（i8~u64/f32/f64/bool/string，struct 同理）= tag 结构** `tphp_opt_<T>{bool ok; T v;}`，12 个基本 typedef 预置 prelude.h（规范 17 章「?T 对 struct 是内联 tag」的推广）；赋值 T→?T 回绕 `{true, v}`、null→?T `{false}`；`?T` 与 null 比较读 ok 标志 |
+| **i64 × u64 混合运算** | 编译错误，需显式强转到同一类型（值域并集 [-2^63, 2^64-1] 无整型可容纳；规范未定义，按「显式转换」原则定） |
+| **整数 × fN 浮点** | 结果取浮点侧类型（规范表 i32+f32→f32、i64+f64→f64 的推广：浮点侧吸收整数侧） |
+| **`(bool)` 转换** | 数值 ≠ 0 → true；string ≠ "" → true（规范 04 章标注「未定稿」，暂按此实现，规范定稿后对齐） |
+| **非可空类型与 null 比较** | 编译错误（「null 只能赋给可空类型」的推论；可空值仅可与 null 比较，== / != 均可） |
+| **整数字面量按值域吸附** | `u16 $x = 300`、`u8 $m + 1` 等字面量以编译期取值匹配目标类型（值域内即可）；这是「复合赋值不做隐式收窄」能成立的前提（规范 03「有类型有值」按值检查） |
 
 ## 七、风险与对策
 

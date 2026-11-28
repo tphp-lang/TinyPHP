@@ -65,7 +65,7 @@ trait CheckExprTrait
             return Type::I_INT;
         }
         if ($e instanceof FloatLit) {
-            return Type::I_DOUBLE;
+            return Type::I_F64;
         }
         if ($e instanceof BoolLit) {
             return Type::I_BOOL;
@@ -149,6 +149,13 @@ trait CheckExprTrait
             return $this->checkCast($e);
         }
         if ($e instanceof NameExpr) {
+            if ($e->fnAdapter !== null) {
+                // 具名函数适配 fn 类型形参：静态类型即目标 fn 类型
+                return $this->table->fnTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret']);
+            }
+            if ($e->fnAdapterFailed) {
+                return Type::NONE; // 错误已报（adaptNamedFn）
+            }
             return $this->checkName($e);
         }
         if ($e instanceof OrExpr) {
@@ -314,53 +321,29 @@ trait CheckExprTrait
     private function checkClosure(ClosureExpr $e): int
     {
         $paramTypes = [];
-        // FnSymbol 按 AST 节点记忆化：两遍检查共用，调用点（pass 1）回填的
-        // callable 形参签名经 paramRebuild 保留，pass 2 闭包体内可 invoke callable 形参
-        $prevSigs = [];
+        // FnSymbol 按 AST 节点记忆化：两遍检查共用（参数重建幂等）
         if (isset($this->closureFns[$e])) {
-            foreach ($this->closureFns[$e]->params as $op) {
-                if ($op->closureSig !== null) {
-                    $prevSigs[$op->name] = $op->closureSig;
-                }
-            }
             $closureFn = $this->closureFns[$e];
-            $closureFn->params = []; // 参数重建（类型解析幂等），签名由 prevSigs 回带
+            $closureFn->params = [];
         } else {
             $closureFn = new FnSymbol('%closure', $e->pos);
             $this->closureFns[$e] = $closureFn;
         }
-        if ($e->adapterOf !== null) {
-            // f(...) 一等可调用适配器：签名 = 被引用函数（单参适配）
-            $target = $this->table->fns[$e->adapterOf] ?? null;
-            if ($target === null) {
-                $this->error("未定义的函数 '{$e->adapterOf}()'", $e->pos);
-                $e->sig = ['ret' => Type::NONE, 'params' => []];
-                return Type::I_CALLABLE;
+        if ($e->sigOverride !== null) {
+            // 具名函数适配 fn 类型实参：签名直接给定（apply(1, 2, sub)）
+            foreach ($e->sigOverride['params'] as $i => $pt) {
+                $paramTypes[] = $pt;
+                $closureFn->params[] = new ParamSymbol($pt, 'arg' . $i, false, null, $e->pos);
             }
-            if (count($target->params) !== 1) {
-                $this->error("'{$e->adapterOf}(...)' 一等可调用只支持单参数函数（得到 "
-                    . count($target->params) . ' 个）', $e->pos);
-            }
-            $pt = $target->params[0]->type;
-            $paramTypes = [$pt];
-            $closureFn->params[] = new ParamSymbol($pt, 'arg0', false, null, $e->pos);
-            $closureFn->ret = $target->ret;
-        }
-        foreach ($e->params as $p) {
-            if ($e->adapterOf !== null) {
-                break; // 适配器参数来自函数签名
-            }
-            $t = $this->resolveTypeRef($p->typeRef);
-            if ($t === Type::NONE || $t === Type::I_VOID) {
-                $this->error('闭包参数类型无效', $p->pos);
-            }
-            $paramTypes[] = $t;
-            $closureFn->params[] = new ParamSymbol($t, $p->name, $p->hasDefault, $p->default, $p->pos);
-        }
-        // 上遍（pass 1）调用点回填的 callable 形参签名回带到重建后的形参
-        foreach ($closureFn->params as $ps) {
-            if ($ps->closureSig === null && isset($prevSigs[$ps->name])) {
-                $ps->closureSig = $prevSigs[$ps->name];
+            $closureFn->ret = $e->sigOverride['ret'];
+        } else {
+            foreach ($e->params as $p) {
+                $t = $this->resolveTypeRef($p->typeRef);
+                if ($t === Type::NONE || $t === Type::I_VOID) {
+                    $this->error('闭包参数类型无效', $p->pos);
+                }
+                $paramTypes[] = $t;
+                $closureFn->params[] = new ParamSymbol($t, $p->name, $p->hasDefault, $p->default, $p->pos);
             }
         }
 
@@ -379,7 +362,7 @@ trait CheckExprTrait
                     $sym->boxed = true;
                 }
             }
-            $resolved[] = ['name' => $c['name'], 'byRef' => $c['byRef'], 'type' => $sym->type, 'boxed' => $sym->boxed, 'closureSig' => $sym->closureSig];
+            $resolved[] = ['name' => $c['name'], 'byRef' => $c['byRef'], 'type' => $sym->type, 'boxed' => $sym->boxed];
         }
         foreach ($e->params as $p) {
             foreach ($resolved as $c) {
@@ -390,11 +373,18 @@ trait CheckExprTrait
         }
         $e->resolvedCaptures = $resolved;
 
-        $ret = $e->ret !== null ? $this->resolveTypeRef($e->ret) : Type::NONE;
-        if ($ret === Type::NONE && !$e->isArrow) {
-            $ret = Type::I_VOID; // 块体闭包省略返回类型 = void
+        $ret = $closureFn->ret;
+        if ($ret === 0 || $ret === Type::NONE) {
+            if ($e->sigOverride !== null) {
+                $ret = $closureFn->ret = $e->sigOverride['ret'];
+            } else {
+                $ret = $e->ret !== null ? $this->resolveTypeRef($e->ret) : Type::NONE;
+                if ($ret === Type::NONE && !$e->isArrow) {
+                    $ret = Type::I_VOID; // 块体闭包省略返回类型 = void
+                }
+                $closureFn->ret = $ret;
+            }
         }
-        $closureFn->ret = $ret;
 
         // 闭包体：独立作用域（穿透查外层由 gateClosureVar 把关）+ 独立函数上下文
         $savedScope = $this->scope;
@@ -403,12 +393,10 @@ trait CheckExprTrait
         foreach ($resolved as $c) {
             $vs = new VarSymbol($c['name'], $c['type'], $e->pos);
             $vs->isCapture = true;
-            $vs->closureSig = $c['closureSig']; // 调用签名跨闭包边界：use 捕获的 callable 仍可 invoke
             $scope->vars[$c['name']] = $vs;
         }
         foreach ($closureFn->params as $ps) {
             $vs = new VarSymbol($ps->name, $ps->type, $ps->pos);
-            $vs->closureSig = $ps->closureSig; // 调用点回填的签名：闭包自身 callable 形参可 invoke
             $scope->vars[$ps->name] = $vs;
         }
         $this->scope = $scope;
@@ -426,7 +414,8 @@ trait CheckExprTrait
             $ret = Type::I_VOID; // 箭头闭包体无 return
         }
         $e->sig = ['ret' => $ret, 'params' => $paramTypes];
-        return Type::I_CALLABLE; // 闭包表达式的静态类型；签名经节点 sig 传递
+        // 闭包静态类型 = 具名 fn 类型；赋值/传参按签名一致检查
+        return $this->table->fnTypeOf($paramTypes, $ret);
     }
 
     private function checkInvoke(InvokeExpr $e): int
@@ -443,68 +432,104 @@ trait CheckExprTrait
             if ($this->curFn !== null) {
                 $this->curFn->forceDepthGuard = true;
             }
-            $n = count($e->args);
-            if ($n > count($sig['params'])) {
-                $this->error('闭包调用参数过多', $e->pos);
-            }
-            foreach ($sig['params'] as $i => $pt) {
-                if ($i < $n) {
-                    $at = $this->checkExpr($e->args[$i]);
-                    if (!$this->assignableExpr($pt, $e->args[$i])) {
-                        $this->error('闭包调用第 ' . ($i + 1) . ' 个参数类型不匹配：期望 '
-                            . $this->table->displayName($pt) . '，得到 '
-                            . $this->table->displayName($at), $e->args[$i]->pos);
-                    }
-                } else {
-                    $this->error('闭包调用缺少第 ' . ($i + 1) . ' 个参数', $e->pos);
-                }
-            }
-            // callable 形参回填：实参已检查，字面量实参的 sig 就绪
-            if (isset($this->closureFns[$e->callee])) {
-                $this->backfillCallableParams($this->closureFns[$e->callee], $e->args, $n);
-            }
-            return $sig['ret'];
+            return $this->checkClosureCallArgs($sig, $e->args, $e->pos, '闭包');
         }
         $name = $e->callee instanceof VarExpr ? $e->callee->name : '';
         $sym = $name !== '' ? $this->scope->find($name) : null;
-        if ($sym === null || $sym->closureSig === null) {
-            $this->error("变量 \${$name} 不可调用（需赋值闭包以推导签名）", $e->pos);
+        if ($sym === null || !$this->table->isFnType($sym->type)) {
+            $this->error(
+                $sym === null
+                    ? "未定义的变量 \${$name}"
+                    : "变量 \${$name} 不可调用（类型 {$this->table->displayName($sym->type)} 不是 fn 类型）",
+                $e->pos,
+            );
             foreach ($e->args as $arg) {
                 $this->checkExpr($arg);
             }
             return Type::NONE;
         }
         $this->gateClosureVar($name, $e->pos);
-        if ($sym->closureSig === null) {
-            return Type::NONE; // gate 已报错
-        }
+        // fn 类型变量的静态签名直接来自类型系统（无需运行期推导）
+        $ft = $sym->type;
+        $sig = ['ret' => $this->table->fnRetOf($ft), 'params' => $this->table->fnParamsOf($ft)];
+        $e->sig = $sig;
         // 闭包调用经 thunk 间接执行，静态不可分析 → 调用方强制深度保护
         if ($this->curFn !== null) {
             $this->curFn->forceDepthGuard = true;
         }
-        $sig = $sym->closureSig;
-        $e->sig = $sig;
-        $n = count($e->args);
+        return $this->checkClosureCallArgs($sig, $e->args, $e->pos, '闭包');
+    }
+
+    /** 闭包/fn 调用的实参检查（含具名函数适配 fn 类型形参）。 */
+    private function checkClosureCallArgs(array $sig, array $args, ?Pos $pos, string $what): int
+    {
+        $n = count($args);
         if ($n > count($sig['params'])) {
-            $this->error('闭包调用参数过多', $e->pos);
+            $this->error($what . '调用参数过多', $pos);
         }
         foreach ($sig['params'] as $i => $pt) {
-            if ($i < $n) {
-                $at = $this->checkExpr($e->args[$i]);
-                if (!$this->assignableExpr($pt, $e->args[$i])) {
-                    $this->error('闭包调用第 ' . ($i + 1) . ' 个参数类型不匹配：期望 '
-                        . $this->table->displayName($pt) . '，得到 '
-                        . $this->table->displayName($at), $e->args[$i]->pos);
-                }
-            } else {
-                $this->error('闭包调用缺少第 ' . ($i + 1) . ' 个参数', $e->pos);
+            if ($i >= $n) {
+                $this->error($what . '调用缺少第 ' . ($i + 1) . ' 个参数', $pos);
+                continue;
+            }
+            if ($this->table->isFnType($pt) && $args[$i] instanceof NameExpr) {
+                $this->adaptNamedFn($args[$i], $pt);
+            }
+            $at = $this->checkExpr($args[$i]);
+            if (!$this->assignableExpr($pt, $args[$i])) {
+                $this->error($what . '调用第 ' . ($i + 1) . ' 个参数类型不匹配：期望 '
+                    . $this->table->displayName($pt) . '，得到 '
+                    . $this->table->displayName($at), $args[$i]->pos);
             }
         }
-        // callable 形参回填：实参已检查，签名就绪（两遍检查下闭包体内可 invoke callable 形参）
-        if ($sym->closureFn !== null) {
-            $this->backfillCallableParams($sym->closureFn, $e->args, $n);
-        }
         return $sig['ret'];
+    }
+
+    /**
+     * 具名函数 → fn 类型实参适配（规范 04 章：apply(1, 2, sub)）。
+     * 校验签名一致后在 NameExpr 上打 fnAdapter 标记（Gen 生成适配 thunk）；
+     * 名字不是用户函数（内置不可作值传递 / 未定义）时静默交回 checkName 报错。
+     */
+    private function adaptNamedFn(NameExpr $arg, int $fnType): void
+    {
+        $fn = $this->table->fns[$arg->name] ?? null;
+        if ($fn === null || $fn->isBuiltin) {
+            return; // 未定义 / 内置函数不可作值传递（规范 04 章）→ checkName 原路径报错
+        }
+        $params = $this->table->fnParamsOf($fnType);
+        $ret = $this->table->fnRetOf($fnType);
+        if (count($fn->params) !== count($params)) {
+            $this->error(
+                "函数 {$arg->name}() 参数个数（" . count($fn->params) . '）与 fn 类型（'
+                . count($params) . '）不一致',
+                $arg->pos,
+            );
+            $arg->fnAdapterFailed = true;
+            return;
+        }
+        foreach ($params as $i => $pt) {
+            if (!$this->assignable($fn->params[$i]->type, $pt)) {
+                $this->error(
+                    "函数 {$arg->name}() 第 " . ($i + 1) . " 个参数类型与 fn 类型不匹配：fn 需要 "
+                    . $this->table->displayName($pt) . '，函数声明是 '
+                    . $this->table->displayName($fn->params[$i]->type),
+                    $arg->pos,
+                );
+                $arg->fnAdapterFailed = true;
+                return;
+            }
+        }
+        if ($ret !== Type::I_VOID && !$this->assignable($ret, $fn->ret)) {
+            $this->error(
+                "函数 {$arg->name}() 返回类型与 fn 类型不匹配：fn 需要 "
+                . $this->table->displayName($ret) . '，函数声明是 '
+                . $this->table->displayName($fn->ret),
+                $arg->pos,
+            );
+            $arg->fnAdapterFailed = true;
+            return;
+        }
+        $arg->fnAdapter = ['ret' => $ret, 'params' => $params];
     }
 
     private function checkInterpStr(InterpStr $e): int
@@ -546,7 +571,7 @@ trait CheckExprTrait
         return $this->table->arrayOf($t);
     }
 
-    /** 数组字面量按目标元素类型做上下文检查（new Cat(...) → array<Animal>）。 */
+    /** 数组字面量按目标元素类型做上下文检查（new Cat(...) → Cat[]）。 */
     private function checkArrayLitAgainst(ArrayLit $e, int $elem): void
     {
         foreach ($e->items as $item) {
@@ -565,7 +590,7 @@ trait CheckExprTrait
     private function checkInstanceOf(InstanceOfExpr $e): int
     {
         $objT = $this->checkExpr($e->obj);
-        if (!$this->table->isClass($objT) && !$this->table->isInterface($objT) && !$this->table->isObject($objT)) {
+        if (!$this->table->isClass($objT) && !$this->table->isInterface($objT)) {
             $this->error(
                 'instanceof 左侧必须是对象（得到 ' . $this->table->displayName($objT) . '）',
                 $e->obj->pos,
@@ -595,10 +620,6 @@ trait CheckExprTrait
     {
         $objIsClass = $this->table->isClass($objT);
         $objIsIface = $this->table->isInterface($objT);
-
-        if ($this->table->isObject($objT)) {
-            return null; // object 的底层具体类编译期未知 → 运行时判定
-        }
 
         if ($cls !== null) {
             if ($objT === $cls->code) {
@@ -805,7 +826,7 @@ trait CheckExprTrait
                     return Type::I_INT;
                 }
                 if ($table->isNumeric($lt) && $table->isNumeric($rt)) {
-                    return Type::I_DOUBLE;
+                    return Type::I_F64;
                 }
                 $this->error('幂运算只支持 int 与浮点类型', $e->pos);
                 return Type::NONE;
@@ -815,14 +836,20 @@ trait CheckExprTrait
             case TokenKind::Star:
             case TokenKind::Slash:
                 if ($lt === Type::I_STRING || $rt === Type::I_STRING) {
-                    $this->error('字符串拼接请使用 . 运算符', $e->pos);
+                    if ($lt === Type::I_STRING && $rt === Type::I_STRING && $op === TokenKind::Plus) {
+                        return Type::I_STRING; // string + string = 拼接（规范 06/16 章）
+                    }
+                    $this->error(
+                        'string 与数值不互相转换，需显式 strval()（规范 16 章）',
+                        $e->pos,
+                    );
                     return Type::NONE;
                 }
-                return $this->requireNumericPair($lt, $rt, $e->pos);
+                return $this->requireNumericPair($lt, $e->left, $rt, $e->right, $e->pos);
 
             case TokenKind::Percent:
                 if ($table->isIntLike($lt) && $table->isIntLike($rt)) {
-                    return $this->numericPromote($lt, $rt);
+                    return $this->numericPromoteExpr($lt, $e->left, $rt, $e->right);
                 }
                 $this->error('取模运算只支持整数类型', $e->pos);
                 return Type::NONE;
@@ -880,7 +907,7 @@ trait CheckExprTrait
         }
     }
 
-    private function requireNumericPair(int $lt, int $rt, ?Pos $pos): int
+    private function requireNumericPair(int $lt, Expr $le, int $rt, Expr $re, ?Pos $pos): int
     {
         if ($lt === Type::I_BOOL || $rt === Type::I_BOOL) {
             $this->error('bool 不参与算术运算', $pos);
@@ -894,9 +921,9 @@ trait CheckExprTrait
             );
             return Type::NONE;
         }
-        $p = $this->numericPromote($lt, $rt);
+        $p = $this->numericPromoteExpr($lt, $le, $rt, $re);
         if ($p === Type::NONE) {
-            $this->error('两个不同的 c.* 整型运算需要显式强转', $pos);
+            $this->error('i64 与 u64 的值域没有共同整型，运算需显式强转到同一类型', $pos);
         }
         return $p;
     }
@@ -978,28 +1005,19 @@ trait CheckExprTrait
                 if ($targetType !== Type::NONE && !$this->assignableExpr($targetType, $e->value)) {
                     $this->error(
                         '赋值类型不匹配：期望 ' . $this->table->displayName($targetType)
-                        . '，得到 ' . $this->table->displayName($vt) . $this->narrowHint($targetType, $vt),
+                        . '，得到 ' . $this->table->displayName($vt)
+                        . $this->narrowHint($targetType, $vt) . $this->nullAssignHint($targetType, $e->value),
                         $e->value->pos,
                     );
                 }
                 if ($e->value instanceof ClosureExpr && $target instanceof VarExpr) {
                     $tsym = $this->scope->find($target->name);
                     if ($tsym !== null) {
-                        $tsym->closureSig = $e->value->sig;
                         $tsym->closureFn = $this->closureFns[$e->value] ?? null;
-                    }
-                } elseif ($e->value instanceof CallExpr && $e->value->retClosureSig !== null
-                    && $target instanceof VarExpr) {
-                    $tsym = $this->scope->find($target->name);
-                    if ($tsym !== null) {
-                        $tsym->closureSig = $e->value->retClosureSig;
                     }
                 } elseif ($e->value instanceof VarExpr && $target instanceof VarExpr) {
                     $ssym = $this->scope->find($e->value->name);
                     $tsym = $this->scope->find($target->name);
-                    if ($ssym?->closureSig !== null && $tsym !== null) {
-                        $tsym->closureSig = $ssym->closureSig;
-                    }
                     if ($ssym !== null && $tsym !== null) {
                         $tsym->closureFn = $ssym->closureFn;
                     }
@@ -1014,17 +1032,17 @@ trait CheckExprTrait
         }
         $common = match ($e->op) {
             TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq, TokenKind::SlashEq, TokenKind::PercentEq =>
-                $this->requireNumericPair($targetType, $vt, $e->pos),
+                $this->requireNumericPair($targetType, $e->target, $vt, $e->value, $e->pos),
             TokenKind::DotEq => $this->table->isString($targetType) && $this->table->isScalar($vt)
                 ? Type::I_STRING
                 : Type::NONE,
             TokenKind::AmpEq, TokenKind::PipeEq, TokenKind::CaretEq, TokenKind::ShlEq, TokenKind::ShrEq =>
                 ($this->table->isIntLike($targetType) && $this->table->isIntLike($vt))
-                    ? $this->numericPromote($targetType, $vt)
+                    ? $this->numericPromoteExpr($targetType, $e->target, $vt, $e->value)
                     : Type::NONE,
             TokenKind::PowEq => ($targetType === Type::I_INT && $vt === Type::I_INT)
                 ? Type::I_INT
-                : (($this->table->isNumeric($targetType) && $this->table->isNumeric($vt)) ? Type::I_DOUBLE : Type::NONE),
+                : (($this->table->isNumeric($targetType) && $this->table->isNumeric($vt)) ? Type::I_F64 : Type::NONE),
             default => Type::NONE,
         };
         if ($common === Type::NONE || !$this->assignable($targetType, $common)) {
@@ -1047,7 +1065,7 @@ trait CheckExprTrait
         $target = $e->target;
         if ($e->value instanceof ArrayLit && $e->value->items === []) {
             $this->error(
-                '空数组无法推断元素类型，请显式声明：array<T> $' . $target->name . ' = []',
+                '空数组无法推断元素类型，请显式声明：T[] $' . $target->name . ' = []',
                 $e->pos,
             );
             return Type::NONE;
@@ -1056,23 +1074,12 @@ trait CheckExprTrait
         if ($vt === Type::NONE || $vt === Type::I_ARRAY) {
             return Type::NONE; // 值检查已报错 / 裸数组
         }
-        if ($this->isCValue($vt)) {
-            $this->error(
-                'C 类型必须显式声明（如 c.i32 $' . $target->name . ' = ...），不允许推断',
-                $e->pos,
-            );
-            return Type::NONE;
-        }
         $vs = new VarSymbol($target->name, $vt, $e->pos);
         if ($e->value instanceof ClosureExpr) {
-            $vs->closureSig = $e->value->sig;
             $vs->closureFn = $this->closureFns[$e->value] ?? null;
-        } elseif ($e->value instanceof CallExpr && $e->value->retClosureSig !== null) {
-            $vs->closureSig = $e->value->retClosureSig;
         } elseif ($e->value instanceof VarExpr) {
             $ssym = $this->scope->find($e->value->name);
             if ($ssym !== null) {
-                $vs->closureSig = $ssym->closureSig;
                 $vs->closureFn = $ssym->closureFn;
             }
         }
@@ -1082,13 +1089,6 @@ trait CheckExprTrait
         }
         $this->scope->vars[$target->name] = $vs;
         return $vt;
-    }
-
-    /** 是否 C 侧值（禁止推断）：c.* 别名 / C 指针。 */
-    private function isCValue(int $type): bool
-    {
-        return $this->table->kindOf($type) === TypeKind::Ctype
-            || $this->table->kindOf($type) === TypeKind::CPointer;
     }
 
     /** 解析赋值目标类型。$forWrite=true 时下标必须有索引。 */
@@ -1150,15 +1150,13 @@ trait CheckExprTrait
     {
         $ot = $this->checkExpr($e->obj);
 
-        // C 指针无字段布局：$p->field 一律拒绝
-        if ($this->table->isCPointer($ot)) {
-            $this->error("指针类型 {$this->table->displayName($ot)} 不支持字段访问", $e->pos);
-            return Type::NONE;
-        }
-
         if (!$this->table->isClass($ot)) {
-            if ($this->table->isObject($ot)) {
-                $this->error('object 类型无属性布局，请先用 instanceof 收窄到具体类再访问 $' . $e->name, $e->pos);
+            if ($this->table->isNullable($ot)) {
+                $this->error(
+                    '可空值可能为 null，需先判空再访问属性（'
+                    . $this->table->displayName($ot) . '）',
+                    $e->pos,
+                );
             } else {
                 $this->error(
                     $this->table->displayName($ot) . ' 类型没有属性 $' . $e->name,
@@ -1266,9 +1264,6 @@ trait CheckExprTrait
             $this->table->addCallEdge($this->table->symbolId($this->curFn), $this->table->symbolId($fn));
         }
         $this->checkArgs($fn, $e->args, $e->pos);
-        if ($fn->retClosureSig !== null && $this->table->isCallable($fn->ret)) {
-            $e->retClosureSig = $fn->retClosureSig; // 签名挂节点供 $f(...) 推导；静态类型仍是 callable
-        }
         return $fn->ret;
     }
 
@@ -1349,6 +1344,10 @@ trait CheckExprTrait
         }
         foreach ($fn->params as $i => $param) {
             if ($i < $n) {
+                // fn 类型形参 + 具名函数实参 → 校验签名并打适配标记（规范 04 章 apply(1, 2, sub)）
+                if ($this->table->isFnType($param->type) && $args[$i] instanceof NameExpr) {
+                    $this->adaptNamedFn($args[$i], $param->type);
+                }
                 $at = $this->checkExpr($args[$i]);
                 if (!$this->assignableExpr($param->type, $args[$i])) {
                     $this->error(
@@ -1358,44 +1357,8 @@ trait CheckExprTrait
                         $args[$i]->pos,
                     );
                 }
-                // callable 形参：闭包实参的签名流入形参（函数体内 $f(...) 按此校验）
-                if ($this->table->isCallable($param->type)) {
-                    $argSig = $this->callableArgSig($args[$i]);
-                    if ($argSig !== null) {
-                        $param->closureSig = $argSig;
-                    }
-                }
             } elseif (!$param->hasDefault) {
                 $this->error("'{$fn->name}()' 缺少参数 \${$param->name}", $pos);
-            }
-        }
-    }
-
-    /** callable 实参的闭包签名：闭包字面量 / 已赋值闭包变量 / 返回闭包的调用表达式。 */
-    private function callableArgSig(Expr $arg): ?array
-    {
-        if ($arg instanceof ClosureExpr) {
-            return $arg->sig;
-        }
-        if ($arg instanceof VarExpr) {
-            return $this->scope->find($arg->name)?->closureSig;
-        }
-        if ($arg instanceof CallExpr) {
-            return $arg->retClosureSig;
-        }
-        return null;
-    }
-
-    /** 调用点回填：闭包 callable 形参从实参流入签名（闭包体内 $fn(...) 依赖此签名）。 */
-    private function backfillCallableParams(FnSymbol $closureFn, array $args, int $n): void
-    {
-        foreach ($closureFn->params as $i => $cp) {
-            if ($i >= $n || !$this->table->isCallable($cp->type)) {
-                continue;
-            }
-            $argSig = $this->callableArgSig($args[$i]);
-            if ($argSig !== null) {
-                $cp->closureSig = $argSig;
             }
         }
     }
@@ -1459,8 +1422,12 @@ trait CheckExprTrait
         }
 
         if (!$this->table->isClass($ot)) {
-            if ($this->table->isObject($ot)) {
-                $this->error('object 类型无方法布局，请先用 instanceof 收窄到具体类再调用 ->' . $e->name . '()', $e->pos);
+            if ($this->table->isNullable($ot)) {
+                $this->error(
+                    '可空值可能为 null，需先判空再调用方法（'
+                    . $this->table->displayName($ot) . '）',
+                    $e->pos,
+                );
             } else {
                 $this->error(
                     $this->table->displayName($ot) . ' 类型不能调用方法 ->' . $e->name . '()',

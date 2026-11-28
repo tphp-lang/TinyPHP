@@ -1,0 +1,5 @@
+// expect-error: null 不能赋给
+function main(): void
+{
+    int $a = null;
+}
