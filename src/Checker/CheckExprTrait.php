@@ -1659,11 +1659,10 @@ trait CheckExprTrait
             return Type::NONE;
         }
         $class = $this->table->classByCode($ot);
-        // 枚举的隐式只读属性：->name / ->value（backed）
+        // 枚举的隐式只读属性：->name / ->value（纯枚举 value 为 int，默认 0,1,2...，规范 11 章）
         if ($class->isEnum && ($e->name === 'name' || $e->name === 'value')) {
             if ($e->name === 'value' && $class->enumBacking === null) {
-                $this->error("纯枚举 {$class->name} 的 case 没有 ->value", $e->pos);
-                return Type::NONE;
+                return Type::I_INT;
             }
             return $e->name === 'name' ? Type::I_STRING : $class->enumBacking;
         }

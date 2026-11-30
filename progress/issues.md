@@ -16,7 +16,7 @@
 | 22 | **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、const 后置可省），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、`public LEGS = 4;` 解析失败。位置：ParserDeclTrait::parseMemberList L475 / parseEnumDecl L145、ClassConstDecl.typeRef 必填 | 类常量/枚举常量整章无法用例化 | 阶段 9 先修 |
 | 23 | **接口常量/属性契约未实现**（规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`）：parseInterfaceRest 只解析方法签名，Parser/Checker/Gen 全链路缺失 | 接口章核心特性无 | 阶段 9 先修 |
 | 24 | **枚举常量未实现**（规范 11 章 `public Color DEFAULT = Color::Red;`，值可为枚举 case 引用）：走类常量通道，卡在 #22 同一形式问题 | 枚举章特性缺口 | 阶段 9 随 #22 修 |
-| 25 | **枚举 `values()` 与实现 `cases()` 不一致**：规范 11 章写 `Color::values()`，实现合成方法名是 `cases()`（CheckDeclTrait L666）——改名或双名 | 规范符合性 | **待用户定** |
+| 25 | ~~**枚举 `values()` 与实现 `cases()` 不一致**~~ ✅ 用户拍板「严格按规范」→ 改名 `values()`（Checker 合成方法 / Gen 声明与实现 3 处）；顺带修同章两处：纯枚举 `->value` 被拒（规范 11 遍历示例默认 0/1/2 → 改返回 int）、纯枚举 case 禁赋值（规范 11「自定义枚举值」无 backing 带整数值 → 允许 + 值唯一校验）；Gen 纯枚举结构体补 `int32_t value;`。新增 11_enum 用例，61/5/7 全绿 | 规范符合性 | 已解决（本轮提交），移已解决区 |
 | 26 | ~~**类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错~~ ✅ 已修 6 处（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），统一 cEscape、长度用原串；60/5/7 全绿 | 编译警告+输出错误 | 已解决（`f8ae6f2`），移已解决区 |
 
 ## P2 — 挂账到明确阶段

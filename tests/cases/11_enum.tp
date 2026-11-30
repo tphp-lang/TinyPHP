@@ -1,0 +1,54 @@
+// 规范 11 章：枚举（纯枚举默认值/自定义整数值/values() 遍历/->name/->value/恒等）
+// expect:
+// Red = 0
+// Green = 1
+// Blue = 2
+// 0: Red = 0
+// 1: Green = 1
+// 2: Blue = 2
+// HttpStatus::Ok
+// 200
+// HttpStatus::NotFound
+// 404
+// Red
+// true
+// true
+
+enum Color
+{
+    case Red;
+    case Green;
+    case Blue;
+}
+
+enum HttpStatus
+{
+    case Ok = 200;
+    case NotFound = 404;
+    case InternalServerError = 500;
+}
+
+function main(): void
+{
+    // 枚举遍历（规范 11：values() 返回 Color[]，普通整数索引数组）
+    for (Color::values() as $color) {
+        println("{$color->name} = {$color->value}");
+    }
+    for (Color::values() as $i => $color) {
+        println("{$i}: {$color->name} = {$color->value}");
+    }
+
+    // 自定义枚举值（规范 11：无 backing，case 直接带整数值）
+    $status = HttpStatus::Ok;
+    println($status); // HttpStatus::Ok
+    println($status->value); // 200
+    $nf = HttpStatus::NotFound;
+    println($nf);
+    println($nf->value);
+
+    // ->name 与单例恒等（规范 11 枚举声明）
+    $c = Color::Red;
+    println($c->name);
+    println($c == Color::Red);
+    println(!($c == Color::Green));
+}

@@ -638,11 +638,22 @@ trait CheckDeclTrait
                         }
                         $sym->enumCases[] = ['name' => $c['name'], 'value' => $value, 'v' => $vt];
                     } else {
+                        // 纯枚举：case 可带自定义整数值（规范 11「自定义枚举值」，无 backing）；
+                        // 未赋值按声明序取 0,1,2...（规范「默认从0开始的整型值」）；值不可重复
+                        $ival = count($sym->enumCases);
                         if ($value !== null) {
-                            $this->error('纯枚举 case 不能赋值', $c['pos']);
+                            $inner = $value instanceof UnaryExpr ? $value->expr : $value;
+                            if (!$inner instanceof IntLit) {
+                                $this->error('纯枚举 case 值必须是整数字面量（规范 11：自定义整数值）', $c['pos']);
+                                continue;
+                            }
+                            $ival = $value instanceof UnaryExpr ? -$inner->value : $inner->value;
+                        }
+                        if (in_array($ival, array_column($sym->enumCases, 'v'), true)) {
+                            $this->error("case 值 {$ival} 与既有 case 重复", $c['pos']);
                             continue;
                         }
-                        $sym->enumCases[] = ['name' => $c['name'], 'value' => null];
+                        $sym->enumCases[] = ['name' => $c['name'], 'value' => $value, 'v' => $ival];
                     }
                 }
                 if ($sym->enumBacking !== null && $sym->enumCases === []) {
@@ -661,11 +672,11 @@ trait CheckDeclTrait
                     }
                     $this->registerMethod($sym, $method);
                 }
-                // 合成静态方法：cases()（全部枚举）；from/tryFrom（backed）
+                // 合成静态方法：values()（全部枚举，规范 11 章枚举遍历）；from/tryFrom（backed）
                 $casesRet = $this->table->arrayOf($sym->code);
-                $casesFn = new FnSymbol('cases', null, isMethod: true, ownerClass: $sym, isStatic: true);
+                $casesFn = new FnSymbol('values', null, isMethod: true, ownerClass: $sym, isStatic: true);
                 $casesFn->ret = $casesRet;
-                $sym->methods['cases'] = $casesFn;
+                $sym->methods['values'] = $casesFn;
                 if ($sym->enumBacking !== null) {
                     $from = new FnSymbol('from', null, isMethod: true, ownerClass: $sym, isStatic: true);
                     $from->ret = $sym->code;

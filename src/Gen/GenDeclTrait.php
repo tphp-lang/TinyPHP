@@ -500,12 +500,13 @@ trait GenDeclTrait
         }
         $this->w('TPHP_OBJECT_HEAD');
         if ($class->isEnum) {
-            // 枚举 case：name（全部）+ value（backed）；均为 .rodata 字面量，无堆字段
+            // 枚举 case：name（全部）+ value（纯枚举 int 默认 0,1,2...、int backed、string backed）
+            // 均为 .rodata 字面量/标量，无堆字段
             $this->w('String name;');
             if ($class->enumBacking === Type::I_STRING) {
                 $this->w('String value;');
-            } elseif ($class->enumBacking === Type::I_INT) {
-                $this->w('int32_t value;');
+            } else {
+                $this->w('int32_t value;'); // int backed 与纯枚举（规范 11 章）
             }
             $this->indent = 0;
             $this->w('};');
@@ -638,7 +639,7 @@ trait GenDeclTrait
                         $this->w('static ' . $struct . '* ' . Names::method($class->name, 'from') . '(' . $backC . ' value);');
                         $this->w('static ' . $struct . '* ' . Names::method($class->name, 'tryFrom') . '(' . $backC . ' value);');
                     }
-                    $this->w('static Array* ' . Names::method($class->name, 'cases') . '(void);');
+                    $this->w('static Array* ' . Names::method($class->name, 'values') . '(void);');
                     continue;
                 }
                 if ($class->isStruct) {
@@ -741,15 +742,9 @@ trait GenDeclTrait
                 $v = $c['value'];
                 $bytes = $v instanceof \Tphp\Ast\expr\StrLit ? $v->value : '';
                 $this->w('o->value = ' . $this->strLitExpr($bytes) . ';');
-            } elseif ($class->enumBacking === Type::I_INT) {
-                $v = $c['value'];
-                $ival = 0;
-                if ($v instanceof \Tphp\Ast\expr\IntLit) {
-                    $ival = $v->value;
-                } elseif ($v instanceof \Tphp\Ast\expr\UnaryExpr && $v->expr instanceof \Tphp\Ast\expr\IntLit) {
-                    $ival = -$v->expr->value;
-                }
-                $this->w('o->value = ' . $ival . ';');
+            } else {
+                // int backed 与纯枚举：Checker 已归一到 'v'（自定义整数值或声明序 0,1,2...）
+                $this->w('o->value = ' . (int) ($c['v'] ?? 0) . ';');
             }
             $this->w($ptr . ' = o;');
             $this->indent = 0;
@@ -806,13 +801,13 @@ trait GenDeclTrait
         $this->w('');
     }
 
-    /** cases()：每次调用返回新建数组（owned，调用方持有；单例引用计数不灭）。 */
+    /** values()（规范 11 章枚举遍历）：每次调用返回新建数组（owned，调用方持有；单例引用计数不灭）。 */
     private function genEnumCases(ClassSymbol $class): void
     {
         $this->sourceLine($class->pos);
         $struct = Names::classStruct($class->name);
         $init = Names::method($class->name, '__enum_init');
-        $fn = Names::method($class->name, 'cases');
+        $fn = Names::method($class->name, 'values');
         $this->w('static Array* ' . $fn . '(void)');
         $this->w('{');
         $this->indent = 1;
