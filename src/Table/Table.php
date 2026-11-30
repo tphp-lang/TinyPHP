@@ -149,6 +149,10 @@ final class Table
     /** 取出（或注册）?T 类型码。引用类型 = 可空指针；值类型 = tag 结构。 */
     public function nullableOf(int $elem): int
     {
+        // ??T 非法（规范 14 章）：对可空类型再次可空 = 原类型（幂等折叠）
+        if (isset($this->kinds[$elem]) && $this->kinds[$elem] === TypeKind::Nullable) {
+            return $elem;
+        }
         if (isset($this->nullableCache[$elem])) {
             return $this->nullableCache[$elem];
         }

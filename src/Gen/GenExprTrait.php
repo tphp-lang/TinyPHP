@@ -125,19 +125,9 @@ trait GenExprTrait
             return $this->genAssign($e);
         }
         if ($e instanceof CallExpr) {
-            $call = $this->genCall($e);
-        if ($e->name === 'implode') {
-            // O(n) 拼接：先算总长一次分配（字符串累加 `$s = $s . x` 的 O(n²) 正解工具）
-            $sep = $this->genExpr($e->args[0]);
-            $arr = $this->genExpr($e->args[1]);
-            return 'tphp_str_implode(' . $sep . ', ' . $arr . ')';
+            // 失败包裹（!T 门控）已内聚在 genCall（含 error()/implode/len/dump/println/print 分支）
+            return $this->genCall($e);
         }
-        // 内置函数（len/dump/println/print）不会失败；用户函数统一包装错误传播
-        if ($e->name === 'len' || $e->name === 'dump' || $e->name === 'println' || $e->name === 'print') {
-            return $call;
-        }
-        return $this->wrapFailable($call, $e->type);
-    }
         if ($e instanceof OrExpr) {
             return $this->genOrExpr($e);
         }
@@ -157,10 +147,10 @@ trait GenExprTrait
             return $this->wrapFailable($this->genNew($e), $e->type);
         }
         if ($e instanceof PropFetch) {
-            return $this->genPropFetch($e);
+            return $e->nullSafe ? $this->genNullSafeMember($e) : $this->genPropFetch($e);
         }
         if ($e instanceof MethodCall) {
-            return $this->genMethodCall($e);
+            return $e->nullSafe ? $this->genNullSafeMember($e) : $this->genMethodCall($e);
         }
         if ($e instanceof StaticCall) {
             return $this->genStaticCall($e);
@@ -482,15 +472,14 @@ trait GenExprTrait
     }
 
     /**
-     * 包裹可能失败的调用：错误发生时立即从当前函数传播。
-     * 语句表达式内的 return 会跳出整个外层函数（GNU 扩展语义）。
+     * 包裹可能失败的调用（仅 !T 调用；规范 15 章）。
+     *  - or 上下文：不传播（不 return），改为"已有挂起错误则跳过本次调用"——链式调用
+     *    中任一环失败后以零值收尾，由外层 or 块统一处理。
+     *  - 普通上下文：失败即就地 panic（「不写 or 时 panic 终止」，规范 15 章——无隐式传播）。
      */
     private function wrapFailable(string $callText, int $retType): string
     {
         if ($this->inOrContext) {
-            // or 上下文：不传播（不 return），改为"已有挂起错误则跳过本次调用"。
-            // 这样链式 `$a->b()->c()` 中 b() 失败后不会继续对零值调用 c()，
-            // 整个表达式以零值收尾，由外层 or 块统一处理（见 genOrExpr）。
             if ($this->table->isVoid($retType)) {
                 return '({ if (!tphp_err_has()) { ' . $callText . '; } })';
             }
@@ -498,15 +487,68 @@ trait GenExprTrait
                 . '; if (!tphp_err_has()) { __ov = ' . $callText . '; } __ov; })';
         }
         if ($this->table->isVoid($retType)) {
-            return '({ ' . $callText . '; if (tphp_err_has()) { ' . $this->propagateReturn() . ' } })';
+            return '({ ' . $callText . '; if (tphp_err_has()) { String __em = tphp_err_take(); '
+                . "tphp_panic(tphp_str_cref(&__em)); } })";
         }
         return '({ ' . $this->cType($retType) . ' __r = ' . $callText
-            . '; if (tphp_err_has()) { ' . $this->propagateReturn() . ' } __r; })';
+            . '; if (tphp_err_has()) { String __em = tphp_err_take(); tphp_panic(tphp_str_cref(&__em)); } __r; })';
+    }
+
+    /**
+     * 可空兜底（规范 15 章形式一）：左侧求值一次，
+     * null → 执行块取兜底值；非 null → 解包（引用型移交指针 / 值型读 .v）。
+     * 结果类型 = T（已收窄）；块以跳转终止时不产生值（左侧此时为 null，RC 中性）。
+     */
+    private function genOrNullExpr(OrExpr $e): string
+    {
+        $left = $e->call;
+        $nType = $left->type;
+        $elem = $this->table->nullableElemOf($nType);
+        $ret = $e->type;
+        // 主体文本先于缓冲交换生成（hoist 临时归当前语句层）
+        $leftText = $this->genExpr($left);
+
+        $savedBuf = $this->sections[$this->cur];
+        $savedIndent = $this->indent;
+        $this->sections[$this->cur] = '';
+        $this->indent = 2;
+        $this->rcScopeBegin('orblock');
+        $rv = $this->tmp('or');
+        $nv = $this->tmp('orn');
+        // __r 预置零值（块以跳转终止时不赋值，作用域退出 unref 零值安全）
+        $this->w($this->cType($ret) . ' ' . $rv . ' = ' . $this->zeroValue($ret) . ';');
+        $this->rcDeclareLocal($rv, $ret);
+        $this->w($this->cType($nType) . ' ' . $nv . ' = ' . $leftText . ';');
+        // __n 不登记：成功路径所有权移交 __r；失败路径为 null/值副本（RC 中性）
+        $isNull = $this->isRefLike($elem) ? '(' . $nv . ' == NULL)' : '!(' . $nv . ').ok';
+        $this->w('if (' . $isNull . ') {');
+        $this->indent++;
+        $bodyText = $this->captureValueBlock($e->block, $rv);
+        $this->indent--;
+        $this->w($bodyText);
+        $this->w('} else {');
+        $this->indent++;
+        $unwrap = $this->isRefLike($elem) ? $nv : '(' . $nv . ').v';
+        $fresh = $this->isFreshProducer($left);
+        $this->w($this->rcAssignText($rv, $ret, $unwrap, $fresh) . ';');
+        $this->indent--;
+        $this->w('}');
+        $this->rcScopeEnd();
+        $chainText = rtrim($this->sections[$this->cur], "\n");
+        $this->sections[$this->cur] = $savedBuf;
+        $this->indent = $savedIndent;
+
+        return "({\n" . $chainText . "\n" . $this->indentText() . '    ' . $rv . ";\n})";
     }
 
     /** f() or { ... } 降级：正常调用 → 错误时取走 err、执行块、按值上下文取块值。 */
     private function genOrExpr(OrExpr $e): string
     {
+        // 形式一（?T，规范 15 章）：左侧为 null → 执行块，结果收窄为 T
+        if ($this->table->isNullable($e->call->type)) {
+            return $this->genOrNullExpr($e);
+        }
+        // 形式二（!T）：err 兜底
         $ret = $e->type;
         $valueNeeded = !$this->table->isVoid($ret);
         // 在 or 上下文中生成调用：此时不做错误传播，链中任一环失败都会短路
@@ -531,6 +573,11 @@ trait GenExprTrait
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
         foreach ($stmts as $stmt) {
             if ($valueNeeded && $stmt === $last && $stmt instanceof ExprStmt) {
+                if ($stmt->expr instanceof \Tphp\Ast\expr\CallExpr && $stmt->expr->never) {
+                    // error(...) 兜底尾：永不返回，直接生成 raise（不赋结果变量）
+                    $this->w($this->genExpr($stmt->expr) . ';');
+                    continue;
+                }
                 $this->w('__r = ' . $this->genExpr($stmt->expr) . ';');
             } else {
                 $this->genStmt($stmt);
@@ -814,6 +861,13 @@ trait GenExprTrait
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
         foreach ($stmts as $stmt) {
             if ($resultVar !== null && $stmt === $last && $stmt instanceof ExprStmt && !$stmt->tailReturn) {
+                if ($stmt->expr instanceof \Tphp\Ast\expr\CallExpr && $stmt->expr->never) {
+                    // error(...) 兜底尾：永不返回，直接生成 raise/panic（不赋结果变量）
+                    $this->rcStmtBegin();
+                    $this->w($this->genExpr($stmt->expr) . ';');
+                    $this->rcStmtEnd();
+                    continue;
+                }
                 // 末表达式 → 结果变量；rcStmtBegin/End 保证内嵌 hoist 临时在本块内释放
                 $this->rcStmtBegin();
                 $rhs = $this->genExpr($stmt->expr);
@@ -926,6 +980,12 @@ trait GenExprTrait
             $text = '(*' . Names::localVar($e->name) . '_box)';
         } else {
             $text = Names::localVar($e->name);
+        }
+        // 可空值类型收窄（$x != null / 守卫子句后，规范 14 章）：C 变量是 tag 结构，零成本读 .v
+        if ($e->sym !== null && $e->sym->narrowShadow
+            && $this->table->isNullable($e->sym->cStorageType)
+            && !$this->isRefLike($this->table->nullableElemOf($e->sym->cStorageType))) {
+            return '(' . $text . '.v)';
         }
         // 接口胖指针收窄为具体类：C 变量实际是 TphpIface，零成本读取 .obj 并转回类指针
         if ($e->ifaceUnwrap) {
@@ -1181,6 +1241,15 @@ trait GenExprTrait
 
     private function genCall(CallExpr $e): string
     {
+        // error(msg)（规范 15 章）：!T 函数体内 = 软 raise（err_set + 返回零值，可被
+        // 调用点 or{} 捕获或就地 panic）；其余上下文 = 硬 panic 终止程序。
+        if ($e->never) {
+            $msg = $this->genExpr($e->args[0]);
+            if ($this->curFnMayPanic) {
+                return '({ tphp_err_set(' . $msg . '); ' . $this->propagateReturn() . ' })';
+            }
+            return '({ String __em = ' . $msg . "; tphp_panic(tphp_str_cref(&__em)); })";
+        }
         if ($e->isCtorCall) {
             // Point(...) ≡ new Point(...)（规范 17 章）
             return $this->genConstruction($this->table->classes[$e->class], $e->args);
@@ -1201,6 +1270,12 @@ trait GenExprTrait
         if ($e->name === 'dump') {
             return $this->genDumpCall($e->args[0]);
         }
+        if ($e->name === 'implode') {
+            // O(n) 拼接：先算总长一次分配（字符串累加 `$s = $s + x` 的 O(n²) 正解工具）
+            $sep = $this->genExpr($e->args[0]);
+            $arr = $this->genExpr($e->args[1]);
+            return 'tphp_str_implode(' . $sep . ', ' . $arr . ')';
+        }
         if ($e->name === 'println' || $e->name === 'print') {
             // 规范 04 章：print 打印值；println 追加换行
             $arg = $this->isFreshProducer($e->args[0]) && $this->isHeapType($e->args[0]->type)
@@ -1217,7 +1292,12 @@ trait GenExprTrait
             ? array_map(fn ($p) => $p->type, $fn->params)
             : null;
         $args = $this->genArgs($this->padDefaultArgs($e->args, $fn), $paramTypes, $this->variadicOf($fn));
-        return $this->fnName($e->name) . '(' . $args . ')';
+        $call = $this->fnName($e->name) . '(' . $args . ')';
+        // 非 !T 调用不可能失败：零开销直调（规范 15 章失败只出现在签名上）
+        if ($fn === null || !$fn->mayPanic) {
+            return $call;
+        }
+        return $this->wrapFailable($call, $e->type);
     }
 
     private function genDumpCall(Expr $arg): string
@@ -1425,8 +1505,12 @@ trait GenExprTrait
             return $this->genConstruction($class, $e->args);
         }
         $ctor = $class?->findMethod('__construct');
-        return Names::newHelper($e->class) . '('
+        $call = Names::newHelper($e->class) . '('
             . $this->genArgs($this->padDefaultArgs($e->args, $ctor), $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor)) . ')';
+        if ($ctor !== null && $ctor->mayPanic) {
+            return $this->wrapFailable($call, $e->type);
+        }
+        return $call;
     }
 
     /** struct 构造（规范 17 章）：零值初始化 + 用户构造器，值出栈；类的裸调用 Box(...) ≡ new Box(...)。 */
@@ -1502,9 +1586,76 @@ trait GenExprTrait
         return $objText . '->' . Names::localVar($e->name);
     }
 
+    /**
+     * 可空链成员访问 $obj?->field / $obj?->method()（规范 14 章）：
+     * 接收者求值一次（临时持有引用），null → 整链短路为零值；非 null → 解包后走普通访问路径。
+     * 结果 = ?T（合成非空接收者的内部节点，复用既有生成路径）。
+     */
+    private function genNullSafeMember(PropFetch|MethodCall $e): string
+    {
+        $recv = $e->obj;
+        // 接收者文本先求值：新鲜堆值入临时（rcHoist，语句尾释放），借用读直出
+        $recvText = $this->isFreshProducer($recv) && $this->isHeapType($recv->type)
+            ? $this->rcHoist($recv)
+            : $this->genExpr($recv);
+
+        $elemT = $this->table->nullableElemOf($recv->type);
+        $o = $this->tmp('o');
+
+        // 合成「非空接收者」的内部访问节点（Gen 消费 Checker 回填的 nullSafeInnerType）
+        $fake = new VarExpr($o);
+        $fake->type = $elemT;
+        $fake->pos = $e->pos;
+        $fake->trustedNonNull = true; // 外层已判空，跳过内层冗余空检查
+        $inner = $e instanceof PropFetch
+            ? new PropFetch($fake, $e->name)
+            : new MethodCall($fake, $e->name, $e->args);
+        $inner->pos = $e->pos;
+        $inner->type = $e->nullSafeInnerType;
+        $innerText = $this->genExpr($inner);
+
+        $resultT = $e->type;
+        $isNull = '(' . $o . ' == NULL)';
+        $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
+
+        if ($resultT === Type::NONE) {
+            // void 方法：?-> 只做「非空才调用」的短路，无值
+            $lines[] = $this->indentText() . '    if (' . $isNull . ') { }';
+            $lines[] = $this->indentText() . '    else { ' . $innerText . '; }';
+        } else {
+            // 内部值 → 结果 ?T：值型非空成员回绕 {true, v}；引用型同指针透传
+            $needWrap = !$this->isRefLike($inner->type) && !$this->table->isNullable($inner->type);
+            // PropFetch 的堆字段是对象的借用：结果按自有语义交给消费方，先 incref
+            // （tphp_object_ref/tphp_arr_ref 均 NULL 安全，可空字段直用）
+            if ($e instanceof PropFetch && $this->isHeapType($inner->type)) {
+                $rt = $this->table->isNullable($inner->type) ? $this->table->nullableElemOf($inner->type) : $inner->type;
+                $fieldText = $this->rcRefText($innerText, $rt) . '; ' . $innerText;
+            } else {
+                $fieldText = $innerText;
+            }
+            $lines[] = $this->indentText() . '    if (' . $isNull . ') {';
+            $lines[] = $this->indentText() . '        ' . $this->zeroValue($resultT) . ';';
+            $lines[] = $this->indentText() . '    }';
+            $lines[] = $this->indentText() . '    else {';
+            if ($needWrap) {
+                $ct = $this->cType($inner->type);
+                $lines[] = $this->indentText() . '        ({ ' . $ct . ' __m = ' . $fieldText . '; ('
+                    . $this->cType($resultT) . '){true, __m}; })';
+            } else {
+                $lines[] = $this->indentText() . '        ' . $fieldText . ';';
+            }
+            $lines[] = $this->indentText() . '    }';
+        }
+        $lines[] = $this->indentText() . '})';
+        return implode("\n", $lines);
+    }
+
     /** 基础表达式是简单变量/this 时，提前生成空指针检查行。 */
     private function emitNullCheck(Expr $base, string $baseText): void
     {
+        if ($base instanceof VarExpr && $base->trustedNonNull) {
+            return; // 合成变量（?-> 内部接收者等）：外层已保证非空
+        }
         if ($this->table->isClass($base->type) && $this->table->classByCode($base->type)?->isStruct) {
             return; // struct 值不可能为 null
         }
@@ -1541,6 +1692,9 @@ trait GenExprTrait
                     . $this->panicCall('对 null 接口调用方法') . '; ((const '
                     . Names::itabType($iface->name) . ' *)__iv.itab)->' . $e->name . '(__iv.obj' . $args . '); })';
             }
+            if ($sig === null || !$sig->mayPanic) {
+                return $call;
+            }
             return $this->wrapFailable($call, $e->type);
         }
 
@@ -1564,11 +1718,17 @@ trait GenExprTrait
         if ($this->isLeaf($recv)) {
             // 无子类：直接调用
             $call = Names::method($owner->name, $e->name) . '(' . $args . ')';
+            if (!$fn->mayPanic) {
+                return $call;
+            }
             return $this->wrapFailable($call, $e->type);
         }
         // 经 vtable 分发
         $call = 'TPHP_VT(' . $objText . ', ' . Names::vtableType($recv->name) . ')->'
             . $e->name . '(' . $args . ')';
+        if (!$fn->mayPanic) {
+            return $call;
+        }
         return $this->wrapFailable($call, $e->type);
     }
 
@@ -1653,9 +1813,15 @@ trait GenExprTrait
             // parent::__construct(...) / self::__construct(...)
             $call = Names::method($owner->name, '__construct')
                 . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+            if (!$fn->mayPanic) {
+                return $call;
+            }
             return $this->wrapFailable($call, Type::I_VOID);
         }
         $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+        if (!$fn->mayPanic) {
+            return $call;
+        }
         return $this->wrapFailable($call, $fn->ret);
     }
 

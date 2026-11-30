@@ -57,6 +57,9 @@ final class Gen
     /** 存在数组常量（main 入口注册 atexit 清理用）。 */
     private bool $hasArrayConsts = false;
 
+    /** 当前函数是否 !T（mayPanic）——error() 软 raise / 硬 panic 的分派依据。 */
+    private bool $curFnMayPanic = false;
+
     public function __construct(
         private readonly Table $table,
         private readonly Errors $errors,

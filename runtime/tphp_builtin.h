@@ -214,11 +214,11 @@ static String tphp_err_take(void)
     return tphp_err_msg;
 }
 
-/* 顶层未处理的错误。 */
+/* 顶层未处理的错误（panic 风格输出，规范 15 章待定项：格式暂定）。 */
 static void tphp_err_uncaught(String msg)
 {
     fflush(stdout); /* 保证 stdout 先于 stderr 落盘，输出顺序确定 */
-    fprintf(stderr, "Uncaught error: %.*s\n", (int)msg.length, tphp_str_cref(&msg));
+    fprintf(stderr, "panic: %.*s\n", (int)msg.length, tphp_str_cref(&msg));
     exit(1);
 }
 

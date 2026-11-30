@@ -96,6 +96,8 @@ trait ParserExprTrait
      * 管道：x |> f(a) → f(x, a)，左结合可链式。
      * 纯解析期脱糖：把左操作数插入右侧调用首参，语义与直接调用完全一致
      * （Checker / Gen 无感知，类型检查、or 错误传播、引用计数自动继承）。
+     * or 兜底（优先级 13，低于管道）：expr or { ... } —— 只能紧跟整个表达式
+     * （可能失败的表达式：调用/方法/静态/new/可空值），嵌在二元表达式中部 → 编译错误（规范 15 章）。
      */
     private function parsePipe(): Expr
     {
@@ -106,7 +108,30 @@ trait ParserExprTrait
             $this->pipeRhsDepth--;
             $left = $this->at($this->pipeInto($rhs, $left), $left->pos);
         }
+        if ($this->is(TokenKind::KwOr) && $this->peekKindAt(1) === TokenKind::Lbrace) {
+            if (!$this->orAttachable($left)) {
+                $this->errHere('or 不能出现在表达式中部，需用括号包裹整个 or 表达式（规范 15 章）');
+            }
+            $this->next(); // or
+            $block = $this->parseBracedBlock(true); // 块体末分号可省（or { 0 } 形态，规范 15 章）
+            $left = $this->at(new OrExpr($left, $block), $left->pos);
+            // or 块之后不能再接成员访问（规范 15 章形式三）
+            $nxt = $this->peekKind();
+            if ($nxt === TokenKind::Arrow || $nxt === TokenKind::QuestionArrow
+                || $nxt === TokenKind::DoubleColon) {
+                $this->errHere('or 块之后不能再接 ->/::（or 是兜底不是放行，需沿可空链请用 ?->，规范 15 章）');
+                $this->next();
+            }
+        }
         return $left;
+    }
+
+    /** or 左侧必须是「可能失败的表达式」的句法形态：调用/成员访问/下标/new 或裸名。 */
+    private function orAttachable(Expr $e): bool
+    {
+        return $e instanceof CallExpr || $e instanceof MethodCall || $e instanceof StaticCall
+            || $e instanceof NewExpr || $e instanceof InvokeExpr || $e instanceof VarExpr
+            || $e instanceof PropFetch || $e instanceof IndexExpr;
     }
 
     /** 把管道左值插入右侧调用首参；右侧必须是调用形式（or 块先解包再回包）。 */
@@ -289,14 +314,15 @@ trait ParserExprTrait
                 $e = $this->at(new IndexExpr($e, $index), $e->pos);
                 continue;
             }
-            if ($kind === TokenKind::Arrow) {
+            if ($kind === TokenKind::Arrow || $kind === TokenKind::QuestionArrow) {
                 $this->next();
+                $nullSafe = $kind === TokenKind::QuestionArrow;
                 $name = $this->expect(TokenKind::Ident, '属性或方法名')->lit;
                 if ($this->match(TokenKind::Lparen)) {
                     $args = $this->parseArgs();
-                    $e = $this->at(new MethodCall($e, $name, $args), $e->pos);
+                    $e = $this->at(new MethodCall($e, $name, $args, $nullSafe), $e->pos);
                 } else {
-                    $e = $this->at(new PropFetch($e, $name), $e->pos);
+                    $e = $this->at(new PropFetch($e, $name, $nullSafe), $e->pos);
                 }
                 continue;
             }
@@ -305,15 +331,7 @@ trait ParserExprTrait
                 $e = $this->at(new PostfixExpr($kind, $e), $e->pos);
                 continue;
             }
-            // 调用/构造可带错误处理块：f() / $f() / $o->m() / X::m() / new X() or { ... }
-            if ($kind === TokenKind::KwOr && $this->peekKindAt(1) === TokenKind::Lbrace
-                && ($e instanceof CallExpr || $e instanceof InvokeExpr || $e instanceof MethodCall
-                    || $e instanceof StaticCall || $e instanceof NewExpr)) {
-                $this->next(); // or
-                $block = $this->parseBracedBlock();
-                $e = $this->at(new OrExpr($e, $block), $e->pos);
-                continue;
-            }
+            // 调用/构造可带错误处理块：or 兜底挂接在 parsePipe（优先级 13，规范 15/16 章）
             if ($kind === TokenKind::Lparen && $e instanceof NameExpr) {
                 $this->next();
                 $args = $this->parseArgs();

@@ -1,0 +1,101 @@
+// expect:
+// 5
+// 6
+// 5
+// 0
+// 6
+// 50
+// a
+// true
+// 105
+// true
+// inc 6
+// 8
+
+class Pet
+{
+    public function __construct(public ?Pet $friend = null, public string $name = "") {}
+}
+
+function maybe(int $v): ?int
+{
+    if ($v > 0) {
+        return $v;
+    }
+    return null;
+}
+
+function implicitNull(): ?int
+{
+    // ?T 返回类型：不写 return → 隐式返回 null（规范 14 章）
+}
+
+function show(?int $v): void
+{
+    // 判空后提前返回 → 此后收窄（规范 14 章形式二）
+    if ($v == null) {
+        return;
+    }
+    println($v + 100);
+}
+
+function pick(): ?Pet
+{
+    return new Pet(null, "p");
+}
+
+class Counter
+{
+    public function __construct(public int $n = 0) {}
+    public function inc(): int
+    {
+        $this->n++;
+        return $this->n;
+    }
+}
+
+function main(): void
+{
+    // 形式一：if 分支内收窄
+    $n:?int = 5;
+    if ($n != null) {
+        println($n);
+        println($n + 1);
+    }
+
+    // or 兜底后收窄为 T（规范 15 章形式一）
+    $a = maybe(5) or { 0 };
+    println($a);
+    $b = maybe(-1) or { 0 };
+    println($b);
+    println($a + 1);
+
+    // && 短路收窄（规范 14 章形式三）
+    if ($n != null && $n > 4) {
+        println($n * 10);
+    }
+
+    // ?-> 可空链：有值取值、null 短路
+    $x = new Pet(null, "a");
+    $y = new Pet($x, "b");
+    $name = $y->friend?->name;
+    if ($name != null) {
+        println($name);
+    }
+    $none = $x->friend?->name;
+    println($none == null);
+
+    show(5);
+    println(implicitNull() == null);
+
+    // ?-> 方法调用（结果 ?T）
+    $c:?Counter = new Counter(5);
+    $v = $c?->inc();
+    if ($v != null) {
+        println("inc {$v}");
+    }
+
+    // 链尾再 or 兜底 → 折回非空
+    $w = pick()?->friend?->name or { "fallback" };
+    println(len($w));
+}

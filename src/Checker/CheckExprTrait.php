@@ -225,39 +225,107 @@ trait CheckExprTrait
     }
 
     /**
-     * f() or { ... }：错误时执行块。
-     * 值上下文要求块以表达式语句结尾（或以 return/break/continue 终止）。
+     * or 兜底（规范 15 章）：左侧成功取左侧值，失败执行块取兜底值。
+     *  形式一（?T）：左侧为 null → 执行块；结果收窄为 T（块尾表达式必须兼容 T）。
+     *  形式二（!T）：左侧调用失败（err）→ 执行块；结果类型为左侧返回类型。
+     * 块内允许 return/break/continue（不产生兜底值）；不可达兜底值告警。
      */
     private function checkOr(OrExpr $e): int
     {
         $ret = $this->checkExpr($e->call);
 
-        $saved = $this->scope;
-        $this->scope = new Scope($saved, $saved->fn);
-        $this->scope->consts['err'] = new ConstSymbol('err', Type::I_STRING, null, pos: $e->pos);
-        $this->blockDepth++;
-        $this->checkStmts($e->block);
-        $this->blockDepth--;
+        if ($this->table->isNullable($ret)) {
+            // 形式一：可空值兜底，结果收窄为 T
+            $elem = $this->table->nullableElemOf($ret);
+            $this->checkOrBlock($e, $elem, true);
+            return $elem;
+        }
+        if ($this->exprMayPanic($e->call)) {
+            // 形式二：!T 失败兜底，结果 = 左侧返回类型
+            $this->checkOrBlock($e, $ret, false);
+            return $ret;
+        }
+        $this->error('or 左侧必须是可能失败的表达式（?T 值或 !T 调用，规范 15 章）', $e->pos);
+        return Type::NONE;
+    }
 
-        if (!$this->table->isVoid($ret)) {
-            $last = $e->block === [] ? null : $e->block[count($e->block) - 1];
-            if ($last instanceof ReturnStmt || $last instanceof BreakStmt || $last instanceof ContinueStmt) {
-                // 块终止，不提供值
-            } elseif ($last instanceof ExprStmt) {
-                $vt = $last->expr->type;
-                if (!$this->assignableExpr($ret, $last->expr)) {
-                    $this->error(
-                        'or 块结果类型不匹配：期望 ' . $this->table->displayName($ret)
-                        . '，得到 ' . $this->table->displayName($vt) . $this->narrowHint($ret, $vt),
-                        $e->pos,
-                    );
-                }
-            } else {
-                $this->error('or 块必须以表达式结尾以提供返回值', $e->pos);
+    /** 调用是否可能失败（: !T 声明，FnSymbol.mayPanic）。 */
+    private function exprMayPanic(Expr $e): bool
+    {
+        if ($e instanceof CallExpr) {
+            $fn = $this->table->fns[$e->name] ?? null;
+            return $fn !== null && $fn->mayPanic;
+        }
+        if ($e instanceof MethodCall) {
+            $ot = $e->obj->type;
+            $recv = $this->table->isClass($ot) ? $this->table->classByCode($ot) : null;
+            if ($recv !== null) {
+                $fn = $recv->findMethod($e->name);
+                return $fn !== null && $fn->mayPanic;
+            }
+            return false;
+        }
+        if ($e instanceof StaticCall) {
+            $class = $this->resolveStaticClass($e->class);
+            if ($class !== null) {
+                $fn = $class->findMethod($e->method);
+                return $fn !== null && $fn->mayPanic;
             }
         }
+        if ($e instanceof NewExpr) {
+            $class = $this->table->classes[$e->class] ?? null;
+            if ($class !== null) {
+                $ctor = $class->findMethod('__construct');
+                return $ctor !== null && $ctor->mayPanic;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * or 块检查（两种形式共用）：子作用域 + 末表达式提供兜底值（$expectType）；
+     * 末语句为跳转（return/break/continue）时不产生兜底值；error(...) 为「永不返回」可作块尾；
+     * 跳转之后的兜底值不可达 → 告警。
+     */
+    private function checkOrBlock(OrExpr $e, int $expectType, bool $injectErr): void
+    {
+        $saved = $this->scope;
+        $this->scope = new Scope($saved, $saved->fn);
+        $this->blockDepth++;
+        if ($injectErr) {
+            // 兼容保留：err 形式块内可读 err（错误消息 string）——规范 15 章未定义，随规范定稿再定去留
+            $this->scope->consts['err'] = new ConstSymbol('err', Type::I_STRING, null, pos: $e->pos);
+        }
+        $this->checkStmts($e->block);
+        $this->blockDepth--;
         $this->scope = $saved;
-        return $ret;
+
+        $last = $e->block !== [] ? $e->block[count($e->block) - 1] : null;
+        // 不可达兜底值告警：跳转语句之后仍有语句（规范 15 章「块内跳转」）
+        foreach ($e->block as $i => $stmt) {
+            if (($stmt instanceof ReturnStmt || $stmt instanceof BreakStmt || $stmt instanceof ContinueStmt)
+                && $i < count($e->block) - 1) {
+                $this->errors->warn('or 块内跳转之后的语句不可达（含兜底值）', $e->block[$i + 1]->pos);
+                break;
+            }
+        }
+        if ($last instanceof ReturnStmt || $last instanceof BreakStmt || $last instanceof ContinueStmt) {
+            return; // 块以跳转终止：不产生兜底值
+        }
+        if ($last instanceof ExprStmt) {
+            if ($last->expr instanceof CallExpr && $last->expr->name === 'error' && $last->expr->args !== []) {
+                return; // error(...) 永不返回，可与任何兜底类型兼容
+            }
+            if ($expectType !== Type::NONE && !$this->assignableExpr($expectType, $last->expr)) {
+                $this->error(
+                    'or 块兜底值类型不匹配：期望 ' . $this->table->displayName($expectType)
+                    . '，得到 ' . $this->table->displayName($last->expr->type) . $this->narrowHint($expectType, $last->expr->type),
+                    $e->pos,
+                );
+            }
+            return;
+        }
+        $this->error('or 块必须以表达式或跳转语句（return/break/continue）结尾', $e->pos);
     }
 
     // ------------------------------------------------------------------ match / if 表达式 / for 表达式
@@ -1020,6 +1088,7 @@ trait CheckExprTrait
     /**
      * 从条件表达式提取「正向收窄事实」。
      * 递归分解 `&&`（左右并集）；`!` / `||` / 三元不产生正向事实。
+     * 支持 `$x != null`（可空收窄为 T，规范 14 章流程收窄形式一）。
      *
      * @return list<array{name:string,class:int,cStorageType:int,pos:Pos}>
      */
@@ -1029,12 +1098,18 @@ trait CheckExprTrait
             return array_merge($this->narrowFacts($cond->left), $this->narrowFacts($cond->right));
         }
         $fact = $this->instanceofFact($cond);
+        if ($fact !== null) {
+            return [$fact];
+        }
+        $fact = $this->nullNarrowFact($cond, TokenKind::NotEq);
         return $fact === null ? [] : [$fact];
     }
 
     /**
-     * 从条件表达式提取「否定收窄事实」：形如 `!($x instanceof C)` 时，
-     * 条件为假 ⇒ $x 必为具体类 C（供守卫子句在 if 之后收窄）。其它形态返回 null。
+     * 从条件表达式提取「否定收窄事实」：
+     *  - `!($x instanceof C)`：条件为假 ⇒ $x 必为具体类 C
+     *  - `$x == null`：条件为真 ⇒ 提前返回/跳出后 $x 非空（规范 14 章流程收窄形式二）
+     * 其它形态返回 null。
      *
      * @return array{name:string,class:int,cStorageType:int,pos:Pos}|null
      */
@@ -1043,7 +1118,43 @@ trait CheckExprTrait
         if ($cond instanceof UnaryExpr && $cond->op === TokenKind::Not) {
             return $this->instanceofFact($cond->expr);
         }
-        return null;
+        return $this->nullNarrowFact($cond, TokenKind::EqEq);
+    }
+
+    /**
+     * 判空收窄事实：`$x != null`（$op=NotEq，条件为真 ⇒ 非空）或
+     * `$x == null`（$op=EqEq，配合守卫子句使用）。非变量 / 非可空返回 null。
+     *
+     * @return array{name:string,class:int,cStorageType:int,pos:Pos}|null
+     */
+    private function nullNarrowFact(Expr $cond, TokenKind $op): ?array
+    {
+        if (!$cond instanceof BinaryExpr || $cond->op !== $op) {
+            return null;
+        }
+        $var = null;
+        if ($cond->right instanceof NullLit && $cond->left instanceof VarExpr) {
+            $var = $cond->left;
+        } elseif ($cond->left instanceof NullLit && $cond->right instanceof VarExpr) {
+            $var = $cond->right;
+        }
+        if ($var === null) {
+            return null;
+        }
+        $sym = $this->scope->find($var->name);
+        if ($sym === null || !$this->table->isNullable($sym->type)) {
+            return null; // 非可空变量与 null 比较本就是编译错误
+        }
+        $elem = $this->table->nullableElemOf($sym->type);
+        if ($elem === Type::NONE) {
+            return null;
+        }
+        return [
+            'name' => $var->name,
+            'class' => $elem,
+            'cStorageType' => $sym->narrowShadow ? $sym->cStorageType : $sym->type,
+            'pos' => $var->pos,
+        ];
     }
 
     /**
@@ -1526,6 +1637,27 @@ trait CheckExprTrait
     {
         $ot = $this->checkExpr($e->obj);
 
+        // 可空链 $obj?->field（规范 14 章）：接收者须为可空的对象类型；结果 = ?T
+        if ($e->nullSafe) {
+            $this->requireNullSafeReceiver($e->obj, $ot);
+            $class = $this->table->classByCode($this->table->nullableElemOf($ot));
+            if ($class === null) {
+                $this->error('?-> 的接收者必须是可空的对象类型', $e->pos);
+                return Type::NONE;
+            }
+            $prop = $class->findProp($e->name);
+            if ($prop === null) {
+                $this->error("类 {$this->clsLabel($class)} 没有属性 \${$e->name}", $e->pos);
+                return Type::NONE;
+            }
+            if (!$this->canAccess($prop->owner, $prop->vis)) {
+                $this->error("无法访问 {$prop->owner->name} 的 {$prop->vis} 属性 \${$e->name}", $e->pos);
+                return Type::NONE;
+            }
+            $e->nullSafeInnerType = $prop->type;
+            return $this->table->nullableOf($prop->type);
+        }
+
         if (!$this->table->isClass($ot)) {
             if ($this->table->isNullable($ot)) {
                 $this->error(
@@ -1620,6 +1752,21 @@ trait CheckExprTrait
 
     private function checkCall(CallExpr $e): int
     {
+        // error(msg)（规范 15 章）：主动触发失败。!T 函数体内为「软 raise」
+        // （err_set + 返回零值，可被调用点 or{} 捕获）；其余上下文为硬 panic。
+        // 返回类型 = 永不返回（NONE），可与任何类型兼容。
+        if ($e->name === 'error') {
+            if (count($e->args) !== 1) {
+                $this->error('error() 接受 1 个 string 参数', $e->pos);
+                return Type::NONE;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            if ($t !== Type::I_STRING) {
+                $this->error('error() 的消息必须是 string（得到 ' . $this->table->displayName($t) . '）', $e->args[0]->pos);
+            }
+            $e->never = true;
+            return Type::NONE;
+        }
         $fn = $this->table->fns[$e->name] ?? null;
         if ($fn === null && str_contains($e->name, '\\')) {
             // 全局回退（PHP 语义）：Ns\name 未命中时尝试全局 name
@@ -1863,6 +2010,39 @@ trait CheckExprTrait
     private function checkMethodCall(MethodCall $e): int
     {
         $ot = $this->checkExpr($e->obj);
+
+        // 可空链 $obj?->method()（规范 14 章）：接收者须为可空的对象类型；结果 = ?ret
+        if ($e->nullSafe) {
+            $this->requireNullSafeReceiver($e->obj, $ot);
+            $class = $this->table->classByCode($this->table->nullableElemOf($ot));
+            if ($class === null) {
+                $this->error('?-> 的接收者必须是可空的对象类型', $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::NONE;
+            }
+            $fn = $class->findMethod($e->name);
+            if ($fn === null || $fn->isStatic) {
+                $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->name}()", $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::NONE;
+            }
+            if (!$this->canAccess($fn->ownerClass, $fn->vis)) {
+                $this->error("无法访问 {$fn->ownerClass->name} 的 {$fn->vis} 方法 {$e->name}()", $e->pos);
+                return Type::NONE;
+            }
+            if ($this->curFn !== null) {
+                $this->table->addCallEdge($this->table->symbolId($this->curFn), $this->table->symbolId($fn));
+            }
+            $this->checkArgs($fn, $e->args, $e->pos);
+            $e->nullSafeInnerType = $fn->ret;
+            return $fn->ret === Type::NONE || $this->table->isVoid($fn->ret)
+                ? Type::NONE
+                : $this->table->nullableOf($fn->ret);
+        }
 
         // 接口上的方法调用（itab 分发）：边到全部实现类的最近实现（动态分发保守集）
         if ($this->table->isInterface($ot)) {

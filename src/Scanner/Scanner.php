@@ -405,8 +405,14 @@ final class Scanner
             $this->error('不支持 <=> 太空船运算符');
             return;
         }
-        if ($c === '?' && ($c2 === '?' || $c2 === '-')) {
-            $this->error('不支持 ?? 与 ?-> 运算符');
+        if ($c === '?' && $c2 === '?') {
+            $this->error('不支持 ?? 运算符（可空语义见规范 14 章：判空收窄 / or 兜底）');
+            return;
+        }
+        if ($c === '?' && $c2 === '-' && $c3 === '>') {
+            $this->step(); // -
+            $this->step(); // >
+            $this->emit(TokenKind::QuestionArrow, $start); // ?-> 可空链（规范 14 章）
             return;
         }
         if ($c === '.' && $c2 === '.' && $c3 === '.') {

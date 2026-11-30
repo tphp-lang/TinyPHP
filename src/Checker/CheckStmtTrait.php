@@ -31,9 +31,39 @@ trait CheckStmtTrait
     /** @param list<Stmt> $stmts */
     private function checkStmts(array $stmts): void
     {
+        $afterError = false;
         foreach ($stmts as $stmt) {
+            if ($afterError) {
+                // 规范 15 章：error() 之后同一作用域内的代码不可达（每块只提示一次）
+                $this->errors->warn('error() 之后的语句不可达', $stmt->pos);
+                $afterError = false;
+            }
             $this->checkStmt($stmt);
+            $afterError = $stmt instanceof ExprStmt
+                && $stmt->expr instanceof \Tphp\Ast\expr\CallExpr
+                && $stmt->expr->never;
         }
+    }
+
+    /**
+     * 函数体是否「所有路径必然 return / error()」（规范 14 章：非空返回类型必须有 return 值）。
+     * 覆盖：末条 return/error、if-else 双分支均终止。break/continue 不终止函数。
+     */
+    private function bodyTerminates(array $stmts): bool
+    {
+        foreach ($stmts as $s) {
+            if ($s instanceof ReturnStmt) {
+                return true;
+            }
+            if ($s instanceof ExprStmt && $s->expr instanceof \Tphp\Ast\expr\CallExpr && $s->expr->never) {
+                return true;
+            }
+            if ($s instanceof IfStmt && $s->else !== null
+                && $this->bodyTerminates($s->then) && $this->bodyTerminates($s->else)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

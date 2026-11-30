@@ -1,0 +1,18 @@
+// expect-error: 可空值可能为 null
+
+// 可空值直接访问成员是编译错误，必须判空 / ?-> / or{}（规范 14 章）
+class Dog
+{
+    public string $name = "";
+}
+
+function findDog(): ?Dog
+{
+    return null;
+}
+
+function main(): void
+{
+    $dog = findDog();
+    println($dog->name);
+}

@@ -17,6 +17,9 @@ final class CallExpr extends Expr
 
     public ?string $class = null;
 
+    /** error() 调用（永不返回，Checker 标记；Gen 据此生成 raise/panic） */
+    public bool $never = false;
+
     /** @param list<Expr> $args */
     public function __construct(
         public string $name,

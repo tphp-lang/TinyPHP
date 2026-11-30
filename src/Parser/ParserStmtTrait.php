@@ -261,8 +261,7 @@ trait ParserStmtTrait
         if ($this->match(TokenKind::Eq)) {
             $init = $this->parseExpr();
             $this->rejectDanglingRange();
-        }
-        if ($consumeSemi) {
+        }        if ($consumeSemi) {
             $this->expect(TokenKind::Semicolon, "';'");
         }
         $decl = new LocalDecl($typeRef, $name, $init);

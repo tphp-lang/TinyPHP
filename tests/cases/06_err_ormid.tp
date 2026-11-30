@@ -1,0 +1,13 @@
+// expect-error: or 不能出现在表达式中部
+
+// or 不能嵌在表达式中间，需用括号包裹整个 or 表达式（规范 15 章求值规则 5）
+function maybe(): ?int
+{
+    return 1;
+}
+
+function main(): void
+{
+    $x = 1 + maybe() or { 0 };
+    println($x);
+}

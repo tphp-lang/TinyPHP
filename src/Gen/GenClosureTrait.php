@@ -122,6 +122,7 @@ trait GenClosureTrait
         $this->indent = 1;
         $this->curRet = $e->sig['ret'];
         $this->curClassSym = null;
+        $this->curFnMayPanic = false; // 闭包无 ! 返回声明：error() 视为硬 panic
         $this->sourceLine($e->pos);
         $this->curDepthGuard = true; // thunk 静态不可分析，恒插深度保护
         $this->rcScopes = []; // thunk 的 RC 栈独立（否则 rcCleanupReturn 会清理外层函数的变量）

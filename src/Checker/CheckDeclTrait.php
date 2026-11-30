@@ -845,6 +845,17 @@ trait CheckDeclTrait
         $this->checkStmts($body);
         $this->validateGotos();
 
+        // 规范 14 章：非空返回类型必须有 return 值（?T / void 隐式兜底豁免）
+        $ret = $fn->ret;
+        if ($ret !== Type::NONE && !$this->table->isVoid($ret) && !$this->table->isNullable($ret)
+            && !$this->bodyTerminates($body)) {
+            $this->error(
+                "函数 '{$fn->name}' 非空返回类型必须有 return 值（得到 "
+                . $this->table->displayName($ret) . '，规范 14 章）',
+                $fn->pos,
+            );
+        }
+
         $this->scope = new Scope();
         $this->curFn = null;
     }

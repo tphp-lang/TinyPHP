@@ -17,6 +17,9 @@ final class VarExpr extends Expr
     /** 该引用对应的 C 变量的实际存储类型比节点类型更宽（类/object 收窄为子类）：Gen 读取时需零成本转型 */
     public bool $narrowCast = false;
 
+    /** 合成变量（?-> 内部非空接收者等）：已由外层保证非空，Gen 跳过冗余空检查 */
+    public bool $trustedNonNull = false;
+
     public function __construct(public readonly string $name)
     {
         parent::__construct();

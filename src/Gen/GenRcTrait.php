@@ -51,10 +51,14 @@ trait GenRcTrait
         // fn 类型（Callable）是值结构，按值拷贝，不走引用计数
     }
 
-    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量）。 */
+    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 可空链访问）。 */
     private function isFreshProducer(Expr $e): bool
     {
         if ($e instanceof NewExpr || $e instanceof ArrayLit) {
+            return $this->isHeapType($e->type);
+        }
+        if (($e instanceof PropFetch || $e instanceof MethodCall) && $e->nullSafe) {
+            // ?-> 结果：值路径为自有堆值 / 值副本，null 路径为 RC 中性的空值
             return $this->isHeapType($e->type);
         }
         if ($e instanceof CallExpr) {

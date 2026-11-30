@@ -266,6 +266,10 @@ final class Checker
     /** 表达式侧的兼容性判定：字面量按编译期取值豁免（无误差传播）。 */
     private function assignableExpr(int $dst, Expr $src): bool
     {
+        // error(...) 永不返回（规范 15 章），可与任何类型兼容（or 块尾 / 赋值右侧）
+        if ($src instanceof \Tphp\Ast\expr\CallExpr && $src->never) {
+            return true;
+        }
         if ($this->assignable($dst, $src->type)) {
             return true;
         }
@@ -648,5 +652,25 @@ final class Checker
             default => $this->curClass !== null
                 && ($this->curClass === $owner || $this->curClass->isSubclassOf($owner)),
         };
+    }
+
+    /**
+     * ?-> 接收者校验（规范 14 章）：必须是非空类型上的可空链——接收者本身须可空。
+     * 阶段 6 边界：仅支持可空的具体类接收者（接口走 itab 分发、值类型无成员，均报错挂账）。
+     */
+    private function requireNullSafeReceiver(Expr $obj, int $recvType): void
+    {
+        if (!$this->table->isNullable($recvType)) {
+            $this->error(
+                '?-> 的接收者必须是可空类型（'
+                . $this->table->displayName($recvType) . ' 非空，直接用 -> 即可）',
+                $obj->pos,
+            );
+            return;
+        }
+        $elem = $this->table->nullableElemOf($recvType);
+        if ($this->table->isInterface($elem)) {
+            $this->error('?-> 暂不支持接口接收者（itab 分发收窄随后续阶段开放）', $obj->pos);
+        }
     }
 }

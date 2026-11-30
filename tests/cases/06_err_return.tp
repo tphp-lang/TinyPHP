@@ -1,0 +1,11 @@
+// expect-error: 非空返回类型必须有 return 值
+
+// 非空返回类型的函数所有路径必须 return（?T 隐式返回 null，规范 14 章）
+function missing(int $v): int
+{
+    if ($v > 0) {
+        return 1;
+    }
+}
+
+function main(): void {}

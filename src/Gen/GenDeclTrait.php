@@ -797,6 +797,7 @@ trait GenDeclTrait
     {
         $this->curRet = $fn->ret;
         $this->curClassSym = null;
+        $this->curFnMayPanic = $fn->mayPanic;
         $this->sourceLine($fn->pos);
         $this->w($this->cType($fn->ret) . ' ' . $this->fnName($fn->name) . '(' . $this->paramListC($fn) . ')');
         $this->w('{');
@@ -824,6 +825,7 @@ trait GenDeclTrait
     {
         $this->curRet = $fn->ret;
         $this->curClassSym = $class;
+        $this->curFnMayPanic = $fn->mayPanic;
         $this->sourceLine($fn->pos);
         $this->w($this->methodSignature($fn, $class));
         $this->w('{');
@@ -906,6 +908,8 @@ trait GenDeclTrait
     /** @param list<object> $body */
     private function genBodyStmts(array $body): void
     {
+        // 空函数体（如 ?T 隐式返回 null）必须重置：lastReturned 是上一函数的残留状态
+        $this->lastReturned = false;
         foreach ($body as $stmt) {
             $this->lastReturned = false;
             $this->genStmt($stmt);

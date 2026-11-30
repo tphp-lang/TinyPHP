@@ -485,7 +485,10 @@ trait ParserDeclTrait
             }
 
             $this->match(TokenKind::KwVar); // 规范 12 章：属性 var 可省略（type [var] $prop = value）
-            $typeRef = $this->peekKind()->isTypeStart() ? $this->parseTypeRef() : null; // 类型可省略（按值推导）
+            // ?T 可空属性（规范 14 章）：? 前缀由 parseTypeRef 消费
+            $typeRef = ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
+                ? $this->parseTypeRef()
+                : null; // 类型可省略（按值推导）
             $pnameTok = $this->expect(TokenKind::Var, '属性名');
             $pname = substr($pnameTok->lit, 1);
             $hasDefault = false;

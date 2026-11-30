@@ -1,0 +1,9 @@
+// expect-error: or 左侧必须是可能失败
+
+// or 只能紧跟可能失败的表达式（?T 值或 !T 调用，规范 15 章）
+function main(): void
+{
+    $x = 5;
+    $y = $x or { 0 };
+    println($y);
+}

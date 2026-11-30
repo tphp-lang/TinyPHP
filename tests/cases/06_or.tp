@@ -1,0 +1,82 @@
+// expect:
+// -1
+// 42
+// fallback
+// 3
+// none
+// got 3
+// 3
+// -9
+
+// 形式一：可空值兜底（?T → 折回 T）
+function maybe(int $v): ?int
+{
+    if ($v > 0) {
+        return $v;
+    }
+    return null;
+}
+
+// 形式二：!T 失败兜底（error 软 raise → 调用点 or{} 捕获）
+function failing(): !int
+{
+    error("boom");
+}
+
+function ok(): !int
+{
+    return 42;
+}
+
+// 链式转译：捕获后换消息重新 raise（向上传播一层）
+function relay(): !int
+{
+    return failing() or { error("caught deep") };
+}
+
+function withReturn(int $id): string
+{
+    // 块内 return：失败直接终止流程，不产生兜底值（规范 15 章）
+    $v = maybe($id) or {
+        return "none";
+    };
+    return "got {$v}";
+}
+
+function withJump(): int
+{
+    // 块内 continue：跳过本轮（规范 15 章）
+    $total = 0;
+    for (0..4 as $i) {
+        $v = maybe($i - 2) or {
+            continue;
+        };
+        $total += $v;
+    }
+    return $total;
+}
+
+function main(): void
+{
+    // !T 失败 → 兜底值
+    $a = failing() or { -1 };
+    println($a);
+    // !T 成功 → 左侧值，块整块跳过
+    $b = ok() or { -1 };
+    println($b);
+
+    // 多语句兜底块：最后一条表达式为兜底值
+    $c = maybe(0) or {
+        println("fallback");
+        1 + 2;
+    };
+    println($c);
+
+    println(withReturn(-1));
+    println(withReturn(3));
+    println(withJump());
+
+    // 失败转译：内层 error 换消息 → 外层 or 捕获
+    $d = relay() or { -9 };
+    println($d);
+}

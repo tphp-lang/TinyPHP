@@ -370,3 +370,37 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
   解决项移入留痕区（本轮 R1-R6：反引号双重消费、默认参数三连、裸构造、规范纠错）。
 - progress/README.md 接手须知加入 issues.md 阅读顺序（第 4 位）。
 - 下一步推荐：阶段 6 错误处理（理由见当日会话结论：阶段 8 规范示例依赖 ?T 收窄 + or{} 新语义，依赖顺序正确且尺寸适中）。
+
+## 2026-11-30（续四：阶段 6 实现基本完成，WIP 存档——积分用尽暂停）
+
+### 已落地（既有 27 用例无回归；06 系列新增 9 用例中 8 个 PASS）
+- 判空收窄：`!= null` 分支 / `== null` 守卫子句（提前 return 后收窄）/ `&&` 短路——复用 instanceof 收窄机制，
+  新增 nullNarrowFact；Gen 值类型 tag 读 `.v`（varReadText）。
+- `?->` 可空链：QuestionArrow token、PropFetch/MethodCall.nullSafe、Checker 接收者校验（可空具体类，
+  接口/struct/值类型挂账）、结果 nullableOf(member)、Gen 合成非空接收者（trustedNonNull）+ 堆字段 incref
+  + 值型回绕 {true, v}；`??T` 幂等折叠（Table::nullableOf）。
+- or{} 两种形式：?T 空值兜底（genOrNullExpr，结果收窄为 T）/ !T err 兜底（genOrErrExpr）；块内跳转、
+  不可达告警；or 挂接移 parsePipe（优先级 13、orAttachable 白名单、中部禁用、or 后禁 ->/::、裸尾块体）。
+- error()：!T 函数体 = 软 raise（err_set + 返回零值）→ 调用点 or{} 捕获或就地 panic；其余上下文 = 硬 panic；
+  可作 or 块尾（永不返回兼容任何 T）；error() 后不可达告警。
+- 非空返回路径分析：bodyTerminates（return/error/if-else 双分支）→ 缺 return 编译错误。
+- wrapFailable 门控：仅 !T 调用交互 err，非 or 路径就地 panic（无隐式传播），非 !T 零开销直调；
+  runtime err_uncaught 改 panic 风格。
+
+### 顺手修复的既有 bug（第 3 批，详见 issues.md R7-R10）
+1. 可空类属性解析死循环（parseMemberList 不识别 `?` → OOM）——此前无用例声明过可空属性。
+2. nullableOf 非幂等（??T）。
+3. 空函数体 lastReturned 残留（?T 隐式 null 兜底丢失）。
+4. genExpr CallExpr 双层包裹（error() 触发 void __r）。
+
+### 暂停点（下次直接续，勿重读规范）
+- **唯一余项**：06_nullable tp:89 `println(implicitNull() == null)` → TCC `';' expected (got '}')`。
+  触发语句实为 tp:81 `$name = $y->friend?->name;`（#line 映射偏移）。
+- **下次第一步**：用 `/^\s*#line .*$/m` 剥离 build/tests/06_nullable.c 的 #line（上次正则漏了缩进的
+  #line → 拿到的仍是映射行号）→ 拿真实 raw 行号定位。
+- 复现：`head -81 tests/cases/06_nullable.tp > /tmp/b1.tp; printf '}\n' >> /tmp/b1.tp;
+  php main.php /tmp/b1.tp --emit-c -o /tmp/b1.c` → tcc 编译 /tmp/b1.c。
+- 疑点方向：?-> 语句表达式（raw 178-186）内嵌套结构（else 分支内的 ({...}) 与复合字面量）的 TCC 解析。
+
+### 收尾清单（下次）
+06_nullable PASS → run/cross/dot 全绿 → issues.md #1 移留痕 → 提交「阶段6：错误处理」→ 阶段 7。

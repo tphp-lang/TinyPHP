@@ -101,6 +101,7 @@ enum TokenKind
     case Arrow;        // ->
     case DoubleColon;  // ::
     case Question;
+    case QuestionArrow;   // ?-> 可空链成员访问（规范 14 章）
     case Colon;
     case FatArrow;     // =>
 
