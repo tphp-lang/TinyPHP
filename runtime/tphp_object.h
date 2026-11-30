@@ -40,7 +40,18 @@ typedef struct {
 typedef struct {
     const int32_t *chain;
     const int32_t *ifaces;
+    const char *name; /* 类名（println 接口值打运行时真实类名，规范 04 章） */
 } TphpVTHead;
+
+/* 运行时真实类名（规范 04 章：println 打印接口值的动态类型）；NULL → "null" 由调用方判 */
+static const char *tphp_type_name(void *obj)
+{
+    if (!obj) {
+        return NULL;
+    }
+    const TphpVTHead *h = (const TphpVTHead *)((TphpObjHead *)obj)->vt;
+    return h && h->name ? h->name : "?";
+}
 
 static bool tphp_instanceof_class(void *obj, int32_t class_id)
 {

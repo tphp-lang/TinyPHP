@@ -362,7 +362,8 @@ trait GenDeclTrait
     {
         $this->w('static const ' . Names::vtableType($class->name) . ' ' . Names::vtableInstance($class->name) . ' = {');
         $this->indent = 1;
-        $this->w('{ ' . Names::typeChain($class->name) . ', ' . Names::typeIfaces($class->name) . ' },');
+        $this->w('{ ' . Names::typeChain($class->name) . ', ' . Names::typeIfaces($class->name)
+            . ', "' . $class->name . '" },');
         foreach ($class->vtableOrder as $methodName) {
             // 槽位对应的最终实现：本类或最近的父类声明（子类重写优先）。
             // 重写实现的 self 参数类型是重写类，与槽位的基类指针不同，需显式转型。

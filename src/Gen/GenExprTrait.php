@@ -1669,6 +1669,10 @@ trait GenExprTrait
 
         $recv = $this->table->classByCode($e->obj->type);
         $fn = $recv->findMethod($e->name);
+        if ($fn === null) {
+            // 编译器生成成员：dump / clone（Checker 已校验，见 checkObjectBuiltinMethod）
+            return $this->genObjectBuiltinMethod($e, $objText, $recv);
+        }
         $owner = $fn->ownerClass;
         // struct 值接收者：静态派发，self 传指针（不做向上转型——struct 无继承）
         if ($recv->isStruct && !($e->obj instanceof VarExpr)

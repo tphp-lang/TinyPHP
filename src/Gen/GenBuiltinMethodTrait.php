@@ -25,6 +25,313 @@ trait GenBuiltinMethodTrait
     /** 已生成的数组打印助手（arrayTypeCode → 函数名）。 @var array<int, string> */
     private array $arrPrintHelpers = [];
 
+    /** 已生成的对象 dump/clone 助手（classCode → 函数名）。 @var array<int, string> */
+    private array $objDumpHelpers = [];
+    private array $objCloneHelpers = [];
+    /** 已生成的数组 dump 字符串助手。 @var array<int, string> */
+    private array $dumpArrHelpers = [];
+
+    // -------------------------------------------------- 对象 dump / clone（规范 12/17 章）
+
+    /** `$obj->dump()` / `$obj->clone()`（Checker 已校验；枚举不提供 → 不可达）。 */
+    private function genObjectBuiltinMethod(MethodCall $e, string $recv, \Tphp\Table\ClassSymbol $cls): string
+    {
+        if ($cls->isEnum) {
+            return '0 /* unreachable: enum builtin method */';
+        }
+        $isClone = $e->name === 'clone';
+        if ($cls->isStruct) {
+            // struct 是值：方法体内的 $this 已是指针；变量/属性左值取址；其余入临时
+            if ($e->obj instanceof \Tphp\Ast\expr\ThisExpr) {
+                $ptr = 'self';
+            } elseif ($e->obj instanceof \Tphp\Ast\expr\VarExpr || $e->obj instanceof PropFetch
+                || $e->obj instanceof \Tphp\Ast\expr\StaticProp) {
+                $ptr = '&(' . $this->genLValue($e->obj) . ')';
+            } else {
+                $ptr = '&(' . $this->rcHoist($e->obj) . ')';
+            }
+            return ($isClone ? $this->cloneStructHelper($cls) : $this->dumpStructHelper($cls))
+                . '(' . $ptr . ($isClone ? '' : ', ' . $this->dumpDepth($e)) . ')';
+        }
+        if ($isClone) {
+            return $this->cloneClassHelper($cls) . '(' . $recv . ')';
+        }
+        return $this->dumpClassHelper($cls) . '(' . $recv . ', ' . $this->dumpDepth($e) . ')';
+    }
+
+    private function dumpDepth(MethodCall $e): string
+    {
+        return count($e->args) > 0 ? $this->genExpr($e->args[0]) : '1';
+    }
+
+    /** 实例字段（父类在前，逐层自上而下——规范 12 章 dump 字段顺序）。 @return list<\Tphp\Table\VarSymbol> */
+    private function instanceProps(\Tphp\Table\ClassSymbol $cls): array
+    {
+        $chain = [];
+        for ($c = $cls; $c !== null; $c = $c->parent) {
+            array_unshift($chain, $c);
+        }
+        $out = [];
+        foreach ($chain as $c) {
+            foreach ($c->props as $p) {
+                if (!$p->isStatic) {
+                    $out[] = $p;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** 字段值 → dump 字符串表达式（$path 求值多次仅限纯字段读取）。 */
+    private function dumpVal(string $path, int $type, string $depth): string
+    {
+        if ($this->table->isNullable($type)) {
+            $elem = $this->table->nullableElemOf($type);
+            if ($this->isRefLike($elem)) {
+                return $this->dumpVal($path, $elem, $depth); // 引用型 ?T 同指针，NULL 走对象分支
+            }
+            $n = $this->tmp('dv');
+            $ct = $this->cType($type);
+            return '({ ' . $ct . ' ' . $n . ' = ' . $path . '; ' . $n . '.ok ? '
+                . $this->dumpVal($n . '.v', $elem, $depth) . ' : tphp_str_lit("null", 4); })';
+        }
+        if ($this->table->isString($type) || $this->table->isBool($type)
+            || $this->table->isIntLike($type) || $this->table->isFloatLike($type)) {
+            return $this->scalarDump($path, $type);
+        }
+        if ($this->table->isArray($type)) {
+            return $this->dumpArrStrHelper($type) . '(' . $path . ', ' . $depth . ')';
+        }
+        if ($this->table->isClass($type)) {
+            $cls = $this->table->classByCode($type);
+            if ($cls === null) {
+                return 'tphp_str_lit("?", 1)';
+            }
+            if ($cls->isEnum) {
+                return $this->enumNameStr($path, $cls);
+            }
+            if ($cls->isStruct) {
+                return $this->dumpStructHelper($cls) . '(&(' . $path . '), ' . $depth . ')';
+            }
+            $d = $this->dumpClassHelper($cls);
+            $lit = $cls->name . '{...}';
+            // 深度 1 = 仅顶层展开：字段中的嵌套对象需 depth ≥ 2 才展开（规范 12 章默认深度 1）
+            return '((' . $path . ') ? (' . $depth . ' > 1 ? ' . $d . '((' . $this->cType($type) . ')(' . $path
+                . '), ' . $depth . ' - 1) : tphp_str_lit("' . $lit . '", ' . strlen($lit) . ')) : tphp_str_lit("null", 4))';
+        }
+        if ($this->table->isInterface($type)) {
+            // 接口字段 v1：打运行时类名（深度展开需动态分发，暂不展开）
+            return '((' . $path . ').obj ? tphp_str_from_cstr(tphp_type_name((void *)(' . $path . ').obj)) : tphp_str_lit("null", 4))';
+        }
+        if ($this->table->isFnType($type)) {
+            return 'tphp_str_lit("fn", 2)';
+        }
+        return 'tphp_str_lit("?", 1)';
+    }
+
+    /** 标量 → dump 字符串（字符串带双引号转义，规范 12 章）。 */
+    private function scalarDump(string $path, int $type): string
+    {
+        if ($this->table->isString($type)) {
+            return 'tphp_str_quoted(' . $path . ')';
+        }
+        return $this->toStrExpr($path, $type);
+    }
+
+    /** 枚举值 → `枚举名::成员名`（指针比较链；NULL → null，规范 11 章）。 */
+    private function enumNameStr(string $path, \Tphp\Table\ClassSymbol $cls): string
+    {
+        $v = $this->tmp('en');
+        $ct = $this->cType($cls->code);
+        $chain = 'tphp_str_lit("?", 1)';
+        foreach (array_reverse($cls->enumCases) as $c) {
+            $ptr = 'tphp_e_' . Names::mangle($cls->name) . '_' . $c['name'];
+            $lit = $cls->name . '::' . $c['name'];
+            $chain = '(' . $v . ' == ' . $ptr . ' ? tphp_str_lit("' . $lit . '", ' . strlen($lit) . ') : ' . $chain . ')';
+        }
+        return '({ ' . $ct . ' ' . $v . ' = ' . $path . '; ' . $v . ' == NULL ? tphp_str_lit("null", 4) : ' . $chain . '; })';
+    }
+
+    /** 对象 dump 助手（规范 12 章格式：`类名{字段: 值, ...}`，深度截断 `类名{...}`）。 */
+    private function dumpClassHelper(\Tphp\Table\ClassSymbol $cls): string
+    {
+        if (isset($this->objDumpHelpers[$cls->code])) {
+            return $this->objDumpHelpers[$cls->code];
+        }
+        $name = 'tphp_dumpcls_' . Names::mangle($cls->name);
+        $this->objDumpHelpers[$cls->code] = $name;
+        $ct = $this->cType($cls->code);
+        $this->sections['protos'] .= 'static String ' . $name . '(' . $ct . ' o, int32_t depth);' . "\n";
+        $lines = [
+            'static String ' . $name . '(' . $ct . ' o, int32_t depth)',
+            '{',
+            '    if (!o) { return tphp_str_lit("null", 4); }',
+            '    String s = tphp_str_lit("' . $cls->name . '{", ' . (strlen($cls->name) + 1) . ');',
+            '    int32_t __f = 1;',
+        ];
+        foreach ($this->instanceProps($cls) as $p) {
+            $lines[] = '    if (!__f) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); } __f = 0;';
+            $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
+            $lines[] = '    s = tphp_str_concat(s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
+        }
+        $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("}", 1));';
+        $lines[] = '    return s;';
+        $lines[] = '}';
+        $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
+        return $name;
+    }
+
+    /** struct dump（规范 17 章：自身层级始终展开，深度只约束嵌套对象）。 */
+    private function dumpStructHelper(\Tphp\Table\ClassSymbol $cls): string
+    {
+        if (isset($this->objDumpHelpers[$cls->code])) {
+            return $this->objDumpHelpers[$cls->code];
+        }
+        $name = 'tphp_dumpcls_' . Names::mangle($cls->name);
+        $this->objDumpHelpers[$cls->code] = $name;
+        $ct = $this->cType($cls->code);
+        $this->sections['protos'] .= 'static String ' . $name . '(' . $ct . ' *o, int32_t depth);' . "\n";
+        $lines = [
+            'static String ' . $name . '(' . $ct . ' *o, int32_t depth)',
+            '{',
+            '    String s = tphp_str_lit("' . $cls->name . '{", ' . (strlen($cls->name) + 1) . ');',
+            '    int32_t __f = 1;',
+        ];
+        foreach ($this->instanceProps($cls) as $p) {
+            $lines[] = '    if (!__f) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); } __f = 0;';
+            $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
+            $lines[] = '    s = tphp_str_concat(s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
+        }
+        $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("}", 1));';
+        $lines[] = '    return s;';
+        $lines[] = '}';
+        $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
+        return $name;
+    }
+
+    /** 数组 → dump 字符串（`[a, b]`，字符串双引号；对象按深度展开/截断）。 */
+    private function dumpArrStrHelper(int $arrT): string
+    {
+        if (isset($this->dumpArrHelpers[$arrT])) {
+            return $this->dumpArrHelpers[$arrT];
+        }
+        $name = 'tphp_dumparr_' . $arrT;
+        $this->dumpArrHelpers[$arrT] = $name;
+        $this->sections['protos'] .= 'static String ' . $name . '(Array *a, int32_t depth);' . "\n";
+        $elem = $this->table->arrayElemOf($arrT);
+        $lines = [
+            'static String ' . $name . '(Array *a, int32_t depth)',
+            '{',
+            '    if (!a) { return tphp_str_lit("null", 4); }',
+            '    String s = tphp_str_lit("[", 1);',
+            '    for (int32_t i = 0; i < a->length; i++) {',
+            '        if (i > 0) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); }',
+            '        s = tphp_str_concat(s, ' . $this->dumpVal($this->bmGet('a', 'i', $elem), $elem, 'depth') . ');',
+            '    }',
+            '    s = tphp_str_concat(s, tphp_str_lit("]", 1));',
+            '    return s;',
+            '}',
+        ];
+        $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
+        return $name;
+    }
+
+    /** 类 clone（规范 08 章语义：数组字段深拷贝、对象字段共享并 incref）。 */
+    private function cloneClassHelper(\Tphp\Table\ClassSymbol $cls): string
+    {
+        if (isset($this->objCloneHelpers[$cls->code])) {
+            return $this->objCloneHelpers[$cls->code];
+        }
+        $name = 'tphp_clonecls_' . Names::mangle($cls->name);
+        $this->objCloneHelpers[$cls->code] = $name;
+        $ct = $this->cType($cls->code);
+        $this->sections['protos'] .= 'static ' . $ct . ' ' . $name . '(' . $ct . ' o);' . "\n";
+        $lines = [
+            'static ' . $ct . ' ' . $name . '(' . $ct . ' o)',
+            '{',
+            '    if (!o) { return NULL; }',
+            '    ' . $ct . ' r = (' . $ct . ')tphp_object_alloc(sizeof(' . Names::classStruct($cls->name) . '), o->vt, o->dtor);',
+        ];
+        foreach ($this->instanceProps($cls) as $p) {
+            $f = Names::localVar($p->name);
+            $t = $p->type;
+            $lines[] = '    ' . $this->cloneFieldStmt('r', 'o', $f, $t);
+        }
+        $lines[] = '    return r;';
+        $lines[] = '}';
+        $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
+        return $name;
+    }
+
+    /** struct clone（自身值拷贝 + 字段级处理）。 */
+    private function cloneStructHelper(\Tphp\Table\ClassSymbol $cls): string
+    {
+        if (isset($this->objCloneHelpers[$cls->code])) {
+            return $this->objCloneHelpers[$cls->code];
+        }
+        $name = 'tphp_clonecls_' . Names::mangle($cls->name);
+        $this->objCloneHelpers[$cls->code] = $name;
+        $ct = $this->cType($cls->code);
+        $this->sections['protos'] .= 'static ' . $ct . ' ' . $name . '(const ' . $ct . ' *o);' . "\n";
+        $lines = [
+            'static ' . $ct . ' ' . $name . '(const ' . $ct . ' *o)',
+            '{',
+            '    ' . $ct . ' __c = *o;',
+        ];
+        foreach ($this->instanceProps($cls) as $p) {
+            $f = Names::localVar($p->name);
+            $t = $p->type;
+            $et = $this->table->isNullable($t) ? $this->table->nullableElemOf($t) : $t;
+            $nullable = $this->table->isNullable($t);
+            if ($this->table->isArray($et)) {
+                // 数组字段深拷贝（可空数组为指针，NULL 直通）
+                $lines[] = $nullable
+                    ? '    __c.' . $f . ' = o->' . $f . ' ? tphp_arr_clone(o->' . $f . ') : NULL;'
+                    : '    __c.' . $f . ' = tphp_arr_clone(o->' . $f . ');';
+            } elseif ($this->table->isClass($et)) {
+                $sub = $this->table->classByCode($et);
+                if ($sub !== null && $sub->isStruct && !$nullable) {
+                    $lines[] = '    __c.' . $f . ' = ' . $this->cloneStructHelper($sub) . '(&o->' . $f . ');';
+                } else {
+                    $lines[] = '    tphp_object_ref(__c.' . $f . ');'; // 对象/枚举共享 + incref（NULL 安全）
+                }
+            } elseif ($this->table->isInterface($et)) {
+                $lines[] = '    tphp_object_ref(__c.' . $f . '.obj);';
+            }
+            // 标量 / string / ?T 值结构：*o 已拷贝
+        }
+        $lines[] = '    return __c;';
+        $lines[] = '}';
+        $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
+        return $name;
+    }
+
+    /** 单字段 clone 语句（类 clone 用；$dst/$src 为对象指针变量名）。 */
+    private function cloneFieldStmt(string $dst, string $src, string $f, int $t): string
+    {
+        $et = $this->table->isNullable($t) ? $this->table->nullableElemOf($t) : $t;
+        $nullable = $this->table->isNullable($t);
+        if ($this->table->isArray($et)) {
+            if ($nullable) {
+                return $dst . '->' . $f . ' = ' . $src . '->' . $f
+                    . ' ? tphp_arr_clone(' . $src . '->' . $f . ') : NULL;';
+            }
+            return $dst . '->' . $f . ' = tphp_arr_clone(' . $src . '->' . $f . ');';
+        }
+        if ($this->table->isClass($et)) {
+            $sub = $this->table->classByCode($et);
+            if ($sub !== null && $sub->isStruct && !$nullable) {
+                return $dst . '->' . $f . ' = ' . $this->cloneStructHelper($sub) . '(&' . $src . '->' . $f . ');';
+            }
+            // 对象/枚举（含可空）：共享 + incref（tphp_object_ref NULL 安全）
+            return $dst . '->' . $f . ' = ' . $src . '->' . $f . '; tphp_object_ref(' . $dst . '->' . $f . ');';
+        }
+        if ($this->table->isInterface($et)) {
+            return $dst . '->' . $f . ' = ' . $src . '->' . $f . '; tphp_object_ref(' . $dst . '->' . $f . '.obj);';
+        }
+        return $dst . '->' . $f . ' = ' . $src . '->' . $f . ';'; // 标量 / string / ?T 值结构 / fn
+    }
+
     // ------------------------------------------------------------ 打印（print/println）
 
     /** 单值打印表达式（echoStmt 的非标量分支：数组 / ?T / null / 具体类）。 */
@@ -46,13 +353,21 @@ trait GenBuiltinMethodTrait
         if ($this->table->isArray($type)) {
             return $this->genArrayPrintHelper($type) . '(' . $text . ')';
         }
+        if ($this->table->isInterface($type)) {
+            // 接口值：运行时真实类名（规范 04 章）
+            return '({ TphpIface __iv = ' . $text . '; if (__iv.obj) { fputs(tphp_type_name((void *)__iv.obj), stdout); }'
+                . ' else { printf("null"); } })';
+        }
         if ($this->table->isClass($type)) {
             $cls = $this->table->classByCode($type);
+            if ($cls !== null && $cls->isEnum) {
+                // 枚举：`枚举名::成员名`（规范 11 章）
+                $v = $this->tmp('en');
+                return '({ ' . $this->cType($type) . ' ' . $v . ' = ' . $text . '; tphp_echo_str('
+                    . $this->enumNameStr($v, $cls) . '); })';
+            }
             $name = $cls?->name ?? '?';
             return 'tphp_echo_str(tphp_str_lit("' . $name . '", ' . strlen($name) . '))';
-        }
-        if ($this->table->isInterface($type)) {
-            return 'printf("?iface?")'; // Checker 已拦截；防御兜底
         }
         return $this->echoStmt($text, $type);
     }

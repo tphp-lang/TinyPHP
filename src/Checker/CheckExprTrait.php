@@ -1973,6 +1973,12 @@ trait CheckExprTrait
             }
             $fn = $class->findMethod($e->name);
             if ($fn === null || $fn->isStatic) {
+                // 编译器生成成员：dump / clone（规范 12/17 章）
+                $r = $fn === null ? $this->checkObjectBuiltinMethod($e, $class) : null;
+                if ($r !== null) {
+                    $e->nullSafeInnerType = $r;
+                    return $this->table->nullableOf($r);
+                }
                 $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->name}()", $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
@@ -2051,6 +2057,11 @@ trait CheckExprTrait
         $class = $this->table->classByCode($ot);
         $fn = $class->findMethod($e->name);
         if ($fn === null) {
+            // 编译器生成成员：dump(depth) / clone（规范 12/17 章；枚举不提供）
+            $r = $this->checkObjectBuiltinMethod($e, $class);
+            if ($r !== null) {
+                return $r;
+            }
             $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->name}()", $e->pos);
             foreach ($e->args as $arg) {
                 $this->checkExpr($arg);

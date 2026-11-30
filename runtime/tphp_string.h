@@ -496,9 +496,43 @@ static String tphp_str_pad(String s, int32_t len, String pad, bool start)
     return start ? tphp_str_concat(padPart, s) : tphp_str_concat(s, padPart);
 }
 
-/* 子串包含（in 运算符，规范 16 章）：needle 为空恒真 */
-static bool tphp_str_contains(String hay, String needle)
+/* C 字符串 → String（运行时类名等，规范 04 章 println 接口值） */
+static String tphp_str_from_cstr(const char *c)
 {
+    if (!c) {
+        return tphp_str_empty();
+    }
+    return tphp_str_copy(c, (int32_t)strlen(c));
+}
+
+/* dump 字符串字段（规范 12 章）：双引号包裹并转义 \" \\ \n \r \t */
+static String tphp_str_quoted(String s)
+{
+    int32_t n = 2;
+    const char *p = tphp_str_cref(&s);
+    for (int32_t i = 0; i < s.length; i++) {
+        char c = p[i];
+        n += (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') ? 2 : 1;
+    }
+    String r = tphp_str_alloc(n);
+    char *d = r.is_local ? r.u.local : r.u.data;
+    int32_t o = 0;
+    d[o++] = '"';
+    for (int32_t i = 0; i < s.length; i++) {
+        char c = p[i];
+        if (c == '"') { d[o++] = '\\'; d[o++] = '"'; }
+        else if (c == '\\') { d[o++] = '\\'; d[o++] = '\\'; }
+        else if (c == '\n') { d[o++] = '\\'; d[o++] = 'n'; }
+        else if (c == '\r') { d[o++] = '\\'; d[o++] = 'r'; }
+        else if (c == '\t') { d[o++] = '\\'; d[o++] = 't'; }
+        else { d[o++] = c; }
+    }
+    d[o++] = '"';
+    return r;
+}
+
+/* 子串包含（in 运算符，规范 16 章）：needle 为空恒真 */
+static bool tphp_str_contains(String hay, String needle){
     if (needle.length == 0) {
         return true;
     }

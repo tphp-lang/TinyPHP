@@ -1,0 +1,59 @@
+// expect:
+// Pet
+// Pet{name: "旺财", age: 3, friend: Pet{...}}
+// Pet{name: "小黑", age: 1, friend: null}
+// Pet{name: "旺财", age: 3, friend: Pet{name: "小黑", age: 1, friend: null}}
+// Point{x: 1.0, y: 2.0}
+// [1, 2, 3]
+// [a, b]
+// Color::Red
+// 3
+// Pet{name: "旺财", age: 99, friend: Pet{...}}
+// 1.0
+
+// 阶段 8 冒烟：dump(depth) / clone（规范 12/17 章）与枚举/接口打印（规范 11/04 章）
+
+class Pet
+{
+    public function __construct(public string $name, public int $age, public ?Pet $friend = null)
+    {
+    }
+}
+
+struct Point
+{
+    public float $x;
+    public float $y;
+}
+
+enum Color
+{
+    case Red;
+    case Green;
+}
+
+function main(): void
+{
+    $a = new Pet("旺财", 3);
+    println($a);                       // Pet（身份）
+    $b = new Pet("小黑", 1);
+    $a->friend = $b;
+    println($a->dump());               // 默认深度 1：嵌套对象截断为 Pet{...}
+    println($b->dump());               // null 字段 → null
+    println($a->dump(3));              // 显式深度：完整展开
+
+    $p = Point{x: 1.0, y: 2.0};
+    println($p->dump());               // struct 始终完整展开
+    println([1, 2, 3]);                // 数组按打印表递归
+    println(["a", "b"]);
+    println(Color::Red);               // 枚举 → Color::Red
+
+    $copy = $a->clone();
+    $copy->age = 99;
+    println($a->age);                  // 3（clone 独立）
+    println($copy->dump());            // Pet{name: "旺财", age: 99, friend: Pet{...}}
+
+    $q = $p->clone();
+    $q->x = 9.0;
+    println($p->x);                    // 1.0（struct clone 独立）
+}

@@ -18,6 +18,42 @@ use Tphp\Type\Type;
  */
 trait CheckBuiltinMethodTrait
 {
+    // ---------------------------------------------------- 对象编译器生成成员
+
+    /**
+     * 类/struct 的编译器生成成员（规范 12/17 章）：dump(depth) / clone。
+     * 枚举不提供（规范 11 章）→ 返回 null 走原路径报错。
+     */
+    private function checkObjectBuiltinMethod(MethodCall $e, \Tphp\Table\ClassSymbol $cls): ?int
+    {
+        if ($cls->isEnum) {
+            return null;
+        }
+        switch ($e->name) {
+            case 'dump':
+                if (count($e->args) > 1) {
+                    $this->error('dump() 最多一个深度参数（规范 12 章：dump(int $depth = 1)）', $e->pos);
+                }
+                if (isset($e->args[0])) {
+                    $at = $this->checkExpr($e->args[0]);
+                    if (!$this->table->isIntLike($at)) {
+                        $this->error('dump() 深度参数须为 int（得到 ' . $this->table->displayName($at) . '）', $e->args[0]->pos);
+                    }
+                }
+                return Type::I_STRING;
+            case 'clone':
+                if (count($e->args) !== 0) {
+                    $this->error('clone() 不接受参数', $e->pos);
+                    foreach ($e->args as $a) {
+                        $this->checkExpr($a);
+                    }
+                }
+                return $cls->code;
+            default:
+                return null;
+        }
+    }
+
     // ------------------------------------------------------------ 内置函数
 
     /** printf（规范 04 章）：格式串编译期校验——字面量、转换符集合、实参个数与类型。 */
@@ -280,8 +316,11 @@ trait CheckBuiltinMethodTrait
         if ($this->table->isArray($t)) {
             return $this->printableType($this->table->arrayElemOf($t));
         }
+        if ($this->table->isInterface($t)) {
+            return true; // 运行时真实类名（规范 04 章）
+        }
         if ($this->table->isClass($t)) {
-            return !$this->table->isInterface($t);
+            return true;
         }
         return false;
     }
