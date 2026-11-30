@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tphp\Checker;
 
 use Tphp\Ast\Expr;
+use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NameExpr;
+use Tphp\Ast\expr\StrLit;
 use Tphp\Type\Type;
 
 /**
@@ -16,6 +18,126 @@ use Tphp\Type\Type;
  */
 trait CheckBuiltinMethodTrait
 {
+    // ------------------------------------------------------------ 内置函数
+
+    /** printf（规范 04 章）：格式串编译期校验——字面量、转换符集合、实参个数与类型。 */
+    private function checkPrintf(CallExpr $e): int
+    {
+        if (count($e->args) < 1) {
+            $this->error('printf() 需要格式串参数', $e->pos);
+            return Type::I_VOID;
+        }
+        $fmtArg = $e->args[0];
+        $this->checkExpr($fmtArg);
+        if (!$fmtArg instanceof StrLit) {
+            $this->error('printf() 格式串必须是字符串字面量（编译期校验，规范 04 章）', $fmtArg->pos);
+            foreach (array_slice($e->args, 1) as $a) {
+                $this->checkExpr($a);
+            }
+            return Type::I_VOID;
+        }
+        $specs = $this->printfSpecs($fmtArg->value, $e->pos);
+        $rest = array_slice($e->args, 1);
+        if (count($rest) < count($specs)) {
+            $this->error('printf() 参数个数少于转换符个数（需要 ' . count($specs) . '，得到 ' . count($rest) . '）', $e->pos);
+        }
+        foreach ($specs as $i => $conv) {
+            if (!isset($rest[$i])) {
+                continue;
+            }
+            $at = $this->checkExpr($rest[$i]);
+            $ok = match ($conv) {
+                'd', 'x', 'X', 'o', 'c' => $this->table->isIntLike($at),
+                's' => $this->table->isString($at),
+                default => $this->table->isNumeric($at), // f / e
+            };
+            if (!$ok) {
+                $this->error(
+                    "printf() %{$conv} 与实参类型不匹配（得到 " . $this->table->displayName($at) . '）',
+                    $rest[$i]->pos,
+                );
+            }
+        }
+        for ($i = count($specs); $i < count($rest); $i++) {
+            $this->checkExpr($rest[$i]);
+        }
+        return Type::I_VOID;
+    }
+
+    /**
+     * 提取格式串的转换符列表（`%%` 除外；标志/宽度/精度跳过）。
+     * @return list<string>
+     */
+    private function printfSpecs(string $fmt, ?\Tphp\Token\Pos $pos): array
+    {
+        $out = [];
+        $n = strlen($fmt);
+        for ($i = 0; $i < $n; $i++) {
+            if ($fmt[$i] !== '%') {
+                continue;
+            }
+            if ($i + 1 >= $n) {
+                break;
+            }
+            $j = $i + 1;
+            while ($j < $n && strpos('-+ #0', $fmt[$j]) !== false) {
+                $j++;
+            }
+            while ($j < $n && ctype_digit($fmt[$j])) {
+                $j++;
+            }
+            if ($j < $n && $fmt[$j] === '.') {
+                $j++;
+                while ($j < $n && ctype_digit($fmt[$j])) {
+                    $j++;
+                }
+            }
+            if ($j >= $n) {
+                break;
+            }
+            $c = $fmt[$j];
+            if ($c === '%') {
+                $i = $j;
+                continue;
+            }
+            if (strpos('dsfexXoc', $c) === false) {
+                $this->error("printf() 不支持的转换符 %{$c}（规范 04 章：%d %s %f %e %x %X %o %c %%）", $pos);
+            } else {
+                $out[] = $c;
+            }
+            $i = $j;
+        }
+        return $out;
+    }
+
+    /** strval/intval/floatval/boolval/sqrt（规范 04 章：单参数，标量/数值限定）。 */
+    private function checkConvertCall(CallExpr $e, string $name): int
+    {
+        if (count($e->args) !== 1) {
+            $this->error("{$name}() 只接受一个参数", $e->pos);
+            foreach ($e->args as $a) {
+                $this->checkExpr($a);
+            }
+            return $name === 'strval' ? Type::I_STRING : ($name === 'boolval' ? Type::I_BOOL : Type::I_F64);
+        }
+        $at = $this->checkExpr($e->args[0]);
+        $num = $this->table->isNumeric($at);
+        $scalar = $num || $this->table->isString($at) || $this->table->isBool($at);
+        $bad = match ($name) {
+            'strval', 'boolval' => !$scalar,
+            default => !$num, // intval / floatval / sqrt 需要数值
+        };
+        if ($bad) {
+            $this->error("{$name}() 参数类型不匹配（得到 " . $this->table->displayName($at) . '）', $e->args[0]->pos);
+        }
+        return match ($name) {
+            'strval' => Type::I_STRING,
+            'intval' => Type::I_INT,
+            'boolval' => Type::I_BOOL,
+            default => Type::I_F64, // floatval / sqrt
+        };
+    }
+
     /** 方法实参个数校验；不合时仍检查各实参以尽量多报错。返回是否通过。 */
     private function bmArity(MethodCall $e, int $min, int $max): bool
     {

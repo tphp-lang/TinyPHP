@@ -30,9 +30,31 @@ static int32_t tphp_depth = 0;
 
 /* ---------------------------------------------------------------- echo */
 
+/* 整值浮点补 ".0"（规范 04/17 章：println(7.0) → 7.0、5.0 → 5.0；NaN/Inf 不补） */
+static bool tphp_fmt_needs_dot0(double v, const char *buf)
+{
+    return v == v && v > -1e308 && v < 1e308 && strpbrk(buf, ".eE") == NULL;
+}
+
 static void tphp_echo_int(int32_t v) { printf("%d", v); }
-static void tphp_echo_float(float v) { printf("%g", (double)v); }
-static void tphp_echo_double(double v) { printf("%.14g", v); }
+static void tphp_echo_float(float v)
+{
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%g", (double)v);
+    fputs(buf, stdout);
+    if (tphp_fmt_needs_dot0((double)v, buf)) {
+        fputs(".0", stdout);
+    }
+}
+static void tphp_echo_double(double v)
+{
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%.14g", v);
+    fputs(buf, stdout);
+    if (tphp_fmt_needs_dot0(v, buf)) {
+        fputs(".0", stdout);
+    }
+}
 static void tphp_echo_bool(bool v) { fputs(v ? "true" : "false", stdout); }
 
 static void tphp_echo_str(String s)
@@ -99,15 +121,25 @@ static String tphp_str_of_int(int32_t v)
 
 static String tphp_str_of_float(float v)
 {
-    char buf[32];
+    char buf[40];
     int n = snprintf(buf, sizeof(buf), "%g", (double)v);
+    if (tphp_fmt_needs_dot0((double)v, buf)) {
+        buf[n++] = '.';
+        buf[n++] = '0';
+        buf[n] = '\0';
+    }
     return tphp_str_copy(buf, (int32_t)n);
 }
 
 static String tphp_str_of_double(double v)
 {
-    char buf[40];
+    char buf[48];
     int n = snprintf(buf, sizeof(buf), "%.14g", v);
+    if (tphp_fmt_needs_dot0(v, buf)) {
+        buf[n++] = '.';
+        buf[n++] = '0';
+        buf[n] = '\0';
+    }
     return tphp_str_copy(buf, (int32_t)n);
 }
 

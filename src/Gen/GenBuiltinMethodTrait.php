@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Gen;
 
 use Tphp\Ast\Expr;
+use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\NameExpr;
 use Tphp\Ast\expr\MethodCall;
@@ -67,6 +68,7 @@ trait GenBuiltinMethodTrait
         }
         $name = 'tphp_print_arr_' . $arrT;
         $this->arrPrintHelpers[$arrT] = $name;
+        $this->sections['protos'] .= 'static void ' . $name . "(Array *a);\n";
         $elem = $this->table->arrayElemOf($arrT);
         $body = 'static void ' . $name . "(Array *a)\n{\n"
             . "    printf(\"[\");\n"
@@ -77,6 +79,117 @@ trait GenBuiltinMethodTrait
             . "    printf(\"]\");\n}\n\n";
         $this->sections['helpers'] .= $body;
         return $name;
+    }
+
+    // ------------------------------------------------------------ printf
+
+    /** printf（规范 04 章）：按实参类型重写转换符（i64→lld、u32→u 等），%s 走 cref。 */
+    private function genPrintf(CallExpr $e): string
+    {
+        $fmt = $e->args[0]->value; // StrLit：转义已处理
+        $out = '';
+        $args = [];
+        $decls = [];
+        $ai = 1;
+        $n = strlen($fmt);
+        for ($i = 0; $i < $n; $i++) {
+            $ch = $fmt[$i];
+            if ($ch !== '%') {
+                $out .= $this->cEscape($ch);
+                continue;
+            }
+            if ($i + 1 >= $n) {
+                $out .= '%';
+                break;
+            }
+            $j = $i + 1;
+            while ($j < $n && strpos('-+ #0', $fmt[$j]) !== false) {
+                $j++;
+            }
+            while ($j < $n && ctype_digit($fmt[$j])) {
+                $j++;
+            }
+            if ($j < $n && $fmt[$j] === '.') {
+                $j++;
+                while ($j < $n && ctype_digit($fmt[$j])) {
+                    $j++;
+                }
+            }
+            if ($j >= $n) {
+                $out .= '%';
+                break;
+            }
+            $conv = $fmt[$j];
+            $prefix = '%' . substr($fmt, $i + 1, $j - $i - 1); // % + 标志/宽度/精度
+            if ($conv === '%') {
+                $out .= '%%';
+                $i = $j;
+                continue;
+            }
+            $argNode = $e->args[$ai] ?? null;
+            $ai++;
+            $x = $argNode !== null ? $this->genExpr($argNode) : '0';
+            $cn = $argNode !== null ? ($this->table->cnames[$argNode->type] ?? 'int32_t') : 'int32_t';
+            switch ($conv) {
+                case 'd':
+                    if ($cn === 'int64_t') {
+                        $out .= $prefix . 'lld';
+                        $args[] = '(long long)(' . $x . ')';
+                    } elseif ($cn === 'uint64_t') {
+                        $out .= $prefix . 'llu';
+                        $args[] = '(unsigned long long)(' . $x . ')';
+                    } elseif ($cn === 'uint8_t' || $cn === 'uint16_t' || $cn === 'uint32_t') {
+                        $out .= $prefix . 'u';
+                        $args[] = '(unsigned int)(' . $x . ')';
+                    } else {
+                        $out .= $prefix . 'd';
+                        $args[] = '(int)(' . $x . ')';
+                    }
+                    break;
+                case 'x':
+                case 'X':
+                case 'o':
+                    if ($cn === 'int64_t' || $cn === 'uint64_t') {
+                        $out .= $prefix . 'll' . $conv;
+                        $args[] = '(unsigned long long)(' . $x . ')';
+                    } else {
+                        $out .= $prefix . $conv;
+                        $args[] = '(unsigned int)(' . $x . ')';
+                    }
+                    break;
+                case 'c':
+                    $out .= $prefix . 'c';
+                    $args[] = '(int)(' . $x . ')';
+                    break;
+                case 's':
+                    $out .= $prefix . 's';
+                    // %s 实参先入局部（String 是值类型，cref 指向的存储须活到 printf 返回）
+                    $sv = $this->tmp('ps');
+                    $decls[] = 'String ' . $sv . ' = ' . $x;
+                    $args[] = 'tphp_str_cref(&' . $sv . ')';
+                    break;
+                default: // f / e
+                    $out .= $prefix . $conv;
+                    $args[] = '(double)(' . $x . ')';
+                    break;
+            }
+            $i = $j;
+        }
+        $call = 'printf("' . $out . '"' . ($args !== [] ? ', ' . implode(', ', $args) : '') . ');';
+        if ($decls !== []) {
+            return '({ ' . implode('; ', $decls) . '; ' . $call . ' })';
+        }
+        return $call;
+    }
+
+    /** 格式串字面量 → C 字符串字面量转义。 */
+    private function cEscape(string $s): string
+    {
+        return str_replace(
+            ["\\", '"', "\n", "\r", "\t"],
+            ['\\\\', '\\"', '\\n', '\\r', '\\t'],
+            $s,
+        );
     }
 
     // ------------------------------------------------------------ 回调

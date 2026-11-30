@@ -7,7 +7,7 @@ function average(array<int> $values): double
     foreach ($values as $v) {
         $sum += $v;
     }
-    return (double)$sum / (double)len($values);
+    return (double)$sum / (double)$values->length();
 }
 
 function main(): void
@@ -33,6 +33,6 @@ function main(): void
     $lang = "TinyPHP";
     $ver = "0.3";
     echo "$lang $ver — PHP 子集 → C\n";
-    echo "长度: ", len($lang), "\n";
+    echo "长度: ", $lang->length(), "\n";
     echo "首字符: ", $lang[0], "\n";
 }

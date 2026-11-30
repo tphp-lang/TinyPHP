@@ -48,9 +48,7 @@ trait GenStmtTrait
                 $this->rcStmtEnd();
                 return;
             }
-            if ($s->expr instanceof CallExpr && $s->expr->name === 'unset') {
-                $this->genUnsetStmt($s->expr);
-            } elseif ($s->expr instanceof AssignExpr) {
+            if ($s->expr instanceof AssignExpr) {
                 $this->genAssignStmt($s->expr); // 顶层赋值：支持推断声明落 C
             } else {
                 $this->w($this->genExpr($s->expr) . ';');

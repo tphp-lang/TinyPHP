@@ -98,7 +98,8 @@ final class Parser
     /** 函数名：内置豁免 → use function 表 → 当前 ns 前缀。 */
     public function resolveFunctionName(string $name): string
     {
-        if ($name === 'len' || $name === 'dump' || $name === 'println' || $name === 'print' || $name === 'unset' || $name === 'error' || str_contains($name, '\\')) {
+        if (in_array($name, ['println', 'print', 'printf', 'error', 'strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)
+            || str_contains($name, '\\')) {
             return $name;
         }
         if (isset($this->functionImports[$name])) {

@@ -6,5 +6,5 @@ function main(): void
     $n = 6 * 7;
     print("6 * 7 = ");
     println($n);
-    dump("hello");
+    println("hello");
 }

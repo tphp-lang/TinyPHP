@@ -671,8 +671,6 @@ trait GenDeclTrait
             }
             $this->genNewHelper($class);
         }
-        // dump 组合函数在正文生成时被发现，这里统一落到 helpers 节
-        $this->drainDumps();
     }
 
     /** 枚举成员生成：case 单例 init、from/tryFrom/cases 合成静态方法。 */

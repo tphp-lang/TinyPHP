@@ -1782,54 +1782,11 @@ trait CheckExprTrait
 
     private function checkBuiltinCall(FnSymbol $fn, CallExpr $e): int
     {
-        if ($fn->name === 'unset') {
-            if (count($e->args) === 0) {
-                $this->error('unset() 至少需要一个参数', $e->pos);
-                return Type::I_VOID;
-            }
-            foreach ($e->args as $arg) {
-                if (!$arg instanceof PropFetch) {
-                    $this->checkExpr($arg); // 仍做类型检查，尽量多报错
-                    $this->error('unset() 只支持对象属性（$obj->prop）', $arg->pos);
-                    continue;
-                }
-                $ot = $this->checkExpr($arg->obj);
-                if (!$this->table->isClass($ot)) {
-                    $this->error('unset() 只支持对象属性（$obj->prop）', $arg->pos);
-                    continue;
-                }
-                $ft = $this->resolveProp($arg);
-                $arg->type = $ft;
-                if ($ft === Type::NONE) {
-                    continue;
-                }
-                if (!$this->table->isRefType($ft)) {
-                    $this->error("字段 \${$arg->name} 是值类型（{$this->table->displayName($ft)}），无法 unset（仅 array/类/接口 字段可 unset 为 null）", $arg->pos);
-                }
-            }
-            return Type::I_VOID;
+        if ($fn->name === 'printf') {
+            return $this->checkPrintf($e);
         }
-
-        if ($fn->name === 'implode') {
-            // implode(string 分隔符, array<string> 部分): string —— 字符串累加的 O(n) 正解
-            if (count($e->args) !== 2) {
-                $this->error('implode() 接受两个参数：(string 分隔符, array<string> 部分)', $e->pos);
-                foreach ($e->args as $arg) {
-                    $this->checkExpr($arg);
-                }
-                return Type::I_STRING;
-            }
-            $sepT = $this->checkExpr($e->args[0]);
-            $arrT = $this->checkExpr($e->args[1]);
-            if (!$this->table->isString($sepT)) {
-                $this->error('implode() 第 1 个参数必须是 string 分隔符', $e->args[0]->pos);
-            }
-            if (!$this->table->isArray($arrT)) {
-                $this->error('implode() 第 2 个参数必须是 array', $e->args[1]->pos);
-            } elseif (!$this->table->isString($this->table->arrayElemOf($arrT))) {
-                $this->error('implode() 要求 array<string>', $e->args[1]->pos);
-            }
-            return Type::I_STRING;
+        if (in_array($fn->name, ['strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)) {
+            return $this->checkConvertCall($e, $fn->name);
         }
 
         if ($fn->name === 'println' || $fn->name === 'print') {
@@ -1851,21 +1808,12 @@ trait CheckExprTrait
             return Type::I_VOID;
         }
 
-        if (count($e->args) !== 1) {
-            $this->error("{$fn->name}() 只接受一个参数", $e->pos);
-            foreach ($e->args as $arg) {
-                $this->checkExpr($arg);
-            }
-            return $fn->name === 'len' ? Type::I_INT : Type::I_VOID;
+        // 其余内置已随规范 04 章移除（len/dump/implode/unset）；未知内置兜底
+        $this->error("未知内置函数 {$fn->name}()", $e->pos);
+        foreach ($e->args as $arg) {
+            $this->checkExpr($arg);
         }
-        $t = $this->checkExpr($e->args[0]);
-        if ($fn->name === 'len') {
-            if (!$this->table->isString($t) && !$this->table->isArray($t)) {
-                $this->error('len() 只支持 string 与 array', $e->pos);
-            }
-            return Type::I_INT;
-        }
-        return Type::I_VOID; // dump
+        return Type::I_VOID;
     }
 
     private function checkArgs(FnSymbol $fn, array $args, ?Pos $pos): void

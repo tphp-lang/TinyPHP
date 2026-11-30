@@ -1,0 +1,38 @@
+// expect:
+// Hello, World!
+// 3 items, total 99
+// pi = 3.14
+// [   42]
+// [42   ]
+// [00042]
+// 15
+// 3
+// -3
+// 7.0
+// true
+// 4.0
+// age = 18
+// 0.3
+
+// 阶段 8 冒烟：printf（编译期格式校验）与类型转换内置（规范 04 章）
+
+function main(): void
+{
+    printf("Hello, %s!\n", "World");
+    printf("%d items, total %d\n", 3, 99);
+    printf("pi = %.2f\n", 3.14159);
+    printf("[%5d]\n", 42);
+    printf("[%-5d]\n", 42);
+    printf("[%05d]\n", 42);
+
+    println(strval(15));                // 15
+    println(intval(3.99));              // 3（向零截断）
+    println(intval(-3.99));             // -3
+    println(floatval(7));               // 7.0
+    println(boolval(1));                // true
+    println(sqrt(16.0));                // 4.0
+
+    $age = 18;
+    println("age = " + strval($age));   // age = 18
+    println(TPHP_VERSION);              // 0.3（规范 07 章预定义常量）
+}

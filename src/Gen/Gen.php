@@ -42,9 +42,6 @@ final class Gen
     /** 当前正在生成的函数所属文件（#line 指令用） */
     private string $curFile = '';
 
-    /** @var array<string, string> 已生成的 dump 组合函数（签名 → 函数名） */
-    private array $dumpFns = [];
-
     /** @var array<string, int> 当前函数的标签 → RC 作用域深度（goto 跨作用域清理用） */
     private array $curLabelDepths = [];
 

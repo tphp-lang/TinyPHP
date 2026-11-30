@@ -1,8 +1,8 @@
 // expect:
-// 25
-// 1 2
-// 6
-// 0
+// 25.0
+// 1.0 2.0
+// 6.0
+// 0.0
 // 6 box
 // 1
 
@@ -32,7 +32,7 @@ struct Box
     public function total(): int
     {
         $t = 0;
-        for ($i = 0; $i < len($this->items); $i++) {
+        for ($i = 0; $i < $this->items->length(); $i++) {
             $t += $this->items[$i];
         }
         return $t;
@@ -61,5 +61,5 @@ function main(): void
     print(" ");
     println($b->name);
     $arr:Box[] = [Box{items: [1], name: "x"}];
-    println(len($arr));
+    println($arr->length());
 }

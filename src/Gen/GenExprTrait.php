@@ -59,9 +59,6 @@ trait GenExprTrait
     /** @var array<string, bool> 无子类的类缓存 */
     private array $leafCache = [];
 
-    /** @var list<array{int, string}> 待生成的 dump 函数体（嵌套时延后） */
-    private array $pendingDumps = [];
-
     /** @var array<string, bool> 已生成的具名函数适配 thunk */
     private array $fnAdapterEmitted = [];
 
@@ -1092,22 +1089,6 @@ trait GenExprTrait
         return $this->genExpr($e);
     }
 
-    private function genUnsetStmt(CallExpr $e): void
-    {
-        foreach ($e->args as $arg) {
-            $ft = $arg->type;
-            $lv = $this->genLValue($arg);      // PropFetch: 生成接收者空指针检查行 + 返回左值文本
-            $this->rcUnrefStmt($lv, $ft);      // 先释放旧值
-            if ($this->table->isInterface($ft)) {
-                $this->w($lv . ' = (TphpIface){ NULL, NULL };');
-            } elseif ($this->table->isFnType($ft)) {
-                $this->w($lv . ' = (Callable){0};');
-            } else {
-                $this->w($lv . ' = NULL;');
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ 赋值
 
     private function genAssign(AssignExpr $e): string
@@ -1318,28 +1299,6 @@ trait GenExprTrait
             // Point(...) ≡ new Point(...)（规范 17 章）
             return $this->genConstruction($this->table->classes[$e->class], $e->args);
         }
-        if ($e->name === 'unset') {
-            return '0'; // unset 是语句构造；表达式位置由 Checker(返回 void)拦截，这里仅兜底避免非法 C
-        }
-        // 内置函数
-        if ($e->name === 'len') {
-            // 新鲜堆值实参先入临时（len 不持有，语句尾释放）
-            $arg = $this->isFreshProducer($e->args[0]) && $this->isHeapType($e->args[0]->type)
-                ? $this->rcHoist($e->args[0])
-                : $this->genExpr($e->args[0]);
-            return $e->args[0]->type === Type::I_STRING
-                ? '((' . $arg . ').length)'
-                : 'tphp_len_arr(' . $arg . ')';
-        }
-        if ($e->name === 'dump') {
-            return $this->genDumpCall($e->args[0]);
-        }
-        if ($e->name === 'implode') {
-            // O(n) 拼接：先算总长一次分配（字符串累加 `$s = $s + x` 的 O(n²) 正解工具）
-            $sep = $this->genExpr($e->args[0]);
-            $arr = $this->genExpr($e->args[1]);
-            return 'tphp_str_implode(' . $sep . ', ' . $arr . ')';
-        }
         if ($e->name === 'println' || $e->name === 'print') {
             // 规范 04 章：print 打印值；println 追加换行
             $arg = $this->isFreshProducer($e->args[0]) && $this->isHeapType($e->args[0]->type)
@@ -1349,6 +1308,22 @@ trait GenExprTrait
             return $e->name === 'println'
                 ? '({ ' . $echo . "; putchar('\\n'); })"
                 : '({ ' . $echo . '; })';
+        }
+        if ($e->name === 'printf') {
+            return $this->genPrintf($e);
+        }
+        if (in_array($e->name, ['strval', 'intval', 'floatval', 'boolval'], true)) {
+            $x = $this->genExpr($e->args[0]);
+            $tt = match ($e->name) {
+                'strval' => Type::I_STRING,
+                'intval' => Type::I_INT,
+                'floatval' => Type::I_F64,
+                default => Type::I_BOOL,
+            };
+            return $this->castValue($x, $e->args[0]->type, $tt);
+        }
+        if ($e->name === 'sqrt') {
+            return 'sqrt((double)(' . $this->genExpr($e->args[0]) . '))';
         }
 
         $fn = $this->table->fns[$e->name] ?? null;
@@ -1362,124 +1337,6 @@ trait GenExprTrait
             return $call;
         }
         return $this->wrapFailable($call, $e->type);
-    }
-
-    private function genDumpCall(Expr $arg): string
-    {
-        $text = $this->genExpr($arg);
-        $t = $arg->type;
-        if ($t === Type::I_INT) {
-            return 'tphp_dump_int(' . $text . ')';
-        }
-        if ($t === Type::I_F64) {
-            return 'tphp_dump_double(' . $text . ')';
-        }
-        if ($t === Type::I_FLOAT) {
-            return 'tphp_dump_float(' . $text . ')';
-        }
-        if ($t === Type::I_BOOL) {
-            return 'tphp_dump_bool(' . $text . ')';
-        }
-        if ($t === Type::I_STRING) {
-            return 'tphp_dump_str(' . $text . ')';
-        }
-        if ($this->table->isArray($t)) {
-            // 数组 dump 本身不带换行（嵌套打印共用），顶层在此补换行
-            return '({ ' . $this->dumpFnFor($this->table->arrayElemOf($t))
-                . '(' . $text . "); putchar('\\n'); })";
-        }
-        if ($this->table->isClass($t)) {
-            return 'printf("object(' . $this->table->className($t) . ")\\n\")";
-        }
-        if ($this->table->isInterface($t)) {
-            return 'printf("interface\\n")';
-        }
-        return 'printf("callable\\n")';
-    }
-
-    /** 按需生成数组 dump 组合函数（原型进 protos，函数体排队后在 helpers 生成）。 */
-    private function dumpFnFor(int $elem): string
-    {
-        $key = str_replace(['<', '>', '\\'], ['_', '_', '_'], $this->table->displayName($elem));
-        $name = 'tphp_dump_arr_' . $key;
-        if (isset($this->dumpFns[$key])) {
-            return $name;
-        }
-        $this->dumpFns[$key] = $name;
-
-        $saved = $this->cur;
-        $this->cur = 'protos';
-        $this->w('static void ' . $name . '(Array *a);');
-        $this->cur = $saved;
-
-        // 函数体延后生成：嵌套引用不能插进当前正在生成的函数体中间
-        $this->pendingDumps[] = [$elem, $name];
-        return $name;
-    }
-
-    /** 生成全部待生成的 dump 函数体（emitBodies 前调用）。 */
-    private function drainDumps(): void
-    {
-        if ($this->pendingDumps === []) {
-            return;
-        }
-        $saved = $this->cur;
-        $savedIndent = $this->indent;
-        $this->cur = 'helpers';
-        $this->indent = 0;
-        while ($this->pendingDumps !== []) {
-            [$elem, $name] = array_shift($this->pendingDumps);
-            $this->genDumpFnBody($elem, $name);
-        }
-        $this->indent = $savedIndent;
-        $this->cur = $saved;
-    }
-
-    private function genDumpFnBody(int $elem, string $name): void
-    {
-        $this->w('static void ' . $name . '(Array *a)');
-        $this->w('{');
-        $this->indent = 1;
-        $this->w('if (!a) ' . $this->panicCall('dump 作用于 null 数组') . ';');
-        $this->w('printf("array(%d) [", a->length);');
-        $this->w('for (int32_t i = 0; i < a->length; i++) {');
-        $this->indent = 2;
-        $this->w('if (i) fputs(", ", stdout);');
-        $this->w($this->dumpElemPrint($elem) . ';');
-        $this->indent = 1;
-        $this->w('}');
-        $this->w('printf("]");');
-        $this->indent = 0;
-        $this->w('}');
-        $this->w('');
-    }
-
-    /** dump 数组时单个元素的打印语句（不带换行）。 */
-    private function dumpElemPrint(int $elem): string
-    {
-        if ($elem === Type::I_INT) {
-            return 'printf("%d", tphp_arr_get_int(a, i))';
-        }
-        if ($elem === Type::I_F64) {
-            return 'printf("%.14g", tphp_arr_get_double(a, i))';
-        }
-        if ($elem === Type::I_FLOAT) {
-            return 'printf("%g", (double)tphp_arr_get_float(a, i))';
-        }
-        if ($elem === Type::I_BOOL) {
-            return 'fputs(tphp_arr_get_bool(a, i) ? "true" : "false", stdout)';
-        }
-        if ($elem === Type::I_STRING) {
-            return '{ String __sv = tphp_arr_get_str(a, i); printf("\\"%.*s\\"", __sv.length, tphp_str_cref(&__sv)); }';
-        }
-        if ($this->table->isArray($elem)) {
-            return $this->dumpFnFor($this->table->arrayElemOf($elem)) . '(tphp_arr_get_arr(a, i))';
-        }
-        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
-            return 'printf("object(' . Names::mangle($this->table->className($elem)) . ')")';
-        }
-        $ctype = $this->elemCType($elem);
-        return '{ ' . $ctype . ' __ev; tphp_arr_get_raw(a, i, &__ev); printf("%lld", (long long)__ev); }';
     }
 
     /**
@@ -2006,10 +1863,12 @@ trait GenExprTrait
 
     private function genCast(CastExpr $e): string
     {
-        $src = $this->genExpr($e->expr);
-        $st = $e->expr->type;
-        $tt = $e->type;
+        return $this->castValue($this->genExpr($e->expr), $e->expr->type, $e->type);
+    }
 
+    /** 值转换（`(T)` 强转与 strval/intval/floatval/boolval 共用；超范围 panic）。 */
+    private function castValue(string $src, int $st, int $tt): string
+    {
         if ($tt === $st) {
             return '(' . $src . ')';
         }

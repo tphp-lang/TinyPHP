@@ -1,0 +1,7 @@
+// expect-error: 参数个数少于转换符个数
+
+// 规范 04 章：printf 转换符与实参在编译期校验
+function main(): void
+{
+    printf("%d %d\n", 1);
+}

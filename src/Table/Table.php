@@ -84,13 +84,17 @@ final class Table
         $this->cnames[Type::I_ARRAY] = 'Array';
         $this->cnames[Type::I_NULL] = 'void*'; // null 类型 = C 空指针
 
-        // 内置极小函数集（阶段 5/8 重排为规范内置：println/print/printf/strval/...）
-        $this->fns['len'] = new FnSymbol('len', isBuiltin: true);
-        $this->fns['dump'] = new FnSymbol('dump', isBuiltin: true);
-        $this->fns['println'] = new FnSymbol('println', isBuiltin: true);
-        $this->fns['print'] = new FnSymbol('print', isBuiltin: true);
-        $this->fns['unset'] = new FnSymbol('unset', isBuiltin: true); // 类实例属性删除（语言构造）
-        $this->fns['implode'] = new FnSymbol('implode', isBuiltin: true); // 字符串累加的 O(n) 正解工具
+        // 内置极小函数集（规范 04 章：不可重定义、不可作值传递、无需导入；
+        // error 由 checkCall 单独处理为永不返回）
+        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt'] as $b) {
+            $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
+        }
+        // 预定义常量（规范 07 章）
+        $this->consts['TPHP_VERSION'] = new ConstSymbol(
+            'TPHP_VERSION',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit('0.3'),
+        );
     }
 
     private function registerBuiltin(int $code, string $name): void

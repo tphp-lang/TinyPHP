@@ -26,7 +26,7 @@ function readConsts(): void
     print(NUMS[1]);
     print(" ");
     println(NUMS[2]);
-    println(len(NUMS));
+    println(NUMS->length());
     println(MATRIX[0][1] * 5);       // 嵌套：2 * 5 = 10
     println(TAGS[0] + " " + TAGS[1]);
     println(2 in NUMS);              // in 与常量数组
@@ -39,13 +39,13 @@ function localConst(): void
     // 函数内数组常量（作用域内只读）
     const WEEK = ["mon", "tue", "wed"];
     println(WEEK[0]);
-    println(len(WEEK) * 2);
+    println(WEEK->length() * 2);
 }
 
 function sumConst(): int
 {
     $t = 0;
-    for (0..len(NUMS) - 1 as $i) {
+    for (0..NUMS->length() - 1 as $i) {
         $t += NUMS[$i];
     }
     return $t;
@@ -56,7 +56,7 @@ function main(): void
     readConsts();
     localConst();
     println(sumConst());
-    println(len(EMPTY));
+    println(EMPTY->length());
     const TheAnswer = [42];
     println(TheAnswer[0]);
 }

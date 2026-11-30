@@ -63,7 +63,7 @@ function rangeAndArrays(): void
     // 区间主体含方法调用 + 按元素统计
     $nums = [10, 20, 30, 40, 50];
     $hits = 0;
-    for (0..len($nums) - 1 as $i) {
+    for (0..$nums->length() - 1 as $i) {
         if ($nums[$i] % 20 == 0) {
             $hits++;
         }

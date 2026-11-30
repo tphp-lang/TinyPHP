@@ -4,8 +4,8 @@
 // hi!!
 // [x]
 // <y>
-// int(42)
-// string(15) "php-85-released"
+// 42
+// php-85-released
 // 8
 // 10
 // 5
@@ -39,7 +39,7 @@ function power(int $base, int $exp): int
 function trimBoth(string $s): string
 {
     $a = 0;
-    $b = len($s);
+    $b = $s->length();
     // 跳过前导空格（for(true) + break，规范 09 章）
     for (true) {
         if (!($a < $b && $s[$a] == " ")) {
@@ -64,7 +64,7 @@ function trimBoth(string $s): string
 function replace(string $s, string $from, string $to): string
 {
     $r = "";
-    for ($i = 0; $i < len($s); $i++) {
+    for ($i = 0; $i < $s->length(); $i++) {
         if ($s[$i] == $from) {
             $r = $r + $to;
         } else {
@@ -97,7 +97,7 @@ function main(): void
     println("x" |> $s->wrap());              // [x]：方法调用接收者
     println("y" |> Shout::tag());            // <y>：静态调用
 
-    42 |> dump();                            // int(42)
+    42 |> println();                            // 42
 
     // 多行链式：替换步骤用首参插入的部分调用
     $title = " PHP 8.5 Released ";
@@ -108,7 +108,7 @@ function main(): void
         |> replace("P", "p")
         |> replace("H", "h")
         |> replace("R", "r");
-    dump($slug);                             // string(15) "php-85-released"
+    println($slug);                             // php-85-released
 
     // ## 占位符：管道值插入占位符所在参数位（任意位置，至多一次）
     println(3 |> power(2, ##));              // 8

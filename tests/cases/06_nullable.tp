@@ -97,5 +97,5 @@ function main(): void
 
     // 链尾再 or 兜底 → 折回非空
     $w = pick()?->friend?->name or { "fallback" };
-    println(len($w));
+    println($w->length());
 }

@@ -6,7 +6,7 @@
 function sum(int ...$nums): int
 {
     $t = 0;
-    for ($i = 0; $i < len($nums); $i++) {
+    for ($i = 0; $i < $nums->length(); $i++) {
         $t += $nums[$i];
     }
     return $t;
@@ -16,7 +16,7 @@ function mix(string $label, int ...$vals): void
 {
     print($label);
     print(": ");
-    println(len($vals));
+    println($vals->length());
 }
 
 function main(): void
