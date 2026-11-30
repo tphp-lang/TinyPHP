@@ -404,3 +404,24 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 
 ### 收尾清单（下次）
 06_nullable PASS → run/cross/dot 全绿 → issues.md #1 移留痕 → 提交「阶段6：错误处理」→ 阶段 7。
+
+## 2026-11-30（续二：阶段 6 收尾完成）
+
+### 06_nullable C 层错误定位与修复（原暂停点，issues.md R11）
+- 按暂停点线索用 `/^\s*#line .*$/m` 剥离生成 C 的 #line（保留行数）→ 真实错误在 **raw 179**（?-> 语句表达式）。
+- 最小 C 复现确认根因两处：① **if/else 不能作 GNU 语句表达式末项**（值为 void，赋给 ?T 报
+  "cannot convert 'void'"）；② else 分支内嵌套 `({...})` 缺尾分号（TCC `';' expected`）。
+- 修复 `genNullSafeMember`：两分支写入临时 `__v`、末尾 `__v;` 作值表达式（与 or{} 生成形态一致），
+  内嵌语句表达式改为对 `__v` 的赋值并补分号。
+
+### 修复后暴露并修复 leaks=1（issues.md R12）
+- 三段二分（v1 ?-> 属性 / v2 pick()?->chain or{} / v3 ?-> 方法）定位 v2 泄漏。
+- 根因：`genOrNullExpr` 未像 `genOrExpr` 保存/恢复 `rcStmtReleases`——左侧产生式 hoist（`__h0`）
+  的释放登记被 or 块内 captureValueBlock 的 rcStmtBegin 清空 → 释放语句丢失。
+- 修复：缓冲交换时保存/恢复 `rcStmtReleases`。
+
+### 验收（全绿）
+- `tests/run.php` **35/35**（06 系列 9/9，含 leaks=0）；`tests/cross.php` 5/5；`tests/dot.php` 7/7。
+- 顺手项核销：`??`/`?->` Scanner 旧文案已在阶段 6 实现时换掉（QuestionArrow + 现行 `??` 报错文案）。
+- 收尾：issues.md（P1 清空、#2~#4 移 P2、新增 R11/R12）、tasks.md（阶段 6 完成记录）。
+- 下一阶段：阶段 7 — 表达式与运算符（见 refactor-plan.md 第五节）。

@@ -1,9 +1,9 @@
 # 任务记录
 
-> 2026-11-30（三）：阶段 6 实现基本完成（既有 27 用例无回归，06 系列新用例 8/9 PASS），
-> 剩最后一个 C 层编译错误调试中（06_nullable tp:89）。**下次从暂停点直接续，勿重读规范。**
+> 2026-11-30（三）：**阶段 6 — 错误处理 ✅ 完成**（run 35 / cross 5 / dot 7 全绿，含 leaks=0）。
+> 下一阶段：阶段 7 — 表达式与运算符（未开工，见文末任务清单）。
 
-## 当前任务：阶段 6 — 错误处理（实现基本完成，调试收尾中）
+## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
 ### 已实现（本轮全部落地，既有 27 用例无回归）
 1. ✅ 判空收窄：`!= null` 分支收窄、`== null` 守卫子句（提前 return 后收窄）、`&&` 短路收窄——复用 instanceof 收窄机制（narrowFacts/nullNarrowFact）；Gen 侧值类型 tag 读 `.v`（varReadText）
@@ -22,19 +22,23 @@
 | **空函数体 lastReturned 残留** | `function f(): ?int {}` 继承上一函数的 lastReturned=true → 隐式 null 兜底 return 没生成 → TCC 视为 void 函数。已修：genBodyStmts 入口重置 |
 | **genExpr CallExpr 双层包裹** | genExpr 尾部残留历史 wrapFailable + genCall 内聚包裹叠加（error() 触发 `void __r` 非法 C）。已修：包裹内聚 genCall，genExpr 直返 |
 
-### 暂停点（下次直接续）
-**唯一余项：06_nullable tp:89 `println(implicitNull() == null);` → TCC `';' expected (got '}')`**
+### 收尾调试记录（2026-11-30，已解决）
+**原余项：06_nullable tp:89 TCC `';' expected (got '}')` → 已修复（issues.md R11/R12）**
 
-调试状态与线索（勿重走弯路）：
-- 已排除：Scanner `?->` token ✓、parsePostfix ✓、TCC 对 `f().ok` 的支持（独立最小 C 验证通过）、函数体交错（误读，实际生成正确）、空函数体（已修）
-- 关键线索：**上次 #line 剥离正则错了**——生成 C 中有大量**缩进的** #line 指令（如 `    #line 37`），`/^#line /m` 匹配不到 → 剥离后仍有 #line → 拿到的"真实行号"仍是映射值。**下次第一步：用 `/^\s*#line .*$/m` 重新剥离** build/tests/06_nullable.c，拿真正的 raw 行号即可定位
-- 复现路径：`head -81 tests/cases/06_nullable.tp > /tmp/b1.tp; printf '}\n' >> /tmp/b1.tp; php main.php /tmp/b1.tp --emit-c -o /tmp/b1.c; tcc 编译 /tmp/b1.c` → 触发语句是 tp:81 `$name = $y->friend?->name;`（生成的语句表达式 178-186 行，形态 `tphp_opt_String name = ({ ... });` + `tphp_object_unref(y);`）
-- 疑点方向：语句表达式内嵌套 else 分支里的 `({...})`（`({ String __m = __o4->name; (tphp_opt_String){true, __m}; })`）或复合字面量在分支内的 TCC 解析——最小化到独立 C 文件验证即可
+- 定位：用 `/^\s*#line .*$/m` 剥离 #line（保留行数）→ 真实错误在生成 C 的 **raw 179**（`?->` 语句表达式），
+  最小 C 复现确认 TCC 行为。
+- 根因 ①：**if/else 不能作 GNU 语句表达式末项**——其值为 void，赋给 `?T` 报
+  「cannot convert 'void'」（`({... if/else ...})` 形态本身在 GCC/TCC 下均非法）。
+- 根因 ②：else 分支内嵌套 `({...})` 缺尾分号 → TCC `';' expected`。
+- 修复：`genNullSafeMember` 改为两分支写入临时 `__v`、末尾 `__v;` 作值表达式（与 or{} 生成形态一致）。
+- 修复后暴露 **leaks=1**（v2 二分定位 `pick()?->chain or {}`）：根因 ③——`genOrNullExpr`
+  未像 `genOrExpr` 那样保存/恢复 `rcStmtReleases`，块内 rcStmtBegin 清掉外层 hoist（`__h0`）的
+  释放登记 → 释放语句丢失。已补保存/恢复。
 
-### 验收（剩余）
-06_nullable PASS → run/cross/dot 全绿 → issues.md/tasks.md/log.md 收尾 → 提交「阶段6：错误处理」。
+### 验收结果（2026-11-30）
+`tests/run.php` **35/35**（06 系列 9/9，含 leaks=0）；`cross.php` 5/5；`dot.php` 7/7 —— 全绿。
 
-## 下轮任务：阶段 7 — 表达式与运算符（未开工）
+## 下一阶段任务：阶段 7 — 表达式与运算符（未开工）
 
 见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 7（规范依据：16 运算符）：
 14 级优先级落地、管道 `##` 脱糖（首参插入/占位符/接收者禁含调用）、删位运算/`**`/`.` 拼接/`?:`/`===`（Parser 拒绝 + 替代提示）、`&` 引用细则、`++/--` 溢出 panic、string `+` 拼接（已有）与删 `.` 拼接、`..` 仅 for/match（已落地）。
@@ -57,7 +61,7 @@
 | struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种） | 阶段 8/9 |
 | `dump` 对 struct/枚举的输出格式（dump(depth) 深度参数） | 阶段 8 |
 | 匿名类 `new class(...)`——规范无，未删 | 阶段 9 |
-| `??`/`?->` 的 Scanner 旧文案（阶段 6 实现 ?-> 时换掉） | 阶段 6 |
+| ~~`??`/`?->` 的 Scanner 旧文案~~ ✅ 阶段 6 实现 `?->` 时已换（QuestionArrow token + 现行 `??` 报错文案） | 已完成 |
 | **类常量数组**：文件级/函数级数组常量已支持，类常量数组暂报错（生成机制随阶段 8） | 阶段 8 |
 | 接口方法上的参数默认值：itab 动态分发无法静态补缺省实参——接口方法默认值暂不支持（Gen 调用点不补齐） | 阶段 8/9 定语义 |
 
@@ -65,7 +69,6 @@
 
 | 事项 | 处理时机 |
 | :--- | :--- |
-| 非空返回类型「必须有 return 值」的路径分析未实现 | 阶段 6 |
 | `in` 对可空元素 / 接口元素数组的支持（装箱语义）、struct 元素数组（无值相等语义） | 阶段 8 |
 | for 遍历可空元素数组——Checker 明确报错 | 阶段 8 |
 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 现有能力） | 不做（除非规范定稿） |

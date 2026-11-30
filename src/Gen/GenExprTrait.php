@@ -510,6 +510,9 @@ trait GenExprTrait
 
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
+        // 保存外层 hoist 释放表：左侧（如 pick()?->chain）的临时登记在块外，
+        // 块内 rcStmtBegin 会清空它，不恢复则释放语句丢失 → 泄漏（与 genOrExpr 一致）
+        $savedReleases = $this->rcStmtReleases;
         $this->sections[$this->cur] = '';
         $this->indent = 2;
         $this->rcScopeBegin('orblock');
@@ -537,6 +540,7 @@ trait GenExprTrait
         $chainText = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
         $this->indent = $savedIndent;
+        $this->rcStmtReleases = $savedReleases;
 
         return "({\n" . $chainText . "\n" . $this->indentText() . '    ' . $rv . ";\n})";
     }
@@ -1624,27 +1628,33 @@ trait GenExprTrait
             $lines[] = $this->indentText() . '    else { ' . $innerText . '; }';
         } else {
             // 内部值 → 结果 ?T：值型非空成员回绕 {true, v}；引用型同指针透传
+            // 注意：if/else 不能作语句表达式末项（GNU C 中其值为 void，赋给 ?T 非法），
+            // 两分支写入临时 __v、末尾以 __v; 作值表达式（与 or{} 生成形态一致）
             $needWrap = !$this->isRefLike($inner->type) && !$this->table->isNullable($inner->type);
             // PropFetch 的堆字段是对象的借用：结果按自有语义交给消费方，先 incref
             // （tphp_object_ref/tphp_arr_ref 均 NULL 安全，可空字段直用）
+            $refPart = '';
             if ($e instanceof PropFetch && $this->isHeapType($inner->type)) {
                 $rt = $this->table->isNullable($inner->type) ? $this->table->nullableElemOf($inner->type) : $inner->type;
-                $fieldText = $this->rcRefText($innerText, $rt) . '; ' . $innerText;
-            } else {
-                $fieldText = $innerText;
+                $refPart = $this->rcRefText($innerText, $rt);
             }
-            $lines[] = $this->indentText() . '    if (' . $isNull . ') {';
-            $lines[] = $this->indentText() . '        ' . $this->zeroValue($resultT) . ';';
-            $lines[] = $this->indentText() . '    }';
+            $v = $this->tmp('v');
+            $lines[] = $this->indentText() . '    ' . $this->cType($resultT) . ' ' . $v . ';';
+            $lines[] = $this->indentText() . '    if (' . $isNull . ') { ' . $v . ' = ' . $this->zeroValue($resultT) . '; }';
             $lines[] = $this->indentText() . '    else {';
             if ($needWrap) {
                 $ct = $this->cType($inner->type);
-                $lines[] = $this->indentText() . '        ({ ' . $ct . ' __m = ' . $fieldText . '; ('
-                    . $this->cType($resultT) . '){true, __m}; })';
+                $fieldText = ($refPart !== '' ? $refPart . '; ' : '') . $innerText;
+                $lines[] = $this->indentText() . '        ' . $v . ' = ({ ' . $ct . ' __m = ' . $fieldText . '; ('
+                    . $this->cType($resultT) . '){true, __m}; });';
+            } elseif ($refPart !== '') {
+                $lines[] = $this->indentText() . '        ' . $refPart . ';';
+                $lines[] = $this->indentText() . '        ' . $v . ' = ' . $innerText . ';';
             } else {
-                $lines[] = $this->indentText() . '        ' . $fieldText . ';';
+                $lines[] = $this->indentText() . '        ' . $v . ' = ' . $innerText . ';';
             }
             $lines[] = $this->indentText() . '    }';
+            $lines[] = $this->indentText() . '    ' . $v . ';';
         }
         $lines[] = $this->indentText() . '})';
         return implode("\n", $lines);
