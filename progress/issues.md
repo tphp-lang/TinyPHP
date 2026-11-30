@@ -7,9 +7,9 @@
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
 > 更新：2026-11-30
 
-## P1 — 当前阶段（阶段 6 错误处理）内
+## P1 — 当前阶段内
 
-> ✅ 阶段 6 已完成（2026-11-30），当前无 P1。原 #2~#4 移入 P2 挂账。
+> ✅ 阶段 6、7 已完成（2026-11-30），当前无 P1。原 #2~#4 已在 P2 挂账。
 
 ## P2 — 挂账到明确阶段
 
@@ -38,6 +38,8 @@
 | 17 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 能力，规范未定稿） | 表达力 | 不做（除非规范定稿） |
 | 18 | runtime 死代码：`tphp_object.h` 的 cmem 统计、`tphp_str_c` 无调用方 | 代码卫生 | 阶段 10 |
 | 19 | panic 输出格式/退出码为规范待定项，当前实现：`panic: msg` + exit(1)（err_uncaught 与 tphp_panic 风格已统一） | 规范符合性 | 待规范定稿 |
+| 20 | `for (; cond; post)` 空初始化段：当前落到通用「意外的 Token」报错（parseFor 初始化段必须是声明） | 规范 09 章未定义该形态，体验问题 | 待规范定稿 |
+| 21 | `INT_MIN / -1` 整数除法溢出：C 下 UB/硬件异常，当前仅有除零检查（规范只要求除零 panic） | 极边缘边界 | 待定（可在阶段 8 一并评估） |
 
 ## 已解决（留痕）
 
@@ -55,3 +57,6 @@
 | R10 | genExpr CallExpr 分支残留历史 wrapFailable 与 genCall 内聚包裹叠加（error() 触发 `void __r` 非法 C） | 包裹内聚 genCall（!T 门控），genExpr 直返 | 2026-11-30 |
 | R11 | **?-> 生成的 C 两处非法形态**（06_nullable 编译错误根因，raw 179）：① if/else 作为 GNU 语句表达式末项 → 值为 void，赋给 ?T 报「cannot convert 'void'」；② else 分支内嵌套 `({...})` 缺尾分号 → TCC `';' expected`。用 `/^\s*#line .*$/m` 剥离 #line 拿到真实行号 + 最小 C 复现定位 | genNullSafeMember 改为两分支写入临时 `__v`、末尾 `__v;` 作值表达式（与 or{} 形态一致），内嵌语句表达式补赋值与分号 | 2026-11-30 |
 | R12 | **genOrNullExpr 泄漏外层 hoist 临时**：左侧产生式（如 `pick()?->chain`）的 `__hN` 释放登记在块外，块内 captureValueBlock 的 rcStmtBegin 清空释放表且未恢复 → 释放语句丢失 → leaks=1 | 与 genOrExpr 一致：缓冲交换时保存/恢复 rcStmtReleases | 2026-11-30 |
+| R13 | **`in [字面量数组]` 泄漏**：genBinary 对 `in/!in` 右值直接 genExpr，新鲜数组字面量无人释放 → leaks=1（07_operators 暴露） | 右值为新鲜堆值产生式时 rcHoist 入临时、语句尾释放 | 2026-11-30 |
+| R14 | **genAssignStmt 推断声明启发式误伤引用参数**：以 `rcScopeFind(name)===null` 判「未声明」，而 byRef 参数不做 RC 登记 → `$a = $b`（a 为引用参数）被当成新声明生成 `int32_t a = ...` → C 重定义 | 推断声明落地路径排除 `sym->byRef` 的目标 | 2026-11-30 |
+| R15 | **methodSignature 非静态分支漏引用参数**：手拼参数列表未带 `*`，与调用点 `&arg`/vtable 槽位类型不匹配 → `pointer expected` | 与 paramListC 同规则：byRef 参数输出 `ct* name` | 2026-11-30 |

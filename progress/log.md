@@ -425,3 +425,36 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 - 顺手项核销：`??`/`?->` Scanner 旧文案已在阶段 6 实现时换掉（QuestionArrow + 现行 `??` 报错文案）。
 - 收尾：issues.md（P1 清空、#2~#4 移 P2、新增 R11/R12）、tasks.md（阶段 6 完成记录）。
 - 下一阶段：阶段 7 — 表达式与运算符（见 refactor-plan.md 第五节）。
+## 2026-11-30（续三：阶段 7 表达式与运算符 完成）
+
+### 实现（规范 16 章，提交 bc0fa76）
+- **优先级核对**：binPrec 按 14 级重排；修正 `!in` 缺 minPrec 守卫——`$a + $b !in $c` 原被解析为
+  `$a + ($b !in $c)`，现按比较级正确得 `(a+b) !in c`。
+- **删除的运算符**（Parser 报错 + 规范替代提示 + 吞右操作数恢复）：位运算 `| ^ & << >>`、`**`（parsePower 整体删除）、
+  `.` 拼接、`?:` 省略三元、非规范复合赋值（`&= |= ^= <<= >>= **= .=`）；Checker/Gen 死分支与 opText 同步清理。
+- **引用参数 `&` 全链路**（新增特性，此前完全未实现）：
+  - Parser：`int &$x`（type 与变量名之间），拒绝 `?T &`/默认值/`...` 组合/string；调用处写 `&`、返回引用、
+    闭包参数（fn 类型无法表达 &）均报错；`for as &$v` 沿用既有报错。
+  - Checker：实参必须是变量/属性/数组元素/常量拒绝；**类型必须完全一致**（取址无法隐式转换——决策已录入计划）。
+  - Gen：C 签名 `ct*`（paramListC/methodSignature/vtable/itab/fnPtrCast 全覆盖）；读写 `(*name)`；
+    调用点取址（数组元素走新增 `tphp_arr_elem_ptr` + 逐层 `tphp_arr_write_check` 冻结检查，规范 07 章）；
+    RC 借用语义（入口不 incref、出口不登记——赋值逻辑对调用方存储天然正确）。
+- **整型溢出 panic**（`++/--`、复合赋值 `+= -= *=`）：≤32 位拓宽 64 位计算 + 目标范围检查；
+  i64/u64 走 prelude 新增 `tphp_add/sub/mul_i64/u64` 检查助手；数组元素 int/raw 路径同步覆盖。
+- **string + 拼接**报错细化（`+` → strval 提示；其余算术 → 「只能用 + 拼接」）；数组 `+` 报错带
+  concat/pushAll 替代写法；or 左侧白名单补完整三元（规范 16 章解析示例）。
+
+### 测试中暴露并修复（issues R13-R15）
+1. `in [字面量数组]` 泄漏：genBinary 右值新鲜堆值未 hoist → rcHoist（07_operators 暴露）。
+2. genAssignStmt 推断声明启发式误伤引用参数（rcScopeFind 未登记 byRef → C 重定义 `int32_t a = ...`）。
+3. methodSignature 非静态分支漏引用参数 `*`（调用点 `&arg` 与签名不匹配 → pointer expected）。
+
+### 验收（全绿）
+- `tests/run.php` **55/55**（07 系列 20 用例：07_operators 优先级全套 / 07_pipe 由 legacy 19_pipe 按 `##`
+  重建 / 07_ref 引用正例（demo/swap/数组元素/属性/方法/struct 字段/数组重赋值）/ 15 个 expect-error /
+  2 个 expect-panic（255++、$u8+=1），含 leaks=0）；`cross.php` 5/5；`dot.php` 7/7。
+- 新增决策 5 条已录入 refactor-plan.md 第六节「阶段 7 落地新增决策」；新增 P3 问题 #20（for 空初始化段）、
+  #21（INT_MIN/-1 除法溢出）。
+
+### 下一阶段
+阶段 8 — 内置方法与函数（数组 ~40 + 字符串 ~25 + printf/strval 等 + dump(depth) + struct→接口装箱）。

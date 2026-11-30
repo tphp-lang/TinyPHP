@@ -1,7 +1,8 @@
 # 任务记录
 
-> 2026-11-30（三）：**阶段 6 — 错误处理 ✅ 完成**（run 35 / cross 5 / dot 7 全绿，含 leaks=0）。
-> 下一阶段：阶段 7 — 表达式与运算符（未开工，见文末任务清单）。
+> 2026-11-30（三）：**阶段 6 — 错误处理 ✅、阶段 7 — 表达式与运算符 ✅ 均完成**
+> （阶段 7：run 55 / cross 5 / dot 7 全绿，含 leaks=0）。
+> 下一阶段：阶段 8 — 内置方法与函数（未开工，见文末任务清单）。
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -38,10 +39,46 @@
 ### 验收结果（2026-11-30）
 `tests/run.php` **35/35**（06 系列 9/9，含 leaks=0）；`cross.php` 5/5；`dot.php` 7/7 —— 全绿。
 
-## 下一阶段任务：阶段 7 — 表达式与运算符（未开工）
+## 已完成：阶段 7 — 表达式与运算符（2026-11-30，提交 `bc0fa76`）
 
-见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 7（规范依据：16 运算符）：
-14 级优先级落地、管道 `##` 脱糖（首参插入/占位符/接收者禁含调用）、删位运算/`**`/`.` 拼接/`?:`/`===`（Parser 拒绝 + 替代提示）、`&` 引用细则、`++/--` 溢出 panic、string `+` 拼接（已有）与删 `.` 拼接、`..` 仅 for/match（已落地）。
+### 落地内容
+1. ✅ 14 级优先级核对（binPrec 按规范 16 章重排注释与条目）；修正 **`!in` 缺 minPrec 守卫**——
+   `$a + $b !in $c` 原会被解析为 `$a + ($b !in $c)`，现按比较级（7）正确解析
+2. ✅ 删位运算 `| ^ & << >>`、`**`、`.` 拼接、`?:`、非规范复合赋值（`&= |= ^= <<= >>= **= .=`）：
+   Parser 报错 + 规范替代写法提示 + 吞右操作数恢复；`===` 阶段 2 已由 Scanner 拒绝；
+   Checker/Gen 对应死分支同步删除（含 opText 表瘦身）
+3. ✅ `&` 引用参数全链路：`int &$x` 声明（禁 `?T`/默认值/`...` 组合/string，调用处写 `&`/返回引用/闭包参数/常量实参
+   均拒绝）→ Param/ParamSymbol/VarSymbol.byRef → C 签名 `ct*`（全局/方法/vtable/itab/fnPtrCast 全部覆盖）→
+   读写 `(*name)` 解引用 → 调用点取址（`&变量`、`&属性`、数组元素经 `tphp_arr_elem_ptr` + 逐层冻结检查）→
+   RC：入口不 incref、出口不登记（借用语义，赋值逻辑天然正确）
+4. ✅ `++/--` 与复合赋值（`+= -= *=`）整型溢出 panic：≤32 位拓宽 64 位计算 + 目标范围检查；
+   i64/u64 走 prelude 新增 `tphp_add/sub/mul_i64/u64` 检查助手（数组元素 raw/int 路径同步覆盖）
+5. ✅ string `+` 拼接与混合类型报错细化（`+` 提示 strval、其余算术提示「string 只能用 + 拼接」）；
+   数组 `+` 报错带 `concat/pushAll` 替代写法（规范 16 章）
+6. ✅ or 左侧白名单补**完整三元**（规范 16 章解析示例 `$a ? $b : $c or { $d }`）
+
+### 顺手修复的既有 bug（issues.md R13-R15）
+- `in [字面量数组]` 泄漏（genBinary 右值新鲜堆值未 hoist）→ rcHoist
+- genAssignStmt 推断声明启发式误伤引用参数（rcScopeFind 未登记 byRef 参数 → C 重定义）
+- methodSignature 非静态分支漏引用参数 `*`（与调用点/vtable 类型不匹配）
+
+### 验收结果（2026-11-30）
+`tests/run.php` **55/55**（07 系列 20 用例：运算符全套 / 19_pipe 按 `##` 重建 / 引用正反例 / 溢出 panic，含 leaks=0）；
+`cross.php` 5/5；`dot.php` 7/7 —— 全绿。决策已录入计划第六节「阶段 7 落地新增决策」。
+
+## 下一阶段任务：阶段 8 — 内置方法与函数（未开工）
+
+见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 8（规范依据：08 数组 / 06 字符串 / 04 函数）：
+1. 数组方法 ~40（初始化形式 `T[]{...}`、`$arr[]=v`、可空返回语义按规范：`pop/get/min/max/find → ?T`、
+   `indexOf/findIndex → ?int`、空数组 `sum→0`/`any→false`/`all→true`/`reduce→init`）
+2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制
+3. 字符串方法 ~25（length/substr/split/trim/toUpper/replace/padStart 等，06 章）
+4. 内置函数：`println`、`print`、`printf`（转换符全集 + 编译期校验）、`strval/intval/floatval/boolval/sqrt/error/clone`、
+   `TPHP_VERSION`；内置不可重定义、不可作值传递
+5. `dump(depth)` 自动生成（class/struct；enum 打印格式 `Color::Red`）；`println(对象)` = 类名
+- 验证：冒烟；**README 最小示例（Point/sum/get or{}）原样跑通**
+- 挂账随阶段 8 处理：issues #5（类常量数组）、#6（in 可空/接口/struct 元素）、#7（struct→接口装箱）、
+  #8（dump 格式）、#2/#3（?-> 接收者边界、接口方法默认值）
 
 ## 已解决的 review 项（2026-11-30 用户拍板）
 
