@@ -1,7 +1,7 @@
 # 进度总览
 
 > 更新于 2026-11-30（三）（阶段 6 进行中：实现基本完成，06_nullable 一个 C 层问题调试中——**下次从「#line 剥离正则」直接续**，见 tasks.md 暂停点）
-> 分支：`main`（提交直接落在 main），工作区含阶段 6 WIP 提交
+> 分支：`main`（提交直接落在 main），阶段 6 WIP 已提交（`e19365f`），工作区干净
 
 ## 阶段状态
 
@@ -13,8 +13,7 @@
 | 3 | 类型系统（i8~u64 一等化、float=f32、?T/!T/fn 类型/T[]、提升与溢出 panic、具名函数实参） | ✅ | `b856d3d` |
 | 4 | 声明与入口：final/abstract 删除、`$age:int` 后置声明 + var、const 名前形式、fn 块体隐式返回、可变参数 `...`、struct 全套、namespace 目录映射校验；interface 核对留余项 | ✅ 基本完成 | `23f0306` |
 | 5 | 语句与控制流：**删 while/do-while/switch/foreach、echo→println/print、var_dump→dump（11-28）+ match 全模式/if 表达式/goto 标签/for 六式/in!in/.. 区间（11-30）**；随 review 决策补齐：构造器属性提升、数组常量（frozen 只读）、调用点默认参数补齐、类裸构造调用修复 | ✅ | 198dc11 |
-| 6 | 错误处理：**实现基本完成（11-30 晚）**——判空收窄（!= null/== null 守卫）、?-> 可空链、or{} 两种形式（?T 空值兜底 / !T err 兜底）、error() 软 raise/硬 panic、非空返回路径分析；顺手修 3 个既有 bug（可空属性解析死循环、nullableOf 幂等折叠、空函数体 lastReturned 残留）；**余项：06_nullable 一个 C 层编译错误调试中** | 🔄 进行中 | 本轮 WIP |
-| 6 | 错误处理（?T 收窄、?->、or{}、error()、非空返回路径分析） | ⬜ | — |
+| 6 | 错误处理：**实现基本完成（11-30 晚）**——判空收窄（!= null/== null 守卫）、?-> 可空链、or{} 两种形式（?T 空值兜底 / !T err 兜底）、error() 软 raise/硬 panic、非空返回路径分析；顺手修 4 个既有 bug（可空属性解析死循环、nullableOf 幂等折叠、空函数体 lastReturned 残留、CallExpr 双层包裹）；**余项：06_nullable 一个 C 层编译错误调试中** | 🔄 进行中 | 本轮 WIP |
 | 7 | 表达式与运算符（14 级优先级、`##` 管道、删位运算/`**`/`.` 拼接、引用参数 `&`） | ⬜ | — |
 | 8 | 内置方法与函数（数组 ~40、字符串 ~25、print/printf/dump/TPHP_VERSION、struct→接口装箱） | ⬜ | — |
 | 9 | 测试与示例重建（按 17 章，全绿 = 端到端验收） | ⬜ | — |
