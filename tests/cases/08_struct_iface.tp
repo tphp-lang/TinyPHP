@@ -1,0 +1,53 @@
+// expect:
+// Point
+// 4.0
+// Point
+// true
+// true
+
+// 阶段 8 冒烟：struct→接口装箱（规范 17 章）——赋值装箱、虚表分发、运行时类名、instanceof 静态判定
+
+interface Area
+{
+    public function area(): float;
+    public function name(): string;
+}
+
+struct Point implements Area
+{
+    public float $x;
+    public float $y;
+
+    public function __construct(float $x, float $y)
+    {
+        $this->x = $x;
+        $this->y = $y;
+    }
+
+    public function area(): float
+    {
+        return $this->x * $this->y;
+    }
+
+    public function name(): string
+    {
+        return "Point";
+    }
+}
+
+function describe(Area $a): string
+{
+    // 接口接收者：装箱值经 itab 动态分发
+    return $a->name();
+}
+
+function main(): void
+{
+    $p = Point{x: 2.0, y: 2.0};
+    $a: Area = $p;                // 装箱赋值
+    println($a);                  // Point（装箱 vtable 的运行时类名）
+    println($a->area());          // 4.0（itab 动态分发）
+    println(describe($p));        // Point（作实参装箱）
+    println($p instanceof Area);  // true（静态 implements 判定）
+    println($p instanceof Point); // true（同类型判定）
+}

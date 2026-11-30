@@ -295,11 +295,8 @@ trait GenDeclTrait
                 $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ' = ' . $init . ';');
             }
         }
-        // instanceof 类型元信息：祖先类 id 链（含自身）+ 接口 id 集（struct 无虚表，不参与）
+        // 类型元信息：祖先类 id 链（含自身）+ 接口 id 集（struct 供装箱 vtable 用，规范 17 章）
         foreach ($classes as $class) {
-            if ($class->isStruct) {
-                continue;
-            }
             $chain = [];
             for ($c = $class; $c !== null; $c = $c->parent) {
                 $chain[] = $c->code;
@@ -319,7 +316,47 @@ trait GenDeclTrait
             $ids[] = -1;
             $this->w('static const int32_t ' . Names::typeIfaces($class->name) . '[] = { '
                 . implode(', ', $ids) . ' };');
+            if ($class->isStruct && $this->classInterfaces($class) !== []) {
+                // struct→接口装箱（规范 17 章）：独立装箱类型（对象头 + 值体）、
+                // 类型头 vtable、dtor 释放堆字段、itab 经 thunk 把 void* self 转回值体指针
+                $m = Names::mangle($class->name);
+                $st = Names::classStruct($class->name);
+                $this->w('typedef struct { TPHP_OBJECT_HEAD ' . $st . ' value; } tphp_box_' . $m . ';');
+                $this->w('static const TphpVTHead tphp_vtbox_' . $m . ' = { '
+                    . Names::typeChain($class->name) . ', ' . Names::typeIfaces($class->name)
+                    . ', "' . $class->name . '" };');
+                if ($this->structNeedsRc($class)) {
+                    $this->w('static void tphp_boxdtor_' . $m . '(void *p) { '
+                        . $this->structRcHelper($class, false) . '(&((tphp_box_' . $m . '*)p)->value); }');
+                }
+                foreach ($this->classInterfaces($class) as $iface) {
+                    foreach ($iface->orderedMethods() as $mName => $sig) {
+                        $thunk = $this->boxThunkName($class, $mName);
+                        $plist = ['void *self'];
+                        $args = [];
+                        foreach ($sig->params as $p) {
+                            $pn = Names::localVar($p->name);
+                            $plist[] = $this->cType($p->type) . ($p->byRef ? '*' : '') . ' ' . $pn;
+                            $args[] = $pn;
+                        }
+                        $call = Names::method($class->name, $mName)
+                            . '(&((tphp_box_' . $m . '*)self)->value' . ($args !== [] ? ', ' . implode(', ', $args) : '') . ')';
+                        $body = $sig->ret === Type::I_VOID ? $call . ';' : 'return ' . $call . ';';
+                        $retC = $this->cType($sig->ret);
+                        $this->sections['protos'] .= 'static ' . $retC . ' ' . $thunk
+                            . '(' . implode(', ', $plist) . ");\n";
+                        $this->sections['helpers'] .= 'static ' . $retC . ' ' . $thunk
+                            . '(' . implode(', ', $plist) . ")\n{\n    " . $body . "\n}\n\n";
+                    }
+                }
+            }
         }
+    }
+
+    /** struct 装箱 itab 转发 thunk 名。 */
+    private function boxThunkName(ClassSymbol $class, string $method): string
+    {
+        return 'tphp_boxthunk_' . Names::mangle($class->name) . '_' . Names::mangle($method);
     }
 
     /** vtable 槽位的原始声明类（保持与基类 vtable 的前缀布局兼容）。 */
@@ -525,9 +562,7 @@ trait GenDeclTrait
     {
         $any = false;
         foreach ($this->classesTopo() as $class) {
-            if ($class->isStruct) {
-                continue; // struct→接口装箱属后续阶段
-            }
+            // struct 也可实现接口：装箱后经 itab 动态分发（规范 17 章）
             foreach ($this->classInterfaces($class) as $iface) {
                 if (!$any) {
                     $this->w('/* ---- 接口 itab 实例 ---- */');
@@ -537,7 +572,9 @@ trait GenDeclTrait
                     . Names::itabInstance($class->name, $iface->name) . ' = {');
                 $this->indent = 1;
                 foreach ($iface->orderedMethods() as $name => $sig) {
-                    $impl = $this->findMethodImpl($class, $name);
+                    $impl = $class->isStruct
+                        ? $this->boxThunkName($class, $name)
+                        : $this->findMethodImpl($class, $name);
                     $params = array_merge(['void *'], array_map(
                         fn ($p) => $this->cType($p->type) . ($p->byRef ? '*' : ''),
                         $sig->params,

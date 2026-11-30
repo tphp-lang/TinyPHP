@@ -392,6 +392,13 @@ final class Table
                 }
             }
         }
+        if ($this->isInterface($code)) {
+            foreach ($this->ifaces as $iface) {
+                if ($iface->code === $code) {
+                    return $iface->name;
+                }
+            }
+        }
         if ($this->isArray($code)) {
             return $this->displayName($this->arrayElemOf($code)) . '[]';
         }

@@ -246,7 +246,12 @@ trait GenExprTrait
             return 'tphp_arr_push_obj(' . $arr . ', ' . $value . ')';
         }
         if ($item !== null && $this->needsIfaceWrap($item, $elem)) {
-            $value = $this->genIfaceWrap($item, $value, $elem);
+            // 装箱值是新鲜堆值：入临时、语句尾释放，容器 push 自己会补引用
+            $wrapped = $this->genIfaceWrap($item, $value, $elem);
+            $iw = $this->tmp('iw');
+            $this->w('TphpIface ' . $iw . ' = ' . $wrapped . ';');
+            $this->rcStmtReleases[] = [$iw, $elem];
+            $value = $iw;
         }
         if ($this->table->isInterface($elem)) {
             // 裸拷贝胖指针，容器需要自己的对象引用
@@ -1121,9 +1126,11 @@ trait GenExprTrait
                 && $e->type !== $e->value->type) {
                 $value = '(' . $this->cType($e->type) . ')(' . $value . ')';
             }
-            // 类 → 接口：包 itab 胖指针
+            // 类/struct → 接口：包 itab 胖指针（装箱值是新鲜堆值，所有权移交目标）
+            $ifaceWrapped = false;
             if ($this->needsIfaceWrap($e->value, $e->type)) {
                 $value = $this->genIfaceWrap($e->value, $value, $e->type);
+                $ifaceWrapped = true;
             }
             // fn 类型 / 接口 ← null 需要 zero 结构体而不是 NULL 指针
             if (($this->table->isFnType($e->type) || $this->table->isInterface($e->type))
@@ -1137,7 +1144,7 @@ trait GenExprTrait
             if (!$this->isHeapType($e->type)) {
                 return $lv . ' = ' . $value;
             }
-            $fresh = $this->isFreshProducer($e->value);
+            $fresh = $ifaceWrapped || $this->isFreshProducer($e->value);
             $borrowed = !$fresh && ($e->value instanceof VarExpr || $e->value instanceof PropFetch
                 || $e->value instanceof IndexExpr);
             // 简单变量 + 尚未声明（推断声明的降级路径）：语句表达式内声明
@@ -1363,6 +1370,11 @@ trait GenExprTrait
                 : $this->genExpr($arg);
             if ($paramTypes !== null && isset($paramTypes[$i]) && $this->needsIfaceWrap($arg, $paramTypes[$i])) {
                 $text = $this->genIfaceWrap($arg, $text, $paramTypes[$i]);
+                // 装箱值是新鲜堆值：入临时、语句尾释放（调用方副本不再滞留）
+                $iw = $this->tmp('iw');
+                $this->w('TphpIface ' . $iw . ' = ' . $text . ';');
+                $this->rcStmtReleases[] = [$iw, $paramTypes[$i]];
+                $text = $iw;
             }
             if ($paramTypes !== null && isset($paramTypes[$i]) && $this->table->isNullable($paramTypes[$i])) {
                 $text = $this->nullableWrap($text, $paramTypes[$i], $arg);
@@ -1802,6 +1814,21 @@ trait GenExprTrait
     {
         $class = $this->table->classByCode($value->type);
         $iface = $this->table->interfaceByCode($ifaceType);
+        if ($class->isStruct) {
+            // struct → 接口装箱（规范 17 章）：装箱类型 = 对象头 + 值体（整 struct 赋值会
+            // 覆盖对象头，故只拷值体字段）；dtor 释放堆字段，instanceof 经装箱 vtable 判定
+            $st = Names::classStruct($class->name);
+            $m = Names::mangle($class->name);
+            $dtor = $this->structNeedsRc($class) ? 'tphp_boxdtor_' . $m : 'NULL';
+            $rc = $this->structNeedsRc($class)
+                ? $this->structRcHelper($class, true) . '(&__bx->value); ' : '';
+            return '({ ' . $st . ' __bv = (' . $text . '); '
+                . 'tphp_box_' . $m . ' *__bx = (tphp_box_' . $m . '*)tphp_object_alloc(sizeof(tphp_box_'
+                . $m . '), (void *)&tphp_vtbox_' . $m . ', ' . $dtor . '); '
+                . '__bx->value = __bv; ' . $rc
+                . '(TphpIface){ (void *)__bx, (const void *)&'
+                . Names::itabInstance($class->name, $iface->name) . ' }; })';
+        }
         return '(TphpIface){ (void *)(' . $text . '), (const void *)&'
             . Names::itabInstance($class->name, $iface->name) . ' }';
     }

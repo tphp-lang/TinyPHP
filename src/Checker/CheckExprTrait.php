@@ -995,9 +995,8 @@ trait CheckExprTrait
             return Type::I_BOOL;
         }
         if ($this->table->classByCode($objT)?->isStruct) {
-            // struct 是值类型（无对象头/虚表）；运行期类型判定随装箱机制落地（后续阶段）
-            $this->error('instanceof 暂不支持 struct（值类型无虚表）', $e->obj->pos);
-            return Type::I_BOOL;
+            // struct 是值类型（无对象头）：类型判定静态可定（无继承层次），走编译期折叠
+            // （右侧为接口时：装箱 vtable 的类型头参与运行期判定，见 foldInstanceOf 返回 null 的兜底）
         }
         $cls = $this->table->classes[$e->class] ?? null;
         $iface = $this->table->ifaces[$e->class] ?? null;
@@ -1048,6 +1047,9 @@ trait CheckExprTrait
             $sc = $this->table->classByCode($objT);
             if ($sc !== null && $this->classImplements($sc, $iface)) {
                 return true;
+            }
+            if ($sc !== null && $sc->isStruct) {
+                return false; // struct 无子类：未实现该接口即为 false（静态可判）
             }
             return null; // 子类可能实现
         }

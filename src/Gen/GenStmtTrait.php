@@ -215,8 +215,10 @@ trait GenStmtTrait
         $name = Names::localVar($s->name);
         $this->w($this->cType($type) . ' ' . $name . ' = ' . $init . ';');
         // 堆类型登记进 RC 作用域；借用初始化（变量/字段读）需要自己的引用
+        //（类→接口装箱的初始化是新鲜装箱值，所有权已移交变量，不再补引用）
         $this->rcDeclareLocal($name, $type);
         if ($s->init !== null && $this->isHeapType($type)
+            && !($this->table->isInterface($type) && $this->table->isClass($s->init->type))
             && ($s->init instanceof \Tphp\Ast\expr\VarExpr || $s->init instanceof PropFetch
                 || $s->init instanceof IndexExpr)) {
             $this->rcRefStmt($name, $type);

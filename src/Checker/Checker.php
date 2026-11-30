@@ -223,11 +223,14 @@ final class Checker
             $di = $t->interfaceByCode($dst);
             if ($t->isClass($src)) {
                 $sc = $t->classByCode($src);
-                // struct → 接口需要装箱（规范 17 章）：机制属后续阶段，暂不支持
-                if ($sc !== null && $sc->isStruct) {
+                if ($sc === null) {
                     return false;
                 }
-                return $sc !== null && $di !== null && $this->classImplements($sc, $di);
+                if ($sc->isStruct) {
+                    // struct → 接口装箱（规范 17 章）：implements 静态可判
+                    return $di !== null && $this->classImplements($sc, $di);
+                }
+                return $di !== null && $this->classImplements($sc, $di);
             }
             if ($t->isInterface($src)) {
                 $si = $t->interfaceByCode($src);
