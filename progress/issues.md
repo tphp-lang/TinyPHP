@@ -9,7 +9,7 @@
 
 ## P1 — 当前阶段内
 
-> 阶段 9 进行中（2026-11-30 开工），发现 4 项（阻塞用例编写，详见 tasks.md「进行中：阶段 9」）：
+> 阶段 9 进行中（2026-11-30 开工），发现 4 项（阻塞用例编写，详见 tasks.md「进行中：阶段 9」）；#26 已修复关闭（`f8ae6f2`）。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
@@ -17,7 +17,7 @@
 | 23 | **接口常量/属性契约未实现**（规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`）：parseInterfaceRest 只解析方法签名，Parser/Checker/Gen 全链路缺失 | 接口章核心特性无 | 阶段 9 先修 |
 | 24 | **枚举常量未实现**（规范 11 章 `public Color DEFAULT = Color::Red;`，值可为枚举 case 引用）：走类常量通道，卡在 #22 同一形式问题 | 枚举章特性缺口 | 阶段 9 随 #22 修 |
 | 25 | **枚举 `values()` 与实现 `cases()` 不一致**：规范 11 章写 `Color::values()`，实现合成方法名是 `cases()`（CheckDeclTrait L666）——改名或双名 | 规范符合性 | **待用户定** |
-| 26 | **类名 C 字符串字面量未转义（已改码未提交）**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错。已修 6 处（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），统一 cEscape、长度用原串 | 编译警告+输出错误 | 全量测试后提交 |
+| 26 | ~~**类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错~~ ✅ 已修 6 处（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），统一 cEscape、长度用原串；60/5/7 全绿 | 编译警告+输出错误 | 已解决（`f8ae6f2`），移已解决区 |
 
 ## P2 — 挂账到明确阶段
 
@@ -72,3 +72,4 @@
 | R20 | **#7 struct→接口装箱与 instanceof 未实现** | box typedef/vtbox/boxdtor + itab 转发 thunk；foldInstanceOf 对 struct 返回 false；赋值/实参/返回全链路装箱 + RC 平衡（08_struct_iface 用例） | 2026-11-30 |
 | R21 | **#8 dump/枚举输出格式未定** | `dump(depth)` 自动生成（默认深度 1 仅顶层；struct 自身层级始终展开）；枚举 `Color::Red`；整值浮点补 `.0`；枚举不提供 dump/clone | 2026-11-30 |
 | R22 | **#9 内置方法整体缺口** | 数组 32 + 字符串 25 方法、回调 7 方法、printf/转换函数/TPHP_VERSION、移除 len/dump/implode/unset 并迁移用例（阶段 8 四批次 `a343a67` `61e3f03` `50ef909` `1816dbc`） | 2026-11-30 |
+| R23 | **#26 类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` + 运行时类名错 | 6 处统一 `cEscape`（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），长度参数用原串（C 运行时长度 = 转义前）；60/5/7 全绿 | 2026-11-30（`f8ae6f2`） |

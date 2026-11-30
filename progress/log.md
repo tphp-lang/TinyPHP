@@ -518,14 +518,14 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
    parseInterfaceRest 只解析方法签名——Parser/Checker/Gen 全链路缺失。
 3. **枚举 `values()` 与实现 `cases()` 不一致**：规范 11 章写 `Color::values()`，
    实现合成方法名是 `cases()`（CheckDeclTrait L666）——改名或双名**待用户定**。
-4. **（已改码未提交）类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成
+4. **（✅ 已全量测试并提交 `f8ae6f2`）类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成
    `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错。
    已修 6 处（GenDeclTrait vtable/vtbox name 2 处；GenBuiltinMethodTrait dump 截断字面量、
    enumNameStr、dump helper 类名前缀、echo 类名 4 处），统一 `cEscape`、长度用原串。
-   **待全量测试后提交**。
+   提交后 run 60 / cross 5 / dot 7 全绿。
 
 ### 下次继续（顺序）
-1. 全量测试 → 提交 cEscape 修复
+1. ~~全量测试 → 提交 cEscape 修复~~ ✅（`f8ae6f2`）
 2. 修问题 1/2（类常量形式、接口常量/属性契约）；问题 3 先问用户
 3. 补 10/11/12/13 章用例（10 需 run.php 支持多文件用例）
 4. legacy 改写 + examples 03/04 重建（03_array_string/04_class 旧语法编译失败 62/23 错）

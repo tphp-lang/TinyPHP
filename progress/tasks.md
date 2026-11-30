@@ -125,14 +125,14 @@
 - **冒烟验证机制可用**（build/smoke_inherit.tp、smoke_enum.tp、ns_test/，未入库）：
   - 继承/parent::/vtable 多态/静态成员/class implements/枚举 ->name/value/from/tryFrom ✅ 可跑
   - 命名空间多文件（use / use function / use const、目录映射）✅ 可跑，leaks=0
-- **修复 1 个既有 bug（已改码未提交，待全量测试）**：类名嵌入 C 字符串字面量未转义——
+- **修复 1 个既有 bug（✅ 已全量测试 60/5/7 全绿并提交 `f8ae6f2`）**：类名嵌入 C 字符串字面量未转义——
   命名空间类（`math\Calculator`）生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 +
   运行时类名错。已修 6 处：GenDeclTrait vtable/vtbox name（2 处）+ GenBuiltinMethodTrait
   dump 截断字面量/enumNameStr/dump helper 类名前缀/echo 类名（4 处），统一走 `cEscape`，
   长度参数用**原串**（C 运行时长度 = 转义前）。
 
 ### 待办（下次从这里继续）
-1. **全量测试**（run/cross/dot）验证 cEscape 修复 → 本地提交「阶段9：修复命名空间类名 C 字面量转义」
+1. ~~全量测试验证 cEscape 修复 → 本地提交~~ ✅ 已完成（`f8ae6f2`，run 60 / cross 5 / dot 7 全绿）
 2. **修实现缺口（写用例前必须先修，冒烟已定位）**：
    - **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、
      const 可省且后置），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、
