@@ -188,16 +188,312 @@ static int tphp_str_cmp(String a, String b)
     return a.length < b.length ? -1 : (a.length > b.length ? 1 : 0);
 }
 
-/* $s[i]：返回单字符字符串 */
+/* $s[i]：按字符取（规范 06 章——下标单位是字符，i 越界 panic） */
 static String tphp_str_char(String s, int32_t i)
+{
+    const char *p = tphp_str_cref(&s);
+    int32_t off = 0;
+    int32_t ci = 0;
+    while (off < s.length) {
+        if (ci == i) {
+            break;
+        }
+        unsigned char b = (unsigned char)p[off];
+        off += (b & 0xC0u) == 0x80u ? 1 : ((b >= 0xF0u) ? 4 : ((b >= 0xE0u) ? 3 : ((b >= 0xC0u) ? 2 : 1)));
+        ci++;
+    }
+    if (i < 0 || ci != i || off >= s.length) {
+        tphp_panic("string index out of bounds");
+    }
+    unsigned char b = (unsigned char)p[off];
+    int32_t n = (b & 0xC0u) == 0x80u ? 1 : ((b >= 0xF0u) ? 4 : ((b >= 0xE0u) ? 3 : ((b >= 0xC0u) ? 2 : 1)));
+    if (off + n > s.length) {
+        n = 1; /* 非法 UTF-8 尾部：退化按字节，保证不越界 */
+    }
+    return tphp_str_copy(p + off, n);
+}
+
+/* 字符（Unicode 标量值）个数：数非续字节（规范 06 章 charLength） */
+static int32_t tphp_str_charlength(String s)
+{
+    const char *p = tphp_str_cref(&s);
+    int32_t n = 0;
+    for (int32_t i = 0; i < s.length; i++) {
+        if (((unsigned char)p[i] & 0xC0u) != 0x80u) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* 字节下标 → 字符下标（不存在的字符边界按前一个字符计） */
+static int32_t tphp_str_charindex_at(String s, int32_t byteOff)
+{
+    const char *p = tphp_str_cref(&s);
+    int32_t ci = 0;
+    for (int32_t i = 0; i < byteOff && i < s.length; i++) {
+        if (((unsigned char)p[i] & 0xC0u) != 0x80u) {
+            ci++;
+        }
+    }
+    return ci;
+}
+
+/* 字符下标 → 字节偏移；越界返回 -1 */
+static int32_t tphp_str_byteoff_at(String s, int32_t ci)
+{
+    if (ci < 0) {
+        return -1;
+    }
+    const char *p = tphp_str_cref(&s);
+    int32_t off = 0;
+    int32_t cur = 0;
+    while (off < s.length) {
+        if (cur == ci) {
+            return off;
+        }
+        unsigned char b = (unsigned char)p[off];
+        off += (b & 0xC0u) == 0x80u ? 1 : ((b >= 0xF0u) ? 4 : ((b >= 0xE0u) ? 3 : ((b >= 0xC0u) ? 2 : 1)));
+        cur++;
+    }
+    return cur == ci ? off : -1;
+}
+
+/* byteAt：单字节视图（规范 06 章，u8；越界 panic） */
+static uint8_t tphp_str_byteat(String s, int32_t i)
 {
     if (i < 0 || i >= s.length) {
         tphp_panic("string index out of bounds");
     }
-    String r = tphp_str_empty();
-    r.u.local[0] = tphp_str_cref(&s)[i];
-    r.length = 1;
+    return (uint8_t)(unsigned char)tphp_str_cref(&s)[i];
+}
+
+/* 子串首次/最后出现的**字符下标**，不存在返回 -1（Gen 包装为 ?int） */
+static int32_t tphp_str_indexof(String hay, String needle)
+{
+    if (needle.length == 0) {
+        return 0;
+    }
+    if (needle.length > hay.length) {
+        return -1;
+    }
+    const char *ph = tphp_str_cref(&hay);
+    const char *pn = tphp_str_cref(&needle);
+    for (int32_t i = 0; i <= hay.length - needle.length; i++) {
+        if (memcmp(ph + i, pn, (size_t)needle.length) == 0) {
+            return tphp_str_charindex_at(hay, i);
+        }
+    }
+    return -1;
+}
+static int32_t tphp_str_lastindexof(String hay, String needle)
+{
+    if (needle.length == 0) {
+        return tphp_str_charlength(hay);
+    }
+    if (needle.length > hay.length) {
+        return -1;
+    }
+    const char *ph = tphp_str_cref(&hay);
+    const char *pn = tphp_str_cref(&needle);
+    for (int32_t i = hay.length - needle.length; i >= 0; i--) {
+        if (memcmp(ph + i, pn, (size_t)needle.length) == 0) {
+            return tphp_str_charindex_at(hay, i);
+        }
+    }
+    return -1;
+}
+
+static bool tphp_str_startswith(String s, String prefix)
+{
+    if (prefix.length > s.length) {
+        return false;
+    }
+    return memcmp(tphp_str_cref(&s), tphp_str_cref(&prefix), (size_t)prefix.length) == 0;
+}
+static bool tphp_str_endswith(String s, String suffix)
+{
+    if (suffix.length > s.length) {
+        return false;
+    }
+    return memcmp(tphp_str_cref(&s) + (s.length - suffix.length), tphp_str_cref(&suffix),
+        (size_t)suffix.length) == 0;
+}
+
+/*
+ * 切片（规范 06 章边界规则）：substr/substrBytes/slice 越界**钳制**——
+ * start 为负或超出长度返回 ""，len/end 为负返回 ""，超出末尾截到末尾。
+ */
+static String tphp_str_substr_bytes(String s, int32_t start, int32_t len)
+{
+    if (start < 0 || start > s.length || len < 0) {
+        return tphp_str_empty();
+    }
+    int32_t end = start + len;
+    if (end > s.length || end < start) {
+        end = s.length;
+    }
+    return tphp_str_copy(tphp_str_cref(&s) + start, end - start);
+}
+
+/* 按字符截取：start 起始字符 + len 字符个数（不切碎 UTF-8 字符） */
+static String tphp_str_substr_chars(String s, int32_t start, int32_t len)
+{
+    int32_t cl = tphp_str_charlength(s);
+    if (start < 0 || start > cl || len < 0) {
+        return tphp_str_empty();
+    }
+    int32_t b0 = tphp_str_byteoff_at(s, start);
+    if (b0 < 0) {
+        return tphp_str_empty();
+    }
+    int32_t b1 = tphp_str_byteoff_at(s, start + len);
+    if (b1 < 0 || b1 > s.length) {
+        b1 = s.length;
+    }
+    if (b1 < b0) {
+        b1 = b0;
+    }
+    return tphp_str_copy(tphp_str_cref(&s) + b0, b1 - b0);
+}
+
+/* slice：按字符截取，end 不含，hasEnd=false 表示到末尾 */
+static String tphp_str_slice_chars(String s, int32_t start, bool hasEnd, int32_t end)
+{
+    int32_t cl = tphp_str_charlength(s);
+    if (start < 0 || start > cl) {
+        return tphp_str_empty();
+    }
+    int32_t e = hasEnd ? end : cl;
+    if (e > cl) {
+        e = cl;
+    }
+    if (e < start) {
+        return tphp_str_empty();
+    }
+    return tphp_str_substr_chars(s, start, e - start);
+}
+
+static bool tphp_str_is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+static String tphp_str_trim_side(String s, bool left, bool right)
+{
+    int32_t a = 0;
+    int32_t b = s.length;
+    const char *p = tphp_str_cref(&s);
+    if (left) {
+        while (a < b && tphp_str_is_space(p[a])) {
+            a++;
+        }
+    }
+    if (right) {
+        while (b > a && tphp_str_is_space(p[b - 1])) {
+            b--;
+        }
+    }
+    return tphp_str_copy(p + a, b - a);
+}
+
+/* ASCII 大小写（规范 06 章：仅处理 ASCII） */
+static String tphp_str_case(String s, bool upper)
+{
+    String r = tphp_str_alloc(s.length);
+    const char *p = tphp_str_cref(&s);
+    char *d = r.is_local ? r.u.local : r.u.data;
+    for (int32_t i = 0; i < s.length; i++) {
+        char c = p[i];
+        if (upper && c >= 'a' && c <= 'z') {
+            c = (char)(c - 32);
+        } else if (!upper && c >= 'A' && c <= 'Z') {
+            c = (char)(c + 32);
+        }
+        d[i] = c;
+    }
     return r;
+}
+
+/* 全部替换（from 为空时原样返回，避免死循环） */
+static String tphp_str_replace(String s, String from, String to)
+{
+    if (from.length == 0 || from.length > s.length) {
+        return s;
+    }
+    const char *p = tphp_str_cref(&s);
+    const char *pf = tphp_str_cref(&from);
+    int32_t count = 0;
+    for (int32_t i = 0; i <= s.length - from.length;) {
+        if (memcmp(p + i, pf, (size_t)from.length) == 0) {
+            count++;
+            i += from.length;
+        } else {
+            i++;
+        }
+    }
+    if (count == 0) {
+        return s;
+    }
+    int32_t total = s.length + count * (to.length - from.length);
+    if (total < 0) {
+        total = 0;
+    }
+    String r = tphp_str_alloc(total);
+    char *d = r.is_local ? r.u.local : r.u.data;
+    const char *pt = tphp_str_cref(&to);
+    int32_t o = 0;
+    int32_t i = 0;
+    while (i < s.length) {
+        if (i <= s.length - from.length && memcmp(p + i, pf, (size_t)from.length) == 0) {
+            if (to.length > 0) {
+                memcpy(d + o, pt, (size_t)to.length);
+            }
+            o += to.length;
+            i += from.length;
+        } else {
+            d[o++] = p[i++];
+        }
+    }
+    return r;
+}
+
+static String tphp_str_repeat(String s, int32_t n)
+{
+    if (n <= 0 || s.length == 0) {
+        return tphp_str_empty();
+    }
+    if (s.length > 0 && n > 0x7fffffff / s.length) {
+        tphp_panic("string too large");
+    }
+    int32_t total = s.length * n;
+    String r = tphp_str_alloc(total);
+    char *d = r.is_local ? r.u.local : r.u.data;
+    const char *p = tphp_str_cref(&s);
+    for (int32_t i = 0; i < n; i++) {
+        memcpy(d + (size_t)i * (size_t)s.length, p, (size_t)s.length);
+    }
+    return r;
+}
+
+/* 填充到目标**字符**长度；pad 为空或已够长时原样返回 */
+static String tphp_str_pad(String s, int32_t len, String pad, bool start)
+{
+    int32_t cl = tphp_str_charlength(s);
+    if (pad.length == 0 || cl >= len) {
+        return s;
+    }
+    int32_t need = len - cl;
+    String fix = tphp_str_empty();
+    const char *pp = tphp_str_cref(&pad);
+    int32_t filled = 0;
+    while (filled < need) {
+        String part = tphp_str_copy(pp, pad.length);
+        fix = tphp_str_concat(fix, part);
+        filled += tphp_str_charlength(part);
+    }
+    String padPart = tphp_str_substr_chars(fix, 0, need);
+    return start ? tphp_str_concat(padPart, s) : tphp_str_concat(s, padPart);
 }
 
 /* 子串包含（in 运算符，规范 16 章）：needle 为空恒真 */

@@ -35,7 +35,7 @@ static Array *tphp_arr_new(int32_t element_size, int32_t capacity, int32_t elem_
         tphp_panic("out of memory");
     }
     a->length = 0;
-    a->capacity = capacity > 4 ? capacity : 4;
+    a->capacity = capacity > 0 ? capacity : 4; /* 容量从字面量个数起（规范 08 章：3 → push → 6） */
     a->refcount = 1;
     a->element_size = element_size;
     a->elem_flags = elem_flags;
@@ -341,6 +341,219 @@ static void tphp_arr_unref(Array *a)
         free(a);
         tphp_mem_track_array(-1);
     }
+}
+
+/* ------------------------------------------------- 字符串 → 数组（规范 06 章） */
+
+/* 按分隔符拆分；sep 为空时不拆（返回单元素数组）。拆分点是字节偏移，天然不切碎 UTF-8。 */
+static Array *tphp_str_split(String s, String sep)
+{
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    if (sep.length == 0 || sep.length > s.length) {
+        r = tphp_arr_push_str(r, s);
+        return r;
+    }
+    const char *p = tphp_str_cref(&s);
+    const char *ps = tphp_str_cref(&sep);
+    int32_t start = 0;
+    for (int32_t i = 0; i <= s.length - sep.length;) {
+        if (memcmp(p + i, ps, (size_t)sep.length) == 0) {
+            r = tphp_arr_push_str(r, tphp_str_copy(p + start, i - start));
+            i += sep.length;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    r = tphp_arr_push_str(r, tphp_str_copy(p + start, s.length - start));
+    return r;
+}
+
+/* 拆成单字符数组（按 UTF-8 字符边界） */
+static Array *tphp_str_chars(String s)
+{
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    const char *p = tphp_str_cref(&s);
+    int32_t i = 0;
+    while (i < s.length) {
+        unsigned char b = (unsigned char)p[i];
+        int32_t n = (b & 0xC0u) == 0x80u ? 1 : ((b >= 0xF0u) ? 4 : ((b >= 0xE0u) ? 3 : ((b >= 0xC0u) ? 2 : 1)));
+        if (i + n > s.length) {
+            n = 1;
+        }
+        r = tphp_arr_push_str(r, tphp_str_copy(p + i, n));
+        i += n;
+    }
+    return r;
+}
+
+/* 按 \n 拆行，保留原有换行符（规范 06 章：["a\n", "b\n", "c"]） */
+static Array *tphp_str_lines(String s)
+{
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    const char *p = tphp_str_cref(&s);
+    int32_t start = 0;
+    for (int32_t i = 0; i < s.length; i++) {
+        if (p[i] == '\n') {
+            r = tphp_arr_push_str(r, tphp_str_copy(p + start, i - start + 1));
+            start = i + 1;
+        }
+    }
+    if (start < s.length) {
+        r = tphp_arr_push_str(r, tphp_str_copy(p + start, s.length - start));
+    } else if (s.length == 0) {
+        r = tphp_arr_push_str(r, tphp_str_empty());
+    }
+    return r;
+}
+
+/* ---------------------------------------------------------- 数组复制 */
+
+/*
+ * clone（规范 08 章）：深拷贝数组结构本身——嵌套数组逐层复制、
+ * 对象/接口元素共享并 incref（两个数组仍指向同一对象）、其余元素 memcpy。
+ */
+static Array *tphp_arr_clone(Array *a)
+{
+    if (!a) {
+        return NULL;
+    }
+    Array *r = tphp_arr_new(a->element_size, a->capacity, a->elem_flags);
+    r->length = a->length;
+    if (a->length > 0) {
+        memcpy(r->data, a->data, (size_t)a->length * (size_t)a->element_size);
+    }
+    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+        Array **items = (Array **)r->data;
+        for (int32_t i = 0; i < r->length; i++) {
+            items[i] = tphp_arr_clone(items[i]);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
+        void **items = (void **)r->data;
+        for (int32_t i = 0; i < r->length; i++) {
+            tphp_object_ref(items[i]);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_IFACE) {
+        int32_t stride = r->element_size / (int32_t)sizeof(void *);
+        void **items = (void **)r->data;
+        for (int32_t i = 0; i < r->length; i++) {
+            tphp_object_ref(items[i * stride]);
+        }
+    }
+    return r;
+}
+
+/* ------------------------------------------------- 原地修改（规范 08 章方法） */
+
+/* 预分配容量（reserve）：容量按倍增长策略，grow 单步不足时直接取 needed */
+static void tphp_arr_reserve(Array *a, int32_t n)
+{
+    if (!a) {
+        tphp_panic("Accessing an index of a null array");
+    }
+    tphp_arr_write_check(a);
+    if (n > a->capacity) {
+        tphp_arr_grow(a, n);
+    }
+}
+
+/* 按元素存储标志把 src[i] 的所有权引用加到 dst（push/slice/concat 共用） */
+static void tphp_arr_ref_elem(Array *src, int32_t i)
+{
+    void *p = (char *)src->data + (size_t)i * (size_t)src->element_size;
+    if (src->elem_flags == TPHP_ELEM_ARRAY) {
+        tphp_arr_ref(*(Array **)p);
+    } else if (src->elem_flags == TPHP_ELEM_OBJECT) {
+        tphp_object_ref(*(void **)p);
+    } else if (src->elem_flags == TPHP_ELEM_IFACE) {
+        int32_t stride = src->element_size / (int32_t)sizeof(void *);
+        tphp_object_ref(*(void **)((char *)p + (size_t)(stride - 1) * sizeof(void *)));
+    }
+}
+
+/* dst 追加 src 的单个元素（浅拷贝字节 + 按标志补引用） */
+static void tphp_arr_push_elem(Array *dst, Array *src, int32_t i)
+{
+    if (!src || i < 0 || i >= src->length) {
+        tphp_panic("array index out of bounds");
+    }
+    tphp_arr_ref_elem(src, i);
+    tphp_arr_push(dst, (char *)src->data + (size_t)i * (size_t)src->element_size);
+}
+
+/* dst 整体追加 src（pushAll；dst 冻结则 panic） */
+static void tphp_arr_push_all(Array *dst, Array *src)
+{
+    if (!src) {
+        return;
+    }
+    tphp_arr_write_check(dst);
+    for (int32_t i = 0; i < src->length; i++) {
+        tphp_arr_ref_elem(src, i);
+        tphp_arr_push(dst, (char *)src->data + (size_t)i * (size_t)src->element_size);
+    }
+}
+
+/* 在下标 i 处插入（0 <= i <= length；i == length 等价追加）。元素整体右移，无 unref。 */
+static void tphp_arr_insert(Array *a, int32_t i, const void *v)
+{
+    if (!a) {
+        tphp_panic("Accessing an index of a null array");
+    }
+    tphp_arr_write_check(a);
+    if (i < 0 || i > a->length) {
+        tphp_panic("array index out of bounds");
+    }
+    a = tphp_arr_grow(a, a->length + 1);
+    memmove((char *)a->data + (size_t)(i + 1) * (size_t)a->element_size,
+        (char *)a->data + (size_t)i * (size_t)a->element_size,
+        (size_t)(a->length - i) * (size_t)a->element_size);
+    memcpy((char *)a->data + (size_t)i * (size_t)a->element_size, v, (size_t)a->element_size);
+    /* 新元素的引用归插入后的数组所有（调用方传入的是值副本语义） */
+    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+        tphp_arr_ref(*(Array **)v);
+    } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
+        tphp_object_ref(*(void *const *)v);
+    }
+    a->length++;
+}
+
+/* 移除下标 i 的元素并左移；元素所有权转出（不 unref，调用方负责）。 */
+static void tphp_arr_remove_at(Array *a, int32_t i)
+{
+    tphp_arr_bounds(a, i);
+    tphp_arr_write_check(a);
+    memmove((char *)a->data + (size_t)i * (size_t)a->element_size,
+        (char *)a->data + (size_t)(i + 1) * (size_t)a->element_size,
+        (size_t)(a->length - i - 1) * (size_t)a->element_size);
+    a->length--;
+}
+
+/* 清空（容量保留）：逐元素释放引用后 length 归零。 */
+static void tphp_arr_clear(Array *a)
+{
+    if (!a) {
+        return;
+    }
+    tphp_arr_write_check(a);
+    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+        Array **items = (Array **)a->data;
+        for (int32_t i = 0; i < a->length; i++) {
+            tphp_arr_unref(items[i]);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
+        void **items = (void **)a->data;
+        for (int32_t i = 0; i < a->length; i++) {
+            tphp_object_unref(items[i]);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_IFACE) {
+        int32_t stride = a->element_size / (int32_t)sizeof(void *);
+        void **items = (void **)a->data;
+        for (int32_t i = 0; i < a->length; i++) {
+            tphp_object_unref(items[i * stride]);
+        }
+    }
+    a->length = 0;
 }
 
 #endif /* TPHP_ARRAY_H */

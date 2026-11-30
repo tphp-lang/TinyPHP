@@ -1780,6 +1780,14 @@ trait GenExprTrait
             : $this->genExpr($e->obj);
         $ot = $e->obj->type;
 
+        // 内置方法（规范 08 数组 / 06 字符串章）
+        if ($ot === Type::I_STRING) {
+            return $this->genStringMethod($e, $objText);
+        }
+        if ($this->table->isArray($ot)) {
+            return $this->genArrayMethod($e, $objText);
+        }
+
         // 接口接收者：itab 分发
         if ($this->table->isInterface($ot)) {
             $iface = $this->table->interfaceByCode($ot);

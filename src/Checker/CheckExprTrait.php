@@ -1842,10 +1842,9 @@ trait CheckExprTrait
                 return Type::I_VOID;
             }
             $t = $this->checkExpr($e->args[0]);
-            if (!$this->table->isScalar($t)) {
+            if (!$this->printableType($t)) {
                 $this->error(
-                    "{$fn->name}() 仅支持标量（得到 " . $this->table->displayName($t)
-                    . '；数组/对象打印语义属后续阶段）',
+                    "{$fn->name}() 不支持打印该类型（得到 " . $this->table->displayName($t) . '）',
                     $e->args[0]->pos,
                 );
             }
@@ -2067,6 +2066,20 @@ trait CheckExprTrait
             }
             $this->checkArgs($sig, $e->args, $e->pos);
             return $sig->ret;
+        }
+
+        // 内置方法（规范 08 数组 / 06 字符串章）：数组与字符串的方法表
+        if ($this->table->isString($ot)) {
+            $r = $this->checkStringMethod($e);
+            if ($r !== null) {
+                return $r;
+            }
+        }
+        if ($this->table->isArray($ot)) {
+            $r = $this->checkArrayMethod($e, $ot);
+            if ($r !== null) {
+                return $r;
+            }
         }
 
         if (!$this->table->isClass($ot)) {

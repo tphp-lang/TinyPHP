@@ -38,6 +38,20 @@ typedef struct { bool ok; double v; } tphp_opt_double;
 typedef struct { bool ok; bool v; } tphp_opt_bool;
 typedef struct { bool ok; String v; } tphp_opt_String;
 
+/* ?int 包装助手：v < 0 视为「无值」（indexOf/findIndex 等 -1 约定 → null） */
+static tphp_opt_int32_t tphp_opt_i32(int32_t v)
+{
+    tphp_opt_int32_t r;
+    if (v < 0) {
+        r.ok = false;
+        r.v = 0;
+    } else {
+        r.ok = true;
+        r.v = v;
+    }
+    return r;
+}
+
 /* (T) 整型转换的溢出检查（规范 16 章：超范围 panic，不静默截断）。 */
 static int8_t tphp_cast_i8(int64_t v)
 {

@@ -27,6 +27,7 @@ final class Gen
     use GenExprTrait;
     use GenRcTrait;
     use GenClosureTrait;
+    use GenBuiltinMethodTrait;
 
     private const SECTION_ORDER = ['head', 'consts', 'typedefs', 'globals', 'protos', 'helpers', 'funcs', 'closures', 'main'];
 
@@ -258,6 +259,14 @@ final class Gen
 
     private function echoStmt(string $text, int $type): string
     {
+        if ($type === Type::I_NULL) {
+            return 'printf("null")';
+        }
+        if ($this->table->isNullable($type) || $this->table->isArray($type)
+            || $this->table->isClass($type) || $this->table->isInterface($type)) {
+            // ?T / 数组 / 对象（规范 04 章 print 格式表）
+            return $this->genEchoValue($text, $type);
+        }
         if ($type === Type::I_STRING) {
             return 'tphp_echo_str(' . $text . ')';
         }

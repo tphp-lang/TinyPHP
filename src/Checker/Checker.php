@@ -37,6 +37,7 @@ final class Checker
     use CheckDeclTrait;
     use CheckStmtTrait;
     use CheckExprTrait;
+    use CheckBuiltinMethodTrait;
 
     private ?ClassSymbol $curClass = null;
     private ?FnSymbol $curFn = null;
