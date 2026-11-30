@@ -584,6 +584,16 @@ trait CheckExprTrait
 
     private function checkStaticConst(StaticConst $e): int
     {
+        // 接口常量（规范 13 章：Shape::MAX_SIDES——经接口名访问恒为接口值）
+        $iface = $e->class === 'self' ? null : ($this->table->ifaces[$e->class] ?? null);
+        if ($iface !== null) {
+            $c = $iface->findConst($e->name);
+            if ($c === null) {
+                $this->error("接口 {$iface->name} 没有常量 {$e->name}", $e->pos);
+                return Type::NONE;
+            }
+            return $c->type;
+        }
         $class = $this->resolveStaticClass($e->class);
         if ($class === null) {
             return Type::NONE;
@@ -598,10 +608,17 @@ trait CheckExprTrait
         }
         $const = $class->findConst($e->name);
         if ($const === null) {
+            // 类未声明时继承实现的接口常量（规范 13 章：实现类直接继承）
+            foreach ($this->requiredInterfaces($class) as $iconstIface) {
+                $c = $iconstIface->findConst($e->name);
+                if ($c !== null) {
+                    return $c->type;
+                }
+            }
             $this->error("类 {$class->name} 没有常量 {$e->name}", $e->pos);
             return Type::NONE;
         }
-        if (!$this->canAccess($const->owner, $const->vis)) {
+        if ($const->owner !== null && !$this->canAccess($const->owner, $const->vis)) {
             $this->error("无法访问 {$const->owner->name} 的 {$const->vis} 常量 {$e->name}", $e->pos);
             return Type::NONE;
         }

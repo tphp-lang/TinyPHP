@@ -5,18 +5,19 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-11-30
+> 更新：2026-11-30（续二：#22/#23/#24 修复完成，已提交 `58343d6`）
 
 ## P1 — 当前阶段内
 
-> 阶段 9 进行中（2026-11-30 开工），发现 4 项（阻塞用例编写，详见 tasks.md「进行中：阶段 9」）；#26 已修复关闭（`f8ae6f2`）。
+> 阶段 9 进行中（2026-11-30 开工）。#22/#23/#24 已修复并提交（`58343d6`）；
+> #25/#26 已解决关闭。P1 当前无阻塞项——下次开工补 10_namespace 用例。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
-| 22 | **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、const 后置可省），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、`public LEGS = 4;` 解析失败。位置：ParserDeclTrait::parseMemberList L475 / parseEnumDecl L145、ClassConstDecl.typeRef 必填 | 类常量/枚举常量整章无法用例化 | 阶段 9 先修 |
-| 23 | **接口常量/属性契约未实现**（规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`）：parseInterfaceRest 只解析方法签名，Parser/Checker/Gen 全链路缺失 | 接口章核心特性无 | 阶段 9 先修 |
-| 24 | **枚举常量未实现**（规范 11 章 `public Color DEFAULT = Color::Red;`，值可为枚举 case 引用）：走类常量通道，卡在 #22 同一形式问题 | 枚举章特性缺口 | 阶段 9 随 #22 修 |
-| 25 | ~~**枚举 `values()` 与实现 `cases()` 不一致**~~ ✅ 用户拍板「严格按规范」→ 改名 `values()`（Checker 合成方法 / Gen 声明与实现 3 处）；顺带修同章两处：纯枚举 `->value` 被拒（规范 11 遍历示例默认 0/1/2 → 改返回 int）、纯枚举 case 禁赋值（规范 11「自定义枚举值」无 backing 带整数值 → 允许 + 值唯一校验）；Gen 纯枚举结构体补 `int32_t value;`。新增 11_enum 用例，61/5/7 全绿 | 规范符合性 | 已解决（本轮提交），移已解决区 |
+| 22 | ~~**类常量声明形式不符规范 12 章**~~ ✅ 已修（`58343d6`）：parseMemberList 分派重写支持槽位 `[可见性] [类型] [const] NAME = 值`（类型可省推导/const 后置可省/省可见性）；ClassConstDecl.typeRef/value 可空；旧顺序与 const 开头报错；**顺带修**：类常量覆盖父类（原一律报冲突，规范 12 允许覆盖、类型必须相同 → checkConstOverride）；用例 12_class_const + 4 反例 | 已修复 | 移已解决区 |
+| 23 | ~~**接口常量/属性契约未实现**~~ ✅ 已修（`58343d6`）：InterfaceDecl +consts/props、InterfaceSymbol +consts/findConst/props/findProp、parseInterfaceRest 三成员解析、registerIfaceConst/Prop、checkStaticConst 接口名与类继承回退、validateImplements 覆盖校验 + **属性契约合成**（用户裁决「沿用接口默认值（示例优先）」——规范 13 自相矛盾项）、Gen 接口常量宏 + 按声明接口输出；接口场景全过 | 已修复 | 移已解决区 |
+| 24 | ~~**枚举常量未实现**~~ ✅ 已修（`58343d6`）：registerClassConst 增 StaticConst 分支（枚举 case 引用 + 类型匹配 + isEnumCase 置位供 Gen 单例指针）；parseEnumDecl 同槽位分派；用例 11_enum_const + 反例 | 已修复 | 移已解决区 |
+| 25 | ~~**枚举 `values()` 与实现 `cases()` 不一致**~~ ✅ 用户拍板「严格按规范」→ 改名 `values()`（Checker 合成方法 / Gen 声明与实现 3 处）；顺带修同章两处：纯枚举 `->value` 被拒（规范 11 遍历示例默认 0/1/2 → 改返回 int）、纯枚举 case 禁赋值（规范 11「自定义枚举值」无 backing 带整数值 → 允许 + 值唯一校验）；Gen 纯枚举结构体补 `int32_t value;`。新增 11_enum 用例，61/5/7 全绿 | 规范符合性 | 已解决（`7f570e8`），移已解决区 |
 | 26 | ~~**类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错~~ ✅ 已修 6 处（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），统一 cEscape、长度用原串；60/5/7 全绿 | 编译警告+输出错误 | 已解决（`f8ae6f2`），移已解决区 |
 
 ## P2 — 挂账到明确阶段

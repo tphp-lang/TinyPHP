@@ -530,3 +530,82 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 3. 补 10/11/12/13 章用例（10 需 run.php 支持多文件用例）
 4. legacy 改写 + examples 03/04 重建（03_array_string/04_class 旧语法编译失败 62/23 错）
 5. 挂账 #5/#2/#3/#6 → 全绿 → 收尾提交
+
+## 2026-11-30（续二）— #25/#22/#24/#23 一批规范修复（未提交改动，见下）
+
+**用户指令**：「除非 TinyPHPGrammar 写得有问题，否则严格按照此规范！」——规范是唯一准绳，
+此裁决直接解决 #25（规范 11 写 `values()` → 实现改名，不搞双名）。
+
+### 已完成（本轮会话）
+
+1. **#25 枚举 values() 改名 + 同章两处规范冲突**（已提交 `7f570e8`）：
+   - `cases` → `values`（Checker 合成方法 / Gen 声明与实现 3 处）
+   - **纯枚举 `->value` 被拒** → 规范 11 遍历示例要求默认 0/1/2：改为返回 int
+   - **纯枚举 case 禁赋值** → 规范 11「自定义枚举值」`enum HttpStatus { case Ok = 200; }` 无 backing 合法：
+     允许整数字面量 + 值唯一校验，未赋值按声明序取 0,1,2；Gen 纯枚举结构体补 `int32_t value;`
+   - 新增 `11_enum.tp`（规范 11 三示例逐字节对上）
+
+2. **#22 类常量声明形式**（规范 12 槽位 `[可见性] [类型] [const] NAME = 值`）：
+   - Parser `parseMemberList` 重写分派：类型可省→按值推导、const 后置可省、可见性可省、
+     类型与值不能同时省略（Parser 报）；`parseClassConstRest`/`recoverMember` 抽出复用
+   - 旧顺序 `public const int SECRET = 7` → 报「const 应位于类型之后」；`const NAME = 1` 开头 → 报「不能以 const 开头」
+   - `ClassConstDecl.typeRef/value` 改可空；`registerClassConst` 推导分支 + `pos` 兜底
+   - **新发现并修复**：规范 12「子类可覆盖父类常量（类型必须相同）」——原实现一律报冲突 →
+     `checkConstOverride` 支持覆盖 + 类型一致性校验
+   - 用例：`12_class_const`（含覆盖）、`12_err_const_start/oldorder/nomismatch/type_value` 4 反例
+
+3. **#24 枚举常量**（规范 11 `public Color DEFAULT = Color::Red`）：
+   - `registerClassConst` 增 StaticConst 分支：解析枚举 case 引用、类型必须匹配、置 `isEnumCase`
+     供 Gen 按单例指针表达式生成；枚举体内常量走同一通道（`parseEnumDecl` 同槽位分派）
+   - 用例：`11_enum_const`、`11_err_enum_const_case`
+
+4. **#23 接口常量/属性契约**（规范 13，本轮最大件）：
+   - `InterfaceDecl` 增 `consts`/`props`；`InterfaceSymbol` 恢复原结构（extends/orderedMethods/
+     extendsClosure 保持）+ 增 `consts`/`findConst`/`props`/`findProp`（沿 extends 链）
+   - `parseInterfaceRest` 解析三种成员：方法签名 / 常量（同 12 槽位）/ 属性契约 `type $name [= 默认]`
+   - Checker：`registerIfaceConst`（接口先于枚举收集 → 值仅标量字面量）、`registerIfaceProp`
+     （必须声明类型；对象类型不能给默认值）
+   - `checkStaticConst`：接口名优先查 ifaces（`Shape::MAX_SIDES` 恒为接口值）；
+     类未声明时沿 `requiredInterfaces` 继承
+   - `validateImplements`：常量覆盖类型校验 + **属性契约合成**（实现类未声明 → 按接口契约
+     合成 VarSymbol，类型/默认值取自接口——用户裁决「沿用接口默认值（示例优先）」）
+   - Gen：`emitConsts` 输出接口常量宏；`genStaticConstName` 接口回退 + **按声明接口输出宏**
+     （修 bug：CircleShape 继承 Shape 的常量曾生成 `TPHP_CONST_CIRCLESHAPE_*` 未定义宏）
+   - 用例场景（build/chk_iface.tp）全过：接口名访问/类继承/父接口常量/覆盖/合成属性 unnamed/0
+
+### 用户裁决（本轮新增，已实现）
+
+- **接口属性契约矛盾**（规范 13 自相矛盾）：135 行示例 Robot 不写也能用 vs 150 行约束表
+  「不能省略」→ **裁决：沿用接口默认值（示例优先）**，实现类可省略，编译器按契约合成。
+
+### 测试基线（2026-11-30 收工）
+
+- `php tests/run.php` → **68/68**、`cross.php` → 5/5、`dot.php` → 7/7（新增 7 用例后）
+- 规范 11/12/13 三章核心示例均有用例覆盖
+
+### 未提交改动（下次开工先处理）→ ✅ 已提交 `58343d6`（2026-11-30 收工，全量 68/5/7 全绿后提交）
+
+```
+M  src/AST/decl/ClassConstDecl.php      typeRef/value 可空
+M  src/AST/decl/InterfaceDecl.php       +consts/props
+M  src/Checker/CheckDeclTrait.php       registerClassConst 重写、checkConstOverride、
+                                         registerIfaceConst/Prop、validateImplements 扩展
+M  src/Checker/CheckExprTrait.php       checkStaticConst 接口常量
+M  src/Gen/GenDeclTrait.php             emitConsts 空值/接口宏
+M  src/Gen/GenExprTrait.php             genStaticConstName 接口回退
+M  src/Parser/ParserDeclTrait.php       parseMemberList 分派重写、parseEnumDecl、
+                                         parseInterfaceRest、parseClassConstRest、recoverMember
+M  src/Table/InterfaceSymbol.php        +consts/findConst/props/findProp
+?? tests/cases/ 11_enum_const、11_err_enum_const_case、12_class_const、
+   12_err_const_start/oldorder/nomismatch/type_value（7 个）
+```
+
+### 发现但未修（记录待办）
+
+- **legacy 旧类常量形式**（`public const string VERSION = 1.0`、`private const int SECRET`）
+  现按规范报错——`tests/legacy/07_const.php` 等文件是旧语法，属阶段 9 legacy 改写范围，不冲突
+- **接口常量值不支持枚举 case 引用**（collectInterfaces 先于 collectEnums，枚举尚未注册）：
+  `public Color DEFAULT = Color::Red;` 写在 interface 里会报「无法推导」——规范 13 未出现此写法，
+  暂按现状；若将来需要，调整收集顺序或两阶段注册
+- **struct 字段与接口属性契约**：struct 不实现接口（规范 17），未做交叉验证用例
+- `parseInterfaceRest` 中 `rejectPromotedParams($params, '接口方法')` 保留——规范 13 无提升参数

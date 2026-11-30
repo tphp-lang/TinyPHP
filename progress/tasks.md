@@ -1,7 +1,8 @@
 # 任务记录
 
 > 2026-11-30（三）：**阶段 6 ✅ / 阶段 7 ✅ / 阶段 8 ✅ 均完成**（阶段 8：run 60 / cross 5 / dot 7 全绿）。
-> **阶段 9 — 测试与示例重建已开工（进行中，WIP 存档见文末）**——下次继续从「待办①全量测试 + 提交」开始。
+> 2026-11-30（续二）：**#22/#23/#24/#25 规范修复完成并提交 `58343d6`**，run 68 / cross 5 / dot 7 全绿。
+> **阶段 9 进行中——下次开工从待办③（10_namespace 用例）继续。**
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -132,24 +133,34 @@
   长度参数用**原串**（C 运行时长度 = 转义前）。
 
 ### 待办（下次从这里继续）
-1. ~~全量测试验证 cEscape 修复 → 本地提交~~ ✅ 已完成（`f8ae6f2`，run 60 / cross 5 / dot 7 全绿）
-2. **修实现缺口（写用例前必须先修，冒烟已定位）**：
-   - **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、
-     const 可省且后置），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、
-     `public LEGS = 4;` 均解析失败（ParserDeclTrait parseMemberList L475 / parseEnumDecl L145、
-     ClassConstDecl typeRef 必填 → 需改 ?TypeRef + Checker 推导）
-   - **接口常量/属性契约未实现**：规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`，
-     parseInterfaceRest 只解析方法（L240-257）→ 期望报错能力也没有，需 Parser+Checker+Gen 全链路
-   - **枚举常量未实现**：规范 11 章 `public Color DEFAULT = Color::Red;`（值可为枚举 case 引用），
-     parseEnumDecl 走类常量通道同样卡在形式问题
-   - **枚举 `values()` vs 实现 `cases()`**：规范 11 章写 `Color::values()`，实现合成的是 `cases()`
-     （CheckDeclTrait L666）——需按规范改名或双名，**待用户定**（涉及已写实现）
+
+> **2026-11-30（续二）更新**：用户裁决「除非规范写得有问题，否则严格按规范」→ 一批规范修复已完成并提交
+> `58343d6`，见 log.md 同日条目。**下次开工直接从待办③（10_namespace 用例）继续。**
+
+1. ~~全量测试验证 cEscape 修复 → 本地提交~~ ✅ 已完成（`f8ae6f2`）
+2. ~~修实现缺口：#22 类常量形式、#23 接口常量/属性契约、#24 枚举常量、#25 values()~~
+   ✅ **本轮完成并提交（`58343d6`；#25 前批 `7f570e8`）**：
+   - #25 `cases→values` 改名 + 枚举章两处冲突（纯枚举 `->value` 默认 0/1/2、纯枚举 case 自定义整数值）→ 已提交 `7f570e8`
+   - #22 类常量槽位 `[可见性] [类型] [const] NAME = 值`（类型可省推导/const 后置可省/省可见性）+
+     **类常量覆盖父类（类型必须相同）** → 未提交
+   - #24 枚举常量 `public Color DEFAULT = Color::Red`（StaticConst 值 + isEnumCase）→ 未提交
+   - #23 接口常量/属性契约全链路（InterfaceDecl/Symbol + parseInterfaceRest 三成员 +
+     registerIfaceConst/Prop + checkStaticConst 接口名 + validateImplements 覆盖校验与**属性合成** +
+     Gen 接口宏）→ 未提交；属性契约矛盾已裁决「沿用接口默认值（示例优先）」
+   - 新增 7 用例：11_enum_const、11_err_enum_const_case、12_class_const、12_err_const_start/oldorder/nomismatch/type_value
+   - **未提交改动清单见 log.md 2026-11-30（续二）**
 3. **17 章缺口用例**：10_namespace（多文件，run.php 需支持多文件用例——目前 inputs 只有单文件路径，
-   可扩展 case 定义或用 `.` 收集）、11_enum、12_class_inherit、13_interface
+   可扩展 case 定义或用 `.` 收集）；11/12/13 核心示例已随第 2 项落地
 4. legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建（03_array_string、04_class
    仍用 `echo` 多参/`var_dump`/`array<Shape>` 旧语法，编译失败 62/23 错）
+   —— 注意 legacy 中旧类常量形式（`public const string VERSION`）现按规范报错，改写时迁移
 5. 挂账项：#5 类常量数组、#2 `?->` 接收者边界、#3 接口方法默认值、#6 `in` 边界再评
 6. 全绿 → 收尾 progress → 本地提交
+
+### 记录：发现但未修（log.md 2026-11-30（续二）「发现但未修」节）
+
+- 接口常量值不支持枚举 case 引用（collectInterfaces 先于 collectEnums——规范 13 无此写法，暂按现状）
+- struct 不实现接口（规范 17），未做属性契约交叉用例
 
 ## 已解决的 review 项（2026-11-30 用户拍板）
 

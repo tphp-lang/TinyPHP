@@ -1,0 +1,28 @@
+// 规范 11 章：枚举常量（public Color DEFAULT = Color::Red，值可为枚举 case 引用）
+// expect:
+// true
+// red
+// color
+// color
+
+enum Color: string
+{
+    case Red = 'red';
+    case Green = 'green';
+
+    public Color DEFAULT = Color::Red;  // 枚举常量：值为枚举 case 引用
+    public LABEL = "color";             // 枚举内常量（类型省 → 推导 string）
+
+    public function label(): string
+    {
+        return self::LABEL;
+    }
+}
+
+function main(): void
+{
+    println(Color::DEFAULT == Color::Red);
+    println(Color::DEFAULT->value);
+    println(Color::LABEL);
+    println(Color::Green->label());
+}

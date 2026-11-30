@@ -8,14 +8,18 @@ use Tphp\Ast\Expr;
 use Tphp\Ast\Node;
 use Tphp\Ast\TypeRef;
 
-/** 类常量：[vis] const TYPE name = 字面量;（类型必填，与旧版机制一致）。 */
+/**
+ * 类/枚举常量（规范 12 章槽位 `[可见性] [类型] [const] NAME = 值`）：
+ * 类型可省（按值推导）、const 后置可省、值可省（有类型时取默认值）——
+ * 类型与值不能同时省略（由 Parser 拒绝）。
+ */
 final class ClassConstDecl extends Node
 {
     public function __construct(
         public readonly string $vis,
-        public readonly TypeRef $typeRef,
+        public readonly ?TypeRef $typeRef,
         public readonly string $name,
-        public readonly Expr $value,
+        public readonly ?Expr $value,
     ) {
         parent::__construct();
     }

@@ -1,0 +1,6 @@
+// expect-error: const 应位于类型之后
+class B
+{
+    public const int SECRET = 7;
+}
+function main(): void {}

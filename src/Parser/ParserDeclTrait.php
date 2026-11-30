@@ -142,15 +142,32 @@ trait ParserDeclTrait
             }
             $isStatic = $this->match(TokenKind::KwStatic);
 
-            if ($this->match(TokenKind::KwConst)) {
+            // 枚举常量（规范 11 章：public Color DEFAULT = Color::Red;——槽位同 12 章，const 可省）
+            $typeRef = null;
+            if ($this->is(TokenKind::KwConst)) {
+                $this->next();
+                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
+                    // 类型省略：public const NAME = 1
+                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $typeRef = $this->parseTypeRef();
+                }
+                $consts[] = $this->parseClassConstRest($vis, $typeRef);
+                continue;
+            }
+            if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
+                $consts[] = $this->parseClassConstRest($vis, null); // 类型与 const 都省略
+                continue;
+            }
+            if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
                 $typeRef = $this->parseTypeRef();
-                $cnameTok = $this->expect(TokenKind::Ident, '常量名');
-                $this->expect(TokenKind::Eq, "'='");
-                $value = $this->parseExpr();
-                $this->expect(TokenKind::Semicolon, "';'");
-                $cc = new ClassConstDecl($vis, $typeRef, $cnameTok->lit, $value);
-                $cc->pos = $typeRef->pos;
-                $consts[] = $cc;
+                $this->match(TokenKind::KwConst); // 后置可省
+                if ($this->is(TokenKind::Ident)) {
+                    $consts[] = $this->parseClassConstRest($vis, $typeRef);
+                    continue;
+                }
+                $this->errHere('期望常量名');
+                $this->recoverMember();
                 continue;
             }
             $this->expect(TokenKind::KwFunction, "'function' 或 'case'");
@@ -225,7 +242,7 @@ trait ParserDeclTrait
         }
     }
 
-    /** 接口声明：interface I [extends A, B] { 方法签名; } */
+    /** 接口声明（规范 13 章）：interface I [extends A, B] { 方法签名; 常量; 属性契约; } */
     private function parseInterfaceRest(): InterfaceDecl
     {
         $nameTok = $this->expect(TokenKind::Ident, '接口名');
@@ -238,25 +255,84 @@ trait ParserDeclTrait
         $this->expect(TokenKind::Lbrace, "'{'");
 
         $methods = [];
+        $consts = [];
+        $props = [];
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
             if ($this->match(TokenKind::KwPrivate) || $this->match(TokenKind::KwProtected)) {
-                $this->errHere('接口方法只能是 public');
-            } else {
-                $this->match(TokenKind::KwPublic);
+                $this->errHere('接口成员只能是 public（规范 13 章）');
+                $this->recoverMember();
+                continue;
             }
+            $this->match(TokenKind::KwPublic);
             if ($this->match(TokenKind::KwStatic)) {
                 $this->errHere('接口不支持静态方法');
+                $this->recoverMember();
+                continue;
             }
-            $this->expect(TokenKind::KwFunction, "'function'");
-            $mname = $this->expect(TokenKind::Ident, '方法名')->lit;
-            $params = $this->parseParamList();
-            $this->rejectPromotedParams($params, '接口方法');
-            $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
-            $this->expect(TokenKind::Semicolon, "';'（接口方法只有签名，没有方法体）");
-            $methods[] = new InterfaceMethod($mname, $params, $ret);
+
+            if ($this->match(TokenKind::KwFunction)) {
+                $mname = $this->expect(TokenKind::Ident, '方法名')->lit;
+                $params = $this->parseParamList();
+                $this->rejectPromotedParams($params, '接口方法');
+                $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
+                $this->expect(TokenKind::Semicolon, "';'（接口方法只有签名，没有方法体）");
+                $methods[] = new InterfaceMethod($mname, $params, $ret);
+                continue;
+            }
+
+            // 属性契约（规范 13 章）：type $name [= 默认值];
+            if (($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
+                && $this->peekKindAt(1) === TokenKind::Var
+            ) {
+                $typeRef = $this->parseTypeRef();
+                $pnameTok = $this->expect(TokenKind::Var, '属性名');
+                $hasDefault = false;
+                $default = null;
+                if ($this->match(TokenKind::Eq)) {
+                    $hasDefault = true;
+                    $default = $this->parseExpr();
+                }
+                $this->expect(TokenKind::Semicolon, "';'");
+                $prop = new ClassProp('public', false, $typeRef, substr($pnameTok->lit, 1), $hasDefault, $default);
+                $prop->pos = $typeRef->pos;
+                $props[] = $prop;
+                continue;
+            }
+
+            // 常量（规范 13 章）：public NAME = 值;（槽位同 12 章，类型/const 可省）
+            $typeRef = null;
+            if ($this->is(TokenKind::KwConst)) {
+                $this->next();
+                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
+                    // 类型省略
+                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $typeRef = $this->parseTypeRef();
+                }
+                $consts[] = $this->parseClassConstRest('public', $typeRef);
+                continue;
+            }
+            if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
+                $consts[] = $this->parseClassConstRest('public', null);
+                continue;
+            }
+            if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                $typeRef = $this->parseTypeRef();
+                $this->match(TokenKind::KwConst);
+                if ($this->is(TokenKind::Ident)) {
+                    $consts[] = $this->parseClassConstRest('public', $typeRef);
+                    continue;
+                }
+                $this->errHere('期望方法名、属性名或常量名');
+                $this->recoverMember();
+                continue;
+            }
+
+            $this->errHere("期望 'function'、属性或常量声明");
+            $this->recoverMember();
         }
         $this->expect(TokenKind::Rbrace, "'}'");
-        $decl = new InterfaceDecl($nameTok->lit, $extends, $methods);
+        $decl = new InterfaceDecl($nameTok->lit, $extends, $methods, $consts, $props);
         $decl->pos = $nameTok->pos;
         return $decl;
     }
@@ -455,6 +531,10 @@ trait ParserDeclTrait
         $methods = [];
         $classConsts = [];
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
+            // 规范 12 章：类常量不能以 const 开头（普通常量的 [const] 前置形式不适用于类体）
+            if ($this->is(TokenKind::KwConst)) {
+                $this->errHere('类常量不能以 const 开头（规范 12 章：[可见性] [类型] [const] NAME = 值）——请写 public NAME = 1 或 public string const NAME = 1');
+            }
             $vis = 'public';
             $isStatic = false;
             // 成员修饰符（任意顺序：vis / static；规范 12 章无 final/abstract）
@@ -470,19 +550,6 @@ trait ParserDeclTrait
                 } else {
                     break;
                 }
-            }
-
-            if ($this->match(TokenKind::KwConst)) {
-                // 类常量：类型必填（const 后置可省略形式属阶段 4-b）
-                $typeRef = $this->parseTypeRef();
-                $cnameTok = $this->expect(TokenKind::Ident, '常量名');
-                $this->expect(TokenKind::Eq, "'='");
-                $value = $this->parseExpr();
-                $this->expect(TokenKind::Semicolon, "';'");
-                $cc = new ClassConstDecl($vis, $typeRef, $cnameTok->lit, $value);
-                $cc->pos = $typeRef->pos;
-                $classConsts[] = $cc;
-                continue;
             }
 
             if ($this->match(TokenKind::KwFunction)) {
@@ -502,11 +569,55 @@ trait ParserDeclTrait
                 continue;
             }
 
-            $this->match(TokenKind::KwVar); // 规范 12 章：属性 var 可省略（type [var] $prop = value）
-            // ?T 可空属性（规范 14 章）：? 前缀由 parseTypeRef 消费
-            $typeRef = ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
-                ? $this->parseTypeRef()
-                : null; // 类型可省略（按值推导）
+            // —— 类常量 vs 属性 分派（规范 12 章槽位 [可见性] [类型] [const] NAME = 值）——
+            $typeRef = null;
+            $isConst = false;
+            if ($this->is(TokenKind::KwConst)) {
+                $this->next();
+                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
+                    // 类型省略：public const NAME = 1
+                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                    // 旧顺序 const TYPE NAME——规范要求 const 位于类型之后
+                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $typeRef = $this->parseTypeRef();
+                }
+                $isConst = true;
+            } elseif ($this->is(TokenKind::Ident)
+                && in_array($this->peekKindAt(1), [TokenKind::Eq, TokenKind::Semicolon], true)) {
+                $isConst = true; // 类型与 const 都省略：LEGS = 4；两者皆省（X;）由 parseClassConstRest 报错
+            } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                $typeRef = $this->parseTypeRef();
+                if ($this->match(TokenKind::KwConst)) {
+                    $isConst = true;
+                } elseif ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
+                    // 属性（类型已解析，落到下方属性尾部）
+                } elseif ($this->is(TokenKind::Ident)) {
+                    $isConst = true; // public string TYPE = "dog"（const 省略）
+                } else {
+                    $this->errHere('期望属性名（$name）或常量名');
+                    $this->recoverMember();
+                    continue;
+                }
+            } elseif ($this->is(TokenKind::KwVar) || $this->is(TokenKind::Var)) {
+                // 属性（类型省略，按值推导）
+            } else {
+                $this->errHere('期望属性、方法或常量声明');
+                $this->next(); // 防死循环
+                continue;
+            }
+
+            if ($isConst) {
+                $classConsts[] = $this->parseClassConstRest($vis, $typeRef);
+                continue;
+            }
+
+            // —— 属性尾部 ——
+            if ($typeRef === null) {
+                $this->match(TokenKind::KwVar); // 规范 12 章：属性 var 可省略
+                $typeRef = ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
+                    ? $this->parseTypeRef()
+                    : null; // 类型可省略（按值推导）
+            }
             $pnameTok = $this->expect(TokenKind::Var, '属性名');
             $pname = substr($pnameTok->lit, 1);
             $hasDefault = false;
@@ -521,6 +632,35 @@ trait ParserDeclTrait
             $props[] = $prop;
         }
         return [$props, $methods, $classConsts];
+    }
+
+    /**
+     * 类/枚举常量尾部：NAME [= 值] ';'（规范 12 章槽位，类型与 const 已解析或省略）。
+     * 类型与值不能同时省略（规范 12 章）。
+     */
+    private function parseClassConstRest(string $vis, ?TypeRef $typeRef): ClassConstDecl
+    {
+        $nameTok = $this->expect(TokenKind::Ident, '常量名');
+        $value = null;
+        if ($this->match(TokenKind::Eq)) {
+            $value = $this->parseExpr();
+        } elseif ($typeRef === null) {
+            $this->errHere('常量的类型和值不能同时省略（规范 12 章）');
+        }
+        $this->expect(TokenKind::Semicolon, "';'");
+        $cc = new ClassConstDecl($vis, $typeRef, $nameTok->lit, $value);
+        $cc->pos = $typeRef?->pos ?? $nameTok->pos;
+        return $cc;
+    }
+
+    /** 成员解析错误恢复：跳到 ';' 或 '}'（不消费 '}'）。 */
+    private function recoverMember(): void
+    {
+        while (!$this->is(TokenKind::Semicolon) && !$this->is(TokenKind::Rbrace)
+            && !$this->is(TokenKind::Eof)) {
+            $this->next();
+        }
+        $this->match(TokenKind::Semicolon);
     }
 
     /**

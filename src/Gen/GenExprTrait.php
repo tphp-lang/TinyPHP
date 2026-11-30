@@ -1771,10 +1771,25 @@ trait GenExprTrait
             $ptr = 'tphp_e_' . Names::mangle($class->name) . '_' . $e->name;
             return '({ ' . $init . '(); ' . $ptr . '; })';
         }
+        // 接口常量（规范 13 章：经接口名访问恒为接口值）
+        $iface = $this->table->ifaces[$e->class] ?? null;
+        if ($iface !== null) {
+            return Names::classConstMacro($iface->name, $e->name);
+        }
         $recv = $this->resolveClass($e->class);
         for ($c = $recv; $c !== null; $c = $c->parent) {
             if (isset($c->consts[$e->name])) {
                 return Names::classConstMacro($c->name, $e->name);
+            }
+        }
+        // 类未声明 → 继承实现的接口常量（规范 13 章）；宏按**声明接口**输出（与 emitConsts 一致）
+        if ($recv !== null) {
+            foreach ($this->classInterfaces($recv) as $ifc) {
+                foreach ($ifc->extendsClosure() as $ancName => $anc) {
+                    if (isset($anc->consts[$e->name])) {
+                        return Names::classConstMacro($ancName, $e->name);
+                    }
+                }
             }
         }
         return Names::classConstMacro($recv->name ?? $e->class, $e->name);

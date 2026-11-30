@@ -174,7 +174,15 @@ trait GenDeclTrait
         }
         foreach ($this->classesTopo() as $class) {
             foreach ($class->consts as $const) {
-                $this->w('#define ' . Names::classConstMacro($const->owner->name, $const->name) . ' ' . $this->genExpr($const->value));
+                $this->w('#define ' . Names::classConstMacro($const->owner->name, $const->name) . ' '
+                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
+            }
+        }
+        // 接口常量（规范 13 章：经接口名访问恒为接口值；实现类未覆盖时经类名访问也归到此宏）
+        foreach ($this->table->ifaces as $iface) {
+            foreach ($iface->consts as $const) {
+                $this->w('#define ' . Names::classConstMacro($iface->name, $const->name) . ' '
+                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
             }
         }
         if ($this->table->consts !== [] || $this->classesHaveConsts()) {

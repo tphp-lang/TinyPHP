@@ -1,0 +1,6 @@
+// expect-error: 类常量值类型与 int 不匹配
+class C
+{
+    public int const N = "not-int";
+}
+function main(): void {}

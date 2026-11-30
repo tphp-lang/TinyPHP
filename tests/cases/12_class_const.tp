@@ -1,0 +1,44 @@
+// 规范 12 章：类常量槽位 [可见性] [类型] [const] NAME = 值（类型可省→推导、const 后置可省、可见性可省）
+// expect:
+// 狗
+// 旺财
+// 4
+// 5
+// 狗:旺财
+// 4
+// 7
+
+class Dog
+{
+    public string const TYPE = "狗";  // 类型 + const
+    public string NAME = "旺财";       // 类型，const 省
+    public LEGS = 4;                  // 类型省、const 省 → 推导 int
+    LEGS2 = 5;                        // 可见性省（≡ public）
+    private int const SECRET = 7;     // private + 类型 + const（规范槽位）
+
+    public function describe(): string
+    {
+        return self::TYPE + ":" + self::NAME;
+    }
+
+    public function secret(): int
+    {
+        return self::SECRET;
+    }
+}
+
+class Puppy extends Dog
+{
+    public LEGS = 4; // 覆盖父类同名常量（规范 12 章：类型必须相同）
+}
+
+function main(): void
+{
+    println(Dog::TYPE);
+    println(Dog::NAME);
+    println(Dog::LEGS);
+    println(Dog::LEGS2);
+    println((new Dog())->describe());
+    println(Puppy::LEGS);
+    println((new Dog())->secret());
+}

@@ -1,0 +1,7 @@
+// expect-error: 常量值必须引用枚举 case
+enum Suit
+{
+    case Spade;
+    public Suit BAD = Suit::Purple;
+}
+function main(): void {}

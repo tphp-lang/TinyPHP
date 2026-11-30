@@ -1,0 +1,6 @@
+// expect-error: 类型和值不能同时省略
+class D
+{
+    public X;
+}
+function main(): void {}

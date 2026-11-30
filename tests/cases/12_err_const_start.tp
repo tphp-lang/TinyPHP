@@ -1,0 +1,6 @@
+// expect-error: 类常量不能以 const 开头
+class A
+{
+    const NAME = 1;
+}
+function main(): void {}

@@ -29,6 +29,7 @@ use Tphp\Ast\expr\NullLit;
 use Tphp\Ast\expr\OrExpr;
 use Tphp\Ast\expr\PropFetch;
 use Tphp\Ast\expr\StaticCall;
+use Tphp\Ast\expr\StaticConst;
 use Tphp\Ast\expr\StrLit;
 use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Ast\expr\UnaryExpr;
@@ -163,6 +164,13 @@ trait CheckDeclTrait
                     $fn->mayPanic = $method->ret?->mayPanic ?? false;
                     $this->registerParams($fn, $method->params);
                     $sym->methods[$method->name] = $fn;
+                }
+                // 常量与属性契约（规范 13 章；常量值仅支持标量字面量——接口先于枚举收集）
+                foreach ($decl->consts as $cc) {
+                    $this->registerIfaceConst($sym, $cc);
+                }
+                foreach ($decl->props as $prop) {
+                    $this->registerIfaceProp($sym, $prop);
                 }
             }
         }
@@ -416,6 +424,37 @@ trait CheckDeclTrait
                     );
                 }
             }
+            // 常量覆盖（规范 13 章：实现类可覆盖接口常量，类型不能变）
+            foreach ($iface->consts as $iname => $iconst) {
+                $own = $sym->consts[$iname] ?? null;
+                if ($own !== null && $own->type !== $iconst->type) {
+                    $this->error(
+                        "覆盖接口 {$iface->name} 常量 {$iname} 类型必须相同：接口为 "
+                        . $this->table->displayName($iconst->type)
+                        . '，实现类为 ' . $this->table->displayName($own->type),
+                        $own->pos,
+                    );
+                }
+            }
+            // 属性契约（规范 13 章：实现类必须提供——未声明时按接口契约合成，
+            // 类型/默认值取自接口；用户裁决 2026-11-30「沿用接口默认值」）
+            foreach ($iface->props as $pname => $ip) {
+                $own = $sym->findProp($pname);
+                if ($own === null) {
+                    $v = new VarSymbol($pname, $ip['type'], $ip['pos'], 'public', false, $ip['hasDefault'], $ip['default']);
+                    $v->owner = $sym;
+                    $sym->props[$pname] = $v;
+                    continue;
+                }
+                if ($own->type !== $ip['type']) {
+                    $this->error(
+                        "实现类属性 \${$pname} 类型与接口 {$iface->name} 契约不一致：契约为 "
+                        . $this->table->displayName($ip['type'])
+                        . '，实现类为 ' . $this->table->displayName($own->type),
+                        $own->pos,
+                    );
+                }
+            }
         }
     }
 
@@ -434,30 +473,149 @@ trait CheckDeclTrait
 
     private function registerClassConst(ClassSymbol $sym, object $cc): void
     {
+        $pos = $cc->typeRef?->pos ?? $cc->pos;
         if (isset($sym->consts[$cc->name])) {
-            $this->error("类常量 '{$cc->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $cc->typeRef->pos);
+            $this->error("类常量 '{$cc->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $pos);
             return;
         }
-        if ($sym->findConst($cc->name) !== null) {
-            $this->error("类常量 '{$cc->name}' 与父类继承的常量冲突", $cc->typeRef->pos);
+        $inherited = $sym->findConst($cc->name); // 规范 12 章：子类可覆盖父类常量（类型必须相同）
+        // 枚举 case 引用常量（规范 11 章：public Color DEFAULT = Color::Red）
+        if ($cc->value instanceof StaticConst) {
+            $refClass = $this->resolveStaticClass($cc->value->class);
+            if ($refClass === null) {
+                return; // resolveStaticClass 已报错
+            }
+            if (!$refClass->isEnum || $refClass->findEnumCase($cc->value->name) === null) {
+                $this->error("常量值必须引用枚举 case（如 {$refClass->name}::CaseName）", $cc->value->pos);
+                return;
+            }
+            $type = $cc->typeRef !== null ? $this->resolveTypeRef($cc->typeRef) : $refClass->code;
+            if ($type !== $refClass->code) {
+                $this->error(
+                    "常量类型 {$this->table->displayName($type)} 与 case 所属枚举 {$refClass->name} 不匹配",
+                    $pos,
+                );
+                return;
+            }
+            $cc->value->isEnumCase = true; // Gen：按单例指针表达式生成
+            $this->checkConstOverride($sym, $inherited, $type, $pos);
+            $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, $cc->vis, $sym, $pos);
             return;
         }
-        $type = $this->resolveTypeRef($cc->typeRef);
-        if (!$this->validConstType($type, true, $cc->typeRef->pos)) {
+        // 类型可省 → 按值推导（规范 12 章）；类型与值不能同时省略（Parser 已拒）
+        if ($cc->typeRef !== null) {
+            $type = $this->resolveTypeRef($cc->typeRef);
+        } else {
+            $type = $this->inferLiteralType($cc->value);
+            if ($type === Type::NONE) {
+                $this->error('无法推导常量类型（值必须是标量字面量）', $cc->value?->pos ?? $pos);
+                return;
+            }
+        }
+        if (!$this->validConstType($type, true, $pos)) {
             return;
         }
         if ($this->table->isArray($type)) {
             // 类常量数组：生成机制（#define → 惰性全局）待随阶段 8 一起开放
-            $this->error('类常量暂不支持数组类型（文件级/函数级数组常量可用）', $cc->typeRef->pos);
+            $this->error('类常量暂不支持数组类型（文件级/函数级数组常量可用）', $pos);
             return;
         }
-        if (!$this->literalMatchesType($cc->value, $type)) {
+        if ($cc->value !== null && !$this->literalMatchesType($cc->value, $type)) {
             $this->error(
                 "类常量值类型与 {$this->table->displayName($type)} 不匹配",
                 $cc->value->pos,
             );
         }
-        $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, $cc->vis, $sym, $cc->typeRef->pos);
+        $this->checkConstOverride($sym, $inherited, $type, $pos);
+        $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, $cc->vis, $sym, $pos);
+    }
+
+    /** 规范 12 章：子类覆盖父类常量时类型必须相同。 */
+    private function checkConstOverride(ClassSymbol $sym, ?ConstSymbol $inherited, int $type, ?Pos $pos): void
+    {
+        if ($inherited !== null && $inherited->type !== $type) {
+            $this->error(
+                "覆盖父类常量类型必须相同：父类为 {$this->table->displayName($inherited->type)}"
+                . '，本类为 ' . $this->table->displayName($type),
+                $pos,
+            );
+        }
+    }
+
+    /** 接口常量（规范 13 章：public NAME = 值;——实现类可覆盖，经接口名访问恒为接口值）。 */
+    private function registerIfaceConst(InterfaceSymbol $sym, object $cc): void
+    {
+        $pos = $cc->typeRef?->pos ?? $cc->pos;
+        if (isset($sym->consts[$cc->name])) {
+            $this->error("接口常量 '{$cc->name}' 在接口 {$sym->name} 中重复定义", $pos);
+            return;
+        }
+        if ($sym->findConst($cc->name) !== null) {
+            $this->error("接口常量 '{$cc->name}' 与父接口继承的常量冲突", $pos);
+            return;
+        }
+        if ($cc->typeRef !== null) {
+            $type = $this->resolveTypeRef($cc->typeRef);
+        } else {
+            $type = $this->inferLiteralType($cc->value);
+            if ($type === Type::NONE) {
+                $this->error('无法推导接口常量类型（值必须是标量字面量；接口先于枚举收集）', $cc->value?->pos ?? $pos);
+                return;
+            }
+        }
+        if (!$this->validConstType($type, true, $pos)) {
+            return;
+        }
+        if ($cc->value === null) {
+            $this->error('接口常量必须给出值（类型和值不能同时省略）', $pos);
+            return;
+        }
+        if (!$this->literalMatchesType($cc->value, $type)) {
+            $this->error("接口常量值类型与 {$this->table->displayName($type)} 不匹配", $cc->value->pos);
+        }
+        $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, 'public', null, $pos);
+    }
+
+    /** 接口属性契约（规范 13 章：不占存储，实现类提供；对象类型不给默认值）。 */
+    private function registerIfaceProp(InterfaceSymbol $sym, object $prop): void
+    {
+        $pos = $prop->typeRef?->pos ?? $prop->pos;
+        if (isset($sym->props[$prop->name])) {
+            $this->error("接口属性 '\${$prop->name}' 在接口 {$sym->name} 中重复定义", $pos);
+            return;
+        }
+        if ($sym->findProp($prop->name) !== null) {
+            $this->error("接口属性 '\${$prop->name}' 与父接口继承的契约冲突", $pos);
+            return;
+        }
+        if ($prop->typeRef === null) {
+            $this->error("接口属性 '\${$prop->name}' 必须声明类型（契约要求类型明确）", $pos);
+            return;
+        }
+        $type = $this->resolveTypeRef($prop->typeRef);
+        if ($prop->hasDefault) {
+            // 规范 13 章：不能在接口中初始化对象类型（对象属性无默认值，初始化留给实现类）
+            if ($this->table->isClass($type) && !$this->table->classByCode($type)?->isStruct
+                || $this->table->isInterface($type)
+            ) {
+                $this->error("接口属性 '\${$prop->name}' 不能初始化对象类型（初始化留给实现类）", $pos);
+                return;
+            }
+            if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
+                $this->error('接口属性默认值必须是标量或 null 字面量', $pos);
+                return;
+            }
+            if (!$this->literalMatchesType($prop->default, $type)) {
+                $this->error("接口属性默认值类型与 {$this->table->displayName($type)} 不匹配", $prop->default->pos);
+                return;
+            }
+        }
+        $sym->props[$prop->name] = [
+            'type' => $type,
+            'hasDefault' => $prop->hasDefault,
+            'default' => $prop->default,
+            'pos' => $pos,
+        ];
     }
 
     private function registerProp(ClassSymbol $sym, object $prop): void
