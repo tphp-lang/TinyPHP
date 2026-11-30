@@ -9,7 +9,15 @@
 
 ## P1 — 当前阶段内
 
-> ✅ 阶段 6、7、8 已完成（2026-11-30），当前无 P1。原 #2~#9 已处理或转入 P2 挂账。
+> 阶段 9 进行中（2026-11-30 开工），发现 4 项（阻塞用例编写，详见 tasks.md「进行中：阶段 9」）：
+
+| # | 问题 | 影响 | 处理时机 |
+| :---: | :--- | :--- | :--- |
+| 22 | **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、const 后置可省），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、`public LEGS = 4;` 解析失败。位置：ParserDeclTrait::parseMemberList L475 / parseEnumDecl L145、ClassConstDecl.typeRef 必填 | 类常量/枚举常量整章无法用例化 | 阶段 9 先修 |
+| 23 | **接口常量/属性契约未实现**（规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`）：parseInterfaceRest 只解析方法签名，Parser/Checker/Gen 全链路缺失 | 接口章核心特性无 | 阶段 9 先修 |
+| 24 | **枚举常量未实现**（规范 11 章 `public Color DEFAULT = Color::Red;`，值可为枚举 case 引用）：走类常量通道，卡在 #22 同一形式问题 | 枚举章特性缺口 | 阶段 9 随 #22 修 |
+| 25 | **枚举 `values()` 与实现 `cases()` 不一致**：规范 11 章写 `Color::values()`，实现合成方法名是 `cases()`（CheckDeclTrait L666）——改名或双名 | 规范符合性 | **待用户定** |
+| 26 | **类名 C 字符串字面量未转义（已改码未提交）**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错。已修 6 处（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），统一 cEscape、长度用原串 | 编译警告+输出错误 | 全量测试后提交 |
 
 ## P2 — 挂账到明确阶段
 

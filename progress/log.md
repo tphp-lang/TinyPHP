@@ -495,3 +495,38 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 
 ### 下一阶段
 阶段 9 — 测试与示例重建（17 章每章 ≥1 用例、legacy 改写、examples 重建 .tp，全绿 = 端到端验收）。
+
+## 2026-11-30（续五：阶段 9 开工 WIP 存档——下班暂停）
+
+### 本轮完成
+- **基线确认**：run 60/60 / cross 5/5 / dot 7/7 全绿（阶段 8 收尾后 src 未动）。
+- **17 章覆盖盘点**（详见 tasks.md「进行中：阶段 9」）：13 章已覆盖；缺口 = 10 命名空间、
+  11 枚举专项、12 类专项（extends/parent::/静态/类常量 **完全无用例**）、13 接口专项
+  （class implements/接口常量/属性契约/收窄，仅 struct 装箱有覆盖）。
+- **冒烟验证**（build/ 下未入库）：继承/vtable 多态/parent::/静态、class implements、
+  枚举 ->name/value/from/tryFrom、命名空间多文件（use/use function/use const + 目录映射）
+  机制全部可用、leaks=0——缺口在「无用例」与「部分语法未实现」，不在机制本身。
+
+### 发现的问题（阻塞用例编写，下次先修）
+1. **类常量声明形式与规范 12 章不符**：规范 `[可见性] [类型] [const] NAME = 值;`
+   （类型可省→按值推导、const 后置可省、`public LEGS = 4;` 合法）；实现只认
+   `const TYPE NAME`（const 前置 + 类型必填）→ `public string const TYPE = "狗";`、
+   `public LEGS = 4;`、枚举 `public Color DEFAULT = Color::Red;` 全部解析失败。
+   位置：ParserDeclTrait::parseMemberList L475、parseEnumDecl L145；ClassConstDecl
+   typeRef 必填需改可空 + Checker registerClassConst 补推导。
+2. **接口常量/属性契约未实现**（规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`）：
+   parseInterfaceRest 只解析方法签名——Parser/Checker/Gen 全链路缺失。
+3. **枚举 `values()` 与实现 `cases()` 不一致**：规范 11 章写 `Color::values()`，
+   实现合成方法名是 `cases()`（CheckDeclTrait L666）——改名或双名**待用户定**。
+4. **（已改码未提交）类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成
+   `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 + 运行时类名错。
+   已修 6 处（GenDeclTrait vtable/vtbox name 2 处；GenBuiltinMethodTrait dump 截断字面量、
+   enumNameStr、dump helper 类名前缀、echo 类名 4 处），统一 `cEscape`、长度用原串。
+   **待全量测试后提交**。
+
+### 下次继续（顺序）
+1. 全量测试 → 提交 cEscape 修复
+2. 修问题 1/2（类常量形式、接口常量/属性契约）；问题 3 先问用户
+3. 补 10/11/12/13 章用例（10 需 run.php 支持多文件用例）
+4. legacy 改写 + examples 03/04 重建（03_array_string/04_class 旧语法编译失败 62/23 错）
+5. 挂账 #5/#2/#3/#6 → 全绿 → 收尾提交

@@ -1,8 +1,7 @@
 # 任务记录
 
-> 2026-11-30（三）：**阶段 6 — 错误处理 ✅、阶段 7 — 表达式与运算符 ✅、阶段 8 — 内置方法与函数 ✅ 均完成**
-> （阶段 8：run 60 / cross 5 / dot 7 全绿，含 leaks=0）。
-> 下一阶段：阶段 9 — 测试与示例重建（未开工，见文末任务清单）。
+> 2026-11-30（三）：**阶段 6 ✅ / 阶段 7 ✅ / 阶段 8 ✅ 均完成**（阶段 8：run 60 / cross 5 / dot 7 全绿）。
+> **阶段 9 — 测试与示例重建已开工（进行中，WIP 存档见文末）**——下次继续从「待办①全量测试 + 提交」开始。
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -104,7 +103,7 @@
 `tests/run.php` **60/60**（08 系列 5 用例：数组/字符串方法全套、printf、dump/clone、struct 装箱，含 leaks=0）；
 `cross.php` 5/5；`dot.php` 7/7 —— 全绿。决策见计划第六节「阶段 8 落地新增决策」。
 
-## 下一阶段任务：阶段 9 — 测试与示例重建（未开工）
+## 进行中：阶段 9 — 测试与示例重建（2026-11-30 开工，WIP 存档）
 
 见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 9（端到端验收阶段）：
 1. 按 TinyPHPGrammar 17 章**每章 ≥1 用例**重建用例集（01–17 全覆盖）
@@ -113,6 +112,44 @@
 4. 全量 `run`/`cross`/`dot` 全绿（含 leaks=0）= 端到端验收
 - 一并核对：interface `self` 延迟绑定、接口属性契约、匿名类 `new class(...)`（规范无 → 删）、
   struct 数组元素含堆字段的 elem_flags 第 4 种
+
+### 本轮已完成（2026-11-30 开工日）
+- **基线确认**：run 60/60、cross 5/5、dot 7/7 全绿（阶段 8 收尾后未动 src）。
+- **17 章覆盖盘点**（现有 60 用例 vs 17 章）：
+  - 已覆盖：01/02/03/04/05/06/07/08/09/14/15/16/17（01_syntax、02_types、03_fnblock/variadic/struct、
+    04_constarray/promoted、05_for/match/goto/in/ifexpr、06_nullable/or、07_operators/pipe/ref、
+    08_builtin_methods/printf/dump_clone/struct_iface 等）
+  - **缺口**：10 命名空间（无用例）、11 枚举专项（->name/value/values/枚举方法/枚举常量，仅 05_match
+    顺带 case 模式）、12 类专项（extends/parent::/静态成员/类常量/继承覆盖，**完全无用例**）、
+    13 接口专项（class implements/接口常量/属性契约/instanceof 收窄/接口继承，仅 08_struct_iface 覆盖 struct 装箱）
+- **冒烟验证机制可用**（build/smoke_inherit.tp、smoke_enum.tp、ns_test/，未入库）：
+  - 继承/parent::/vtable 多态/静态成员/class implements/枚举 ->name/value/from/tryFrom ✅ 可跑
+  - 命名空间多文件（use / use function / use const、目录映射）✅ 可跑，leaks=0
+- **修复 1 个既有 bug（已改码未提交，待全量测试）**：类名嵌入 C 字符串字面量未转义——
+  命名空间类（`math\Calculator`）生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` 警告 +
+  运行时类名错。已修 6 处：GenDeclTrait vtable/vtbox name（2 处）+ GenBuiltinMethodTrait
+  dump 截断字面量/enumNameStr/dump helper 类名前缀/echo 类名（4 处），统一走 `cEscape`，
+  长度参数用**原串**（C 运行时长度 = 转义前）。
+
+### 待办（下次从这里继续）
+1. **全量测试**（run/cross/dot）验证 cEscape 修复 → 本地提交「阶段9：修复命名空间类名 C 字面量转义」
+2. **修实现缺口（写用例前必须先修，冒烟已定位）**：
+   - **类常量声明形式不符规范 12 章**：规范 `[可见性] [类型] [const] NAME = 值;`（类型可省→推导、
+     const 可省且后置），实现只认 `const TYPE NAME`（const 前置+类型必填）→ `public string const TYPE = "狗";`、
+     `public LEGS = 4;` 均解析失败（ParserDeclTrait parseMemberList L475 / parseEnumDecl L145、
+     ClassConstDecl typeRef 必填 → 需改 ?TypeRef + Checker 推导）
+   - **接口常量/属性契约未实现**：规范 13 章 `public TIMEOUT = 30;`、`public string $name = "default";`，
+     parseInterfaceRest 只解析方法（L240-257）→ 期望报错能力也没有，需 Parser+Checker+Gen 全链路
+   - **枚举常量未实现**：规范 11 章 `public Color DEFAULT = Color::Red;`（值可为枚举 case 引用），
+     parseEnumDecl 走类常量通道同样卡在形式问题
+   - **枚举 `values()` vs 实现 `cases()`**：规范 11 章写 `Color::values()`，实现合成的是 `cases()`
+     （CheckDeclTrait L666）——需按规范改名或双名，**待用户定**（涉及已写实现）
+3. **17 章缺口用例**：10_namespace（多文件，run.php 需支持多文件用例——目前 inputs 只有单文件路径，
+   可扩展 case 定义或用 `.` 收集）、11_enum、12_class_inherit、13_interface
+4. legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建（03_array_string、04_class
+   仍用 `echo` 多参/`var_dump`/`array<Shape>` 旧语法，编译失败 62/23 错）
+5. 挂账项：#5 类常量数组、#2 `?->` 接收者边界、#3 接口方法默认值、#6 `in` 边界再评
+6. 全绿 → 收尾 progress → 本地提交
 
 ## 已解决的 review 项（2026-11-30 用户拍板）
 
