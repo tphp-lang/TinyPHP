@@ -23,10 +23,11 @@
 ## 测试与环境
 
 ```powershell
-# PHP（不在 PATH，必须用完整路径；要求 >= 8.4）
-& "C:\env\bny\php\8.4\php.exe" tests/run.php      # 主用例（tests/cases/*.tp，expect 注释格式）
-& "C:\env\bny\php\8.4\php.exe" tests/cross.php    # 交叉编译
-& "C:\env\bny\php\8.4\php.exe" tests/dot.php      # `.` 指令
+# 要求 PHP >= 8.4；路径因机器而异，用本机 php.exe 的完整路径替换 $php
+# （Git Bash 下同样以完整路径调用，如 /c/env/.../php.exe）
+$php tests/run.php      # 主用例（tests/cases/*.tp，expect 注释格式）
+$php tests/cross.php    # 交叉编译
+$php tests/dot.php      # `.` 指令
 ```
 
 - 阶段 2~8 期间旧用例在 `tests/legacy/`（不参与运行，阶段 9 重建时参考）；

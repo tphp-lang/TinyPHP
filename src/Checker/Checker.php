@@ -57,6 +57,18 @@ final class Checker
     /** 闭包签名预流动遍：只传播签名数据（错误丢弃），正式检查在其后。 */
     public bool $sigOnly = false;
 
+    /** @var array<string, int> 当前函数体内的标签 → 词法块深度（goto 同函数校验用） */
+    private array $curLabels = [];
+
+    /** @var list<array{name: string, depth: int, pos: ?Pos}> 当前函数内待校验的 goto */
+    private array $pendingGotos = [];
+
+    /** 词法块深度（goto 跳入更深块的禁入校验用）。 */
+    private int $blockDepth = 0;
+
+    /** match 模式检查上下文：反引号字符字面量仅 match 范围模式合法（规范 09 章）。 */
+    public bool $patternCtx = false;
+
     /** @var \SplObjectStorage<ClosureExpr, FnSymbol> 闭包字面量 → FnSymbol（跨两遍记忆化：类型码由参数声明决定，幂等） */
     private \SplObjectStorage $closureFns;
 

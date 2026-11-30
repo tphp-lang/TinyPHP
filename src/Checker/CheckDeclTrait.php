@@ -767,6 +767,9 @@ trait CheckDeclTrait
         $this->curFn = $fn;
         $this->scope = new Scope(null, $fn);
         $this->boxedNames = [];
+        $this->curLabels = [];
+        $this->pendingGotos = [];
+        $this->blockDepth = 0;
         $this->scanClosureRefCaptures($body); // 预扫描：本函数体内 use (&$var) 名单
 
         foreach ($fn->params as $param) {
@@ -782,9 +785,33 @@ trait CheckDeclTrait
         }
 
         $this->checkStmts($body);
+        $this->validateGotos();
 
         $this->scope = new Scope();
         $this->curFn = null;
+    }
+
+    /** 函数体检查完毕：goto 目标必须存在且不得跳入更深的块（规范 09 章 + 内存安全约束）。 */
+    private function validateGotos(): void
+    {
+        foreach ($this->pendingGotos as $g) {
+            $depth = $this->curLabels[$g['name']] ?? null;
+            if ($depth === null) {
+                $this->error(
+                    "goto 目标标签 '{$g['name']}' 在当前函数内不存在"
+                    . '（goto 只能跳转同一函数内的标签，规范 09 章）',
+                    $g['pos'],
+                );
+                continue;
+            }
+            if ($depth > $g['depth']) {
+                $this->error(
+                    "goto 不能跳入更深的块（标签 '{$g['name']}' 位于更内层作用域；"
+                    . '跳入会跳过堆变量的初始化，引用计数无法保证）',
+                    $g['pos'],
+                );
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 闭包引用捕获预扫描
@@ -828,6 +855,20 @@ trait CheckDeclTrait
             if ($s->expr !== null) {
                 $this->scanExpr($s->expr);
             }
+        } elseif ($s instanceof ForStmt) {
+            if ($s->init !== null) {
+                $this->scanStmt($s->init);
+            }
+            if ($s->cond !== null) {
+                $this->scanExpr($s->cond);
+            }
+            if ($s->post !== null) {
+                $this->scanExpr($s->post);
+            }
+            if ($s->subject !== null) {
+                $this->scanExpr($s->subject);
+            }
+            $this->scanStmts($s->body);
         } elseif ($s instanceof ExprStmt) {
             $this->scanExpr($s->expr);
         } elseif ($s instanceof LocalConstStmt) {
@@ -837,7 +878,7 @@ trait CheckDeclTrait
                 $this->scanExpr($s->init);
             }
         }
-        // Break / Continue 无子节点
+        // Break / Continue / Label / Goto 无需下钻的子语句
     }
 
     private function scanExpr(Expr $e): void
@@ -849,6 +890,36 @@ trait CheckDeclTrait
                     $this->boxedNames[$c['name']] = true;
                 }
             }
+            return;
+        }
+        if ($e instanceof MatchExpr) {
+            $this->scanExpr($e->subject);
+            foreach ($e->arms as $arm) {
+                foreach ($arm->patterns as $p) {
+                    if ($p->lit !== null) {
+                        $this->scanExpr($p->lit);
+                    }
+                    if ($p->low !== null) {
+                        $this->scanExpr($p->low);
+                    }
+                    if ($p->high !== null) {
+                        $this->scanExpr($p->high);
+                    }
+                }
+                $this->scanStmts($arm->body);
+            }
+            return;
+        }
+        if ($e instanceof IfExpr) {
+            $this->scanExpr($e->cond);
+            $this->scanStmts($e->then);
+            if ($e->else !== null) {
+                $this->scanStmts($e->else);
+            }
+            return;
+        }
+        if ($e instanceof ForExpr) {
+            $this->scanStmt($e->loop);
             return;
         }
         if ($e instanceof AssignExpr) {

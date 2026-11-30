@@ -1,0 +1,9 @@
+// expect-error: 不存在
+
+// goto 目标标签不存在于当前函数（规范 09 章：只能跳转同函数内的标签）
+function work(): void
+{
+    goto missing;
+}
+
+function main(): void {}

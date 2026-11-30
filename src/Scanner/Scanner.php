@@ -179,6 +179,46 @@ final class Scanner
         $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
     }
 
+    /**
+     * 反引号字符字面量（规范 09 章 match 范围模式）：`x` → 单字符。
+     * lit 保存字符本体（转义已解析）；Parser 转为 CharLit（int 字符码）。
+     */
+    private function scanBacktickChar(Pos $start): void
+    {
+        // 开反引号已由 scanOperator 的 step() 消费，这里从字符本体开始
+        if ($this->eof() || $this->peek() === "\n") {
+            $this->error('未闭合的字符字面量（期望 `x`）');
+            return;
+        }
+        $ch = $this->step();
+        if ($ch === '\\') {
+            if ($this->eof()) {
+                $this->error('未闭合的字符字面量（期望 `x`）');
+                return;
+            }
+            $esc = $this->step();
+            $ch = match ($esc) {
+                'n' => "\n",
+                't' => "\t",
+                'r' => "\r",
+                '0' => "\0",
+                '\\' => '\\',
+                '`' => '`',
+                default => null,
+            };
+            if ($ch === null) {
+                $this->error("字符字面量不支持的转义 '\\{$esc}'");
+                return;
+            }
+        }
+        if ($this->eof() || $this->peek() !== '`') {
+            $this->error('字符字面量必须是单个字符（期望 `x`）');
+            return;
+        }
+        $this->step(); // 闭反引号
+        $this->tokens[] = new Token(TokenKind::BacktickChar, $ch, $start);
+    }
+
     private function skipTrivia(): void
     {
         while (!$this->eof()) {
@@ -375,6 +415,11 @@ final class Scanner
             $this->emit(TokenKind::Ellipsis, $start);
             return;
         }
+        if ($c === '.' && $c2 === '.') {
+            $this->step(); // 第二个点
+            $this->emit(TokenKind::DotDot, $start); // .. 闭区间（规范 16 章）
+            return;
+        }
         if ($c === '<' && $c2 === '<' && $c3 === '<') {
             $this->step(); // 第二个 <
             $this->step(); // 第三个 <
@@ -391,7 +436,11 @@ final class Scanner
             }
             return;
         }
-        if ($c === '@' || $c === '`') {
+        if ($c === '`') {
+            $this->scanBacktickChar($start);
+            return;
+        }
+        if ($c === '@') {
             $this->error("意外的字符 '{$c}'");
             return;
         }
@@ -496,6 +545,7 @@ final class Scanner
             'return' => TokenKind::KwReturn,
             'match' => TokenKind::KwMatch,
             'goto' => TokenKind::KwGoto,
+            'in' => TokenKind::KwIn,
             'or' => TokenKind::KwOr,
             'function' => TokenKind::KwFunction,
             'fn' => TokenKind::KwFn,

@@ -716,6 +716,8 @@ trait GenDeclTrait
         $this->w('{');
         $this->indent = 1;
         $this->rcScopeBegin('function');
+        $this->curLabelDepths = [];
+        $this->collectLabels($body, 1); // goto 跨作用域清理依赖标签深度预登记
         $this->curDepthGuard = $fn->needsDepthGuard;
         if ($this->curDepthGuard) {
             $this->w('tphp_depth_enter();');
@@ -750,6 +752,8 @@ trait GenDeclTrait
             }
         }
         $this->rcScopeBegin('function');
+        $this->curLabelDepths = [];
+        $this->collectLabels($body, 1);
         $this->curDepthGuard = $fn->needsDepthGuard;
         if ($this->curDepthGuard) {
             $this->w('tphp_depth_enter();');
@@ -764,6 +768,53 @@ trait GenDeclTrait
         $this->indent = 0;
         $this->w('}');
         $this->w('');
+    }
+
+    /**
+     * 预扫描函数体：登记全部标签的 RC 作用域深度（与 genStmt 的 rcScopeBegin
+     * 位置一一镜像：块/分支/循环体/match 分支/or 块/for 表达式各 +1）。
+     * 闭包体是独立函数，不下钻。
+     */
+    private function collectLabels(array $stmts, int $depth): void
+    {
+        foreach ($stmts as $st) {
+            if ($st instanceof \Tphp\Ast\stmt\LabelStmt) {
+                $this->curLabelDepths[$st->name] = $depth;
+                continue;
+            }
+            if ($st instanceof \Tphp\Ast\stmt\BlockStmt) {
+                $this->collectLabels($st->stmts, $depth + 1);
+            } elseif ($st instanceof \Tphp\Ast\stmt\IfStmt) {
+                $this->collectLabels($st->then, $depth + 1);
+                if ($st->else !== null) {
+                    $this->collectLabels($st->else, $depth + 1);
+                }
+            } elseif ($st instanceof \Tphp\Ast\stmt\ForStmt) {
+                $d = $st->subject !== null ? $depth + 1 : $depth; // 迭代式多一层主体块
+                $this->collectLabels($st->body, $d + 1);
+            } elseif ($st instanceof \Tphp\Ast\stmt\ExprStmt) {
+                $e = $st->expr;
+                if ($e instanceof \Tphp\Ast\expr\MatchExpr) {
+                    foreach ($e->arms as $arm) {
+                        $this->collectLabels($arm->body, $depth + 2); // match 作用域 + 分支块
+                    }
+                } elseif ($e instanceof \Tphp\Ast\expr\ForExpr) {
+                    $loop = $e->loop;
+                    $d = $depth + 1; // for 表达式结果块
+                    if ($loop->subject !== null) {
+                        $d += 1; // 主体块
+                    }
+                    $this->collectLabels($loop->body, $d + 1);
+                } elseif ($e instanceof \Tphp\Ast\expr\IfExpr) {
+                    $this->collectLabels($e->then, $depth + 1);
+                    if ($e->else !== null) {
+                        $this->collectLabels($e->else, $depth + 1);
+                    }
+                } elseif ($e instanceof \Tphp\Ast\expr\OrExpr) {
+                    $this->collectLabels($e->block, $depth + 1);
+                }
+            }
+        }
     }
 
     /** @param list<object> $body */

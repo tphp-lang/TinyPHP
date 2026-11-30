@@ -1,56 +1,48 @@
 # 任务记录
 
-> 2026-11-28：阶段 4（声明与入口）基本完成。冒烟 11 用例 + cross/dot 全绿。
-> 余项：interface 核对（self 延迟绑定/属性契约核对）+ 2 项待用户 review。
+> 2026-11-30：阶段 5（语句与控制流）全部完成。冒烟 21 用例 + cross/dot 全绿。
+> 2 项规范示例疑点 + 1 项实现决策待用户 review（见下）。
 
-## 当前任务：阶段 5 — 语句与控制流（未开工）
+## 待用户 review（阶段 5 遗留）
 
-完整描述见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 5，
-任务分解如下（规范依据：09 控制流 / 16 运算符）：
+| 事项 | 说明 |
+| :--- | :--- |
+| **for 表达式值语义 vs 规范示例** | 决策表定「值 = 末表达式」；按此语义规范 09 章示例 `for (...) { if($i%2==0){continue;} else if($i==5){break;} $i*2; }` 的结果应为 **18**（末次求值 i=9），而规范注释写 `// 20`，与任何自洽语义都对不上——判定为规范示例笔误，待规范修订。实现：结果变量持有末表达式最后一次求值，循环未执行 = 零值 |
+| **规范示例算术错误第二处** | 09 章 `for (true) { $num += 2; if ($num > 10) break; }` 注释 `// 10`——实际 10>10 为 false，会继续到 12 才 break，正确输出 12。用例按 12 断言 |
+| **goto 禁跳入更深的块** | 实现引入的安全约束：跳入深层块会跳过堆变量初始化，引用计数无法保证（Checker 报错）。规范只说「goto 只能跳转同一函数内」——此约束是超集收窄，待 review 认可 |
 
-1. **match**：语句式/表达式式、字面/范围/常量范围/类名/else 模式、分支体可选花括号、
-   **穷尽性编译检查**；范围模式的反引号字符字面量 `` `0`..`9` ``（Scanner 新增 token）
-2. if 表达式；`goto`/标签（同函数校验，goto 关键字已有）
-3. `in`/`!in`（优先级 7；数组按元素值、字符串按子串、左侧类型须一致）
-4. `for` 六式（C 式三段已可用；范围 `0..4 as $i`/`for(true)`/for 表达式待做——
-   `..` 区间无 token，需新增；`as`/`=>` 形式待做）
-5. 删 while/do-while/switch/foreach（含 KwWhile/KwDo/KwSwitch/KwForeach 全链路）；
-   `echo`→`println`；`var_dump`→`dump`（输出格式按规范 04 章重写）
-6. `..` 区间 token 化（两 Dot 合并或独立 token）；区间仅限 for/match
-
-**验收**：`tests/run.php` 全绿 + cross/dot 全绿；grep src `KwWhile|KwSwitch|KwForeach|KwDo|KwEcho` 零命中。
-
-## 阶段 4 余项（下次顺手）
+## 阶段 4 余项（未变，下次顺手）
 
 | 事项 | 处理时机 |
 | :--- | :--- |
-| interface 核对：接口中 `self` 指实现类（延迟绑定）验证、接口属性契约（声明不占存储/带默认值实现类沿用）核对 | 阶段 9 全量用例时一并核对（机制已在，用规范示例验证） |
-| 构造器属性提升 `__construct(public string $name)`——规范以注释形式出现，**待用户 review** 是否纳入 | 待 review |
-| 常量类型范围：07 章写「数组、对象等任何类型」，当前仅标量——**待用户 review** 定界 | 待 review |
-| struct→接口赋值（装箱）、struct 的 instanceof——Checker 已拦截报错，机制随阶段 8 | 阶段 8 |
-| struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种）——标量字段 struct 数组已可用 | 阶段 8/9 |
-| `dump` 对 struct/枚举的输出格式（当前 struct 元素 dump 打印为 %lld 兜底） | 阶段 5（var_dump→dump 时统一） |
-| 匿名类 `new class(...)`——规范无，未删（靠 legacy 兼容）；建议随阶段 9 删除 | 阶段 9 |
-| `f(...)` 已删但 Scanner 对 `??`/`?->` 的旧文案先于 Parser 触发；`const NAME:类型` 已实现（顶层+局部） | 阶段 6 |
+| interface 核对：接口中 `self` 延迟绑定、接口属性契约核对 | 阶段 9 全量用例时一并核对 |
+| 构造器属性提升 `__construct(public string $name)`——**待用户 review** | 待 review |
+| 常量类型范围：07 章「任何类型」vs 当前仅标量——**待用户 review** | 待 review |
+| struct→接口赋值（装箱）、struct 的 instanceof | 阶段 8 |
+| struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种） | 阶段 8/9 |
+| `dump` 对 struct/枚举的输出格式 | 阶段 5 已统一 println 侧；dump(depth) 深度格式随阶段 8 |
+| 匿名类 `new class(...)`——规范无，未删 | 阶段 9 |
+| `f(...)` 已删但 Scanner 对 `??`/`?->` 的旧文案先于 Parser 触发；`const NAME:类型` 已实现 | 阶段 6 |
 
 ## 未决事项 / 注意点
 
 | 事项 | 处理时机 |
 | :--- | :--- |
 | 非空返回类型「必须有 return 值」的路径分析未实现（?T 隐式 return null 兜底已由 zeroValue 覆盖） | 阶段 6 |
+| `in` 对可空元素 / 接口元素数组的支持（装箱语义）、struct 元素数组（无值相等语义）——Checker 明确报错 | 阶段 8 |
+| for 遍历可空元素数组——Checker 明确报错（?T 语义随阶段 8） | 阶段 8 |
 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 现有能力） | 不做（除非规范定稿） |
-| `runtime/tphp_object.h` 的 cmem 统计成死代码 | 阶段 10 |
-| `tphp_str_c` 无调用方但保留 | 阶段 10 |
+| `runtime/tphp_object.h` 的 cmem 统计成死代码；`tphp_str_c` 无调用方 | 阶段 10 |
 | `tests/legacy/` 旧用例阶段 9 重建时作参考 | 阶段 9 |
 | README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删） | 阶段 10 |
+| Gen 侧标签深度预登记（collectLabels）与 rcScopeBegin 位置人工镜像——新增块类构造时须同步 | 长期注意 |
 
-## 下轮任务：阶段 5 余项（match/控制流新件）
+## 当前任务：阶段 6 — 错误处理（未开工）
 
-1. **match**（最大件）：语句式/表达式式、字面/范围/常量范围/类名/else 模式、
-   分支体可选花括号、**穷尽性编译检查**；范围模式反引号字符字面量 `` `0`..`9` ``
-   （Scanner 新增 BacktickChar token）；`..` 区间 token（两 Dot 合并或独立 token）
-2. if 表达式（末表达式为值）+ `in`/`!in`（优先级 7）
-3. goto/标签（`loop:` 标签解析 + goto 同函数校验）
-4. for 六式补全：`for($arr as $v)`、`$k => $v`、范围 `0..4 as $i`（C 式三段已可用、
-   for(true) 已可用）、for 表达式
-5. 验收：run/cross/dot 全绿 + match/goto/in 新冒烟用例
+完整描述见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 6（规范依据：15 错误处理 / 14 可空类型）：
+
+1. `?T`：判空收窄（分支内收窄为 T）、`?->`（整链短路、结果 `?T`；Scanner 现有「不支持 ?->」文案需换新实现）
+2. `or{}` 新语义：`?T` 判 null 兜底折回 T；`!T` 失败兜底；块末表达式 = 兜底值；块内 `return/break/continue`；不可达兜底告警；**or 后禁接 `->`/`::`**；表达式中部禁用（括号豁免）
+3. `error()`：panic、永不返回、可作块末、后接不可达提示
+4. `!T` 未处理即 panic（沿用 err 传播机制改名，输出格式换 panic 风格）
+- 验收：冒烟（?T/or/!T/error/?->/越界 panic）+ run/cross/dot 全绿

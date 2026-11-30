@@ -6,19 +6,23 @@ namespace Tphp\Checker;
 
 use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\ArrayLit;
+use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\stmt\BlockStmt;
 use Tphp\Ast\stmt\BreakStmt;
 use Tphp\Ast\stmt\ContinueStmt;
 use Tphp\Ast\stmt\ExprStmt;
 use Tphp\Ast\stmt\ForStmt;
+use Tphp\Ast\stmt\GotoStmt;
 use Tphp\Ast\stmt\IfStmt;
+use Tphp\Ast\stmt\LabelStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
 use Tphp\Table\ConstSymbol;
 use Tphp\Table\Scope;
 use Tphp\Table\VarSymbol;
+use Tphp\Token\TokenKind;
 use Tphp\Type\Type;
 
 /** 语句检查：控制流合法性、条件必须 bool、局部变量声明。 */
@@ -46,7 +50,9 @@ trait CheckStmtTrait
         if ($facts !== []) {
             $this->applyFacts($facts);
         }
+        $this->blockDepth++;
         $this->checkStmts($stmts);
+        $this->blockDepth--;
         $this->scope = $saved;
     }
 
@@ -76,23 +82,44 @@ trait CheckStmtTrait
         if ($s instanceof ForStmt) {
             $saved = $this->scope;
             $this->scope = new Scope($saved, $saved->fn);
-            if ($s->init !== null) {
-                $this->checkStmt($s->init);
-            }
-            if ($s->cond !== null) {
-                $this->requireBool($s->cond, 'for 条件');
-            }
-            if ($s->post !== null) {
-                $this->checkExpr($s->post);
-            }
-            // init/post 已检查完毕；条件为真才进入循环体 ⇒ 条件中的 instanceof 事实应用到体内
-            if ($s->cond !== null) {
-                $this->applyFacts($this->narrowFacts($s->cond));
+            if ($s->subject !== null) {
+                $this->checkForSubject($s);
+            } else {
+                if ($s->init !== null) {
+                    $this->checkStmt($s->init);
+                }
+                if ($s->cond !== null) {
+                    $this->requireBool($s->cond, 'for 条件');
+                }
+                if ($s->post !== null) {
+                    $this->checkExpr($s->post);
+                }
+                // init/post 已检查完毕；条件为真才进入循环体 ⇒ 条件中的 instanceof 事实应用到体内
+                if ($s->cond !== null) {
+                    $this->applyFacts($this->narrowFacts($s->cond));
+                }
             }
             $this->loopDepth++;
+            $this->blockDepth++;
             $this->checkStmts($s->body);
+            $this->blockDepth--;
             $this->loopDepth--;
             $this->scope = $saved;
+            return;
+        }
+
+        if ($s instanceof LabelStmt) {
+            if (isset($this->curLabels[$s->name])) {
+                $this->error("标签 '{$s->name}' 在函数内重复定义", $s->pos);
+            } else {
+                $this->curLabels[$s->name] = $this->blockDepth;
+            }
+            return;
+        }
+
+        if ($s instanceof GotoStmt) {
+            // 前向 goto 的目标可能尚未出现：先收集，函数体检查完统一校验（validateGotos）
+            $this->pendingGotos[] = ['name' => $s->name, 'depth' => $this->blockDepth, 'pos' => $s->pos];
             return;
         }
 
@@ -258,6 +285,106 @@ trait CheckStmtTrait
             $this->scope->vars[$s->name] = $vs;
             return;
         }
+    }
+
+    /**
+     * for 迭代主体（规范 09 章）：数组迭代 / 范围迭代。
+     * 循环变量在循环作用域内声明；引用捕获与可空元素随阶段 8 一并开放。
+     */
+    private function checkForSubject(ForStmt $s): void
+    {
+        $subject = $s->subject;
+
+        // 范围迭代：for (low..high as $i)，闭区间含 high
+        if ($subject instanceof BinaryExpr && $subject->op === TokenKind::DotDot) {
+            $lt = $this->checkExpr($subject->left);
+            $rt = $this->checkExpr($subject->right);
+            if (!$this->table->isIntLike($lt) || !$this->table->isIntLike($rt)) {
+                $this->error(
+                    '范围区间的 low 与 high 必须同为整数类型（得到 '
+                    . $this->table->displayName($lt) . ' 与 ' . $this->table->displayName($rt) . '）',
+                    $subject->pos,
+                );
+                return;
+            }
+            $t = $this->promoteInts($lt, $rt);
+            if ($t === Type::NONE) {
+                $this->error('i64 与 u64 的值域没有共同整型，区间两端需显式强转到同一类型', $subject->pos);
+                return;
+            }
+            $subject->type = $t;
+            $this->declareLoopVar($s->valName, $t, $s->pos, $s);
+            return;
+        }
+
+        // 数组迭代：for ($arr as [$k =>] $v)
+        $at = $this->checkExpr($subject);
+        if (!$this->table->isArray($at)) {
+            $this->error(
+                'for 迭代主体必须是数组（得到 ' . $this->table->displayName($at)
+                . '；范围循环写 low..high as $i）',
+                $subject->pos,
+            );
+            return;
+        }
+        if ($s->keyName !== null) {
+            if ($s->keyName === $s->valName) {
+                $this->error("循环变量 \${$s->keyName} 键与值不能同名", $s->pos);
+            }
+            $this->declareLoopVar($s->keyName, Type::I_INT, $s->pos, $s); // 下标恒为 int（规范 09 章）
+        }
+        $elem = $this->table->arrayElemOf($at);
+        if ($this->table->isNullable($elem)) {
+            $this->error('for 遍历可空元素数组暂不支持（?T 元素语义随阶段 8 内置方法一起落地）', $subject->pos);
+            return;
+        }
+        $cls = $this->table->isClass($elem) ? $this->table->classByCode($elem) : null;
+        if ($cls !== null && $cls->isStruct && $this->structHasHeapFields($cls)) {
+            // 与 tasks.md 挂账一致：含堆字段 struct 数组的释放语义随阶段 8/9
+            $this->error('for 遍历含堆字段 struct 元素的数组暂不支持（随阶段 8 一起落地）', $subject->pos);
+            return;
+        }
+        $this->declareLoopVar($s->valName, $elem, $s->pos, $s);
+    }
+
+    /** struct 是否含需要引用计数的堆字段（与 Gen 侧 structNeedsRc 同判定，Checker 独立实现）。 */
+    private function structHasHeapFields(\Tphp\Table\ClassSymbol $class): bool
+    {
+        foreach ($class->props as $prop) {
+            if (!$prop->isStatic && $this->isHeapTypeCode($prop->type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 堆类型判定（数组/接口/类；struct 递归看字段）。 */
+    private function isHeapTypeCode(int $code): bool
+    {
+        if ($this->table->isArray($code) || $this->table->isInterface($code)) {
+            return true;
+        }
+        if ($this->table->isClass($code)) {
+            $c = $this->table->classByCode($code);
+            if ($c === null) {
+                return false;
+            }
+            return $c->isStruct ? $this->structHasHeapFields($c) : true;
+        }
+        return false;
+    }
+
+    /** 在循环作用域声明循环变量；引用捕获（盒子提升）与循环副本语义冲突，直接报错。 */
+    private function declareLoopVar(string $name, int $type, ?\Tphp\Token\Pos $pos, ForStmt $s): void
+    {
+        if (isset($this->boxedNames[$name])) {
+            $this->error(
+                "for 循环变量 \${$name} 不支持引用捕获（循环变量是副本，见规范 09 章；"
+                . '需要就地修改请按下标访问）',
+                $pos,
+            );
+        }
+        $this->scope->vars[$name] = new VarSymbol($name, $type, $pos);
     }
 
     private function requireBool(object $expr, string $what): void

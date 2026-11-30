@@ -250,3 +250,73 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 - 阶段 5 余项（下次继续，任务清单见 tasks.md）：match 全模式（含反引号字符字面量、
   穷尽性检查）、if 表达式、goto/标签、for 六式（as/$k=>$v/范围 0..4 —— 需 `..` token）、
   in/!in、`..` 仅限 for/match。
+
+## 2026-11-30（阶段 5 余项全部完成：match / if 表达式 / goto / for 六式 / in / .. 区间）
+
+### 词法（Scanner + TokenKind）
+- 新 token：`DotDot`（`..` 闭区间，`...` 检查在前不受影响）、`BacktickChar`（反引号字符字面量，
+  支持 `\\` `` \` `` `\n` `\t` `\r` `\0` 转义）、`KwIn`（in）、`NotIn`（!in，Parser 组合非词法直出）。
+- **踩坑修复**：scanOperator 的 `step()` 已消费开反引号，scanBacktickChar 内又 step 一次——
+  双重消费导致字符静默丢失且报错位置错位（靠逐行插桩定位）；修复为方法内不再消费开引号。
+
+### match 全模式（规范 09 章）
+- AST：MatchExpr/MatchArm/MatchPattern（kind: lit/range/class/else；Checker 把裸类名从 lit
+  重分类为 class 并回填提升类型）。语句式 = ExprStmt 承载（结尾分号可选，规范示例无分号）；
+  表达式式分支类型统合（全 void = 语句式，有值须一致）。
+- 模式：字面/常量/枚举 case（指针恒等）/类名（instanceof）/范围（`` `0`..`9 `` 反引号字符、
+  `START..END` 常量、负数边界）；多模式逗号共享分支；分支体可选花括号（裸表达式或块体，
+  块体末分号可省——规范 `{ println("Windows") }` 形态）。
+- **穷尽性编译检查**（决策表具体化）：enum 全 case / bool 全值覆盖可省 else；
+  int/string/类等主体必须带 else（用例 05_err_match 断言）。
+- 主体只求值一次（临时 + 借用 incref）；范围模式主体为单字符 string 时按首字符码比较
+  （规范示例 `$c = "t"` 的语义）。
+
+### if 表达式（规范 09 章）+ 语句层 `else if` 补齐
+- AST：IfExpr（值 = 各分支末表达式，两分支类型统合；必须有 else——值上下文）。
+- 分支块允许裸尾表达式（`{ "even" }`）与多语句分号形态并存；if 表达式可作实参。
+- **规范符合性修复**：语句层 parseIf 原先只认 `elseif`（连写），规范 09 章用 `else if`
+  （空格）——两种写法统一支持（语句与表达式两路）。
+
+### goto / 标签（规范 09 章）
+- AST：LabelStmt/GotoStmt；Checker：函数内标签表 + goto 前向收集函数尾统一校验
+  （目标不存在报错；**禁跳入更深的块**——跳过堆变量初始化会破坏引用计数，实现决策待 review）；
+  闭包体独立标签空间（快照/恢复）。
+- Gen：标签 `L_<name>: ;`（`;` 兜底 C99 块尾限制）；goto 前按 **RC 作用域深度差**清理被离开
+  作用域的堆变量（collectLabels 预登记标签深度，与 rcScopeBegin 位置人工镜像——长期注意点）。
+- 用例：反向计数循环、从嵌套块向外跳出（leaks=0 兜底）、前向跳转、缺标签报错。
+
+### for 六式（规范 09 章）
+- ForStmt 扩展 subject/valName/keyName；parseFor 分派：类型化/推断声明初始化（C 式）、
+  表达式初始化（C 式）、条件式 `for (true)`、数组迭代 `as $v` / `$k => $v`、范围迭代
+  `low..high as $i`（闭区间含 high；两端只求值一次；`..` 优先级低于加减 → `0..$n-1` 正确）。
+- `as &$v` 引用报错（循环变量是副本，规范 09 章）；可空元素 / 含堆字段 struct 元素数组
+  明确报错挂账阶段 8；键名恒为 int；循环变量持有元素副本自己的引用（借用 incref，
+  作用域退出释放，leaks=0）。
+- for 表达式（ForExpr）：值 = 末表达式最后一次求值（结果变量逐次写入，循环未执行 = 零值）；
+  末表达式改写经 forExprVar/forExprTail 上下文完成。**规范示例 `// 20` 与此语义矛盾
+  （应为 18），判定规范笔误待修订**。
+- 顺手：GenStmtTrait 遗留的 foreach 死代码 elemBindCode 被迭代式复用（不再是死代码）。
+
+### in / !in（规范 16 章优先级 7）
+- parseBinary：`!in` 由 Not+KwIn 组合；KwIn/NotIn 与比较同级（prec 7，左结合）。
+- Checker：右侧 string → 左侧须 string（子串）；右侧数组 → 左侧 assignable 到元素类型
+  （可空/接口/struct 元素明确报错挂账）。Gen：runtime 新增 `tphp_str_contains`
+  与 `tphp_arr_contains_{int,double,float,bool,str,ptr}`。
+
+### `..` 区间与其他
+- `..` 不是普通表达式运算符：parseBinary 静默止步，由 for 范围 / match 范围模式显式消费；
+  语句层/实参表/局部声明的悬空 `..` 给出明确报错（05_err_range 断言）。
+- 反引号字符字面量仅 match 范围模式合法（Checker patternCtx 校验）。
+
+### 验收
+- run **21** / cross 5 / dot 7 全绿（新增 05_match/05_for/05_ifexpr/05_goto/05_in +
+  05_err_match/05_err_goto/05_err_in/05_err_range/05_err_forref）。
+- grep src `KwWhile|KwSwitch|KwForeach|KwDo|KwEcho|EchoStmt|SwitchStmt|ForeachStmt|WhileStmt|DoWhileStmt`
+  零残留；`foreach` 命中均为编译器宿主语言自身语法。
+
+### 发现的规范问题（待规范修订）
+1. 09 章 for 表达式示例注释 `// 20`：与「值 = 末表达式」语义矛盾（自洽结果为 18）。
+2. 09 章 for(true) 无限循环示例注释 `// 10`：算术错误，实际 12（10 > 10 为 false）。
+
+### 暂停点
+- 阶段 5 全部完成。下一阶段：**阶段 6 错误处理**（?T 收窄/?->/or{} 新语义/error()/!T panic）。

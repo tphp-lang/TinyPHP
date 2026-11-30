@@ -44,6 +44,16 @@ final class Gen
     /** @var array<string, string> 已生成的 dump 组合函数（签名 → 函数名） */
     private array $dumpFns = [];
 
+    /** @var array<string, int> 当前函数的标签 → RC 作用域深度（goto 跨作用域清理用） */
+    private array $curLabelDepths = [];
+
+    /** for 表达式结果变量与末表达式节点（循环体末表达式改写为对结果变量的赋值）。 */
+    private ?string $forExprVar = null;
+    private ?object $forExprTail = null;
+
+    /** @var array<int, string> 循环头部表达式的预生成文本（spl_object_id → C 文本） */
+    private array $pregenTexts = [];
+
     public function __construct(
         private readonly Table $table,
         private readonly Errors $errors,

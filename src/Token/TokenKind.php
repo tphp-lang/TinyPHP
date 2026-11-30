@@ -20,6 +20,7 @@ enum TokenKind
     case StrLit;      // '...' 单引号，原始内容
     case DStrLit;     // "..." 双引号，原始内容（可能含插值）
     case NowdocLit;   // <<<'EOT' nowdoc，原文内容（无转义、无插值）
+    case BacktickChar; // `x` 反引号字符字面量（match 范围模式，规范 09 章）
     case Ident;       // 名字（函数/类/类型别名 c.*）
     case Var;         // $name
 
@@ -36,6 +37,8 @@ enum TokenKind
     case KwReturn;
     case KwMatch;
     case KwGoto;
+    case KwIn;        // in 成员判断（规范 16 章优先级 7）；!in 由 Parser 组合为二元运算
+    case NotIn;       // !in（Parser 组合出的二元运算，非词法直出）
 
     // 关键字 — 声明
     case KwFunction;
@@ -94,6 +97,7 @@ enum TokenKind
     case Semicolon;
     case Backslash;   // \ 命名空间分隔符
     case Dot;
+    case DotDot;       // .. 闭区间（仅 for 范围循环与 match 范围模式，规范 16 章）
     case Arrow;        // ->
     case DoubleColon;  // ::
     case Question;

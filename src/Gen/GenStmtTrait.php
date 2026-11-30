@@ -7,6 +7,7 @@ namespace Tphp\Gen;
 use Tphp\Ast\Expr;
 use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\AssignExpr;
+use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\PropFetch;
@@ -17,7 +18,9 @@ use Tphp\Ast\stmt\BreakStmt;
 use Tphp\Ast\stmt\ContinueStmt;
 use Tphp\Ast\stmt\ExprStmt;
 use Tphp\Ast\stmt\ForStmt;
+use Tphp\Ast\stmt\GotoStmt;
 use Tphp\Ast\stmt\IfStmt;
+use Tphp\Ast\stmt\LabelStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
@@ -38,6 +41,13 @@ trait GenStmtTrait
                 $this->genReturn(new \Tphp\Ast\stmt\ReturnStmt($s->expr));
                 return;
             }
+            if ($this->forExprVar !== null && $s === $this->forExprTail) {
+                // for 表达式的循环体末表达式：改写为对结果变量的赋值（值 = 末表达式）
+                $rhs = $this->genExpr($s->expr);
+                $this->w($this->rcAssignText($this->forExprVar, $s->expr->type, $rhs, $this->isFreshProducer($s->expr)) . ';');
+                $this->rcStmtEnd();
+                return;
+            }
             if ($s->expr instanceof CallExpr && $s->expr->name === 'unset') {
                 $this->genUnsetStmt($s->expr);
             } elseif ($s->expr instanceof AssignExpr) {
@@ -55,6 +65,17 @@ trait GenStmtTrait
         }
         if ($s instanceof ForStmt) {
             $this->genFor($s);
+            $this->rcStmtEnd();
+            return;
+        }
+        if ($s instanceof LabelStmt) {
+            // 标签（规范 09 章）：`;` 兜底保证标签后总有语句（C99 标签不能位于块尾）
+            $this->w(Names::label($s->name) . ': ;');
+            $this->rcStmtEnd();
+            return;
+        }
+        if ($s instanceof GotoStmt) {
+            $this->genGoto($s);
             $this->rcStmtEnd();
             return;
         }
@@ -291,6 +312,10 @@ trait GenStmtTrait
 
     private function genFor(ForStmt $s): void
     {
+        if ($s->subject !== null) {
+            $this->genForIterate($s);
+            return;
+        }
         $init = '';
         if ($s->init instanceof LocalDecl) {
             $type = $s->init->varType;
@@ -312,6 +337,100 @@ trait GenStmtTrait
         $this->rcScopeEnd();
         $this->indent--;
         $this->w('}');
+    }
+
+    /**
+     * for 迭代式（规范 09 章）：数组迭代与范围迭代。
+     * 主体只求值一次；循环变量持有元素副本自己的引用（借用 incref，作用域退出释放）。
+     */
+    private function genForIterate(ForStmt $s): void
+    {
+        $subject = $s->subject;
+        $valName = Names::localVar((string) $s->valName);
+        $keyName = $s->keyName !== null ? Names::localVar($s->keyName) : null;
+
+        // 范围迭代：for (0..4 as $i) —— 闭区间 [low, high]，两端只求值一次
+        if ($subject instanceof BinaryExpr && $subject->op === TokenKind::DotDot) {
+            $t = $subject->type;
+            $ct = $this->cType($t);
+            $lo = $this->tmp('lo');
+            $hi = $this->tmp('hi');
+            $iv = $this->tmp('i');
+            $this->sourceLine($s->pos);
+            // 两端文本先于开块生成：内嵌 hoist 临时与释放落在同一语句层
+            $loText = $this->subjectText($subject->left);
+            $hiText = $this->subjectText($subject->right);
+            $this->w('{');
+            $this->indent++;
+            $this->rcScopeBegin('block');
+            $this->w($ct . ' ' . $lo . ' = (' . $ct . ')(' . $loText . ');');
+            $this->w($ct . ' ' . $hi . ' = (' . $ct . ')(' . $hiText . ');');
+            $this->w('for (' . $ct . ' ' . $iv . ' = ' . $lo . '; ' . $iv . ' <= ' . $hi . '; ' . $iv . '++) {');
+            $this->indent++;
+            $this->rcScopeBegin('loop');
+            $this->w($ct . ' ' . $valName . ' = ' . $iv . ';');
+            $this->genStmtsRaw($s->body);
+            $this->rcScopeEnd();
+            $this->indent--;
+            $this->w('}');
+            $this->rcScopeEnd();
+            $this->indent--;
+            $this->w('}');
+            return;
+        }
+
+        // 数组迭代：for ($arr as [$k =>] $v)
+        $arrT = $subject->type;
+        $at = $this->tmp('arr');
+        $it = $this->tmp('i');
+        $this->sourceLine($s->pos);
+        // 主体文本先于开块生成：内嵌 hoist 临时与释放落在同一语句层
+        $subjText = $this->subjectText($subject);
+        $this->w('{');
+        $this->indent++;
+        $this->rcScopeBegin('block');
+        // 遍历数组临时：借用初始化（变量/字段/元素读）需要自己的引用
+        $this->w($this->cType($arrT) . ' ' . $at . ' = ' . $subjText . ';');
+        $this->rcDeclareLocal($at, $arrT);
+        if ($this->isHeapType($arrT)
+            && ($subject instanceof VarExpr || $subject instanceof PropFetch || $subject instanceof IndexExpr)) {
+            $this->rcRefStmt($at, $arrT);
+        }
+        $this->w('for (int32_t ' . $it . ' = 0; ' . $it . ' < ' . $at . '->length; ' . $it . '++) {');
+        $this->indent++;
+        $this->rcScopeBegin('loop');
+        if ($keyName !== null) {
+            $this->w('int32_t ' . $keyName . ' = ' . $it . ';');
+        }
+        $elem = $this->table->arrayElemOf($arrT);
+        // 元素绑定：值变量持有自己的引用（get 返回借用）
+        $bind = $this->elemBindCode($elem, $valName, $at, $it);
+        foreach (explode("\n", $bind) as $line) {
+            $this->w($line);
+        }
+        $this->rcDeclareLocal($valName, $elem);
+        $this->rcElemRefStmt($valName, $elem);
+        $this->genStmtsRaw($s->body);
+        $this->rcScopeEnd();
+        $this->indent--;
+        $this->w('}');
+        $this->rcScopeEnd();
+        $this->indent--;
+        $this->w('}');
+    }
+
+    /**
+     * goto（规范 09 章）：跳转前清理被离开作用域的堆变量。
+     * 标签深度由 collectLabels 预登记；Checker 已禁止跳入更深的块。
+     */
+    private function genGoto(GotoStmt $s): void
+    {
+        $target = $this->curLabelDepths[$s->name] ?? 1;
+        $cur = count($this->rcScopes);
+        for ($i = $cur - 1; $i >= $target; $i--) {
+            $this->rcCleanupScope($this->rcScopes[$i]);
+        }
+        $this->w('goto ' . Names::label($s->name) . ';');
     }
 
     private function panicCall(string $msg): string

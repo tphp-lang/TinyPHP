@@ -1,0 +1,58 @@
+// expect:
+// odd
+// 42
+// 100
+// negative
+// big
+// big
+// 30
+
+function double(int $v): int
+{
+    return $v * 2;
+}
+
+function main(): void
+{
+    // if 表达式基础
+    $num = 777;
+    $s = if ($num % 2 == 0) { "even" } else { "odd" };
+    println($s);
+
+    // 分支多语句：末表达式为值
+    $n = 3;
+    $x = if ($n > 2) {
+        42;
+    } else {
+        100;
+    };
+    println($x);
+
+    $n2 = 1;
+    $y = if ($n2 > 2) {
+        42;
+    } else {
+        100;
+    };
+    println($y);
+
+    // else if 链
+    $v = -5;
+    $sign = if ($v > 0) {
+        "positive";
+    } else if ($v < 0) {
+        "negative";
+    } else {
+        "zero";
+    };
+    println($sign);
+
+    // 三元简写（规范 09 章与 if 表达式等价）
+    $m = 7;
+    $z = $m > 5 ? "big" : "small";
+    println($z);
+    println($m > 2 ? "big" : "small");
+
+    // if 表达式作为实参
+    println(double(if ($m > 0) { 15 } else { 0 }));
+}

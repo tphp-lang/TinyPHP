@@ -11,13 +11,15 @@ use Tphp\Ast\stmt\BreakStmt;
 use Tphp\Ast\stmt\ContinueStmt;
 use Tphp\Ast\stmt\ExprStmt;
 use Tphp\Ast\stmt\ForStmt;
+use Tphp\Ast\stmt\GotoStmt;
 use Tphp\Ast\stmt\IfStmt;
+use Tphp\Ast\stmt\LabelStmt;
 use Tphp\Ast\stmt\LocalConstStmt;
 use Tphp\Ast\stmt\LocalDecl;
 use Tphp\Ast\stmt\ReturnStmt;
 use Tphp\Token\TokenKind;
 
-/** 语句解析：控制流 / echo / 局部声明 / 表达式语句。 */
+/** 语句解析：控制流 / 局部声明 / 表达式语句 / 标签与 goto。 */
 trait ParserStmtTrait
 {
     private function parseStmt(bool $allowBareTail = false): Stmt
@@ -31,6 +33,12 @@ trait ParserStmtTrait
             $kind === TokenKind::KwBreak => $this->parseBreakOrContinue(true),
             $kind === TokenKind::KwContinue => $this->parseBreakOrContinue(false),
             $kind === TokenKind::KwReturn => $this->parseReturn(),
+            $kind === TokenKind::KwGoto => $this->parseGoto(),
+            // match 语句（规范 09 章：结尾无分号，可选消费）
+            $kind === TokenKind::KwMatch => $this->parseMatchStmt(),
+            // 标签语句（规范 09 章）：loop: —— 标签名后必须跟冒号
+            $kind === TokenKind::Ident && $this->peekKindAt(1) === TokenKind::Colon
+                => $this->parseLabel(),
             $kind === TokenKind::KwConst => $this->parseLocalConst(),
             $kind === TokenKind::Lbrace => $this->parseBlockStmt(),
             $this->stmtStartsDecl() => $this->parseLocalDecl(),
@@ -39,6 +47,10 @@ trait ParserStmtTrait
         if ($stmt === null) {
             // 表达式语句：expr ';'（fn 块体的末表达式可省分号，规范 04 章）
             $expr = $this->parseExpr();
+            if ($this->is(TokenKind::DotDot)) {
+                $this->errHere('区间 .. 只能用于 for 范围循环与 match 范围模式（规范 16 章）');
+                $this->next();
+            }
             if (!($allowBareTail && $this->is(TokenKind::Rbrace))) {
                 $this->expect(TokenKind::Semicolon, "';'");
             }
@@ -50,54 +62,146 @@ trait ParserStmtTrait
 
     private function parseIf(bool $elseif = false): Stmt
     {
-        $this->expect($elseif ? TokenKind::KwElseIf : TokenKind::KwIf, $elseif ? "'elseif'" : "'if'");
+        if (!$elseif) {
+            $this->expect(TokenKind::KwIf, "'if'");
+        } else {
+            // elseif / else if（规范 09 章两种写法）统一脱糖为 else 中的嵌套 if
+            if ($this->is(TokenKind::KwElseIf)) {
+                $this->next();
+            } else {
+                $this->expect(TokenKind::KwElse, "'else'");
+                $this->expect(TokenKind::KwIf, "'if'");
+            }
+        }
         $this->expect(TokenKind::Lparen, "'('");
         $cond = $this->parseExpr();
         $this->expect(TokenKind::Rparen, "')'");
         $then = $this->parseBracedBlock();
 
         $else = null;
-        if ($this->is(TokenKind::KwElseIf)) {
-            $else = [$this->parseIf(true)]; // elseif 脱糖为 else 中的嵌套 if
+        if ($this->is(TokenKind::KwElseIf)
+            || ($this->is(TokenKind::KwElse) && $this->peekKindAt(1) === TokenKind::KwIf)) {
+            $else = [$this->parseIf(true)]; // else-if 链
         } elseif ($this->match(TokenKind::KwElse)) {
             $else = $this->parseBracedBlock();
         }
         return new IfStmt($cond, $then, $else);
     }
 
-    private function parseFor(): Stmt
+    /** match 语句（规范 09 章）：分支分发，结尾分号可选。 */
+    private function parseMatchStmt(): Stmt
+    {
+        $m = $this->parseMatch();
+        $this->match(TokenKind::Semicolon);
+        return new ExprStmt($m);
+    }
+
+    /**
+     * for 六式（规范 09 章）：
+     *   C 式三段 for (init; cond; post) / 条件式 for (cond) /
+     *   数组迭代 for ($arr as [$k =>] $v) / 范围迭代 for (low..high as $i)。
+     * for 表达式由 parsePrimary 包一层 ForExpr（值 = 末表达式）。
+     */
+    private function parseFor(): ForStmt
     {
         $this->expect(TokenKind::KwFor, "'for'");
         $this->expect(TokenKind::Lparen, "'('");
 
-        $init = null;
-        if (!$this->is(TokenKind::Semicolon)) {
-            if ($this->stmtStartsDecl()) {
-                $init = $this->parseLocalDecl(false);
-            } elseif ($this->peekKind() === TokenKind::Var && $this->peekKindAt(1) === TokenKind::Eq) {
-                // for ($i = 0; ...)：循环局部推断声明（规范 09 章 C 式三段；作用域限本次循环）
-                $name = substr($this->next()->lit, 1);
-                $this->expect(TokenKind::Eq, "'='");
-                $init = new LocalDecl(null, $name, $this->parseExpr());
-            } else {
-                $init = new ExprStmt($this->parseExpr());
+        // C 式三段：初始化段是类型化声明或推断声明（作用域限本次循环）
+        if ($this->stmtStartsDecl()) {
+            $init = $this->parseLocalDecl(false);
+            [$cond, $post] = $this->parseForTail();
+            return new ForStmt($init, $cond, $post, $this->parseBracedBlock());
+        }
+        if ($this->peekKind() === TokenKind::Var && $this->peekKindAt(1) === TokenKind::Eq) {
+            // for ($i = 0; ...)：循环局部推断声明（规范 09 章 C 式三段）
+            $name = substr($this->next()->lit, 1);
+            $this->expect(TokenKind::Eq, "'='");
+            $init = new LocalDecl(null, $name, $this->parseExpr());
+            [$cond, $post] = $this->parseForTail();
+            return new ForStmt($init, $cond, $post, $this->parseBracedBlock());
+        }
+
+        $subject = $this->parseExpr();
+
+        if ($this->is(TokenKind::KwAs)) {
+            // 数组迭代：for ($arr as [$k =>] $v)
+            $this->next();
+            if ($this->match(TokenKind::Amp)) {
+                $this->errHere('for 循环变量不支持引用（循环变量是副本，按下标修改见规范 09 章）');
+                if (!$this->is(TokenKind::Var)) {
+                    $this->next();
+                }
             }
+            $first = $this->expect(TokenKind::Var, '循环变量')->lit;
+            $valName = substr($first, 1);
+            $keyName = null;
+            if ($this->match(TokenKind::FatArrow)) {
+                $keyName = $valName;
+                $valName = substr($this->expect(TokenKind::Var, '循环变量')->lit, 1);
+            }
+            $this->expect(TokenKind::Rparen, "')'");
+            return new ForStmt(null, null, null, $this->parseBracedBlock(), $subject, $valName, $keyName);
         }
-        $this->expect(TokenKind::Semicolon, "';'");
 
-        $cond = null;
-        if (!$this->is(TokenKind::Semicolon)) {
-            $cond = $this->parseExpr();
+        if ($this->is(TokenKind::DotDot)) {
+            // 范围迭代：for (0..4 as $i)，闭区间含 high（规范 09 章）
+            $this->next();
+            $high = $this->parseExpr();
+            if (!$this->is(TokenKind::KwAs)) {
+                $this->errHere('范围区间必须配合 as 使用（for (low..high as $i)）');
+            }
+            $this->next();
+            if ($this->match(TokenKind::FatArrow)) {
+                $this->errHere('范围循环不支持 $k => $v 形式（区间没有下标）');
+                $this->next();
+            }
+            $valName = substr($this->expect(TokenKind::Var, '循环变量')->lit, 1);
+            $this->expect(TokenKind::Rparen, "')'");
+            return new ForStmt(null, null, null, $this->parseBracedBlock(),
+                new \Tphp\Ast\expr\BinaryExpr(TokenKind::DotDot, $subject, $high), $valName);
         }
-        $this->expect(TokenKind::Semicolon, "';'");
 
-        $post = null;
-        if (!$this->is(TokenKind::Rparen)) {
-            $post = $this->parseExpr();
+        if ($this->is(TokenKind::Semicolon)) {
+            [$cond, $post] = $this->parseForTail();
+            return new ForStmt(new ExprStmt($subject), $cond, $post, $this->parseBracedBlock());
         }
+        if ($this->is(TokenKind::Rparen)) {
+            // 条件式：for (true) { ... }
+            $this->next();
+            return new ForStmt(null, $subject, null, $this->parseBracedBlock());
+        }
+        $this->errHere("期望 'as'、';' 或 ')'");
+        $this->next();
+        return new ForStmt(null, null, null, $this->parseBracedBlock());
+    }
+
+    /** C 式三段的后两段：init 后的 `; cond ; post )`。 @return array{?Expr, ?Expr} */
+    private function parseForTail(): array
+    {
+        $this->expect(TokenKind::Semicolon, "';'");
+        $cond = $this->is(TokenKind::Semicolon) ? null : $this->parseExpr();
+        $this->expect(TokenKind::Semicolon, "';'");
+        $post = $this->is(TokenKind::Rparen) ? null : $this->parseExpr();
         $this->expect(TokenKind::Rparen, "')'");
+        return [$cond, $post];
+    }
 
-        return new ForStmt($init, $cond, $post, $this->parseBracedBlock());
+    /** goto 语句（规范 09 章）：goto loop; */
+    private function parseGoto(): Stmt
+    {
+        $this->expect(TokenKind::KwGoto, "'goto'");
+        $name = $this->expect(TokenKind::Ident, '标签名')->lit;
+        $this->expect(TokenKind::Semicolon, "';'");
+        return new GotoStmt($name);
+    }
+
+    /** 标签语句（规范 09 章）：loop: */
+    private function parseLabel(): Stmt
+    {
+        $name = $this->expect(TokenKind::Ident, '标签名')->lit;
+        $this->expect(TokenKind::Colon, "':'");
+        return new LabelStmt($name);
     }
 
     /** case 体内的语句，直到下一个 case / default / 右花括号。 */
@@ -156,6 +260,7 @@ trait ParserStmtTrait
         $init = null;
         if ($this->match(TokenKind::Eq)) {
             $init = $this->parseExpr();
+            $this->rejectDanglingRange();
         }
         if ($consumeSemi) {
             $this->expect(TokenKind::Semicolon, "';'");

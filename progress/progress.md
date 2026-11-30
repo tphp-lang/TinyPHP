@@ -1,6 +1,6 @@
 # 进度总览
 
-> 更新于 2026-11-28（阶段 4 声明与入口基本完成收工；4-f 的 interface 核对留余项）
+> 更新于 2026-11-30（阶段 5 语句与控制流全部完成收工）
 > 分支：`main`（提交直接落在 main），工作区干净
 
 ## 阶段状态
@@ -11,8 +11,8 @@
 | 1 | 删除孤立旧功能（phpc/包管理/trait/throw/map/shared + 桥接内置） | ✅ | `bce27f3` |
 | 2 | 文件模型与词法 + 11-28 补漏 | ✅ | `4fbe787`、`26404b2` |
 | 3 | 类型系统（i8~u64 一等化、float=f32、?T/!T/fn 类型/T[]、提升与溢出 panic、具名函数实参） | ✅ | `b856d3d` |
-| 4 | 声明与入口：**final/abstract 删除、`$age:int` 后置声明 + var、const 名前形式（const 可省略/无值取默认）、fn 块体隐式返回、可变参数 `...`、struct 全套（三种构造/值语义引用计数/struct 数组）、namespace 目录映射校验**；interface 核对留余项（见 tasks.md） | 🔄 基本完成 | 本轮提交 |
-| 5 | 语句与控制流：**删 while/do-while/switch/foreach、echo→println/print、var_dump→dump 已完成**；余项：match 全模式/if 表达式/goto/for 六式/in!in/..区间 | 🔄 部分 | 本轮提交 |
+| 4 | 声明与入口：final/abstract 删除、`$age:int` 后置声明 + var、const 名前形式、fn 块体隐式返回、可变参数 `...`、struct 全套、namespace 目录映射校验；interface 核对留余项 | ✅ 基本完成 | `23f0306` |
+| 5 | 语句与控制流：**删 while/do-while/switch/foreach、echo→println/print、var_dump→dump（11-28）+ match 全模式/if 表达式/goto 标签/for 六式/in!in/.. 区间（11-30，本轮）** | ✅ | 本轮提交 |
 | 6 | 错误处理（?T 收窄、?->、or{}、error()、非空返回路径分析） | ⬜ | — |
 | 7 | 表达式与运算符（14 级优先级、`##` 管道、删位运算/`**`/`.` 拼接、引用参数 `&`） | ⬜ | — |
 | 8 | 内置方法与函数（数组 ~40、字符串 ~25、print/printf/dump/TPHP_VERSION、struct→接口装箱） | ⬜ | — |
@@ -23,14 +23,15 @@
 
 | 命令 | 结果 |
 | :--- | :--- |
-| `tests/run.php` | 11 通过 / 0 失败（01_syntax、02_types、02_bang、02_panic_cast、02_err×4、03_fnblock、03_variadic、03_struct） |
+| `tests/run.php` | **21 通过 / 0 失败**（原 11 用例 + 新增 05_match/05_for/05_ifexpr/05_goto/05_in + 05_err_match/05_err_goto/05_err_in/05_err_range/05_err_forref） |
 | `tests/cross.php` | 5 通过 / 0 失败 |
-| `tests/dot.php` | 7 通过 / 0 失败（fixtures 已按 namespace 映射规则更新：sub/helper.tp 加 `namespace sub;`，main.tp 加 use function） |
+| `tests/dot.php` | 7 通过 / 0 失败 |
 
 ## 关键背景
 
 - **计划文件** [../doc/refactor-plan.md](../doc/refactor-plan.md)：范围、验证策略、决策表
-  （第六节含阶段 3 的 6 项决策；struct 零值字段、字面量缺字段取零值为本轮补充决策）。
+  （第六节含阶段 3 的 6 项决策、阶段 5 落地新增决策——goto 禁跳入深层块、match 穷尽性具体化、
+  for 表达式值语义与规范示例出入等，均已录入）。
 - 基线来源：MinPHP 编译器架构（不动它）；旧版在 `p2`/`p3` 分支。
 - 管道占位符 `##`；float = f32（阶段 3 已落地）。
-- 本地 PHP CLI：`C:\env\php-8.5.1-nts-Win32-vs17-x64\php.exe`（Git Bash 需全路径调用）。
+- 本地 PHP CLI：要求 PHP >= 8.4，路径因机器而异（Git Bash 下需完整路径调用）。

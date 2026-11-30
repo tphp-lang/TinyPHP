@@ -1,0 +1,59 @@
+// expect:
+// 0
+// 1
+// 2
+// 3
+// 4
+// retry 2
+// done 3
+// borrowed string
+
+// goto 反向跳转：经典计数循环（规范 09 章示例）
+function countLoop(): void
+{
+    $i = 0;
+loop:
+    println($i);
+    $i++;
+    if ($i < 5) {
+        goto loop;
+    }
+}
+
+// goto 从嵌套块向外跳出（跨作用域堆变量清理，leaks=0 断言兜底）
+function jumpOut(): void
+{
+    $count = 0;
+outer:
+    for (0..9 as $k) {
+        $msg = "retry {$k}";
+        $count++;
+        if ($k == 2) {
+            println($msg);
+            goto done;
+        }
+    }
+done:
+    println("done {$count}");
+}
+
+// 前向 goto + 跨循环堆变量借用
+function forwardJump(): void
+{
+    $s = "borrowed string";
+    for (0..3 as $j) {
+        if ($j == 1) {
+            println($s);
+            goto end;
+        }
+    }
+end:
+    return;
+}
+
+function main(): void
+{
+    countLoop();
+    jumpOut();
+    forwardJump();
+}

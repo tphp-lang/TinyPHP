@@ -1,0 +1,12 @@
+// expect-error: match 不穷尽
+
+// 无 else 且 int 主体无法编译期验证覆盖 → 编译错误（决策表：穷尽性编译检查）
+function pick(int $x): string
+{
+    return match ($x) {
+        1 => "one",
+        2 => "two",
+    };
+}
+
+function main(): void {}

@@ -114,4 +114,10 @@ final class Names
         }
         return $name;
     }
+
+    /** PHP 标签名 → C label（L_ 前缀避开一切 C 标识符冲突；函数内唯一）。 */
+    public static function label(string $name): string
+    {
+        return 'L_' . $name;
+    }
 }

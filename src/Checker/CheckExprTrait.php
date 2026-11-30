@@ -11,13 +11,18 @@ use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\BoolLit;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\CastExpr;
+use Tphp\Ast\expr\CharLit;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\FloatLit;
+use Tphp\Ast\expr\ForExpr;
+use Tphp\Ast\expr\IfExpr;
 use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\IntLit;
 use Tphp\Ast\expr\InstanceOfExpr;
 use Tphp\Ast\expr\InterpStr;
 use Tphp\Ast\expr\InvokeExpr;
+use Tphp\Ast\expr\MatchExpr;
+use Tphp\Ast\expr\MatchPattern;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NameExpr;
 use Tphp\Ast\expr\NewExpr;
@@ -165,6 +170,22 @@ trait CheckExprTrait
         if ($e instanceof OrExpr) {
             return $this->checkOr($e);
         }
+        if ($e instanceof MatchExpr) {
+            return $this->checkMatch($e);
+        }
+        if ($e instanceof IfExpr) {
+            return $this->checkIfExpr($e);
+        }
+        if ($e instanceof ForExpr) {
+            return $this->checkForExpr($e);
+        }
+        if ($e instanceof CharLit) {
+            if (!$this->patternCtx) {
+                $this->error('反引号字符字面量只能用于 match 范围模式（规范 09 章）', $e->pos);
+                return Type::NONE;
+            }
+            return Type::I_INT;
+        }
         if ($e instanceof StaticConst) {
             return $this->checkStaticConst($e);
         }
@@ -214,7 +235,9 @@ trait CheckExprTrait
         $saved = $this->scope;
         $this->scope = new Scope($saved, $saved->fn);
         $this->scope->consts['err'] = new ConstSymbol('err', Type::I_STRING, null, pos: $e->pos);
+        $this->blockDepth++;
         $this->checkStmts($e->block);
+        $this->blockDepth--;
 
         if (!$this->table->isVoid($ret)) {
             $last = $e->block === [] ? null : $e->block[count($e->block) - 1];
@@ -235,6 +258,260 @@ trait CheckExprTrait
         }
         $this->scope = $saved;
         return $ret;
+    }
+
+    // ------------------------------------------------------------------ match / if 表达式 / for 表达式
+
+    /**
+     * match（规范 09 章）：主体求值一次；模式与主体类型核对；
+     * 穷尽性编译检查（决策表：无 else 且未覆盖 → 编译错误）。
+     */
+    private function checkMatch(MatchExpr $e): int
+    {
+        $subjT = $this->checkExpr($e->subject);
+        $subjClass = $this->table->isClass($subjT) ? $this->table->classByCode($subjT) : null;
+        if ($subjT === Type::NONE) {
+            return Type::NONE; // 主体已报错
+        }
+
+        $savedPattern = $this->patternCtx;
+        $this->patternCtx = true; // 反引号字符字面量仅模式上下文合法
+
+        $armTypes = [];
+        $elseSeen = false;
+        $coveredEnumCases = [];
+        $coveredBools = [];
+
+        foreach ($e->arms as $arm) {
+            foreach ($arm->patterns as $p) {
+                if ($p->kind === 'else') {
+                    if ($elseSeen) {
+                        $this->error('match 只能有一个 else 分支', $p->pos);
+                    }
+                    $elseSeen = true;
+                    continue;
+                }
+                $this->checkMatchPattern($p, $subjT, $subjClass, $coveredEnumCases, $coveredBools);
+            }
+            // 分支体：子作用域（标签/goto 深度同步 +1）
+            $saved = $this->scope;
+            $this->scope = new Scope($saved, $saved->fn);
+            $this->blockDepth++;
+            $this->checkStmts($arm->body);
+            $this->blockDepth--;
+            $this->scope = $saved;
+            $last = $arm->body !== [] ? $arm->body[count($arm->body) - 1] : null;
+            $armTypes[] = $last instanceof ExprStmt ? $last->expr->type : Type::I_VOID;
+        }
+        $this->patternCtx = $savedPattern;
+
+        // 穷尽性（规范 09 章 + 决策表第六节）
+        if (!$elseSeen) {
+            $this->checkMatchExhaustive($e, $subjT, $subjClass, $coveredEnumCases, $coveredBools);
+        }
+
+        // 分支类型统合：全 void → void（语句式）；有值分支 → 公共类型（表达式式）
+        $common = null;
+        foreach ($armTypes as $t) {
+            if ($t === Type::NONE) {
+                return Type::NONE; // 分支已报错
+            }
+            $common = $common === null ? $t : $this->commonType($common, $t);
+            if ($common === Type::NONE) {
+                $this->error(
+                    'match 分支类型不一致（含 void 与非 void 混用）：无法统合，'
+                    . '表达式式 match 各分支必须产生同类型值',
+                    $e->pos,
+                );
+                return Type::NONE;
+            }
+        }
+        return $common ?? Type::I_VOID;
+    }
+
+    /** 单个模式检查：范围 / 字面 / 常量 / 枚举 case / 类名（裸类名由 Checker 重分类）。 */
+    private function checkMatchPattern(
+        MatchPattern $p,
+        int $subjT,
+        ?ClassSymbol $subjClass,
+        array &$coveredEnumCases,
+        array &$coveredBools,
+    ): void {
+        if ($p->kind === 'range') {
+            $lt = $this->checkExpr($p->low);
+            $rt = $this->checkExpr($p->high);
+            if (!$this->table->isIntLike($lt) || !$this->table->isIntLike($rt)) {
+                $this->error(
+                    '范围模式两端必须是整数或反引号字符（得到 '
+                    . $this->table->displayName($lt) . ' 与 ' . $this->table->displayName($rt) . '）',
+                    $p->pos,
+                );
+                return;
+            }
+            // 主体：整数直接比较；单字符 string 按首字符码比较（规范 09 章示例 $c = "t"）
+            if (!$this->table->isIntLike($subjT) && $subjT !== Type::I_STRING) {
+                $this->error(
+                    '范围模式的主体必须是整数或字符串（得到 ' . $this->table->displayName($subjT) . '）',
+                    $p->pos,
+                );
+                return;
+            }
+            $t = $this->promoteInts($lt, $rt);
+            if ($t === Type::NONE) {
+                $this->error('范围模式两端值域无共同整型，需显式强转', $p->pos);
+                return;
+            }
+            $p->type = $t;
+            return;
+        }
+
+        // 'lit'：字面量 / 常量名 / 枚举 case / 裸类名（Checker 按名字解析重分类）
+        if ($p->lit instanceof NameExpr && !$p->lit->isLocal) {
+            $name = $p->lit->name;
+            $isConst = $this->scope->findConst($name) !== null
+                || isset($this->table->consts[$name])
+                || (str_contains($name, '\\')
+                    && isset($this->table->consts[substr($name, strrpos($name, '\\') + 1)]));
+            if (!$isConst) {
+                $class = $this->table->classes[$name] ?? null;
+                $iface = $this->table->ifaces[$name] ?? null;
+                if ($class !== null || $iface !== null) {
+                    // 类名模式（对象使用模式，规范 09 章）
+                    $p->kind = 'class';
+                    $p->class = $name;
+                    if (!$this->table->isClass($subjT) && !$this->table->isInterface($subjT)) {
+                        $this->error(
+                            '类名模式的主体必须是对象（得到 '
+                            . $this->table->displayName($subjT) . '）',
+                            $p->pos,
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+
+        $t = $this->checkExpr($p->lit);
+        if ($t === Type::NONE) {
+            return; // 已报错
+        }
+        // 枚举 case 覆盖登记（穷尽性检查用）
+        if ($p->lit instanceof StaticConst && $p->lit->isEnumCase && $subjClass?->isEnum) {
+            $caseClass = $this->resolveStaticClass($p->lit->class);
+            if ($caseClass !== null && $caseClass->name === $subjClass->name) {
+                $coveredEnumCases[$p->lit->name] = true;
+            }
+        }
+        if ($p->lit instanceof BoolLit) {
+            $coveredBools[$p->lit->value ? 'true' : 'false'] = true;
+        }
+        if (!$this->comparable($t, $subjT)) {
+            $this->error(
+                'match 模式类型与主体不匹配：模式 '
+                . $this->table->displayName($t) . '，主体 '
+                . $this->table->displayName($subjT),
+                $p->pos,
+            );
+        }
+    }
+
+    /** 穷尽性编译检查：枚举全 case / bool 全值可编译期验证；其余主体必须带 else。 */
+    private function checkMatchExhaustive(
+        MatchExpr $e,
+        int $subjT,
+        ?ClassSymbol $subjClass,
+        array $coveredEnumCases,
+        array $coveredBools,
+    ): void {
+        if ($subjClass?->isEnum) {
+            $missing = [];
+            foreach ($subjClass->enumCases as $c) {
+                if (!isset($coveredEnumCases[$c['name']])) {
+                    $missing[] = $c['name'];
+                }
+            }
+            if ($missing !== []) {
+                $this->error(
+                    'match 不穷尽：枚举 ' . $subjClass->name . ' 缺少 case '
+                    . implode('、', $missing) . '（无 else 分支，规范 09 章）',
+                    $e->pos,
+                );
+            }
+            return;
+        }
+        if ($subjT === Type::I_BOOL) {
+            if (!isset($coveredBools['true']) || !isset($coveredBools['false'])) {
+                $this->error('match 不穷尽：bool 主体缺少 true/false 分支（无 else 分支，规范 09 章）', $e->pos);
+            }
+            return;
+        }
+        $this->error(
+            'match 不穷尽：主体类型 ' . $this->table->displayName($subjT)
+            . ' 无法编译期验证覆盖完整性，请补 else 分支（规范 09 章）',
+            $e->pos,
+        );
+    }
+
+    /** if 表达式（规范 09 章）：条件 bool；两分支末表达式类型统合。 */
+    private function checkIfExpr(IfExpr $e): int
+    {
+        $this->requireBool($e->cond, 'if 表达式条件');
+        $tt = $this->checkBranchValue($e->then, 'if 表达式 then 分支', $e->pos);
+        if ($e->else === null) {
+            return Type::NONE; // Parser 已报错
+        }
+        $et = $this->checkBranchValue($e->else, 'if 表达式 else 分支', $e->pos);
+        if ($tt === Type::NONE || $et === Type::NONE) {
+            return Type::NONE;
+        }
+        $common = $this->commonType($tt, $et);
+        if ($common === Type::NONE) {
+            $this->error(
+                'if 表达式两个分支类型不一致：'
+                . $this->table->displayName($tt) . ' 与 ' . $this->table->displayName($et),
+                $e->pos,
+            );
+        }
+        return $common;
+    }
+
+    /** 值分支块检查：子作用域 + 末表达式提供值。 */
+    private function checkBranchValue(array $stmts, string $what, ?Pos $pos): int
+    {
+        $saved = $this->scope;
+        $this->scope = new Scope($saved, $saved->fn);
+        $this->blockDepth++;
+        $this->checkStmts($stmts);
+        $this->blockDepth--;
+        $this->scope = $saved;
+        $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
+        if (!$last instanceof ExprStmt) {
+            $this->error("{$what}必须以表达式语句结尾提供值", $pos);
+            return Type::NONE;
+        }
+        $t = $last->expr->type;
+        if ($t === Type::NONE || $t === Type::I_VOID) {
+            $this->error("{$what}的末表达式必须产生值", $pos);
+            return Type::NONE;
+        }
+        return $t;
+    }
+
+    /** for 表达式（规范 09 章）：值 = 循环体末表达式的最后一次求值结果。 */
+    private function checkForExpr(ForExpr $e): int
+    {
+        $this->checkStmt($e->loop); // 复用 ForStmt 的作用域/循环变量/主体检查
+        $last = $e->loop->body !== [] ? $e->loop->body[count($e->loop->body) - 1] : null;
+        if (!$last instanceof ExprStmt) {
+            $this->error('for 表达式的循环体必须以表达式语句结尾提供值（规范 09 章）', $e->pos);
+            return Type::NONE;
+        }
+        $t = $last->expr->type;
+        if ($t === Type::NONE || $t === Type::I_VOID) {
+            $this->error('for 表达式的末表达式必须产生值', $e->pos);
+            return Type::NONE;
+        }
+        return $t;
     }
 
     private function checkStaticConst(StaticConst $e): int
@@ -393,6 +670,13 @@ trait CheckExprTrait
         // 闭包体：独立作用域（穿透查外层由 gateClosureVar 把关）+ 独立函数上下文
         $savedScope = $this->scope;
         $savedFn = $this->curFn;
+        // 标签/goto 是函数级概念：闭包体是独立函数，标签空间与外层隔离
+        $savedLabels = $this->curLabels;
+        $savedGotos = $this->pendingGotos;
+        $savedBlockDepth = $this->blockDepth;
+        $this->curLabels = [];
+        $this->pendingGotos = [];
+        $this->blockDepth = 0;
         $scope = new Scope($savedScope, $closureFn);
         foreach ($resolved as $c) {
             $vs = new VarSymbol($c['name'], $c['type'], $e->pos);
@@ -410,6 +694,10 @@ trait CheckExprTrait
         $this->checkStmts($e->body);
         $this->closureDepth--;
         array_pop($this->closureCtx);
+        $this->validateGotos(); // 闭包自身的 goto 校验
+        $this->curLabels = $savedLabels;
+        $this->pendingGotos = $savedGotos;
+        $this->blockDepth = $savedBlockDepth;
         $this->scope = $savedScope;
         $this->curFn = $savedFn;
 
@@ -914,6 +1202,49 @@ trait CheckExprTrait
                     return Type::I_BOOL;
                 }
                 $this->error('关系比较只支持数值与字符串', $e->pos);
+                return Type::NONE;
+
+            case TokenKind::KwIn:
+            case TokenKind::NotIn:
+                // 成员判断（规范 16 章）：字符串按子串、数组按元素值、左侧类型须一致
+                if ($rt === Type::I_STRING) {
+                    if ($lt !== Type::I_STRING) {
+                        $this->error(
+                            '字符串成员判断要求左侧为 string（得到 ' . $this->table->displayName($lt) . '）',
+                            $e->pos,
+                        );
+                        return Type::NONE;
+                    }
+                    return Type::I_BOOL;
+                }
+                if ($this->table->isArray($rt)) {
+                    $elem = $this->table->arrayElemOf($rt);
+                    if ($this->table->isNullable($elem) || $this->table->isInterface($elem)) {
+                        $this->error(
+                            'in 暂不支持可空元素与接口元素数组（装箱语义随阶段 8 一起落地）',
+                            $e->pos,
+                        );
+                        return Type::NONE;
+                    }
+                    if ($this->table->isClass($elem) && $this->table->classByCode($elem)?->isStruct) {
+                        $this->error('in 不支持 struct 元素数组（struct 没有值相等语义）', $e->pos);
+                        return Type::NONE;
+                    }
+                    if (!$this->assignableExpr($elem, $e->left)) {
+                        $this->error(
+                            'in 左侧类型须与数组元素类型一致：容器元素 '
+                            . $this->table->displayName($elem) . '，左侧 '
+                            . $this->table->displayName($lt),
+                            $e->pos,
+                        );
+                        return Type::NONE;
+                    }
+                    return Type::I_BOOL;
+                }
+                $this->error(
+                    'in 右侧必须是数组或字符串（得到 ' . $this->table->displayName($rt) . '）',
+                    $e->pos,
+                );
                 return Type::NONE;
 
             case TokenKind::OrOr:

@@ -1,0 +1,157 @@
+// expect:
+// TPHP is running on
+// Windows
+// Linux
+// Unknown
+// two
+// digit
+// lowercase
+// uppercase
+// in range
+// Fish
+// Dog
+// Unknown
+// green
+// two or three
+// two or three
+// big
+// neg
+
+class Dog {}
+class Cat {}
+class Fish {}
+
+enum Color
+{
+    case Red;
+    case Green;
+    case Blue;
+}
+
+const START = 1;
+const END = 10;
+
+function matchStatements(string $os): void
+{
+    // match 语句式（规范 09 章：块体与裸表达式两种分支体）
+    match ($os) {
+        "windows" => { println("Windows") },
+        "linux" =>  println("Linux"),
+        "macos" => { println("MacOS") },
+        else => { println("Unknown") },
+    }
+}
+
+function matchStringExpr(int $n): string
+{
+    // match 表达式
+    return match ($n) {
+        1 => "one",
+        2 => "two",
+        3 => "three",
+        else => "many",
+    };
+}
+
+function matchCharRanges(string $c): string
+{
+    // 范围模式：反引号字符字面量
+    return match ($c) {
+        `0`..`9` => "digit",
+        `a`..`z` => "lowercase",
+        `A`..`Z` => "uppercase",
+        else => "other",
+    };
+}
+
+function matchConstRange(int $v): int
+{
+    // 常量范围模式
+    return match ($v) {
+        START..END => 1000,
+        else => 0,
+    };
+}
+
+function matchClasses(): void
+{
+    // 类名模式（对象使用模式）
+    $a = new Fish();
+    match ($a) {
+        Dog => println("Dog"),
+        Cat => println("Cat"),
+        Fish => println("Fish"),
+        else => println("Unknown"),
+    }
+    $b = new Dog();
+    match ($b) {
+        Dog => println("Dog"),
+        Cat => println("Cat"),
+        Fish => println("Fish"),
+        else => println("Unknown"),
+    }
+    $u = new Cat();
+    match ($u) {
+        Dog => println("Dog"),
+        Fish => println("Fish"),
+        else => println("Unknown"),
+    }
+}
+
+function matchEnum(Color $col): string
+{
+    // 枚举 case 模式 + 穷尽性（全 case 覆盖可省 else）
+    return match ($col) {
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Blue => "blue",
+    };
+}
+
+function matchMulti(int $x): string
+{
+    // 多模式共享分支
+    return match ($x) {
+        1, 2, 3 => "small",
+        4, 5 => "two or three",
+        else => "big",
+    };
+}
+
+function matchBool(bool $flag): void
+{
+    // bool 主体穷尽（true/false 全覆盖可省 else）
+    match ($flag) {
+        true => println("big"),
+        false => println("small"),
+    }
+}
+
+function matchNegative(int $m): void
+{
+    match ($m) {
+        -3 => println("neg"),
+        else => println("pos"),
+    }
+}
+
+function main(): void
+{
+    println("TPHP is running on");
+    matchStatements("windows");
+    matchStatements("linux");
+    matchStatements("freebsd");
+    println(matchStringExpr(2));
+    println(matchCharRanges("5"));
+    println(matchCharRanges("t"));
+    println(matchCharRanges("T"));
+    if (matchConstRange(2) == 1000) {
+        println("in range");
+    }
+    matchClasses();
+    println(matchEnum(Color::Green));
+    println(matchMulti(5));
+    println(matchMulti(4) == "two or three" ? "two or three" : "bad");
+    matchBool(true);
+    matchNegative(-3);
+}

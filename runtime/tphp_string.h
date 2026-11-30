@@ -200,4 +200,23 @@ static String tphp_str_char(String s, int32_t i)
     return r;
 }
 
+/* 子串包含（in 运算符，规范 16 章）：needle 为空恒真 */
+static bool tphp_str_contains(String hay, String needle)
+{
+    if (needle.length == 0) {
+        return true;
+    }
+    if (needle.length > hay.length) {
+        return false;
+    }
+    const char *ph = tphp_str_cref(&hay);
+    const char *pn = tphp_str_cref(&needle);
+    for (int32_t i = 0; i <= hay.length - needle.length; i++) {
+        if (memcmp(ph + i, pn, (size_t)needle.length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 #endif /* TPHP_STRING_H */

@@ -1,0 +1,116 @@
+// expect:
+// 01234
+// 1 2 3
+// 0: a
+// 1: b
+// 10
+// 6
+// 5 4 3 2 1
+// 2
+// 18
+// inner 0
+// inner 1
+// inner 2
+// done
+// 12
+
+function rangeAndArrays(): void
+{
+    // 范围循环：0..4 闭区间含 4
+    for (0..4 as $i) {
+        print($i);
+    }
+    println("");
+
+    // 数组循环
+    $numbers = [1, 2, 3];
+    for ($numbers as $num) {
+        print($num);
+        print(" ");
+    }
+    println("");
+
+    // 数组循环 + 下标
+    $names = ["a", "b"];
+    for ($names as $k => $v) {
+        println("{$k}: {$v}");
+    }
+
+    // 条件循环（C 式三段）
+    $sum = 0;
+    for ($i = 0; $i <= 4; $i++) {
+        $sum += $i;
+    }
+    println($sum);
+
+    // 区间主体含算术（.. 优先级低于加减：0..($n-1)，规范 16 章）
+    $total = 0;
+    $n = 3;
+    for (0..$n - 1 as $i) {
+        $total += $i + 1;
+    }
+    println($total);
+
+    // 条件循环倒序
+    for ($j = 5; $j > 0; $j--) {
+        print($j);
+        if ($j > 1) {
+            print(" ");
+        }
+    }
+    println("");
+
+    // 区间主体含方法调用 + 按元素统计
+    $nums = [10, 20, 30, 40, 50];
+    $hits = 0;
+    for (0..len($nums) - 1 as $i) {
+        if ($nums[$i] % 20 == 0) {
+            $hits++;
+        }
+    }
+    println($hits);
+}
+
+function forExpression(): void
+{
+    // for 表达式：值 = 末表达式的最后一次求值（奇数轮 2,6,10,14,18 → 末次 18）
+    $num = 10;
+    $sum2 = for ($i = 0; $i < $num; $i++) {
+        if ($i % 2 == 0) {
+            continue;
+        }
+        $i * 2;
+    };
+    println($sum2);
+
+    // 嵌套与 break
+    for (0..2 as $i) {
+        println("inner {$i}");
+        for (0..9 as $j) {
+            if ($j > 0) {
+                break;
+            }
+        }
+    }
+    println("done");
+}
+
+function infiniteLoop(): void
+{
+    // 无限循环：for (true) + break（规范 09 章示例）
+    $num = 0;
+    for (true) {
+        $num += 2;
+        if ($num > 10) {
+            break;
+        }
+    }
+    println($num);
+}
+
+function main(): void
+{
+    rangeAndArrays();
+    forExpression();
+    infiniteLoop();
+}

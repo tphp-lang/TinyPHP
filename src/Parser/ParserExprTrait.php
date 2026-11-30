@@ -12,13 +12,18 @@ use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\BoolLit;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\CastExpr;
+use Tphp\Ast\expr\CharLit;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\FloatLit;
+use Tphp\Ast\expr\IfExpr;
 use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\InstanceOfExpr;
 use Tphp\Ast\expr\IntLit;
 use Tphp\Ast\expr\InterpStr;
 use Tphp\Ast\expr\InvokeExpr;
+use Tphp\Ast\expr\MatchArm;
+use Tphp\Ast\expr\MatchExpr;
+use Tphp\Ast\expr\MatchPattern;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NameExpr;
 use Tphp\Ast\expr\NewExpr;
@@ -36,6 +41,7 @@ use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Ast\expr\ThisExpr;
 use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\expr\VarExpr;
+use Tphp\Ast\expr\ForExpr;
 use Tphp\Token\Pos;
 use Tphp\Token\Token;
 use Tphp\Token\TokenKind;
@@ -178,7 +184,8 @@ trait ParserExprTrait
             TokenKind::Caret => 4,
             TokenKind::Amp => 5,
             TokenKind::EqEq, TokenKind::NotEq => 6,
-            TokenKind::Lt, TokenKind::Gt, TokenKind::LtEq, TokenKind::GtEq => 7,
+            TokenKind::Lt, TokenKind::Gt, TokenKind::LtEq, TokenKind::GtEq,
+            TokenKind::KwIn, TokenKind::NotIn => 7, // 成员判断与比较同级（规范 16 章优先级 7）
             TokenKind::Shl, TokenKind::Shr => 8,
             TokenKind::Dot, TokenKind::Plus, TokenKind::Minus => 9,
             TokenKind::Star, TokenKind::Slash, TokenKind::Percent => 10,
@@ -199,6 +206,17 @@ trait ParserExprTrait
                 $this->next();
                 continue;
             }
+            // `!in` 成员判断：`!` 紧跟 `in` 组合为二元运算（优先级同比较，规范 16 章）
+            if ($this->peekKind() === TokenKind::Not && $this->peekKindAt(1) === TokenKind::KwIn) {
+                $this->next();
+                $this->next();
+                $right = $this->parseBinary(8);
+                $left = $this->at(new BinaryExpr(TokenKind::NotIn, $left, $right), $left->pos);
+                continue;
+            }
+            // `..` 区间不是普通表达式运算符：parseBinary 在此静默止步，
+            // 由 for 范围 / match 范围模式显式消费；其他位置的悬空 `..`
+            // 由调用方（语句层/实参表）给出明确报错
             $prec = $this->binPrec($this->peekKind());
             if ($prec === 0 || $prec < $minPrec) {
                 return $left;
@@ -418,6 +436,7 @@ trait ParserExprTrait
                     $args[] = $this->at(new PlaceholderExpr(), $t->pos);
                 } else {
                     $args[] = $this->parseExpr();
+                    $this->rejectDanglingRange();
                 }
                 if (!$this->match(TokenKind::Comma)) {
                     break;
@@ -426,6 +445,15 @@ trait ParserExprTrait
         }
         $this->expect(TokenKind::Rparen, "')'");
         return $args;
+    }
+
+    /** 实参后悬空的 `..`（区间只能在 for/match 中使用，规范 16 章）。 */
+    private function rejectDanglingRange(): void
+    {
+        if ($this->is(TokenKind::DotDot)) {
+            $this->errHere('区间 .. 只能用于 for 范围循环与 match 范围模式（规范 16 章）');
+            $this->next();
+        }
     }
 
     private function parsePrimary(): Expr
@@ -467,6 +495,19 @@ trait ParserExprTrait
                 return $this->parseClosure();
             case TokenKind::KwFn:
                 return $this->parseArrowFn();
+            case TokenKind::KwIf:
+                // if 表达式（规范 09 章）：值上下文，语句层 if 由 parseStmt 直接承接
+                return $this->parseIfExpr();
+            case TokenKind::KwMatch:
+                // match 表达式（规范 09 章）；语句式经 ExprStmt 承载
+                return $this->parseMatch();
+            case TokenKind::KwFor:
+                // for 表达式（规范 09 章）：值 = 循环体末表达式
+                return $this->at(new ForExpr($this->parseFor()), $t->pos);
+            case TokenKind::BacktickChar:
+                // 反引号字符字面量 → 字符码 int（仅 match 范围模式合法，Checker 校验）
+                $this->next();
+                return $this->at(new CharLit(ord($t->lit)), $t->pos);
             case TokenKind::Ident:
                 $this->next();
                 // 限定名：Lib\Calc / \Lib\Calc（类引用 / FQ 函数调用 / FQ 常量）
@@ -530,6 +571,121 @@ trait ParserExprTrait
             TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
             TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
             TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString], true);
+    }
+
+    // ------------------------------------------------------- match / if 表达式
+
+    /**
+     * match（规范 09 章）：match (subject) { pattern[, pattern...] => body, ... }。
+     * 分支体可选花括号：`{ 语句 }` 或裸表达式；else 分支兜底；允许尾逗号。
+     */
+    private function parseMatch(): MatchExpr
+    {
+        $this->expect(TokenKind::KwMatch, "'match'");
+        $this->expect(TokenKind::Lparen, "'('");
+        $subject = $this->parseExpr();
+        $this->expect(TokenKind::Rparen, "')'");
+        $this->expect(TokenKind::Lbrace, "'{'");
+
+        $arms = [];
+        $elseSeen = false;
+        while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
+            $armPos = $this->peek()->pos;
+            $patterns = [];
+            while (true) {
+                if ($this->match(TokenKind::KwElse)) {
+                    $patterns[] = $this->at(new MatchPattern('else'), $this->peek()->pos);
+                    break;
+                }
+                $patterns[] = $this->parseMatchPattern();
+                if (!$this->match(TokenKind::Comma)) {
+                    break;
+                }
+            }
+            $this->expect(TokenKind::FatArrow, "'=>'");
+            if ($this->is(TokenKind::Lbrace)) {
+                // 块体：普通语句；末分号可省（规范 09 章 `{ println("Windows") }`）
+                $body = $this->parseBracedBlock(true);
+            } else {
+                // 裸表达式形式（规范 09 章："也可以不加花括号"）
+                $expr = $this->parseExpr();
+                $body = [$this->at(new \Tphp\Ast\stmt\ExprStmt($expr), $expr->pos)];
+            }
+            foreach ($patterns as $p) {
+                if ($p->kind === 'else') {
+                    if ($elseSeen) {
+                        $this->errHere('match 只能有一个 else 分支');
+                    }
+                    $elseSeen = true;
+                }
+            }
+            $arm = new MatchArm($patterns, $body);
+            $arm->pos = $armPos;
+            $arms[] = $arm;
+            if (!$this->match(TokenKind::Comma)) {
+                break;
+            }
+        }
+        $this->expect(TokenKind::Rbrace, "'}'");
+        return $this->at(new MatchExpr($subject, $arms), $subject->pos);
+    }
+
+    /**
+     * match 分支模式（规范 09 章）：字面/常量/类名/范围。
+     * 范围模式：low..high（反引号字符字面量或整型表达式，闭区间含两端）。
+     * 裸 Ident 的「类名模式 vs 常量模式」歧义由 Checker 按名字解析结果判定。
+     */
+    private function parseMatchPattern(): MatchPattern
+    {
+        $t = $this->peek();
+        $first = $this->parseExpr(); // 遇 .. 静默止步（区间由这里显式消费）
+        if ($this->is(TokenKind::DotDot)) {
+            $this->next();
+            $second = $this->parseExpr();
+            return $this->at(new MatchPattern('range', low: $first, high: $second), $t->pos);
+        }
+        return $this->at(new MatchPattern('lit', lit: $first), $t->pos);
+    }
+
+    /**
+     * if 表达式（规范 09 章）：if (cond) { ...末表达式 } else { ...末表达式 }。
+     * 值上下文必须有 else；else if / elseif 链脱糖为 else 块内的嵌套 if 表达式。
+     * 分支块允许裸尾表达式（规范 09 章 `{ "even" }` 与 `{ println("x"); 42; }` 两种形态）。
+     */
+    private function parseIfExpr(): IfExpr
+    {
+        $this->expect(TokenKind::KwIf, "'if'");
+        [$cond, $then, $else] = $this->parseIfExprHead();
+        if ($else === null) {
+            $this->errHere('if 表达式必须带 else 分支（值上下文无隐式兜底）');
+        }
+        return $this->at(new IfExpr($cond, $then, $else), $cond->pos);
+    }
+
+    /** if 表达式的条件与分支体；else if / elseif 链在此递归脱糖。 @return array{Expr, list<Stmt>, ?list<Stmt>} */
+    private function parseIfExprHead(): array
+    {
+        $this->expect(TokenKind::Lparen, "'('");
+        $cond = $this->parseExpr();
+        $this->expect(TokenKind::Rparen, "')'");
+        $then = $this->parseBracedBlock(true);
+
+        $else = null;
+        if ($this->is(TokenKind::KwElseIf)
+            || ($this->is(TokenKind::KwElse) && $this->peekKindAt(1) === TokenKind::KwIf)) {
+            if ($this->is(TokenKind::KwElseIf)) {
+                $this->next();
+            } else {
+                $this->next(); // else
+                $this->next(); // if
+            }
+            [$c2, $t2, $e2] = $this->parseIfExprHead();
+            $nested = $this->at(new IfExpr($c2, $t2, $e2), $c2->pos);
+            $else = [$this->at(new \Tphp\Ast\stmt\ExprStmt($nested), $nested->pos)];
+        } elseif ($this->match(TokenKind::KwElse)) {
+            $else = $this->parseBracedBlock(true);
+        }
+        return [$cond, $then, $else];
     }
 
     private function parseArrayLit(): Expr

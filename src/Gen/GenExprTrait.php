@@ -11,13 +11,18 @@ use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\BoolLit;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\CastExpr;
+use Tphp\Ast\expr\CharLit;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\FloatLit;
+use Tphp\Ast\expr\ForExpr;
+use Tphp\Ast\expr\IfExpr;
 use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\InstanceOfExpr;
 use Tphp\Ast\expr\IntLit;
 use Tphp\Ast\expr\InterpStr;
 use Tphp\Ast\expr\InvokeExpr;
+use Tphp\Ast\expr\MatchExpr;
+use Tphp\Ast\expr\MatchPattern;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NameExpr;
 use Tphp\Ast\expr\NewExpr;
@@ -135,6 +140,18 @@ trait GenExprTrait
     }
         if ($e instanceof OrExpr) {
             return $this->genOrExpr($e);
+        }
+        if ($e instanceof MatchExpr) {
+            return $this->genMatch($e);
+        }
+        if ($e instanceof IfExpr) {
+            return $this->genIfExpr($e);
+        }
+        if ($e instanceof ForExpr) {
+            return $this->genForExpr($e);
+        }
+        if ($e instanceof CharLit) {
+            return (string) $e->code;
         }
         if ($e instanceof NewExpr) {
             return $this->wrapFailable($this->genNew($e), $e->type);
@@ -384,6 +401,18 @@ trait GenExprTrait
                 }
                 return '(' . $l . ' ' . $this->opText($op) . ' ' . $r . ')';
 
+            case TokenKind::KwIn:
+            case TokenKind::NotIn:
+                // 成员判断（规范 16 章）：字符串按子串、数组按元素值
+                $inner = $rt === Type::I_STRING
+                    ? 'tphp_str_contains(' . $r . ', ' . $l . ')'
+                    : $this->arrContainsCall($e, $l, $r);
+                return $op === TokenKind::KwIn ? '(' . $inner . ')' : '(!' . $inner . ')';
+
+            case TokenKind::DotDot:
+                // Checker 已拦截（区间只能用于 for/match 模式），防御兜底
+                return '(0 /* unreachable: .. */)';
+
             case TokenKind::Plus:
                 if ($lt === Type::I_STRING && $rt === Type::I_STRING) {
                     return 'tphp_str_concat(' . $l . ', ' . $r . ')'; // string + string = 拼接（规范 06/16 章）
@@ -410,6 +439,29 @@ trait GenExprTrait
             return '((' . $l . ').obj ' . $op . ' NULL)';
         }
         return '((' . $l . ').obj ' . $op . ' (' . $r . ').obj)';
+    }
+
+    /** in 成员判断的数组路径：按元素类型分发到 runtime contains 助手。 */
+    private function arrContainsCall(BinaryExpr $e, string $l, string $r): string
+    {
+        $elem = $this->table->arrayElemOf($e->right->type);
+        if ($elem === Type::I_INT) {
+            return 'tphp_arr_contains_int(' . $r . ', (int32_t)(' . $l . '))';
+        }
+        if ($elem === Type::I_F64) {
+            return 'tphp_arr_contains_double(' . $r . ', (double)(' . $l . '))';
+        }
+        if ($elem === Type::I_FLOAT) {
+            return 'tphp_arr_contains_float(' . $r . ', (float)(' . $l . '))';
+        }
+        if ($elem === Type::I_BOOL) {
+            return 'tphp_arr_contains_bool(' . $r . ', ' . $l . ')';
+        }
+        if ($elem === Type::I_STRING) {
+            return 'tphp_arr_contains_str(' . $r . ', ' . $l . ')';
+        }
+        // 嵌套数组 / 类元素：按指针恒等
+        return 'tphp_arr_contains_ptr(' . $r . ', (const void *)(' . $l . '))';
     }
 
     // ------------------------------------------------------------------ 错误处理（or）
@@ -502,6 +554,273 @@ trait GenExprTrait
         }
         $lines[] = $this->indentText() . '})';
         return implode("\n", $lines);
+    }
+
+    // ------------------------------------------------------------------ match / if 表达式 / for 表达式
+
+    /**
+     * match（规范 09 章）：主体求值一次入临时，if/else-if 链分发。
+     * 值上下文（类型非 void）：各分支末表达式写入结果变量，链尾取值。
+     *
+     * 主体与模式条件文本先于缓冲交换生成（hoist 临时与释放须落在同一语句层）。
+     */
+    private function genMatch(MatchExpr $e): string
+    {
+        $subjT = $e->subject->type;
+        $ret = $e->type;
+        $valueNeeded = !$this->table->isVoid($ret) && $ret !== Type::NONE;
+        $mv = $this->tmp('m');
+        $rv = $valueNeeded ? $this->tmp('m') : null;
+
+        // —— 换缓冲前：主体与全部模式条件文本（内嵌 hoist 临时归当前语句层管）——
+        $subjText = $this->genExpr($e->subject);
+        $condTexts = [];
+        foreach ($e->arms as $arm) {
+            $conds = [];
+            $isElse = false;
+            foreach ($arm->patterns as $p) {
+                if ($p->kind === 'else') {
+                    $isElse = true;
+                    continue;
+                }
+                $conds[] = $this->genMatchPatternCond($p, $mv, $subjT);
+            }
+            $condTexts[] = ['isElse' => $isElse, 'conds' => $conds];
+        }
+
+        // —— 换缓冲：生成 if/else-if 链与分支体（结果变量声明在外层包装中）——
+        $savedBuf = $this->sections[$this->cur];
+        $savedIndent = $this->indent;
+        $this->sections[$this->cur] = '';
+        $this->indent = 2;
+        $this->rcScopeBegin('match');
+        $this->w($this->cType($subjT) . ' ' . $mv . ' = ' . $subjText . ';');
+        $this->rcDeclareLocal($mv, $subjT);
+        if ($this->isHeapType($subjT)
+            && ($e->subject instanceof VarExpr || $e->subject instanceof PropFetch || $e->subject instanceof IndexExpr)) {
+            $this->rcRefStmt($mv, $subjT); // 借用初始化：临时需要自己的引用
+        }
+
+        $first = true;
+        foreach ($e->arms as $i => $arm) {
+            [$isElse, $conds] = [$condTexts[$i]['isElse'], $condTexts[$i]['conds']];
+            if ($isElse && $conds === []) {
+                $this->w('else {');
+            } else {
+                $this->w(($first ? 'if (' : 'else if (') . implode(' || ', $conds) . ') {');
+            }
+            $first = false;
+            $this->indent++;
+            $bodyText = $this->captureValueBlock($arm->body, $rv);
+            $this->indent--;
+            $this->w($bodyText);
+            $this->w('}');
+        }
+        $this->rcScopeEnd();
+        $chainText = rtrim($this->sections[$this->cur], "\n");
+        $this->sections[$this->cur] = $savedBuf;
+        $this->indent = $savedIndent;
+
+        $lines = ['({'];
+        if ($rv !== null) {
+            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ';';
+        }
+        $lines[] = $chainText;
+        if ($rv !== null) {
+            $lines[] = $this->indentText() . '    ' . $rv . ';';
+        }
+        $lines[] = $this->indentText() . '})';
+        return implode("\n", $lines);
+    }
+
+    /** 单个模式的判定条件（主体临时 $mv）。 */
+    private function genMatchPatternCond(MatchPattern $p, string $mv, int $subjT): string
+    {
+        if ($p->kind === 'range') {
+            $t = $p->type !== Type::NONE ? $p->type : Type::I_INT;
+            $ct = $this->cType($t);
+            $lo = '(' . $ct . ')(' . $this->genExpr($p->low) . ')';
+            $hi = '(' . $ct . ')(' . $this->genExpr($p->high) . ')';
+            if ($subjT === Type::I_STRING) {
+                // 字符串主体：单字符 string 按首字符码比较（规范 09 章 $c = "t"）
+                return '((' . $mv . '.length == 1 && (int32_t)(unsigned char)tphp_str_cref(&' . $mv . ')[0] >= '
+                    . $lo . ' && (int32_t)(unsigned char)tphp_str_cref(&' . $mv . ')[0] <= ' . $hi . '))';
+            }
+            return '((' . $ct . ')(' . $mv . ') >= ' . $lo . ' && (' . $ct . ')(' . $mv . ') <= ' . $hi . ')';
+        }
+        if ($p->kind === 'class') {
+            // 类名模式：instanceof 语义（主体可能是接口胖指针）
+            $ptr = $this->table->isInterface($subjT) ? '(' . $mv . ').obj' : $mv;
+            $iface = $this->table->ifaces[$p->class] ?? null;
+            if ($iface !== null) {
+                return 'tphp_instanceof_iface((void *)(' . $ptr . '), ' . $iface->code . ')';
+            }
+            $cls = $this->table->classes[$p->class] ?? null;
+            if ($cls === null) {
+                return 'false'; // Checker 已报错
+            }
+            return 'tphp_instanceof_class((void *)(' . $ptr . '), ' . $cls->code . ')';
+        }
+        // 字面 / 常量 / 枚举 case
+        $lit = $p->lit;
+        if ($lit instanceof NullLit) {
+            // null 模式：引用型比指针；值型 ?T 看 ok 标志
+            if ($this->table->isNullable($subjT) && !$this->isRefLike($this->table->nullableElemOf($subjT))) {
+                return '!(' . $mv . ').ok';
+            }
+            return '((' . $mv . ') == NULL)';
+        }
+        if ($lit instanceof StaticConst && $lit->isEnumCase) {
+            // 枚举单例：指针恒等（genStaticConstName 惰性初始化后返回单例指针）
+            return '(' . $mv . ' == ' . $this->genExpr($lit) . ')';
+        }
+        if ($lit->type === Type::I_STRING || $subjT === Type::I_STRING) {
+            return 'tphp_str_eq(' . $mv . ', ' . $this->genExpr($lit) . ')';
+        }
+        return '((' . $mv . ') == (' . $this->genExpr($lit) . '))';
+    }
+
+    /**
+     * if 表达式（规范 09 章）：两分支末表达式写入结果变量。
+     * 条件文本先于缓冲交换生成（hoist 临时与释放须落在同一语句层）。
+     */
+    private function genIfExpr(IfExpr $e): string
+    {
+        $ret = $e->type;
+        $valueNeeded = !$this->table->isVoid($ret) && $ret !== Type::NONE;
+        $rv = $valueNeeded ? $this->tmp('if') : null;
+        $condText = $this->genExpr($e->cond); // 先于换缓冲
+
+        $savedBuf = $this->sections[$this->cur];
+        $savedIndent = $this->indent;
+        $this->sections[$this->cur] = '';
+        $this->indent = 2;
+        $this->rcScopeBegin('ifexpr');
+        $this->w('if (' . $condText . ') {');
+        $this->indent++;
+        $thenText = $this->captureValueBlock($e->then, $rv);
+        $this->indent--;
+        $this->w($thenText);
+        $this->w('} else {');
+        $this->indent++;
+        $elseText = $e->else !== null ? $this->captureValueBlock($e->else, $rv) : '';
+        $this->indent--;
+        $this->w($elseText);
+        $this->w('}');
+        if ($rv !== null) {
+            $this->w($rv . ';');
+        }
+        $this->rcScopeEnd();
+        $text = rtrim($this->sections[$this->cur], "\n");
+        $this->sections[$this->cur] = $savedBuf;
+        $this->indent = $savedIndent;
+
+        $lines = ['({'];
+        if ($rv !== null) {
+            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ';';
+        }
+        $lines[] = $text;
+        $lines[] = $this->indentText() . '})';
+        return implode("\n", $lines);
+    }
+
+    /**
+     * for 表达式（规范 09 章）：结果变量初始化为零值，循环体末表达式逐次写入，
+     * break/continue/自然退出统一取结果变量（循环未执行 = 零值）。
+     *
+     * 循环头部表达式（主体/区间两端）先于缓冲交换生成（hoist 临时归当前语句层），
+     * 经 $pregenTexts 传给 genForIterate 消费。
+     */
+    private function genForExpr(ForExpr $e): string
+    {
+        $loop = $e->loop;
+        $ret = $e->type;
+        $fv = $this->tmp('for');
+
+        // 循环头部表达式预生成（避免 hoist 临时跨缓冲）
+        if ($loop->subject !== null) {
+            $this->pregenSubject($loop->subject);
+        }
+
+        $savedBuf = $this->sections[$this->cur];
+        $savedIndent = $this->indent;
+        $this->sections[$this->cur] = '';
+        $this->indent = 2;
+        $this->rcScopeBegin('forexpr');
+        $this->w($this->cType($ret) . ' ' . $fv . ' = ' . $this->zeroValue($ret) . ';');
+        $this->rcDeclareLocal($fv, $ret);
+
+        // 末表达式改写为对结果变量的赋值（嵌套 for 表达式先保存外层上下文）
+        $savedVar = $this->forExprVar;
+        $savedTail = $this->forExprTail;
+        $last = $loop->body !== [] ? $loop->body[count($loop->body) - 1] : null;
+        $this->forExprVar = $fv;
+        $this->forExprTail = $last instanceof ExprStmt ? $last : null;
+        $this->genFor($loop);
+        $this->forExprVar = $savedVar;
+        $this->forExprTail = $savedTail;
+
+        $this->w($fv . ';');
+        $this->rcScopeEnd();
+        $bodyText = rtrim($this->sections[$this->cur], "\n");
+        $this->sections[$this->cur] = $savedBuf;
+        $this->indent = $savedIndent;
+
+        return "({\n" . $bodyText . "\n})";
+    }
+
+    /** 预生成循环主体的表达式文本（genForIterate 按 spl_object_id 消费）。 */
+    private function pregenSubject(Expr $subject): void
+    {
+        if ($subject instanceof \Tphp\Ast\expr\BinaryExpr && $subject->op === TokenKind::DotDot) {
+            $this->pregenTexts[spl_object_id($subject->left)] = $this->genExpr($subject->left);
+            $this->pregenTexts[spl_object_id($subject->right)] = $this->genExpr($subject->right);
+            return;
+        }
+        $this->pregenTexts[spl_object_id($subject)] = $this->genExpr($subject);
+    }
+
+    /** 取预生成文本（无则现场生成），用后即删。 */
+    private function subjectText(Expr $subject): string
+    {
+        $key = spl_object_id($subject);
+        if (isset($this->pregenTexts[$key])) {
+            $text = $this->pregenTexts[$key];
+            unset($this->pregenTexts[$key]);
+            return $text;
+        }
+        return $this->genExpr($subject);
+    }
+
+    /**
+     * 在独立缓冲中生成语句块（含 RC 作用域）；$resultVar 非空时，
+     * 末表达式语句改写为对结果变量的赋值（match/if 表达式分支取值）。
+     * @param list<Stmt> $stmts
+     */
+    private function captureValueBlock(array $stmts, ?string $resultVar): string
+    {
+        $savedBuf = $this->sections[$this->cur];
+        $savedIndent = $this->indent;
+        $this->sections[$this->cur] = '';
+        $this->indent = 1;
+        $this->rcScopeBegin('block');
+        $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
+        foreach ($stmts as $stmt) {
+            if ($resultVar !== null && $stmt === $last && $stmt instanceof ExprStmt && !$stmt->tailReturn) {
+                // 末表达式 → 结果变量；rcStmtBegin/End 保证内嵌 hoist 临时在本块内释放
+                $this->rcStmtBegin();
+                $rhs = $this->genExpr($stmt->expr);
+                $this->w($this->rcAssignText($resultVar, $stmt->expr->type, $rhs, $this->isFreshProducer($stmt->expr)) . ';');
+                $this->rcStmtEnd();
+            } else {
+                $this->genStmt($stmt);
+            }
+        }
+        $this->rcScopeEnd();
+        $out = rtrim($this->sections[$this->cur], "\n");
+        $this->sections[$this->cur] = $savedBuf;
+        $this->indent = $savedIndent;
+        return $out;
     }
 
     private function opText(TokenKind $op): string

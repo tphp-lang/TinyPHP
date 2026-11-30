@@ -1,0 +1,48 @@
+// expect:
+// true
+// false
+// true
+// true
+// false
+// true
+// true
+// true
+// found 3
+// has ell
+// true
+// true
+
+function membership(): void
+{
+    // 数组按元素值判断（与下标无关）
+    $nums = [1, 2, 3, 4, 5];
+    println(1 in $nums);
+    println(6 in $nums);
+    println(6 !in $nums);
+
+    // 字符串按子串判断
+    $str = "hello";
+    println("e" in $str);
+    println("z" in $str);
+    println("z" !in $str);
+    println("ell" in $str);
+    println("" in $str);
+
+    // 与 if 组合（确认存在后按下标取值，规范 09 章）
+    if (2 in $nums) {
+        println("found {$nums[2]}");
+    }
+    if ("ell" in $str) {
+        println("has ell");
+    }
+
+    // string 元素数组
+    $tags = ["php", "aot"];
+    println("php" in $tags);
+    println("vm" !in $tags);
+}
+
+function main(): void
+{
+    membership();
+}

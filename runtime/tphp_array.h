@@ -218,6 +218,61 @@ static void tphp_arr_set_arr(Array *a, int32_t i, Array *v)
 
 /* ---------------------------------------------------------------- 其他 */
 
+/* in 成员判断（规范 16 章）：按元素值比较（数组/类元素按指针恒等） */
+static bool tphp_arr_contains_int(Array *a, int32_t v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (((int32_t *)a->data)[i] == v) { return true; }
+    }
+    return false;
+}
+
+static bool tphp_arr_contains_double(Array *a, double v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (((double *)a->data)[i] == v) { return true; }
+    }
+    return false;
+}
+
+static bool tphp_arr_contains_float(Array *a, float v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (((float *)a->data)[i] == v) { return true; }
+    }
+    return false;
+}
+
+static bool tphp_arr_contains_bool(Array *a, bool v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (((bool *)a->data)[i] == v) { return true; }
+    }
+    return false;
+}
+
+static bool tphp_arr_contains_str(Array *a, String v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (tphp_str_eq(((String *)a->data)[i], v)) { return true; }
+    }
+    return false;
+}
+
+static bool tphp_arr_contains_ptr(Array *a, const void *v)
+{
+    if (!a) { tphp_panic("in applied to a null array"); }
+    for (int32_t i = 0; i < a->length; i++) {
+        if (((void **)a->data)[i] == v) { return true; }
+    }
+    return false;
+}
+
 static int32_t tphp_len_arr(Array *a)
 {
     if (!a) {

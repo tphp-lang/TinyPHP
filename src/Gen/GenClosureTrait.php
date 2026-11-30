@@ -126,6 +126,8 @@ trait GenClosureTrait
         $this->curDepthGuard = true; // thunk 静态不可分析，恒插深度保护
         $this->rcScopes = []; // thunk 的 RC 栈独立（否则 rcCleanupReturn 会清理外层函数的变量）
         $this->rcScopeBegin('closure');
+        $this->curLabelDepths = [];
+        $this->collectLabels($e->body, 1); // 闭包体是独立函数：标签空间独立
         if ($this->curDepthGuard) {
             $this->w('tphp_depth_enter();');
         }
