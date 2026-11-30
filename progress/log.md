@@ -458,3 +458,40 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
 
 ### 下一阶段
 阶段 8 — 内置方法与函数（数组 ~40 + 字符串 ~25 + printf/strval 等 + dump(depth) + struct→接口装箱）。
+
+## 2026-11-30（续四：阶段 8 内置方法与函数 完成）
+
+### 实现（规范 08 数组 / 06 字符串 / 04 函数 / 17 章装箱，四批次提交 a343a67 / 61e3f03 / 50ef909 / 1816dbc）
+- **批次 1 — 数组方法 32 个 + 字符串方法 25 个**：新增 `GenBuiltinMethodTrait` / `CheckBuiltinMethodTrait`；
+  可空返回语义按规范（`pop/get/min/max/find → ?T`、`indexOf/findIndex → ?int`、空数组
+  `sum→0`/`any→false`/`all→true`/`reduce→init`）；字符串为 UTF-8 字符语义（charlength/substr/slice 等
+  字符偏移换算）；初始化容量按字面量长度（下限 4——规范 08：`[1,2,3]` 容量 3 → push → 6）。
+- **批次 2 — 内置函数**：`println/print/printf/strval/intval/floatval/boolval/sqrt/error/clone` +
+  `TPHP_VERSION = "0.3"`；printf 转换符 `dsfexXoc` 编译期校验（格式串必须字面量、`%%` 跳过、
+  实参按 cnames 重写 d→lld/llu、`%s` 走 String 局部 + `tphp_str_cref`）；移除 `len/dump/implode/unset`
+  （用例全量迁移 `->length()` / `println`）；关闭函数 `fnAdapter` 适配机制覆盖回调。
+- **批次 3 — dump/clone**：`dump(depth)` 自动生成（class/struct；默认深度 1 = 仅顶层，嵌套对象需
+  depth ≥ 2；struct 自身层级始终展开）；`clone` = 数组深拷贝/对象共享 incref；枚举打印 `Color::Red`
+  （不提供 dump/clone）；println 全类型（null/标量/数组/类名/接口**运行时类名**——TphpVTHead 加 name
+  字段 + vtable 初始化补 `'<ClassName>'`）；整值浮点补 `.0`（`tphp_fmt_needs_dot0`，规范示例 7.0/5.0）。
+- **批次 4 — struct→接口装箱**（17 章）：`tphp_box_<M>{TPHP_OBJECT_HEAD Point value}` +
+  `tphp_vtbox_<M>`（chain/ifaces/name）+ `tphp_boxdtor_<M>`（structNeedsRc 时调 rcHelper）+
+  itab 转发 thunk `tphp_boxthunk_<M>_<method>`（`void*` → `&box->value`）；赋值/实参/pushCall 全链路
+  装箱临时 + rcStmtReleases 平衡；`foldInstanceOf` 对 struct 返回 false（不再走运行期读垃圾）。
+
+### 测试中暴露并修复（issues R16-R19）
+1. pop 值型 ?T 写裸值（int→struct 编译错）→ `__r.ok/v` 分字段写。
+2. slice 第二参对普通 int 按 tag 解包 / NullLit 生成 NULL 赋 tag → 按 NullLit/nullable 分派。
+3. **装箱覆盖对象头**（`*__bx = p` 覆盖 rc → unref 变负永不释放，泄漏/堆损坏）→ 字段级 `__bx->value = __bv`。
+4. **clone 可空引用字段漏 incref**（`?Pet` 走标量分支 → 0xC0000374 堆损坏）→ nullable 解引用后按元素类型分派。
+- 另修：宏名笔误 `Tphp_OBJECT_HEAD`（正确 `TPHP_OBJECT_HEAD`）、genPrintf `%` 丢失、
+  genPrintf 类型提示 CallExpr、PowerShell `Set-Content -NoNewline` 加 BOM 破坏 `// expect:` 解析（剥 BOM）、
+  CRLF 下正则 `$` 失配（`\r?$`）。
+
+### 验收（全绿）
+- `tests/run.php` **60/60**（08 系列 5 用例：08_builtin_methods 数组/字符串全套、08_printf、
+  08_dump_clone、08_struct_iface + expect-error/expect-panic，含 leaks=0）；`cross.php` 5/5；`dot.php` 7/7。
+- 决策已录入 refactor-plan.md 第六节「阶段 8 落地新增决策」；挂账 #2/#3/#5/#6 转阶段 9，#7/#8/#9 移已解决（R20-R22）。
+
+### 下一阶段
+阶段 9 — 测试与示例重建（17 章每章 ≥1 用例、legacy 改写、examples 重建 .tp，全绿 = 端到端验收）。

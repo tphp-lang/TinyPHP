@@ -134,13 +134,14 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 6. 【计划级补录 2026-11-28】字符串拼接方向翻转：落地 `string + string` 拼接、**删除 `.` 拼接运算符** ✅
 - 验证 ✅：run **55** / cross 5 / dot 7 全绿（新增 07 系列 20 用例：运算符全套/管道 ## 重建/引用正反例/溢出 panic）
 
-### 阶段 8：内置方法与函数
-1. 数组方法 ~40：Checker 方法表特判 + Gen 映射 + tphp_array.h C 实现；初始化形式 `T[]{"length"=>n,"initial"=>v}`/`{"capacity"=>n}`、`$arr[]=v`；可空返回语义按规范（`pop/get/min/max/find → ?T`、`indexOf/findIndex → ?int`，空数组 `sum→0`、`any→false`、`all→true`、`reduce→init`）
-2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制（fn 类型）
-3. 字符串方法 ~25（06 章）：length/charLength/isEmpty/contains/startsWith/endsWith/indexOf/lastIndexOf（→?int）/substr（字符，切片钳制）/substrBytes/slice(start,?end)/split/chars/lines/trim/trimStart/trimEnd/toUpper/toLower（仅 ASCII）/replace/repeat/padStart/padEnd
-4. 内置函数：`println`、`print`（【第二轮补录】04 章 print 与 println 双内置）、`printf`（【第二轮补录】转换符全集 `%d %s %f %e %x %X %o %c %%` + 修饰 `%5d %-5d %05d %.2f %8.2f`，编译期校验类型与个数）、`strval/intval/floatval/boolval/sqrt/error/clone`、`TPHP_VERSION` 预定义常量（【第二轮补录】07 章）；内置不可重定义、不可作值传递
-5. `dump(depth)` 自动生成（class/struct；**enum 不提供 dump**——【第二轮补录】打印格式固定 `Color::Red`、枚举数组 `[Red, Green]`）；`println(对象)` = 类名（静态类型为接口时打运行时真实类名）
-- 验证：冒烟；**README 最小示例（Point/sum/get or{}）原样跑通**
+### 阶段 8：内置方法与函数 ✅（2026-11-30 完成，提交见 progress）
+1. 数组方法 ~40：Checker 方法表特判 + Gen 映射 + tphp_array.h C 实现；初始化形式 `T[]{"length"=>n,"initial"=>v}`/`{"capacity"=>n}`、`$arr[]=v`；可空返回语义按规范（`pop/get/min/max/find → ?T`、`indexOf/findIndex → ?int`，空数组 `sum→0`、`any→false`、`all→true`、`reduce→init`）✅（落地 32 个）
+2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制（fn 类型）✅
+3. 字符串方法 ~25（06 章）：length/charLength/isEmpty/contains/startsWith/endsWith/indexOf/lastIndexOf（→?int）/substr（字符，切片钳制）/substrBytes/slice(start,?end)/split/chars/lines/trim/trimStart/trimEnd/toUpper/toLower（仅 ASCII）/replace/repeat/padStart/padEnd ✅（UTF-8 字符语义）
+4. 内置函数：`println`、`print`（【第二轮补录】04 章 print 与 println 双内置）、`printf`（【第二轮补录】转换符全集 `%d %s %f %e %x %X %o %c %%` + 修饰 `%5d %-5d %05d %.2f %8.2f`，编译期校验类型与个数）、`strval/intval/floatval/boolval/sqrt/error/clone`、`TPHP_VERSION` 预定义常量（【第二轮补录】07 章）；内置不可重定义、不可作值传递 ✅（len/dump/implode/unset 移除并迁移用例）
+5. `dump(depth)` 自动生成（class/struct；**enum 不提供 dump**——【第二轮补录】打印格式固定 `Color::Red`、枚举数组 `[Red, Green]`）；`println(对象)` = 类名（静态类型为接口时打运行时真实类名）✅（TphpVTHead 加 name 字段）
+6. struct→接口装箱（17 章）✅（box/vtbox/boxdtor + itab thunk + foldInstanceOf false + 全链路 RC）
+- 验证 ✅：run **60** / cross 5 / dot 7 全绿（08 系列 5 用例：数组/字符串全套、printf、dump/clone、struct 装箱）
 
 ### 阶段 9：测试与示例重建
 1. 按 17 章建用例（每章 ≥1；expect / expect-error / expect-panic 覆盖）
@@ -203,6 +204,19 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 | **溢出 panic 的范围** | `++/--` 与复合赋值 `+= -= *=`（整型）做溢出 panic（规范 16 章明确要求）；普通二元 `+ - *` 沿 C 语义（规范未要求）；`/ %` 仅除零 panic。实现：≤32 位拓宽到 64 位计算后做目标范围检查，i64/u64 走 prelude 专用检查助手（tphp_add/sub/mul_i64/u64） |
 | **or 左侧句法白名单** | 补入**完整三元**——规范 16 章「`$a ? $b : $c or { $d }` 解析为 `(三元) or`」；二元表达式仍禁止（`$a + $b or {}` 是「表达式中部」） |
 | **已移除运算符的报错与恢复** | Parser 层报错并给规范替代写法提示，同时吞掉右操作数保持解析同步（位运算/`**`/`.` 拼接/`?:`/非规范复合赋值同策略） |
+
+### 阶段 8 落地新增决策（2026-11-30，随实现定稿）
+
+| 开放问题 | 决策 |
+| :--- | :--- |
+| **dump 默认深度** | 默认深度 1 = 仅顶层展开（字段嵌套对象需 depth ≥ 2 才展开，条件 `depth > 1`、递归 `depth - 1`）；struct 自身层级**始终展开**，深度只约束嵌套对象 |
+| **clone 语义** | 数组**深拷贝**、对象**共享 + incref**（与赋值一致，规范未要求深克隆对象）；枚举不提供 dump/clone（规范仅定义打印格式） |
+| **闭包参数的 `&`** | 不支持（阶段 7 决策延续）：fn 类型无法表达引用参数，Parser 报错；**待规范定稿** |
+| **引用实参类型** | 必须与形参完全一致（阶段 7 决策，方法调用/内置回调同样适用） |
+| **printf 格式串** | 必须是字面量（编译期校验转换符与实参类型/个数；`%%` 跳过，不支持的转换符报错） |
+| **字符串数组的打印格式** | 按规范 04 章 print 格式表：**不带引号**（与 dump 的带引号区分） |
+| **struct→接口装箱** | 装箱对象 `tphp_box_<M>{TPHP_OBJECT_HEAD; struct value}` 堆分配，dtor 回调 struct RC helper；itab 方法经 thunk 转发；`instanceof` 对 struct 折叠为 false（值类型无继承）；装箱临时在赋值/实参/pushCall 处登记释放 |
+| **浮点整值打印** | 整值浮点补 `.0`（`tphp_fmt_needs_dot0`：7 → `7.0`、5 → `5.0`，规范 04/08 章示例）；整数打印不带小数 |
 
 ## 七、风险与对策
 

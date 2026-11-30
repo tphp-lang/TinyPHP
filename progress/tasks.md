@@ -1,8 +1,8 @@
 # 任务记录
 
-> 2026-11-30（三）：**阶段 6 — 错误处理 ✅、阶段 7 — 表达式与运算符 ✅ 均完成**
-> （阶段 7：run 55 / cross 5 / dot 7 全绿，含 leaks=0）。
-> 下一阶段：阶段 8 — 内置方法与函数（未开工，见文末任务清单）。
+> 2026-11-30（三）：**阶段 6 — 错误处理 ✅、阶段 7 — 表达式与运算符 ✅、阶段 8 — 内置方法与函数 ✅ 均完成**
+> （阶段 8：run 60 / cross 5 / dot 7 全绿，含 leaks=0）。
+> 下一阶段：阶段 9 — 测试与示例重建（未开工，见文末任务清单）。
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -66,19 +66,53 @@
 `tests/run.php` **55/55**（07 系列 20 用例：运算符全套 / 19_pipe 按 `##` 重建 / 引用正反例 / 溢出 panic，含 leaks=0）；
 `cross.php` 5/5；`dot.php` 7/7 —— 全绿。决策已录入计划第六节「阶段 7 落地新增决策」。
 
-## 下一阶段任务：阶段 8 — 内置方法与函数（未开工）
+## 已完成：阶段 8 — 内置方法与函数（2026-11-30，提交 `a343a67` `61e3f03` `50ef909` `1816dbc`）
 
-见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 8（规范依据：08 数组 / 06 字符串 / 04 函数）：
-1. 数组方法 ~40（初始化形式 `T[]{...}`、`$arr[]=v`、可空返回语义按规范：`pop/get/min/max/find → ?T`、
-   `indexOf/findIndex → ?int`、空数组 `sum→0`/`any→false`/`all→true`/`reduce→init`）
-2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制
-3. 字符串方法 ~25（length/substr/split/trim/toUpper/replace/padStart 等，06 章）
-4. 内置函数：`println`、`print`、`printf`（转换符全集 + 编译期校验）、`strval/intval/floatval/boolval/sqrt/error/clone`、
-   `TPHP_VERSION`；内置不可重定义、不可作值传递
-5. `dump(depth)` 自动生成（class/struct；enum 打印格式 `Color::Red`）；`println(对象)` = 类名
-- 验证：冒烟；**README 最小示例（Point/sum/get or{}）原样跑通**
-- 挂账随阶段 8 处理：issues #5（类常量数组）、#6（in 可空/接口/struct 元素）、#7（struct→接口装箱）、
-  #8（dump 格式）、#2/#3（?-> 接收者边界、接口方法默认值）
+### 落地内容（四批次，每批全绿后提交）
+1. ✅ 数组方法 32 个（08 章）：查询 get/first/last/indexOf/contains/sum/min/max/count 等、
+   修改 push/pop/shift/unshift/insert/removeAt/sort/sortBy/reverse/unique/clear/concat/slice/join 等、
+   回调 map/filter/reduce/any/all/find/findIndex；可空返回语义按规范（`pop/get/min/max/find → ?T`、
+   `indexOf/findIndex → ?int`、空数组 `sum→0`/`any→false`/`all→true`/`reduce→init`）；
+   初始化容量按字面量长度（下限 4，规范 08：`[1,2,3]` 容量 3 → push → 6）
+2. ✅ 字符串方法 25 个（06 章）：length/substr/slice/split/trim/toUpper/toLower/replace/
+   padStart/padEnd/startsWith/endsWith/indexOf/lastIndexOf/repeat/chars/lines 等；
+   `substr` 为 UTF-8 字符语义（06 章示例 "obb" 系规范笔误，用例注释标注，期望按 `ob`）
+3. ✅ 内置函数（04 章）：`println`/`print`/`printf`（转换符 `dsfexXoc` 全集 + `%%`，
+   格式串必须字面量、编译期校验）、`strval/intval/floatval/boolval/sqrt/error/clone`、
+   `TPHP_VERSION = "0.3"`；移除 `len/dump/implode/unset`（用例全量迁移
+   → `->length()`/`println`）；内置不可重定义、不可作值传递
+4. ✅ `println` 全类型：null/标量/数组/具体类名/接口**运行时类名**（TphpVTHead 加 name 字段）/
+   枚举 `Color::Red`；整值浮点补 `.0`（规范示例 `7.0`/`5.0`）
+5. ✅ `dump(depth)` 自动生成（class/struct；默认深度 1 = 仅顶层展开，字段嵌套对象需 depth ≥ 2）；
+   struct 自身层级始终展开、深度只约束嵌套对象；枚举不提供 dump/clone；clone = 数组深拷贝/对象共享 incref
+6. ✅ struct→接口装箱（17 章）：`tphp_box_<M>{HEAD; Point value}` + `tphp_vtbox_<M>` +
+   `tphp_boxdtor_<M>` + itab 转发 thunk；`instanceof` 对 struct 折叠为 false；赋值/实参/返回全链路装箱 + RC 平衡
+
+### 顺手修复的既有 bug（issues.md R16-R19）
+| bug | 说明 |
+| :--- | :--- |
+| **pop 值型 ?T 裸值** | `__r = get` 把 int 写进 `?struct` 的 tag 位 → 改 `__r.ok/v` 分字段写 |
+| **slice 第二参分派** | 对普通 int 也按 tag 解包 / NullLit 生成 `NULL` 赋 tag → 按 NullLit/nullable 分派 |
+| **装箱覆盖对象头** | `*__bx = p` 覆盖 rc 字段（unref 变负永不释放）→ 字段级 `__bx->value = __bv` |
+| **clone 可空引用漏 incref** | `?Pet` 字段走标量分支 → 堆损坏 0xC0000374 → nullable 解引用后按元素类型分派 |
+
+### 余项（随阶段 9/10）
+- issues #5 类常量数组、#2 `?->` 接收者边界（接口/struct）、#3 接口方法默认值、#6 `in` 边界再评
+- README/examples 旧语法重建（阶段 9/10）
+
+### 验收结果（2026-11-30）
+`tests/run.php` **60/60**（08 系列 5 用例：数组/字符串方法全套、printf、dump/clone、struct 装箱，含 leaks=0）；
+`cross.php` 5/5；`dot.php` 7/7 —— 全绿。决策见计划第六节「阶段 8 落地新增决策」。
+
+## 下一阶段任务：阶段 9 — 测试与示例重建（未开工）
+
+见 [../doc/refactor-plan.md](../doc/refactor-plan.md) 第五节阶段 9（端到端验收阶段）：
+1. 按 TinyPHPGrammar 17 章**每章 ≥1 用例**重建用例集（01–17 全覆盖）
+2. 改写 `tests/legacy/` 旧用例（作参考，旧语法按新规范迁移）
+3. examples 重建为 `.tp`（README 最小示例原样跑通）
+4. 全量 `run`/`cross`/`dot` 全绿（含 leaks=0）= 端到端验收
+- 一并核对：interface `self` 延迟绑定、接口属性契约、匿名类 `new class(...)`（规范无 → 删）、
+  struct 数组元素含堆字段的 elem_flags 第 4 种
 
 ## 已解决的 review 项（2026-11-30 用户拍板）
 
@@ -94,20 +128,20 @@
 | 事项 | 处理时机 |
 | :--- | :--- |
 | interface 核对：接口中 `self` 延迟绑定、接口属性契约核对 | 阶段 9 全量用例时一并核对 |
-| struct→接口赋值（装箱）、struct 的 instanceof | 阶段 8 |
-| struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种） | 阶段 8/9 |
-| `dump` 对 struct/枚举的输出格式（dump(depth) 深度参数） | 阶段 8 |
+| ~~struct→接口赋值（装箱）、struct 的 instanceof~~ ✅ 阶段 8 已落地（box/vtbox/itab thunk + fold false） | 已完成 |
+| struct 数组元素含堆字段的释放（elem_flags 需扩展第 4 种） | 阶段 9 |
+| ~~`dump` 对 struct/枚举的输出格式（dump(depth) 深度参数）~~ ✅ 阶段 8 已落地 | 已完成 |
 | 匿名类 `new class(...)`——规范无，未删 | 阶段 9 |
 | ~~`??`/`?->` 的 Scanner 旧文案~~ ✅ 阶段 6 实现 `?->` 时已换（QuestionArrow token + 现行 `??` 报错文案） | 已完成 |
-| **类常量数组**：文件级/函数级数组常量已支持，类常量数组暂报错（生成机制随阶段 8） | 阶段 8 |
-| 接口方法上的参数默认值：itab 动态分发无法静态补缺省实参——接口方法默认值暂不支持（Gen 调用点不补齐） | 阶段 8/9 定语义 |
+| **类常量数组**：文件级/函数级数组常量已支持，类常量数组暂报错（生成机制随阶段 8） | 阶段 9 |
+| 接口方法上的参数默认值：itab 动态分发无法静态补缺省实参——接口方法默认值暂不支持（Gen 调用点不补齐） | 阶段 9 定语义 |
 
 ## 未决事项 / 注意点
 
 | 事项 | 处理时机 |
 | :--- | :--- |
-| `in` 对可空元素 / 接口元素数组的支持（装箱语义）、struct 元素数组（无值相等语义） | 阶段 8 |
-| for 遍历可空元素数组——Checker 明确报错 | 阶段 8 |
+| `in` 对可空元素 / 接口元素数组的支持（装箱已随阶段 8 落地，边界用例再评）、struct 元素数组（无值相等语义） | 阶段 9 |
+| for 遍历可空元素数组——Checker 明确报错 | 阶段 9 |
 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 现有能力） | 不做（除非规范定稿） |
 | `runtime/tphp_object.h` 的 cmem 统计成死代码；`tphp_str_c` 无调用方 | 阶段 10 |
 | `tests/legacy/` 旧用例阶段 9 重建时作参考 | 阶段 9 |

@@ -1,6 +1,6 @@
 # 进度总览
 
-> 更新于 2026-11-30（三）（**阶段 6、7 完成**：阶段 7 run 55 / cross 5 / dot 7 全绿；下一阶段 = 阶段 8 内置方法与函数）
+> 更新于 2026-11-30（三）（**阶段 8 完成**：run 60 / cross 5 / dot 7 全绿；下一阶段 = 阶段 9 测试与示例重建）
 > 分支：`main`（提交直接落在 main），工作区干净
 
 ## 阶段状态
@@ -15,7 +15,7 @@
 | 5 | 语句与控制流：**删 while/do-while/switch/foreach、echo→println/print、var_dump→dump（11-28）+ match 全模式/if 表达式/goto 标签/for 六式/in!in/.. 区间（11-30）**；随 review 决策补齐：构造器属性提升、数组常量（frozen 只读）、调用点默认参数补齐、类裸构造调用修复 | ✅ | 198dc11 |
 | 6 | 错误处理：判空收窄（!= null/== null 守卫）、?-> 可空链、or{} 两种形式（?T 空值兜底 / !T err 兜底）、error() 软 raise/硬 panic、非空返回路径分析；顺手修 4 个既有 bug；收尾修 2 个新 bug（?-> 语句表达式 void/缺分号、genOrNullExpr hoist 泄漏，见 issues R11/R12） | ✅ | `93a873e` |
 | 7 | 表达式与运算符：14 级优先级核对（修 !in minPrec 守卫）、删位运算/`**`/`.` 拼接/`?:`/非规范复合赋值（Parser 拒绝+替代提示）、**引用参数 `&` 全链路**（声明细则/C 签名/取址/RC 借用语义）、`++/--` 与复合赋值整型溢出 panic（i64/u64 专用助手）、string `+` 拼接与数组 `+` 报错、or 白名单补三元；修 R13-R15（in 字面量泄漏/推断声明误伤引用参数/methodSignature 漏 `*`） | ✅ | `bc0fa76` |
-| 8 | 内置方法与函数（数组 ~40、字符串 ~25、print/printf/dump/TPHP_VERSION、struct→接口装箱） | ⬜ | — |
+| 8 | 内置方法与函数：数组 32 方法 + 字符串 25 方法（UTF-8 字符语义）+ 回调类方法（map/filter/reduce/sortBy 等）+ printf（编译期格式校验）/strval/intval/floatval/boolval/sqrt/TPHP_VERSION + **移除 len/dump/implode/unset**（->length()/->join()/println 替代）+ println 全类型打印（数组递归/?T/null/类名/枚举 Color::Red/接口运行时类名）+ dump(depth)/clone（类与 struct）+ **struct→接口装箱**（装箱类型/itab thunk/instanceof 静态折叠）+ 整值浮点打印 X.0；余项：类常量数组（#5）、?-> 接收者边界（#2）、接口方法默认值（#3）→ 阶段 9 | ✅ | `a343a67`、`61e3f03`、`50ef909`、`1816dbc` |
 | 9 | 测试与示例重建（按 17 章，全绿 = 端到端验收） | ⬜ | — |
 | 10 | 文档同步与收尾 | ⬜ | — |
 
@@ -23,7 +23,7 @@
 
 | 命令 | 结果 |
 | :--- | :--- |
-| `tests/run.php` | **55 通过 / 0 失败**（07 系列 20 用例新增，含 leaks=0） |
+| `tests/run.php` | **60 通过 / 0 失败**（08 系列 4 用例新增，含 leaks=0） |
 | `tests/cross.php` | 5 通过 / 0 失败 |
 | `tests/dot.php` | 7 通过 / 0 失败 |
 
