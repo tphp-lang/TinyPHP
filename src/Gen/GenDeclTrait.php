@@ -324,7 +324,7 @@ trait GenDeclTrait
                 $this->w('typedef struct { TPHP_OBJECT_HEAD ' . $st . ' value; } tphp_box_' . $m . ';');
                 $this->w('static const TphpVTHead tphp_vtbox_' . $m . ' = { '
                     . Names::typeChain($class->name) . ', ' . Names::typeIfaces($class->name)
-                    . ', "' . $class->name . '" };');
+                    . ', "' . $this->cEscape($class->name) . '" };');
                 if ($this->structNeedsRc($class)) {
                     $this->w('static void tphp_boxdtor_' . $m . '(void *p) { '
                         . $this->structRcHelper($class, false) . '(&((tphp_box_' . $m . '*)p)->value); }');
@@ -400,7 +400,7 @@ trait GenDeclTrait
         $this->w('static const ' . Names::vtableType($class->name) . ' ' . Names::vtableInstance($class->name) . ' = {');
         $this->indent = 1;
         $this->w('{ ' . Names::typeChain($class->name) . ', ' . Names::typeIfaces($class->name)
-            . ', "' . $class->name . '" },');
+            . ', "' . $this->cEscape($class->name) . '" },');
         foreach ($class->vtableOrder as $methodName) {
             // 槽位对应的最终实现：本类或最近的父类声明（子类重写优先）。
             // 重写实现的 self 参数类型是重写类，与槽位的基类指针不同，需显式转型。

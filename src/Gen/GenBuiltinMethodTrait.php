@@ -114,10 +114,11 @@ trait GenBuiltinMethodTrait
                 return $this->dumpStructHelper($cls) . '(&(' . $path . '), ' . $depth . ')';
             }
             $d = $this->dumpClassHelper($cls);
-            $lit = $cls->name . '{...}';
+            $raw = $cls->name . '{...}';
+            $lit = $this->cEscape($raw);
             // 深度 1 = 仅顶层展开：字段中的嵌套对象需 depth ≥ 2 才展开（规范 12 章默认深度 1）
             return '((' . $path . ') ? (' . $depth . ' > 1 ? ' . $d . '((' . $this->cType($type) . ')(' . $path
-                . '), ' . $depth . ' - 1) : tphp_str_lit("' . $lit . '", ' . strlen($lit) . ')) : tphp_str_lit("null", 4))';
+                . '), ' . $depth . ' - 1) : tphp_str_lit("' . $lit . '", ' . strlen($raw) . ')) : tphp_str_lit("null", 4))';
         }
         if ($this->table->isInterface($type)) {
             // 接口字段 v1：打运行时类名（深度展开需动态分发，暂不展开）
@@ -146,8 +147,9 @@ trait GenBuiltinMethodTrait
         $chain = 'tphp_str_lit("?", 1)';
         foreach (array_reverse($cls->enumCases) as $c) {
             $ptr = 'tphp_e_' . Names::mangle($cls->name) . '_' . $c['name'];
-            $lit = $cls->name . '::' . $c['name'];
-            $chain = '(' . $v . ' == ' . $ptr . ' ? tphp_str_lit("' . $lit . '", ' . strlen($lit) . ') : ' . $chain . ')';
+            $raw = $cls->name . '::' . $c['name'];
+            $lit = $this->cEscape($raw);
+            $chain = '(' . $v . ' == ' . $ptr . ' ? tphp_str_lit("' . $lit . '", ' . strlen($raw) . ') : ' . $chain . ')';
         }
         return '({ ' . $ct . ' ' . $v . ' = ' . $path . '; ' . $v . ' == NULL ? tphp_str_lit("null", 4) : ' . $chain . '; })';
     }
@@ -166,7 +168,7 @@ trait GenBuiltinMethodTrait
             'static String ' . $name . '(' . $ct . ' o, int32_t depth)',
             '{',
             '    if (!o) { return tphp_str_lit("null", 4); }',
-            '    String s = tphp_str_lit("' . $cls->name . '{", ' . (strlen($cls->name) + 1) . ');',
+            '    String s = tphp_str_lit("' . $this->cEscape($cls->name) . '{", ' . (strlen($cls->name) + 1) . ');',
             '    int32_t __f = 1;',
         ];
         foreach ($this->instanceProps($cls) as $p) {
@@ -194,7 +196,7 @@ trait GenBuiltinMethodTrait
         $lines = [
             'static String ' . $name . '(' . $ct . ' *o, int32_t depth)',
             '{',
-            '    String s = tphp_str_lit("' . $cls->name . '{", ' . (strlen($cls->name) + 1) . ');',
+            '    String s = tphp_str_lit("' . $this->cEscape($cls->name) . '{", ' . (strlen($cls->name) + 1) . ');',
             '    int32_t __f = 1;',
         ];
         foreach ($this->instanceProps($cls) as $p) {
@@ -366,8 +368,8 @@ trait GenBuiltinMethodTrait
                 return '({ ' . $this->cType($type) . ' ' . $v . ' = ' . $text . '; tphp_echo_str('
                     . $this->enumNameStr($v, $cls) . '); })';
             }
-            $name = $cls?->name ?? '?';
-            return 'tphp_echo_str(tphp_str_lit("' . $name . '", ' . strlen($name) . '))';
+            $raw = $cls?->name ?? '?';
+            return 'tphp_echo_str(tphp_str_lit("' . $this->cEscape($raw) . '", ' . strlen($raw) . '))';
         }
         return $this->echoStmt($text, $type);
     }
