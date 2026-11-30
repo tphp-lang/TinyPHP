@@ -589,12 +589,13 @@ trait ParserExprTrait
 
         $arms = [];
         $elseSeen = false;
+        $elseArm = null;
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
             $armPos = $this->peek()->pos;
             $patterns = [];
             while (true) {
                 if ($this->match(TokenKind::KwElse)) {
-                    $patterns[] = $this->at(new MatchPattern('else'), $this->peek()->pos);
+                    $patterns[] = $this->at(new MatchPattern('else'), $armPos);
                     break;
                 }
                 $patterns[] = $this->parseMatchPattern();
@@ -611,20 +612,27 @@ trait ParserExprTrait
                 $expr = $this->parseExpr();
                 $body = [$this->at(new \Tphp\Ast\stmt\ExprStmt($expr), $expr->pos)];
             }
+            $arm = new MatchArm($patterns, $body);
+            $arm->pos = $armPos;
+            $arms[] = $arm;
             foreach ($patterns as $p) {
                 if ($p->kind === 'else') {
                     if ($elseSeen) {
                         $this->errHere('match 只能有一个 else 分支');
                     }
+                    if (count($patterns) > 1) {
+                        $this->errHere('else 不能与其他模式组合在同一分支（else 是独立兜底分支）');
+                    }
                     $elseSeen = true;
+                    $elseArm = $arm;
                 }
             }
-            $arm = new MatchArm($patterns, $body);
-            $arm->pos = $armPos;
-            $arms[] = $arm;
             if (!$this->match(TokenKind::Comma)) {
                 break;
             }
+        }
+        if ($elseArm !== null && $arms[count($arms) - 1] !== $elseArm) {
+            $this->errors->add('match 的 else 分支必须是最后一个分支', $elseArm->pos);
         }
         $this->expect(TokenKind::Rbrace, "'}'");
         return $this->at(new MatchExpr($subject, $arms), $subject->pos);

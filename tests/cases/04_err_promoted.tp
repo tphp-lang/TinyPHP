@@ -1,0 +1,12 @@
+// expect-error: 属性提升仅限 __construct
+
+// 普通方法参数不能提升属性（规范 12 章）
+class Bad
+{
+    public function greet(public string $name): void
+    {
+        println($name);
+    }
+}
+
+function main(): void {}

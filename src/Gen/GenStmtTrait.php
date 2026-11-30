@@ -108,6 +108,15 @@ trait GenStmtTrait
             return;
         }
         if ($s instanceof LocalConstStmt) {
+            if ($this->table->isArray($s->varType) && $s->value instanceof \Tphp\Ast\expr\ArrayLit) {
+                // 数组常量（局部）：普通局部落地 + RC 登记（退出释放）；只读由 frozen 保证
+                $name = Names::localVar($s->name);
+                $this->w($this->cType($s->varType) . ' ' . $name . ' = ' . $this->genExpr($s->value) . ';');
+                $this->rcDeclareLocal($name, $s->varType);
+                $this->w($name . '->frozen = 1;');
+                $this->rcStmtEnd();
+                return;
+            }
             // 函数内常量：const <ctype> NAME = 字面量;
             $this->w('const ' . $this->cType($s->varType) . ' '
                 . Names::localVar($s->name) . ' = ' . $this->genExpr($s->value) . ';');

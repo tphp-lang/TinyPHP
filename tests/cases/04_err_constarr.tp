@@ -1,0 +1,11 @@
+// expect-error: 常量数组
+
+// 常量数组不可修改（规范 07 章：通过常量名直接写元素编译报错）
+const NUMS = [1, 2, 3];
+
+function breakIt(): void
+{
+    NUMS[0] = 9;
+}
+
+function main(): void {}

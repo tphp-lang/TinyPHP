@@ -140,13 +140,37 @@ trait GenDeclTrait
         $this->w('');
     }
 
-    /** 常量 → C 宏（与旧版机制一致：TPHP_CONST_<UPPER> / TPHP_CONST_<CLASS>_<UPPER>）。 */
+    /** 常量 → C 宏（标量）；数组常量 → 惰性初始化的全局变量（不能 #define）。 */
     private function emitConsts(): void
     {
         $this->begin('consts');
+        $arrayConsts = [];
         foreach ($this->table->consts as $const) {
+            if ($this->table->isArray($const->type) && $const->value instanceof \Tphp\Ast\expr\ArrayLit) {
+                $arrayConsts[] = $const;
+                continue;
+            }
             $this->w('#define ' . Names::constMacro($const->name) . ' '
                 . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
+        }
+        if ($arrayConsts !== []) {
+            $this->hasArrayConsts = true;
+            // 每个常量：全局指针定义（globals 节）+ 惰性构建函数（helpers 节）
+            $cleanupBody = '';
+            foreach ($arrayConsts as $const) {
+                $cvar = Names::constMacro($const->name);
+                $ready = 'tphp_const_ready_' . Names::mangle($const->name);
+                $this->sections['globals'] .= 'static Array* ' . $cvar . " = NULL;\n";
+                $code = 'static void ' . $ready . "(void)\n{\n";
+                $code .= '    if (' . $cvar . " != NULL) { return; }\n";
+                $code .= $this->genArrayConstInit($cvar, $const->value, $const->type);
+                $code .= '    ' . $cvar . "->frozen = 1;\n";
+                $code .= "}\n\n";
+                $this->sections['helpers'] .= $code;
+                $cleanupBody .= '    if (' . $cvar . ") { " . $cvar . "->frozen = 0; tphp_arr_unref(" . $cvar . '); ' . $cvar . " = NULL; }\n";
+            }
+            // 退出清理（进程期存活的常量数组 → mem-stats leaks=0 断言依赖）
+            $this->sections['helpers'] .= "static void tphp_consts_cleanup(void)\n{\n" . $cleanupBody . "}\n\n";
         }
         foreach ($this->classesTopo() as $class) {
             foreach ($class->consts as $const) {
@@ -156,6 +180,68 @@ trait GenDeclTrait
         if ($this->table->consts !== [] || $this->classesHaveConsts()) {
             $this->w('');
         }
+    }
+
+    /** 数组常量构建体（helpers 节，字面量递归展开；Checker 已保证元素全为字面量）。 */
+    private function genArrayConstInit(string $cvar, \Tphp\Ast\expr\ArrayLit $lit, int $type): string
+    {
+        $elem = $this->table->arrayElemOf($type);
+        $flags = $this->table->arrayElemFlags($type);
+        $out = '    Array* a = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
+            . max(4, count($lit->items)) . ', ' . $flags . ");\n";
+        $out .= $this->genArrayConstItems('a', $lit, $elem);
+        $out .= '    ' . $cvar . " = a;\n";
+        return $out;
+    }
+
+    private function genArrayConstItems(string $arr, \Tphp\Ast\expr\ArrayLit $lit, int $elem): string
+    {
+        $out = '';
+        foreach ($lit->items as $item) {
+            if ($item instanceof \Tphp\Ast\expr\ArrayLit) {
+                // 嵌套数组：构建 → push（容器持引用）→ unref 本地临时（平衡）
+                $inner = $this->tmp('c');
+                $out .= $this->genArrayConstInner($inner, $item);
+                $out .= '    tphp_arr_push_arr(' . $arr . ', ' . $inner . ");\n";
+                $out .= '    tphp_arr_unref(' . $inner . ");\n";
+            } else {
+                $out .= '    ' . $this->constPushCall($arr, $elem, $item) . ";\n";
+            }
+        }
+        return $out;
+    }
+
+    /** 内层数组常量构建（类型取 Checker 回填的节点类型）。 */
+    private function genArrayConstInner(string $tmp, \Tphp\Ast\expr\ArrayLit $lit): string
+    {
+        $elem = $this->table->arrayElemOf($lit->type);
+        $flags = $this->table->arrayElemFlags($lit->type);
+        $out = '    Array* ' . $tmp . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
+            . max(4, count($lit->items)) . ', ' . $flags . ");\n";
+        $out .= $this->genArrayConstItems($tmp, $lit, $elem);
+        return $out;
+    }
+
+    /** 数组常量元素 push 调用：通道跟随数组元素类型（混合字面量提升后可能宽于字面量自身类型）。 */
+    private function constPushCall(string $arr, int $elem, \Tphp\Ast\Expr $item): string
+    {
+        $v = $this->genExpr($item);
+        if ($elem === Type::I_STRING) {
+            return 'tphp_arr_push_str(' . $arr . ', ' . $v . ')';
+        }
+        if ($elem === Type::I_BOOL) {
+            return 'tphp_arr_push_bool(' . $arr . ', ' . $v . ')';
+        }
+        if ($elem === Type::I_F64) {
+            return 'tphp_arr_push_double(' . $arr . ', (double)(' . $v . '))';
+        }
+        if ($elem === Type::I_FLOAT) {
+            return 'tphp_arr_push_float(' . $arr . ', (float)(' . $v . '))';
+        }
+        if ($this->table->isIntLike($elem)) {
+            return 'tphp_arr_push_int(' . $arr . ', (int32_t)(' . $v . '))';
+        }
+        return 'tphp_arr_push_raw(' . $arr . ', &(' . $v . '))';
     }
 
     private function classesHaveConsts(): bool
@@ -881,10 +967,9 @@ trait GenDeclTrait
         if ($ctor !== null) {
             [$ctorFn, $ctorOwner] = $ctor;
             $args = ['(' . $this->cType($ctorOwner->code) . ')self'];
+            // 形参原样透传（调用点缺省实参已由 padDefaultArgs 在调用侧补齐）
             foreach ($ctorFn->params as $param) {
-                $args[] = $param->hasDefault
-                    ? $this->genExpr($param->default)
-                    : Names::localVar($param->name);
+                $args[] = Names::localVar($param->name);
             }
             $this->w(Names::method($ctorOwner->name, '__construct') . '(' . implode(', ', $args) . ');');
             // 构造抛错 → 对象未建成（PHP 语义）：释放半成品并返回 NULL，避免调用方丢弃时泄漏
@@ -1000,6 +1085,10 @@ trait GenDeclTrait
         $this->w('{');
         // 闭包环境/引用盒子的回收必须先于内存统计（析构会递减捕获的堆引用）
         $this->w('    atexit(tphp_env_free_all);');
+        if ($this->hasArrayConsts) {
+            // 常量数组进程期存活：退出时解冻并释放（mem-stats leaks=0 断言依赖）
+            $this->w('    atexit(tphp_consts_cleanup);');
+        }
         $this->w('    ' . $this->fnName('main') . '();');
         $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
         $this->w('    return 0;');

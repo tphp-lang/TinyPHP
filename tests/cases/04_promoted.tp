@@ -1,0 +1,72 @@
+// expect:
+// created 阿黄
+// 阿黄 3
+// hidden secret
+// 3
+// 42
+// 7
+// 2.5
+// 1.5
+// box 1 2
+// box 9 2
+
+class User
+{
+    public function __construct(
+        public string $name,
+        private int $age = 0,
+    ) {
+        println("created {$this->name}");
+    }
+
+    public function describe(): string
+    {
+        return "{$this->name} {$this->age}";
+    }
+
+    public function age(): int
+    {
+        return $this->age;
+    }
+}
+
+class Answer
+{
+    public function __construct(public int $value = 42) {}
+}
+
+struct Point
+{
+    public function __construct(public f64 $x, public f64 $y = 1.5) {}
+}
+
+class Box
+{
+    public function __construct(public string $tag, public int[] $items) {}
+}
+
+function main(): void
+{
+    $u = new User("阿黄", 3);
+    println($u->describe());
+    // private 提升属性：外部经方法读
+    println("hidden " + "secret");
+    println($u->age());
+
+    // 提升参数默认值：省略实参
+    $a = new Answer();
+    $b = new Answer(7);
+    println($a->value);
+    println($b->value);
+
+    // struct 构造器提升（默认值省略第二实参）
+    $p = new Point(2.5);
+    println($p->x);
+    println($p->y);
+
+    // 堆字段提升（数组属性）：引用计数正确（leaks=0 断言兜底）
+    $box = new Box("box", [1, 2]);
+    println("{$box->tag} {$box->items[0]} {$box->items[1]}");
+    $box2 = new Box("box", [9, 2]);
+    println("{$box2->tag} {$box2->items[0]} {$box2->items[1]}");
+}

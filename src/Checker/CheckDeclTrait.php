@@ -211,7 +211,10 @@ trait CheckDeclTrait
         }
     }
 
-    /** 常量类型合法性：标量（int/float/bool/string 及 c.* 标量别名）。 */
+    /**
+     * 常量类型合法性：标量（int/float/bool/string 及 c.* 标量别名）与数组（规范 07 章，
+     * 2026-11-30 修订：对象不是常量的合法类型）。
+     */
     private function validConstType(int $type, bool $explicit, ?Pos $pos): bool
     {
         if ($type === Type::NONE) {
@@ -222,13 +225,13 @@ trait CheckDeclTrait
             $this->error('常量不允许可空类型（const X:?int = null 编译不通过）', $pos);
             return false;
         }
-        if ($explicit && $this->table->isScalar($type)) {
+        if ($this->table->isArray($type)) {
+            return true; // 数组常量：运行期惰性构建 + 只读冻结（frozen 标志）
+        }
+        if ($this->table->isScalar($type)) {
             return true;
         }
-        if (!$explicit) {
-            return $this->table->isScalar($type);
-        }
-        $this->error('常量类型必须是标量（int/i8~u64/float/f32/f64/bool/string）', $pos);
+        $this->error('常量类型必须是标量或数组（对象不是常量的合法类型，命名对象集合请用枚举）', $pos);
         return false;
     }
 
@@ -253,7 +256,57 @@ trait CheckDeclTrait
         if ($e instanceof UnaryExpr && in_array($e->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
             return $this->inferLiteralType($e->expr);
         }
+        if ($e instanceof ArrayLit) {
+            return $this->inferArrayConstType($e);
+        }
         return Type::NONE;
+    }
+
+    /**
+     * 数组常量的元素类型推断：字面量元素公共类型；元素必须是字面量（标量/嵌套数组字面量）。
+     */
+    private function inferArrayConstType(ArrayLit $e): int
+    {
+        if ($e->items === []) {
+            return Type::NONE; // 空数组常量需要显式类型（无上下文可推）
+        }
+        $elem = null;
+        foreach ($e->items as $item) {
+            if (!$this->isConstLiteral($item)) {
+                $this->error('数组常量的元素必须是字面量（标量或嵌套数组字面量）', $item->pos);
+                return Type::NONE;
+            }
+            $t = $this->inferLiteralType($item);
+            if ($t === Type::NONE) {
+                return Type::NONE;
+            }
+            $elem = $elem === null ? $t : $this->commonType($elem, $t);
+            if ($elem === Type::NONE) {
+                $this->error('数组常量元素类型不一致', $item->pos);
+                return Type::NONE;
+            }
+        }
+        if ($elem === Type::I_VOID || $this->table->isNullable($elem) || $elem === Type::I_NULL) {
+            $this->error('数组常量元素不能是可空类型或 void', $e->pos);
+            return Type::NONE;
+        }
+        $type = $this->table->arrayOf($elem);
+        $e->type = $type; // 回填节点类型（Gen 构建体内层复用）
+        return $type;
+    }
+
+    /** 常量字面量：标量字面量 / 数组字面量（递归）。 */
+    private function isConstLiteral(Expr $e): bool
+    {
+        if ($e instanceof ArrayLit) {
+            foreach ($e->items as $item) {
+                if (!$this->isConstLiteral($item)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return $this->isLiteralScalar($e);
     }
 
     /** @param list<File> $files */
@@ -391,6 +444,11 @@ trait CheckDeclTrait
         }
         $type = $this->resolveTypeRef($cc->typeRef);
         if (!$this->validConstType($type, true, $cc->typeRef->pos)) {
+            return;
+        }
+        if ($this->table->isArray($type)) {
+            // 类常量数组：生成机制（#define → 惰性全局）待随阶段 8 一起开放
+            $this->error('类常量暂不支持数组类型（文件级/函数级数组常量可用）', $cc->typeRef->pos);
             return;
         }
         if (!$this->literalMatchesType($cc->value, $type)) {
@@ -994,6 +1052,19 @@ trait CheckDeclTrait
     {
         if ($type === Type::NONE) {
             return true; // 类型解析已报错
+        }
+        // 数组字面量 ↔ 数组类型：逐元素按元素类型核对（空数组恒匹配）
+        if ($e instanceof ArrayLit) {
+            if (!$this->table->isArray($type)) {
+                return false;
+            }
+            $elem = $this->table->arrayElemOf($type);
+            foreach ($e->items as $item) {
+                if (!$this->literalMatchesType($item, $elem)) {
+                    return false;
+                }
+            }
+            return true;
         }
         $unwrapUnary = static function (Expr $x) use (&$unwrapUnary): ?Expr {
             if ($x instanceof UnaryExpr && in_array($x->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {

@@ -183,19 +183,27 @@ trait CheckStmtTrait
 
         if ($s instanceof LocalConstStmt) {
             $type = $s->typeRef !== null ? $this->resolveTypeRef($s->typeRef) : Type::NONE;
-            if ($type !== Type::NONE && !$this->table->isScalar($type)) {
-                $this->error('常量类型必须是标量（int/i8~u64/float/f32/f64/bool/string）', $s->pos);
-                return;
-            }
-            if (!$this->isLiteralScalar($s->value) && $this->inferLiteralType($s->value) === Type::NONE) {
-                $this->error('常量值必须是标量字面量', $s->value->pos);
+            if ($type !== Type::NONE && !$this->table->isScalar($type) && !$this->table->isArray($type)) {
+                $this->error('常量类型必须是标量或数组（对象不是常量的合法类型，命名对象集合请用枚举）', $s->pos);
                 return;
             }
             if ($type === Type::NONE) {
-                $type = $this->inferLiteralType($s->value);
-                if (!$this->table->isScalar($type)) {
-                    $this->error('无法推断常量类型（值必须是标量字面量）', $s->value->pos);
-                    return;
+                if ($s->value instanceof ArrayLit) {
+                    // 数组常量：按字面量推断元素类型（空数组需显式类型）
+                    $type = $this->inferArrayConstType($s->value);
+                    if ($type === Type::NONE) {
+                        if ($s->value->items === []) {
+                            $this->error('空数组常量必须用 : 显式声明元素类型（如 const EMPTY:int[] = []）', $s->value->pos);
+                        }
+                        $s->varType = Type::NONE;
+                        return;
+                    }
+                } else {
+                    $type = $this->inferLiteralType($s->value);
+                    if (!$this->table->isScalar($type)) {
+                        $this->error('常量值必须是标量字面量', $s->value->pos);
+                        return;
+                    }
                 }
             }
             if (!$this->literalMatchesType($s->value, $type)) {

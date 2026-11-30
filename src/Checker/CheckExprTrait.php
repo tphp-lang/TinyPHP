@@ -1343,6 +1343,18 @@ trait CheckExprTrait
     {
         $target = $e->target;
 
+        // 常量数组不可修改（规范 07 章）：经常量名直接写元素/追加 → 编译错误
+        if ($target instanceof IndexExpr && $target->base instanceof NameExpr) {
+            $base = $target->base;
+            $csym = $this->scope->findConst($base->name) ?? $this->table->consts[$base->name] ?? null;
+            if ($csym !== null && $this->table->isArray($csym->type)) {
+                $this->error(
+                    "常量数组 '{$base->name}' 不可修改（数组常量带只读标记，规范 07 章）",
+                    $target->pos,
+                );
+            }
+        }
+
         // 赋值即失效：该变量此前若处于收窄态，赋值后不再成立
         if ($target instanceof VarExpr) {
             $this->clearNarrowShadow($target->name);

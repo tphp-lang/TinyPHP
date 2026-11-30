@@ -315,8 +315,51 @@ fn 表达式体、顶层 enum、`int` 默认值 0、heredoc 基本读写、单 `
   零残留；`foreach` 命中均为编译器宿主语言自身语法。
 
 ### 发现的规范问题（待规范修订）
-1. 09 章 for 表达式示例注释 `// 20`：与「值 = 末表达式」语义矛盾（自洽结果为 18）。
+1. 09 章 for 表达式示例注释 `// 20`：与「值 = 末表达式」语义矛盾（实测自洽结果为 6——末次求值在 i=3，i=5 即 break）。
 2. 09 章 for(true) 无限循环示例注释 `// 10`：算术错误，实际 12（10 > 10 为 false）。
 
 ### 暂停点
 - 阶段 5 全部完成。下一阶段：**阶段 6 错误处理**（?T 收窄/?->/or{} 新语义/error()/!T panic）。
+
+## 2026-11-30（续二：用户 review 4 项决策落地 + 3 个既有 bug 修复）
+
+### 规范修订（TinyPHPGrammar，用户授权）
+- 09 章：for 表达式示例注释 `// 20` → `// 6`（补语义说明：值 = 末表达式最后一次求值，
+  末次求值在 i=3，i=5 即 break）；for(true) 示例 `// 10` → `// 12`；goto 注意事项补
+  「不能跳入更深的块」正式规则。
+- 07 章：常量类型范围修订——标量 + 数组；对象移除（与「编译期确定的常量」矛盾，命名对象
+  集合用枚举）；补数组常量只读语义（直接写编译错、别名写运行时 panic）。
+- 12 章：构造器属性提升转正为正式语法（含规则：仅 __construct、类型不可省略、可带默认值、
+  与显式声明冲突报错）。
+
+### 构造器属性提升（规范 12 章，Parser 脱糖）
+- parseParamList 捕获可见性修饰符 → Param.vis；__construct 的提升参数脱糖为
+  「属性声明（追加到类属性表）+ 构造体开头隐式 $this->name = $name」（节点全部携带 pos）；
+  全局函数/接口/普通方法/静态方法的提升参数明确报错；struct 构造器同机制支持；
+  参数表尾逗号（多行声明的标准写法）顺带支持。
+
+### 数组常量（规范 07 章）
+- Checker：validConstType 放行数组；inferArrayConstType 推断元素类型（字面量元素公共类型
+  统合、嵌套递归、空数组需显式类型）；literalMatchesType 支持数组字面量逐元素核对；
+  局部 const 同步放开；类常量数组暂报错（挂账阶段 8）。
+- Gen：数组常量 → 惰性初始化全局（ready 函数 + frozen=1）+ atexit 退出清理
+  （mem-stats leaks=0 断言依赖）；局部数组常量落地为 RC 登记的局部变量。
+- runtime：Array 加 frozen 字段（tphp_arr_new 初始化 0），tphp_arr_write_check 挂到
+  push 与全部 set_* 写入口 → 写冻结数组 panic("cannot modify a constant array")。
+- Checker checkAssign：经常量名直接写元素/追加 → 编译错误（局部/全局常量双路查找）。
+
+### 顺手修复的既有 bug（新特性实现时暴露）
+1. **调用点默认参数从不填充**（Checker 校验、Gen 落空 → 非法 C）：新增 padDefaultArgs
+   应用到函数/new/struct 构造/方法/静态调用全部调用点（接口 itab 分发除外——动态分发
+   无法静态补缺省，挂账）。
+2. **genNewHelper 丢弃带默认值的实参**（永远转发默认值字面量）：改为形参原样透传。
+3. **类的裸构造调用 `Box(...)` 走 struct 值语义**（生成非法 C）：genConstruction 对非
+   struct 分派到 genNew（裸调用 ≡ new；规范 17 章等价规则仅限 struct）。
+4. match else 臂加固：else 必须是最后一个分支、不能与其他模式组合（解析期报错）。
+
+### 验收
+- run **27** / cross 5 / dot 7 全绿（新增 04_promoted/04_constarray/04_err_promoted/
+  04_err_constarr/04_panic_constalias/05_err_elselast 共 6 用例）。
+
+### 暂停点
+- 下阶段：**阶段 6 错误处理**。规范 09/07/12 章修订已在 TinyPHPGrammar 仓库本地提交（用户 push）。

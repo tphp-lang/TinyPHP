@@ -169,7 +169,14 @@ trait GenExprTrait
             return $this->genStaticPropName($e);
         }
         if ($e instanceof NameExpr) {
-            // 常量引用（Checker 已解析 isLocal）
+            // 常量引用（Checker 已解析 isLocal）；数组常量经惰性初始化包装访问
+            if (!$e->isLocal) {
+                $csym = $this->table->consts[$e->name] ?? null;
+                if ($csym !== null && $this->table->isArray($csym->type)) {
+                    return '({ tphp_const_ready_' . Names::mangle($csym->name) . '(); '
+                        . Names::constMacro($csym->name) . '; })';
+                }
+            }
             return $e->isLocal ? Names::localVar($e->name) : Names::constMacro($e->name);
         }
         if ($e instanceof StaticConst) {
@@ -1209,7 +1216,7 @@ trait GenExprTrait
         $paramTypes = $fn !== null && !$fn->isBuiltin
             ? array_map(fn ($p) => $p->type, $fn->params)
             : null;
-        $args = $this->genArgs($e->args, $paramTypes, $this->variadicOf($fn));
+        $args = $this->genArgs($this->padDefaultArgs($e->args, $fn), $paramTypes, $this->variadicOf($fn));
         return $this->fnName($e->name) . '(' . $args . ')';
     }
 
@@ -1390,6 +1397,27 @@ trait GenExprTrait
         return null;
     }
 
+    /**
+     * 调用点补齐缺省实参（参数默认值为标量/null 字面量，Checker 已校验实参个数合法）。
+     * 默认值在调用方展开为普通实参（C 无默认参数机制）。
+     */
+    private function padDefaultArgs(array $args, ?FnSymbol $fn): array
+    {
+        if ($fn === null || $fn->isBuiltin) {
+            return $args;
+        }
+        $n = count($args);
+        foreach ($fn->params as $i => $p) {
+            if ($p->isVariadic) {
+                break;
+            }
+            if ($i >= $n && $p->hasDefault && $p->default !== null) {
+                $args[] = $p->default;
+            }
+        }
+        return $args;
+    }
+
     private function genNew(NewExpr $e): string
     {
         $class = $this->table->classes[$e->class] ?? null;
@@ -1398,14 +1426,20 @@ trait GenExprTrait
         }
         $ctor = $class?->findMethod('__construct');
         return Names::newHelper($e->class) . '('
-            . $this->genArgs($e->args, $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor)) . ')';
+            . $this->genArgs($this->padDefaultArgs($e->args, $ctor), $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor)) . ')';
     }
 
-    /** struct 构造（规范 17 章）：零值初始化 + 用户构造器，值出栈。 */
+    /** struct 构造（规范 17 章）：零值初始化 + 用户构造器，值出栈；类的裸调用 Box(...) ≡ new Box(...)。 */
     private function genConstruction(ClassSymbol $class, array $args): string
     {
+        if (!$class->isStruct) {
+            // 规范 17 章的「Point(...) ≡ new Point(...)」仅限 struct 值语义；
+            // 类的裸调用走堆构造（与 new 一致），否则会生成非法 C
+            return $this->genNew(new NewExpr($class->name, $args));
+        }
         $struct = Names::classStruct($class->name);
         $ctor = $class->findMethod('__construct');
+        $args = $this->padDefaultArgs($args, $ctor);
         $paramTypes = $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null;
         $argsText = $this->genArgs($args, $paramTypes, $this->variadicOf($ctor));
         $ctorCall = $ctor !== null
@@ -1524,7 +1558,7 @@ trait GenExprTrait
         $selfArg = $recv->isStruct
             ? '&(' . $objText . ')'
             : $this->castedSelf($objText, $recv, $owner);
-        $args = $selfArg . $this->genArgsSuffix($e->args,
+        $args = $selfArg . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn),
             array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn));
 
         if ($this->isLeaf($recv)) {
@@ -1618,10 +1652,10 @@ trait GenExprTrait
         if ($fn->isCtor) {
             // parent::__construct(...) / self::__construct(...)
             $call = Names::method($owner->name, '__construct')
-                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($e->args, array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
             return $this->wrapFailable($call, Type::I_VOID);
         }
-        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($e->args, array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
         return $this->wrapFailable($call, $fn->ret);
     }
 

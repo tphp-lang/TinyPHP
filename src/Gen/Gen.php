@@ -54,6 +54,9 @@ final class Gen
     /** @var array<int, string> 循环头部表达式的预生成文本（spl_object_id → C 文本） */
     private array $pregenTexts = [];
 
+    /** 存在数组常量（main 入口注册 atexit 清理用）。 */
+    private bool $hasArrayConsts = false;
+
     public function __construct(
         private readonly Table $table,
         private readonly Errors $errors,

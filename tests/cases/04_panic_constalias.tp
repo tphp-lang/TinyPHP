@@ -1,0 +1,15 @@
+// expect-panic: cannot modify a constant array
+
+// 经变量别名间接修改常量数组 → 运行时 panic（frozen 只读标记兜底）
+const NUMS = [1, 2, 3];
+
+function aliasWrite(): void
+{
+    $copy = NUMS;   // 引用语义：别名共享同一数组
+    $copy[0] = 9;   // frozen → panic
+}
+
+function main(): void
+{
+    aliasWrite();
+}

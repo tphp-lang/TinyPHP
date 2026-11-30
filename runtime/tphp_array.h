@@ -20,6 +20,7 @@ typedef struct {
     int32_t refcount;
     int32_t element_size;
     int32_t elem_flags;
+    int32_t frozen; /* 只读标记：常量数组为 1，写操作 panic（规范 07 章） */
     void *data;
 } Array;
 
@@ -38,12 +39,21 @@ static Array *tphp_arr_new(int32_t element_size, int32_t capacity, int32_t elem_
     a->refcount = 1;
     a->element_size = element_size;
     a->elem_flags = elem_flags;
+    a->frozen = 0;
     a->data = malloc((size_t)a->capacity * (size_t)element_size);
     if (!a->data) {
         tphp_panic("out of memory");
     }
     tphp_mem_track_array(1);
     return a;
+}
+
+/* 常量数组只读检查（写入口统一调用，规范 07 章） */
+static void tphp_arr_write_check(Array *a)
+{
+    if (a && a->frozen) {
+        tphp_panic("cannot modify a constant array");
+    }
 }
 
 static Array *tphp_arr_grow(Array *a, int32_t needed)
@@ -67,6 +77,7 @@ static Array *tphp_arr_grow(Array *a, int32_t needed)
 /* 追加：可能扩容并返回新数组指针，调用侧必须重新赋值变量 */
 static Array *tphp_arr_push(Array *a, const void *value)
 {
+    tphp_arr_write_check(a);
     a = tphp_arr_grow(a, a->length + 1);
     memcpy((char *)a->data + (size_t)a->length * (size_t)a->element_size,
            value, (size_t)a->element_size);
@@ -160,42 +171,49 @@ static void tphp_arr_get_raw(Array *a, int32_t i, void *out)
 
 static void tphp_arr_set_int(Array *a, int32_t i, int32_t v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     ((int32_t *)a->data)[i] = v;
 }
 
 static void tphp_arr_set_double(Array *a, int32_t i, double v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     ((double *)a->data)[i] = v;
 }
 
 static void tphp_arr_set_float(Array *a, int32_t i, float v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     ((float *)a->data)[i] = v;
 }
 
 static void tphp_arr_set_bool(Array *a, int32_t i, bool v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     ((bool *)a->data)[i] = v;
 }
 
 static void tphp_arr_set_str(Array *a, int32_t i, String v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     ((String *)a->data)[i] = v;
 }
 
 static void tphp_arr_set_raw(Array *a, int32_t i, const void *v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     memcpy((char *)a->data + (size_t)i * (size_t)a->element_size, v, (size_t)a->element_size);
 }
 
 static void tphp_arr_set_obj(Array *a, int32_t i, void *v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     tphp_object_ref(v);
     void **slot = (void **)a->data + i;
@@ -207,6 +225,7 @@ static void tphp_arr_set_obj(Array *a, int32_t i, void *v)
 
 static void tphp_arr_set_arr(Array *a, int32_t i, Array *v)
 {
+    tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
     tphp_arr_ref(v);
     Array **slot = (Array **)a->data + i;

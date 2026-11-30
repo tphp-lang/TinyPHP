@@ -1,0 +1,62 @@
+// expect:
+// 1 2 3
+// 3
+// 10
+// php aot
+// true
+// 1.5
+// 2.5
+// mon
+// 6
+// 6
+// 0
+// 42
+
+// 顶层数组常量（规范 07 章：常量支持数组，只读）
+const NUMS = [1, 2, 3];
+const MATRIX = [[1, 2], [3, 4]];
+const TAGS = ["php", "aot"];
+const FACTORS = [1.5, 2.5];
+const EMPTY:int[] = [];
+
+function readConsts(): void
+{
+    print(NUMS[0]);
+    print(" ");
+    print(NUMS[1]);
+    print(" ");
+    println(NUMS[2]);
+    println(len(NUMS));
+    println(MATRIX[0][1] * 5);       // 嵌套：2 * 5 = 10
+    println(TAGS[0] + " " + TAGS[1]);
+    println(2 in NUMS);              // in 与常量数组
+    println(FACTORS[0]);
+    println(FACTORS[1]);
+}
+
+function localConst(): void
+{
+    // 函数内数组常量（作用域内只读）
+    const WEEK = ["mon", "tue", "wed"];
+    println(WEEK[0]);
+    println(len(WEEK) * 2);
+}
+
+function sumConst(): int
+{
+    $t = 0;
+    for (0..len(NUMS) - 1 as $i) {
+        $t += NUMS[$i];
+    }
+    return $t;
+}
+
+function main(): void
+{
+    readConsts();
+    localConst();
+    println(sumConst());
+    println(len(EMPTY));
+    const TheAnswer = [42];
+    println(TheAnswer[0]);
+}

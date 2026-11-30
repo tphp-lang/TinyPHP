@@ -15,7 +15,12 @@ use Tphp\Ast\decl\FunctionDecl;
 use Tphp\Ast\decl\InterfaceDecl;
 use Tphp\Ast\decl\InterfaceMethod;
 use Tphp\Ast\decl\Param;
+use Tphp\Ast\expr\AssignExpr;
 use Tphp\Ast\expr\NewExpr;
+use Tphp\Ast\expr\PropFetch;
+use Tphp\Ast\expr\ThisExpr;
+use Tphp\Ast\expr\VarExpr;
+use Tphp\Ast\stmt\ExprStmt;
 use Tphp\Token\Pos;
 use Tphp\Token\Token;
 use Tphp\Token\TokenKind;
@@ -245,6 +250,7 @@ trait ParserDeclTrait
             $this->expect(TokenKind::KwFunction, "'function'");
             $mname = $this->expect(TokenKind::Ident, '方法名')->lit;
             $params = $this->parseParamList();
+            $this->rejectPromotedParams($params, '接口方法');
             $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
             $this->expect(TokenKind::Semicolon, "';'（接口方法只有签名，没有方法体）");
             $methods[] = new InterfaceMethod($mname, $params, $ret);
@@ -278,6 +284,7 @@ trait ParserDeclTrait
     {
         $nameTok = $this->expect(TokenKind::Ident, '函数名');
         $params = $this->parseParamList();
+        $this->rejectPromotedParams($params, '全局函数');
         $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $body = $this->parseBracedBlock();
         $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body);
@@ -293,6 +300,14 @@ trait ParserDeclTrait
         $seenVariadic = false;
         if (!$this->is(TokenKind::Rparen)) {
             while (true) {
+                // 构造器属性提升（规范 12 章）：参数带可见性修饰符 → 提升为属性
+                // （是否合法由调用方按「__construct 参数」判定，这里只捕获）
+                $vis = null;
+                if ($this->is(TokenKind::KwPublic) || $this->is(TokenKind::KwPrivate) || $this->is(TokenKind::KwProtected)) {
+                    $visTok = $this->next();
+                    $vis = $visTok->kind === TokenKind::KwPublic ? 'public'
+                        : ($visTok->kind === TokenKind::KwPrivate ? 'private' : 'protected');
+                }
                 // 可变参数两种写法（规范 04 章）：...type $rest / type ...$rest
                 $isVariadic = false;
                 if ($this->match(TokenKind::Ellipsis)) {
@@ -318,9 +333,12 @@ trait ParserDeclTrait
                         $default = $this->parseExpr();
                     }
                 }
-                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic);
+                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis);
                 if (!$this->match(TokenKind::Comma)) {
                     break;
+                }
+                if ($this->is(TokenKind::Rparen)) {
+                    break; // 尾逗号（多行参数声明的标准写法，规范 12 章提升示例）
                 }
                 if ($seenVariadic && !$this->is(TokenKind::Rparen)) {
                     $this->errHere('可变参数必须是最后一个参数');
@@ -330,6 +348,17 @@ trait ParserDeclTrait
         }
         $this->expect(TokenKind::Rparen, "')'");
         return $params;
+    }
+
+    /** 参数表内不允许出现可见性修饰符（全局函数/接口方法的提升参数直接报错）。 */
+    private function rejectPromotedParams(array $params, string $where): void
+    {
+        foreach ($params as $p) {
+            if ($p->vis !== null) {
+                $this->errHere($where . '的参数不能带可见性修饰符（属性提升仅限 __construct 参数，规范 12 章）');
+                return;
+            }
+        }
     }
 
     private function parseClassRest(bool $isStruct = false): object
@@ -443,6 +472,12 @@ trait ParserDeclTrait
                 $params = $this->parseParamList();
                 $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
                 $body = $this->parseBracedBlock();
+                if ($mnameTok->lit === '__construct' && !$isStatic) {
+                    // 构造器属性提升（规范 12 章）：提升参数 → 属性声明 + 构造体开头隐式赋值
+                    $body = $this->desugarPromotedParams($params, $body, $props, $mnameTok->pos);
+                } else {
+                    $this->rejectPromotedParams($params, $isStatic ? '静态方法' : '普通方法');
+                }
                 $method = new ClassMethod($vis, $isStatic, $mnameTok->lit, $params, $ret, $body);
                 $method->pos = $mnameTok->pos;
                 $methods[] = $method;
@@ -465,6 +500,49 @@ trait ParserDeclTrait
             $props[] = $prop;
         }
         return [$props, $methods, $classConsts];
+    }
+
+    /**
+     * 构造器属性提升（规范 12 章）：__construct(public string $name) ≡
+     * 声明 public string $name + 构造体开头隐式 $this->name = $name。
+     * 提升属性按声明顺序追加到类属性列表尾部；提升参数默认值同时作为属性默认值。
+     *
+     * @param list<Param> $params
+     * @param list<Stmt> $body
+     * @param list<ClassProp> $props
+     * @return list<Stmt>
+     */
+    private function desugarPromotedParams(array $params, array $body, array &$props, object $pos): array
+    {
+        $injected = [];
+        foreach ($params as $p) {
+            if ($p->vis === null) {
+                continue;
+            }
+            if ($p->typeRef === null) {
+                $this->errHere("提升参数 \${$p->name} 必须显式声明类型（提升即属性声明，属性必须有类型）");
+                continue;
+            }
+            if ($p->isVariadic) {
+                $this->errHere("可变参数 \${$p->name} 不能提升为属性");
+                continue;
+            }
+            $prop = new ClassProp($p->vis, false, $p->typeRef, $p->name, $p->hasDefault, $p->default);
+            $prop->pos = $p->pos;
+            $props[] = $prop;
+            // 隐式赋值节点全部携带位置（Checker/Gen 的诊断与 RC 路径依赖 pos 非 null）
+            $thisExpr = new ThisExpr();
+            $thisExpr->pos = $pos;
+            $varExpr = new VarExpr($p->name);
+            $varExpr->pos = $pos;
+            $assign = new AssignExpr(TokenKind::Eq, new PropFetch($thisExpr, $p->name), $varExpr);
+            $assign->pos = $pos;
+            $assign->target->pos = $pos;
+            $stmt = new ExprStmt($assign);
+            $stmt->pos = $pos;
+            $injected[] = $stmt;
+        }
+        return array_merge($injected, $body);
     }
 
     /**
