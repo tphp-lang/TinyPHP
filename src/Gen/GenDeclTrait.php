@@ -120,12 +120,12 @@ trait GenDeclTrait
         return null;
     }
 
-    /** C 参数列表（不含 self）。 */
+    /** C 参数列表（不含 self）；引用参数为指针（规范 16 章）。 */
     private function paramListC(FnSymbol $fn): string
     {
         $parts = [];
         foreach ($fn->params as $param) {
-            $parts[] = $this->cType($param->type) . ' ' . Names::localVar($param->name);
+            $parts[] = $this->cType($param->type) . ($param->byRef ? '* ' : ' ') . Names::localVar($param->name);
         }
         return implode(', ', $parts);
     }
@@ -350,7 +350,7 @@ trait GenDeclTrait
             $fn = $this->findMethodSym($class, $methodName);
             $params = [$this->cType($slotClass->code) . 'self'];
             foreach ($fn->params as $param) {
-                $params[] = $this->cType($param->type);
+                $params[] = $this->cType($param->type) . ($param->byRef ? '*' : '');
             }
             $this->w($this->cType($fn->ret) . ' (*' . $methodName . ')(' . implode(', ', $params) . ');');
         }
@@ -386,7 +386,7 @@ trait GenDeclTrait
         }
         $params = [$this->cType($slotClass->code)];
         foreach ($fn->params as $param) {
-            $params[] = $this->cType($param->type);
+            $params[] = $this->cType($param->type) . ($param->byRef ? '*' : '');
         }
         $ret = $this->cType($fn->ret);
         return '(' . $ret . ' (*)(' . implode(', ', $params) . '))';
@@ -509,7 +509,7 @@ trait GenDeclTrait
             foreach ($iface->orderedMethods() as $name => $sig) {
                 $params = ['void *self'];
                 foreach ($sig->params as $param) {
-                    $params[] = $this->cType($param->type);
+                    $params[] = $this->cType($param->type) . ($param->byRef ? '*' : '');
                 }
                 $this->w($this->cType($sig->ret) . ' (*' . $name . ')(' . implode(', ', $params) . ');');
             }
@@ -538,7 +538,7 @@ trait GenDeclTrait
                 foreach ($iface->orderedMethods() as $name => $sig) {
                     $impl = $this->findMethodImpl($class, $name);
                     $params = array_merge(['void *'], array_map(
-                        fn ($p) => $this->cType($p->type),
+                        fn ($p) => $this->cType($p->type) . ($p->byRef ? '*' : ''),
                         $sig->params,
                     ));
                     $cast = '(' . $this->cType($sig->ret) . ' (*)(' . implode(', ', $params) . '))';
@@ -632,7 +632,7 @@ trait GenDeclTrait
         $selfC = $this->cType($owner->code) . ($owner->isStruct ? '*' : '');
         $params = [$selfC . ' _self'];
         foreach ($fn->params as $param) {
-            $params[] = $this->cType($param->type) . ' ' . Names::localVar($param->name);
+            $params[] = $this->cType($param->type) . ($param->byRef ? '* ' : ' ') . Names::localVar($param->name);
         }
         return $this->cType($fn->ret) . ' ' . $name . '(' . implode(', ', $params) . ')';
     }

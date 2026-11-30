@@ -1,0 +1,9 @@
+// expect-error: 位运算
+
+// 规范 16 章：位运算（| ^ & << >>）暂未引入，出现即报错
+function main(): void
+{
+    $a = 1 | 2;
+    $b = 1 << 2;
+    println($a + $b);
+}

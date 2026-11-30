@@ -1,0 +1,13 @@
+// expect-error: string 不能取引用
+
+// 规范 16 章：string 不可变，修改必然产生新串
+function f(string &$s): void
+{
+    $s = "x";
+}
+
+function main(): void
+{
+    $a = "hi";
+    f($a);
+}

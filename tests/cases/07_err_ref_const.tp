@@ -1,0 +1,14 @@
+// expect-error: 不能引用常量
+
+// 规范 16 章：常量没有可写存储位置
+const LIMIT = 5;
+
+function f(int &$x): void
+{
+    $x = 1;
+}
+
+function main(): void
+{
+    f(LIMIT);
+}

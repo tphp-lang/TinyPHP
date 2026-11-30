@@ -276,10 +276,13 @@ trait GenRcTrait
 
     // ------------------------------------------------------------------ 参数
 
-    /** 函数入口：堆形参 incref（形参拥有自己的引用）。 */
+    /** 函数入口：堆形参 incref（形参拥有自己的引用）；引用参数是借用（调用方持有），不增引用。 */
     private function rcParamIncrefs(FnSymbol $fn): void
     {
         foreach ($fn->params as $param) {
+            if ($param->byRef) {
+                continue;
+            }
             if ($this->isHeapType($param->type)) {
                 $this->rcRefStmt(Names::localVar($param->name), $param->type);
             }
@@ -288,10 +291,13 @@ trait GenRcTrait
 
     /** 函数出口：堆形参与局部变量的 decref 由 rcCleanupReturn/rcScopeEnd 统一处理。 */
 
-    /** 形参登记到函数作用域。 */
+    /** 形参登记到函数作用域（引用参数不登记：其读写是调用方存储的借用，所有权不转移）。 */
     private function rcRegisterParams(FnSymbol $fn): void
     {
         foreach ($fn->params as $param) {
+            if ($param->byRef) {
+                continue;
+            }
             $this->rcDeclareLocal(Names::localVar($param->name), $param->type);
         }
     }

@@ -108,4 +108,64 @@ static int64_t tphp_cast_ifromf(double v, int64_t lo, int64_t hi)
     return t;
 }
 
+/*
+ * ++/-- 与复合赋值的整型溢出检查（规范 16 章：溢出 panic，不静默回绕）。
+ * 仅 i64/u64 需要——更窄的类型先拓宽到 64 位计算再做目标类型范围检查，无溢出可能。
+ */
+static int64_t tphp_add_i64(int64_t a, int64_t b)
+{
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
+        tphp_panic("integer overflow: 值超出 i64 范围");
+    }
+    return a + b;
+}
+static int64_t tphp_sub_i64(int64_t a, int64_t b)
+{
+    if ((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX + b)) {
+        tphp_panic("integer overflow: 值超出 i64 范围");
+    }
+    return a - b;
+}
+static int64_t tphp_mul_i64(int64_t a, int64_t b)
+{
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    if (b == -1) {
+        if (a == INT64_MIN) tphp_panic("integer overflow: 值超出 i64 范围");
+        return -a;
+    }
+    if (a > 0) {
+        if (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a) {
+            tphp_panic("integer overflow: 值超出 i64 范围");
+        }
+    } else {
+        if (b > 0 ? a < INT64_MIN / b : b < INT64_MAX / a) {
+            tphp_panic("integer overflow: 值超出 i64 范围");
+        }
+    }
+    return a * b;
+}
+static uint64_t tphp_add_u64(uint64_t a, uint64_t b)
+{
+    if (a > UINT64_MAX - b) {
+        tphp_panic("integer overflow: 值超出 u64 范围");
+    }
+    return a + b;
+}
+static uint64_t tphp_sub_u64(uint64_t a, uint64_t b)
+{
+    if (a < b) {
+        tphp_panic("integer overflow: 值超出 u64 范围");
+    }
+    return a - b;
+}
+static uint64_t tphp_mul_u64(uint64_t a, uint64_t b)
+{
+    if (b != 0 && a > UINT64_MAX / b) {
+        tphp_panic("integer overflow: 值超出 u64 范围");
+    }
+    return a * b;
+}
+
 #endif /* TPHP_PRELUDE_H */

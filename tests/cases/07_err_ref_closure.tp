@@ -1,0 +1,8 @@
+// expect-error: 闭包参数不支持引用
+
+// fn 类型签名（规范 04 章 fn(T): U）无法表达 &，闭包参数不支持引用
+function main(): void
+{
+    $f = fn (int &$x): int => $x + 1;
+    println($f(1));
+}

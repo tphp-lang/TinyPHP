@@ -1,0 +1,10 @@
+// expect-error: ?: 省略中段
+
+// 规范 16 章：?: 省略中段的三元不支持，写完整 ? :
+function main(): void
+{
+    $a = 1;
+    $b = 2;
+    $x = $a ?: $b;
+    println($x);
+}

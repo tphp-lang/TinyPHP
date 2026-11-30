@@ -314,8 +314,23 @@ trait ParserDeclTrait
                     $isVariadic = true;
                 }
                 $typeRef = $this->parseTypeRef();
+                // 引用参数（规范 16 章）：& 写在类型与变量名之间
+                $byRef = false;
+                if ($this->is(TokenKind::Amp)) {
+                    $this->next();
+                    $byRef = true;
+                    if ($typeRef->nullable) {
+                        $this->errHere('引用不能是可空类型（规范 16 章）');
+                    }
+                    if ($typeRef->name === 'string') {
+                        $this->errHere('string 不能取引用——不可变（规范 16 章）');
+                    }
+                }
                 if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
                     $isVariadic = true;
+                }
+                if ($byRef && $isVariadic) {
+                    $this->errHere('引用与可变参数不能组合（规范 16 章）');
                 }
                 if ($isVariadic && $seenVariadic) {
                     $this->errHere('可变参数只能是最后一个参数（只能有一个）');
@@ -325,6 +340,9 @@ trait ParserDeclTrait
                 $hasDefault = false;
                 $default = null;
                 if ($this->match(TokenKind::Eq)) {
+                    if ($byRef) {
+                        $this->errHere('引用参数不能带默认值（规范 16 章）');
+                    }
                     if ($isVariadic) {
                         $this->errHere('可变参数不能带默认值（实参个数本来就为零到多）');
                         $this->parseExpr();
@@ -333,7 +351,7 @@ trait ParserDeclTrait
                         $default = $this->parseExpr();
                     }
                 }
-                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis);
+                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis, $byRef);
                 if (!$this->match(TokenKind::Comma)) {
                     break;
                 }
@@ -596,15 +614,23 @@ trait ParserDeclTrait
     {
         $t = $this->peek();
         if ($t->kind !== TokenKind::Not) {
-            return $this->parseTypeRef();
+            $ref = $this->parseTypeRef();
+        } else {
+            $this->next();
+            if (!$this->peek()->kind->isTypeStart()) {
+                // `: !` 简写 = !void（后随函数体 / 抽象方法分号）
+                $ref = new TypeRef('void', null, false, true)->withPos($t->pos);
+            } else {
+                $inner = $this->parseTypeRef(afterBang: true);
+                $ref = new TypeRef($inner->name, $inner->elem, $inner->nullable, true, $inner->fnParams, $inner->fnRet)->withPos($t->pos);
+            }
         }
-        $this->next();
-        if (!$this->peek()->kind->isTypeStart()) {
-            // `: !` 简写 = !void（后随函数体 / 抽象方法分号）
-            return new TypeRef('void', null, false, true)->withPos($t->pos);
+        if ($this->is(TokenKind::Amp)) {
+            // 规范 16 章：不能返回引用
+            $this->errHere('不能返回引用（规范 16 章）');
+            $this->next();
         }
-        $ref = $this->parseTypeRef(afterBang: true);
-        return new TypeRef($ref->name, $ref->elem, $ref->nullable, true, $ref->fnParams, $ref->fnRet)->withPos($t->pos);
+        return $ref;
     }
 
     /** 单个类型主单元：内置关键字 / fn 类型 / 括号组合 / 类名。 */

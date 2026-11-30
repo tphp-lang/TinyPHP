@@ -47,12 +47,13 @@ use Tphp\Token\Token;
 use Tphp\Token\TokenKind;
 
 /**
- * 表达式解析（优先级爬升）。
+ * 表达式解析（优先级爬升，规范 16 章 14 级优先级表）。
  *
  * 优先级从低到高：
- *   赋值 → 管道 |> → 三元 → || → && → | → ^ → & → == != → < > <= >=
- *   → << >> → . + - → * / % → 前缀一元 → ** → 后缀
- * （** 右结合且高于前缀一元，与 PHP 一致：-2**2 === -(2**2)）
+ *   赋值(14) → 管道 |>(12) / or(13) → 三元(11) → ||(10) → &&(9)
+ *   → == !=(8) → < > <= >= in !in(7) → + -(5) → * / %(4)
+ *   → 前缀一元(2) → 后缀(1)
+ * 已移除的运算符（位运算 / ** / . 拼接 / ?:）在出现处报错并给替代提示。
  */
 trait ParserExprTrait
 {
@@ -62,6 +63,21 @@ trait ParserExprTrait
         TokenKind::AmpEq, TokenKind::PipeEq, TokenKind::CaretEq, TokenKind::ShlEq,
         TokenKind::ShrEq,
     ];
+
+    /** 规范 16 章未定义的复合赋值：出现即报错（保留在 ASSIGN_OPS 中以便定位与恢复）。 */
+    private function rejectAssignMsg(TokenKind $kind): ?string
+    {
+        return match ($kind) {
+            TokenKind::PowEq => '**= 幂运算（规范 16 章：用标准库函数）',
+            TokenKind::DotEq => '.= 字符串拼接（规范 16 章：字符串拼接用 +）',
+            TokenKind::AmpEq => '&= 位运算（规范 16 章：暂未引入，用标准库函数）',
+            TokenKind::PipeEq => '|= 位运算（规范 16 章：暂未引入，用标准库函数）',
+            TokenKind::CaretEq => '^= 位运算（规范 16 章：暂未引入，用标准库函数）',
+            TokenKind::ShlEq => '<<= 位运算（规范 16 章：暂未引入）',
+            TokenKind::ShrEq => '>>= 位运算（规范 16 章：暂未引入）',
+            default => null,
+        };
+    }
 
     /** 管道右值解析深度：>0 时调用参数中的 ## 是占位符。 */
     private int $pipeRhsDepth = 0;
@@ -76,6 +92,13 @@ trait ParserExprTrait
         $left = $this->parsePipe();
         $kind = $this->peekKind();
         if (in_array($kind, self::ASSIGN_OPS, true)) {
+            $rej = $this->rejectAssignMsg($kind);
+            if ($rej !== null) {
+                $this->errHere('不支持 ' . $rej);
+                $this->next();
+                $value = $this->parseAssign(); // 错误恢复：继续按赋值解析右值
+                return $this->at(new AssignExpr(TokenKind::Eq, $left, $value), $left->pos);
+            }
             $this->next();
             $this->checkAssignTarget($left);
             $value = $this->parseAssign(); // 右结合
@@ -126,12 +149,13 @@ trait ParserExprTrait
         return $left;
     }
 
-    /** or 左侧必须是「可能失败的表达式」的句法形态：调用/成员访问/下标/new 或裸名。 */
+    /** or 左侧必须是「可能失败的表达式」的句法形态：调用/成员访问/下标/new/裸名，或完整三元
+     *（规范 16 章：`$a ? $b : $c or { $d }` 解析为 `(三元) or`，or 在表达式末位即合法）。 */
     private function orAttachable(Expr $e): bool
     {
         return $e instanceof CallExpr || $e instanceof MethodCall || $e instanceof StaticCall
             || $e instanceof NewExpr || $e instanceof InvokeExpr || $e instanceof VarExpr
-            || $e instanceof PropFetch || $e instanceof IndexExpr;
+            || $e instanceof PropFetch || $e instanceof IndexExpr || $e instanceof TernaryExpr;
     }
 
     /** 把管道左值插入右侧调用首参；右侧必须是调用形式（or 块先解包再回包）。 */
@@ -192,6 +216,12 @@ trait ParserExprTrait
     {
         $cond = $this->parseBinary(1);
         if ($this->match(TokenKind::Question)) {
+            if ($this->is(TokenKind::Colon)) {
+                // ?: 省略中段（规范 16 章不支持的运算符）：报错并按完整三元恢复
+                $this->errHere('不支持 ?: 省略中段的三元（写完整 ? :，规范 16 章）');
+                $this->next(); // :
+                return $this->parseTernary();
+            }
             $then = $this->parseTernary();
             $this->expect(TokenKind::Colon, "':'");
             $else = $this->parseTernary();
@@ -202,20 +232,33 @@ trait ParserExprTrait
 
     private function binPrec(TokenKind $kind): int
     {
+        // 数字越大绑定越紧；对应规范 16 章级别：||10 < &&9 < ==8 < 比较7 < +−5 < * / %4
+        // 位运算（| ^ & << >>）、. 拼接、** 已移除——出现处由 parseBinary 报错
         return match ($kind) {
             TokenKind::OrOr => 1,
             TokenKind::AndAnd => 2,
-            TokenKind::Pipe => 3,
-            TokenKind::Caret => 4,
-            TokenKind::Amp => 5,
             TokenKind::EqEq, TokenKind::NotEq => 6,
             TokenKind::Lt, TokenKind::Gt, TokenKind::LtEq, TokenKind::GtEq,
             TokenKind::KwIn, TokenKind::NotIn => 7, // 成员判断与比较同级（规范 16 章优先级 7）
-            TokenKind::Shl, TokenKind::Shr => 8,
-            TokenKind::Dot, TokenKind::Plus, TokenKind::Minus => 9,
+            TokenKind::Plus, TokenKind::Minus => 9,
             TokenKind::Star, TokenKind::Slash, TokenKind::Percent => 10,
             TokenKind::KwInstanceof => 11, // 高于乘除、低于前缀一元（PHP 优先级）
             default => 0,
+        };
+    }
+
+    /** 规范 16 章已移除的二元运算符 → 报错文案（含替代写法提示）。 */
+    private function rejectBinaryMsg(TokenKind $kind): ?string
+    {
+        return match ($kind) {
+            TokenKind::Pipe => '不支持位运算 |（规范 16 章：暂未引入，用标准库函数）',
+            TokenKind::Caret => '不支持位运算 ^（规范 16 章：暂未引入，用标准库函数）',
+            TokenKind::Amp => '不支持位运算 &（规范 16 章：暂未引入，用标准库函数；& 单独出现是取引用）',
+            TokenKind::Shl => '不支持位运算 <<（规范 16 章：暂未引入）',
+            TokenKind::Shr => '不支持位运算 >>（规范 16 章：暂未引入）',
+            TokenKind::Dot => '不支持 . 字符串拼接（规范 16 章：字符串拼接用 +）',
+            TokenKind::Pow => '不支持 ** 幂运算（规范 16 章：用标准库函数）',
+            default => null,
         };
     }
 
@@ -231,8 +274,18 @@ trait ParserExprTrait
                 $this->next();
                 continue;
             }
-            // `!in` 成员判断：`!` 紧跟 `in` 组合为二元运算（优先级同比较，规范 16 章）
-            if ($this->peekKind() === TokenKind::Not && $this->peekKindAt(1) === TokenKind::KwIn) {
+            // 已移除的运算符：报错并吞掉右操作数保持解析同步
+            $rej = $this->rejectBinaryMsg($this->peekKind());
+            if ($rej !== null) {
+                $this->errHere($rej);
+                $this->next();
+                $this->parseUnary();
+                continue;
+            }
+            // `!in` 成员判断：`!` 紧跟 `in` 组合为二元运算（优先级同比较，规范 16 章）；
+            // 仅在比较级可用（minPrec > 7 时不得抢占更紧的上下文，如 `$a + $b !in $c`）
+            if ($this->peekKind() === TokenKind::Not && $this->peekKindAt(1) === TokenKind::KwIn
+                && $minPrec <= 7) {
                 $this->next();
                 $this->next();
                 $right = $this->parseBinary(8);
@@ -278,25 +331,19 @@ trait ParserExprTrait
     private function parseUnary(): Expr
     {
         $kind = $this->peekKind();
+        if ($kind === TokenKind::Amp) {
+            // & 取引用只在参数声明处标注（规范 16 章：调用处不写 &、无引用变量）
+            $this->next();
+            $this->errHere('引用写在参数声明处（int &$x）；调用处与表达式中不写 &（规范 16 章）');
+            return $this->parseUnary();
+        }
         if (in_array($kind, [TokenKind::Minus, TokenKind::Plus, TokenKind::Not,
             TokenKind::Tilde, TokenKind::Inc, TokenKind::Dec], true)) {
             $t = $this->next();
             $operand = $this->parseUnary();
             return $this->at(new UnaryExpr($kind, $operand), $t->pos);
         }
-        return $this->parsePower();
-    }
-
-    /** 幂运算：右结合，绑定紧于前缀一元。 */
-    private function parsePower(): Expr
-    {
-        $base = $this->parsePostfix();
-        if ($this->peekKind() === TokenKind::Pow) {
-            $this->next();
-            $right = $this->parseUnary(); // 允许 2 ** -3
-            return $this->at(new BinaryExpr(TokenKind::Pow, $base, $right), $base->pos);
-        }
-        return $base;
+        return $this->parsePostfix();
     }
 
     private function parsePostfix(): Expr
@@ -387,6 +434,7 @@ trait ParserExprTrait
         $pos = $this->peek()->pos;
         $this->expect(TokenKind::KwFunction, "'function'");
         $params = $this->parseParamList();
+        $this->rejectClosureRefParams($params);
         $captures = [];
         if ($this->match(TokenKind::KwUse)) {
             $this->expect(TokenKind::Lparen, "'('");
@@ -410,6 +458,7 @@ trait ParserExprTrait
         $pos = $this->peek()->pos;
         $this->expect(TokenKind::KwFn, "'fn'");
         $params = $this->parseParamList();
+        $this->rejectClosureRefParams($params);
         $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $this->expect(TokenKind::FatArrow, "'=>'");
         if ($this->is(TokenKind::Lbrace)) {
@@ -420,6 +469,17 @@ trait ParserExprTrait
         $rs = new ReturnStmt($expr);
         $rs->pos = $expr->pos;
         return $this->at(new ClosureExpr($params, $ret, [$rs], [], true), $pos);
+    }
+
+    /** 闭包参数不支持引用：fn 类型签名（规范 04 章 fn(T): U）无法表达 &，按规范未定义处理。 */
+    private function rejectClosureRefParams(array $params): void
+    {
+        foreach ($params as $p) {
+            if ($p->byRef) {
+                $this->errHere('闭包参数不支持引用（fn 类型签名无法表达 &，规范 04/16 章未定义）');
+                return;
+            }
+        }
     }
 
     private function parseStaticAccess(string $class, ?Pos $pos): Expr

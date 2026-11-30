@@ -1,0 +1,90 @@
+// expect:
+// 14
+// 5
+// true
+// 3
+// -3
+// 3.5
+// abcd
+// age = 42
+// true
+// true
+// true
+// even
+// 5
+// 6
+// 6
+// 6
+// 5
+// 3
+// 15
+// 12
+// 24
+// 6
+// 1
+// true
+// true
+// -1
+// 3
+
+// 阶段 7 冒烟：优先级（规范 16 章 14 级）、string + 拼接、整除截断、
+// 自增自减、复合赋值、比较与一元运算
+
+function main(): void
+{
+    // 优先级与结合性
+    println(2 + 3 * 4);                  // 14：乘法优先
+    println(10 - 2 - 3);                 // 5：左结合
+    println(1 + 2 == 3 && 4 > 2);        // true：比较先于逻辑
+
+    // 整除向零截断（规范 16 章）
+    println(7 / 2);                      // 3
+    println(-7 / 2);                     // -3
+    println(7.0 / 2);                    // 3.5：浮点参与得浮点
+
+    // string + 拼接（规范 06/16 章：与数值混合须显式转换，转换函数随阶段 8 落地）
+    println("ab" + "cd");                // abcd
+    println("age = " + "42");            // age = 42
+
+    // 比较：数值混合提升、字符串字节序
+    println(1 == 1.0);                   // true
+    println(1 < 1.5);                    // true
+    println("abc" < "abd");              // true
+
+    // 三元（右结合，高于赋值）
+    $n = 4;
+    println($n % 2 == 0 ? "even" : "odd"); // even
+
+    // 自增自减：前缀/后缀（规范 16 章表格）
+    $i = 5;
+    println($i++);                       // 5（旧值）
+    println($i);                         // 6
+    $j = 5;
+    println(++$j);                       // 6（新值）
+    println($j);                         // 6
+    $k = 5;
+    println($k--);                       // 5
+    println(--$k);                       // 3
+
+    // 复合赋值
+    $m = 10;
+    $m += 5;
+    println($m);                         // 15
+    $m -= 3;
+    println($m);                         // 12
+    $m *= 2;
+    println($m);                         // 24
+    $m /= 4;
+    println($m);                         // 6
+    $m %= 5;
+    println($m);                         // 1
+
+    // !in 优先级与比较同级（比加减松）：(1 + 1) !in [5]
+    println(1 + 1 !in [5]);              // true
+
+    // 一元运算
+    println(!false);                     // true
+    println(~0);                         // -1
+    $a = $b = 3;                         // 赋值右结合
+    println($a);                         // 3
+}

@@ -1,0 +1,9 @@
+// expect-panic: integer overflow
+
+// 规范 16 章：自增自减溢出 panic（u8 上限 255）
+function main(): void
+{
+    $m:u8 = 255;
+    $m++;
+    println($m);
+}

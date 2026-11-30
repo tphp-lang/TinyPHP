@@ -1,0 +1,98 @@
+// expect:
+// 2
+// 2
+// 2
+// 1
+// 15
+// 7
+// 9
+// 2
+// 42
+
+// 阶段 7 冒烟：引用参数（规范 16 章）—— 声明处标 &，调用处不写 &，
+// 实参必须是可写存储位置；修改反映到调用方
+
+function demo(int &$num): int
+{
+    $num++;
+    return $num;
+}
+
+function swap(int &$a, int &$b): void
+{
+    $t = $a;
+    $a = $b;
+    $b = $t;
+}
+
+function addTo(int &$v, int $d): void
+{
+    $v = $v + $d;
+}
+
+function replace(int[] &$a): void
+{
+    // 引用类型经引用重赋值：调用方变量被整体替换（RC 正确性由 leaks=0 断言）
+    $a = [7, 8];
+}
+
+class Counter
+{
+    public function __construct(public int $n = 0)
+    {
+    }
+
+    public function bump(int &$by): void
+    {
+        $by = $by + $this->n;
+    }
+}
+
+function main(): void
+{
+    // 经典用法：修改调用方变量
+    $a = 1;
+    println(demo($a));                   // 2
+    println($a);                         // 2
+
+    // 交换
+    $x = 1;
+    $y = 2;
+    swap($x, $y);
+    println($x);                         // 2
+    println($y);                         // 1
+
+    // 数组元素是存储位置
+    $arr:int[] = [10, 20];
+    addTo($arr[0], 5);
+    println($arr[0]);                    // 15
+
+    // 属性是存储位置 + 方法引用参数
+    $c = new Counter(3);
+    addTo($c->n, 4);
+    println($c->n);                      // 7
+    $d = 2;
+    $c->bump($d);
+    println($d);                         // 9（2 + n=7）
+
+    // 引用类型参数（数组本身是引用语义，& 允许但冗余——这里验证重赋值语义）
+    $m:int[] = [1];
+    replace($m);
+    println(len($m));                    // 2
+
+    // 结构体字段是存储位置
+    $p = Point{x: 40.0, y: 2.0};
+    addX($p, 2.0);
+    println($p->x);                      // 42
+}
+
+struct Point
+{
+    public float $x;
+    public float $y;
+}
+
+function addX(Point &$p, float $d): void
+{
+    $p->x = $p->x + $d;
+}

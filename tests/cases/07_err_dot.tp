@@ -1,0 +1,8 @@
+// expect-error: 字符串拼接
+
+// 规范 16 章：. 拼接已删除，字符串拼接用 +
+function main(): void
+{
+    $s = "a" . "b";
+    println($s);
+}

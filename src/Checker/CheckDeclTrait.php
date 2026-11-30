@@ -568,6 +568,7 @@ trait CheckDeclTrait
                 }
             }
             $sym = new ParamSymbol($type, $param->name, $param->hasDefault, $param->default, $param->typeRef->pos);
+            $sym->byRef = $param->byRef;
             if ($param->isVariadic) {
                 if ($type === Type::NONE || $type === Type::I_VOID || $this->table->isNullable($type)) {
                     $this->error('可变参数类型无效（不能是 void / 可空类型）', $param->typeRef->pos);
@@ -832,6 +833,7 @@ trait CheckDeclTrait
 
         foreach ($fn->params as $param) {
             $sym = new VarSymbol($param->name, $param->type, $param->pos);
+            $sym->byRef = $param->byRef;
             if (isset($this->boxedNames[$param->name])) {
                 $sym->boxed = true;
                 $param->boxed = true;

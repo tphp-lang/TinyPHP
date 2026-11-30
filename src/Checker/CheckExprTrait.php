@@ -883,6 +883,16 @@ trait CheckExprTrait
         if ($fn === null || $fn->isBuiltin) {
             return; // 未定义 / 内置函数不可作值传递（规范 04 章）→ checkName 原路径报错
         }
+        foreach ($fn->params as $p) {
+            if ($p->byRef) {
+                $this->error(
+                    "函数 {$arg->name}() 带引用参数，不能作 fn 类型值（fn 类型签名无法表达 &，规范 04/16 章）",
+                    $arg->pos,
+                );
+                $arg->fnAdapterFailed = true;
+                return;
+            }
+        }
         $params = $this->table->fnParamsOf($fnType);
         $ret = $this->table->fnRetOf($fnType);
         if (count($fn->params) !== count($params)) {
@@ -1253,17 +1263,16 @@ trait CheckExprTrait
         $table = $this->table;
 
         switch ($op) {
-            case TokenKind::Pow:
-                if ($lt === Type::I_INT && $rt === Type::I_INT) {
-                    return Type::I_INT;
-                }
-                if ($table->isNumeric($lt) && $table->isNumeric($rt)) {
-                    return Type::I_F64;
-                }
-                $this->error('幂运算只支持 int 与浮点类型', $e->pos);
-                return Type::NONE;
-
             case TokenKind::Plus:
+                if ($table->isArray($lt) || $table->isArray($rt)) {
+                    // 规范 16 章：数组 + 拼接已移除（同名运算符语义反转会静默产出错误结果）
+                    $this->error(
+                        '数组不支持 +（规范 16 章：$a->concat($b) 返回新数组 / $a->pushAll($b) 原地追加）',
+                        $e->pos,
+                    );
+                    return Type::NONE;
+                }
+                // fallthrough
             case TokenKind::Minus:
             case TokenKind::Star:
             case TokenKind::Slash:
@@ -1272,7 +1281,9 @@ trait CheckExprTrait
                         return Type::I_STRING; // string + string = 拼接（规范 06/16 章）
                     }
                     $this->error(
-                        'string 与数值不互相转换，需显式 strval()（规范 16 章）',
+                        $op === TokenKind::Plus
+                            ? 'string 与数值不互相转换，需显式 strval()（规范 16 章）'
+                            : 'string 只能用 + 拼接，不能参与算术运算（规范 16 章）',
                         $e->pos,
                     );
                     return Type::NONE;
@@ -1284,13 +1295,6 @@ trait CheckExprTrait
                     return $this->numericPromoteExpr($lt, $e->left, $rt, $e->right);
                 }
                 $this->error('取模运算只支持整数类型', $e->pos);
-                return Type::NONE;
-
-            case TokenKind::Dot:
-                if ($table->isScalar($lt) && $table->isScalar($rt)) {
-                    return Type::I_STRING;
-                }
-                $this->error('拼接只支持标量与字符串', $e->pos);
                 return Type::NONE;
 
             case TokenKind::EqEq:
@@ -1363,17 +1367,6 @@ trait CheckExprTrait
                     return Type::I_BOOL;
                 }
                 $this->error('逻辑运算只支持 bool', $e->pos);
-                return Type::NONE;
-
-            case TokenKind::Amp:
-            case TokenKind::Pipe:
-            case TokenKind::Caret:
-            case TokenKind::Shl:
-            case TokenKind::Shr:
-                if ($table->isIntLike($lt) && $table->isIntLike($rt)) {
-                    return $this->numericPromote($lt, $rt);
-                }
-                $this->error('位运算只支持整数类型', $e->pos);
                 return Type::NONE;
 
             default:
@@ -1520,16 +1513,6 @@ trait CheckExprTrait
         $common = match ($e->op) {
             TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq, TokenKind::SlashEq, TokenKind::PercentEq =>
                 $this->requireNumericPair($targetType, $e->target, $vt, $e->value, $e->pos),
-            TokenKind::DotEq => $this->table->isString($targetType) && $this->table->isScalar($vt)
-                ? Type::I_STRING
-                : Type::NONE,
-            TokenKind::AmpEq, TokenKind::PipeEq, TokenKind::CaretEq, TokenKind::ShlEq, TokenKind::ShrEq =>
-                ($this->table->isIntLike($targetType) && $this->table->isIntLike($vt))
-                    ? $this->numericPromoteExpr($targetType, $e->target, $vt, $e->value)
-                    : Type::NONE,
-            TokenKind::PowEq => ($targetType === Type::I_INT && $vt === Type::I_INT)
-                ? Type::I_INT
-                : (($this->table->isNumeric($targetType) && $this->table->isNumeric($vt)) ? Type::I_F64 : Type::NONE),
             default => Type::NONE,
         };
         if ($common === Type::NONE || !$this->assignable($targetType, $common)) {
@@ -1911,6 +1894,25 @@ trait CheckExprTrait
                     $this->adaptNamedFn($args[$i], $param->type);
                 }
                 $at = $this->checkExpr($args[$i]);
+                if ($param->byRef) {
+                    // 引用实参必须是可写存储位置（规范 16 章：只能传变量）
+                    $a = $args[$i];
+                    if ($a instanceof NameExpr) {
+                        $this->error('不能引用常量（规范 16 章）', $a->pos);
+                    } elseif (!($a instanceof VarExpr || $a instanceof PropFetch
+                        || $a instanceof IndexExpr || $a instanceof StaticProp)) {
+                        $this->error('引用参数的实参必须是变量、数组元素或属性——表达式没有存储位置（规范 16 章）', $a->pos);
+                    }
+                    // 引用不支持隐式转换：取址要求实参类型与形参完全一致（否则 C 指针类型不匹配）
+                    if ($at !== $param->type && $at !== Type::NONE) {
+                        $this->error(
+                            '引用参数要求实参与形参类型一致（引用不支持隐式转换）：期望 '
+                            . $this->table->displayName($param->type) . '，得到 '
+                            . $this->table->displayName($at),
+                            $a->pos,
+                        );
+                    }
+                }
                 if (!$this->assignableExpr($param->type, $args[$i])) {
                     $this->error(
                         "'{$fn->name}()' 第 " . ($i + 1) . " 个参数类型不匹配：期望 "

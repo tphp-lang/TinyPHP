@@ -1,0 +1,12 @@
+// expect-error: 表达式没有存储位置
+
+// 规范 16 章：引用实参必须是变量、数组元素或属性
+function f(int &$x): void
+{
+    $x = 1;
+}
+
+function main(): void
+{
+    f(1 + 2);
+}

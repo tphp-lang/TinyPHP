@@ -395,6 +395,7 @@ final class Checker
         // 影子叠加在真实符号/外层影子之上：继承与存储布局相关的标记，避免丢失盒子/闭包信息
         if ($old !== null) {
             $sym->boxed = $old->boxed;
+            $sym->byRef = $old->byRef;
             $sym->isCapture = $old->isCapture;
             $sym->closureFn = $old->closureFn;
         }

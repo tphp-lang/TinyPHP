@@ -1,0 +1,12 @@
+// expect-error: 不能返回引用
+
+// 规范 16 章：引用生命周期只在调用期间，不能返回
+function f(): int &
+{
+    return 1;
+}
+
+function main(): void
+{
+    println(f());
+}

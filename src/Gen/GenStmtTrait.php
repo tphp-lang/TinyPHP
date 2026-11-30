@@ -162,8 +162,9 @@ trait GenStmtTrait
             return;
         }
         if ($e->op === TokenKind::Eq && $target instanceof \Tphp\Ast\expr\VarExpr
+            && !($target->sym !== null && $target->sym->byRef)
             && $this->rcScopeFind(Names::localVar($target->name)) === null) {
-            // 推断声明的 C 落地
+            // 推断声明的 C 落地（引用参数不是新声明：其 C 存储已由签名给出指针）
             $lv = Names::localVar($target->name);
             $ctype = $this->cType($e->type);
             $this->w($ctype . ' ' . $lv . ' = ' . $this->genExpr($e->value) . ';');

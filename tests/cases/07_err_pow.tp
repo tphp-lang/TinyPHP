@@ -1,0 +1,8 @@
+// expect-error: 幂运算
+
+// 规范 16 章：** 幂运算用标准库函数
+function main(): void
+{
+    $x = 2 ** 3;
+    println($x);
+}

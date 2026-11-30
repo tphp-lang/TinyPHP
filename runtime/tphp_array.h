@@ -95,6 +95,14 @@ static void tphp_arr_bounds(Array *a, int32_t i)
     }
 }
 
+/* 元素存储地址（引用参数 f($arr[i]) 用，规范 16 章）：越界 panic，与读写入口同一检查。
+ * 调用方写穿只读标记的风险由调用点的 tphp_arr_write_check 前置拦截（规范 07 章）。 */
+static void *tphp_arr_elem_ptr(Array *a, int32_t i)
+{
+    tphp_arr_bounds(a, i);
+    return (char *)a->data + (size_t)i * (size_t)a->element_size;
+}
+
 /* ---------------------------------------------------------------- 追加 */
 
 static Array *tphp_arr_push_int(Array *a, int32_t v) { return tphp_arr_push(a, &v); }

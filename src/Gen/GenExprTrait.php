@@ -329,17 +329,15 @@ trait GenExprTrait
     {
         $op = $e->op;
         $l = $this->genExpr($e->left);
-        $r = $this->genExpr($e->right);
+        // in/!in 容器是新鲜堆值产生式（如字面量数组）：hoist 入临时、语句尾释放，否则泄漏
+        $r = (($op === TokenKind::KwIn || $op === TokenKind::NotIn)
+            && $this->isFreshProducer($e->right) && $this->isHeapType($e->right->type))
+            ? $this->rcHoist($e->right)
+            : $this->genExpr($e->right);
         $lt = $e->left->type;
         $rt = $e->right->type;
 
         switch ($op) {
-            case TokenKind::Pow:
-                if ($lt === Type::I_INT && $rt === Type::I_INT) {
-                    return 'tphp_int_pow(' . $l . ', ' . $r . ')';
-                }
-                return 'pow((double)(' . $l . '), (double)(' . $r . '))';
-
             case TokenKind::Slash:
             case TokenKind::Percent:
                 // 整数除法/取模：右值为 0 在 C 下是硬件异常/UB，插 panic 检查
@@ -352,9 +350,6 @@ trait GenExprTrait
                         . $msg . '"); } (' . $ct . ')(' . $l . ') ' . $this->opText($op) . ' __d; })';
                 }
                 return '((' . $l . ') ' . $this->opText($op) . ' (' . $r . '))';
-
-            case TokenKind::Dot:
-                return 'tphp_str_concat(' . $this->toStrExpr($l, $lt) . ', ' . $this->toStrExpr($r, $rt) . ')';
 
             case TokenKind::EqEq:
                 if ($this->table->isInterface($lt) || $this->table->isInterface($rt)) {
@@ -896,11 +891,6 @@ trait GenExprTrait
             TokenKind::Star => '*',
             TokenKind::Slash => '/',
             TokenKind::Percent => '%',
-            TokenKind::Amp => '&',
-            TokenKind::Pipe => '|',
-            TokenKind::Caret => '^',
-            TokenKind::Shl => '<<',
-            TokenKind::Shr => '>>',
             TokenKind::Lt => '<',
             TokenKind::Gt => '>',
             TokenKind::LtEq => '<=',
@@ -916,12 +906,58 @@ trait GenExprTrait
             TokenKind::StarEq => '*=',
             TokenKind::SlashEq => '/=',
             TokenKind::PercentEq => '%=',
-            TokenKind::AmpEq => '&=',
-            TokenKind::PipeEq => '|=',
-            TokenKind::CaretEq => '^=',
-            TokenKind::ShlEq => '<<=',
-            TokenKind::ShrEq => '>>=',
             default => '?',
+        };
+    }
+
+    /** 整型溢出防护的边界信息（规范 16 章：++/-- 与复合赋值溢出 panic）；非整型返回 null。 */
+    private function intLimits(int $type): ?array
+    {
+        return match ($type) {
+            Type::I_I8 => ['ct' => 'int8_t', 'min' => 'INT8_MIN', 'max' => 'INT8_MAX', 'name' => 'i8', 'signed' => true],
+            Type::I_I16 => ['ct' => 'int16_t', 'min' => 'INT16_MIN', 'max' => 'INT16_MAX', 'name' => 'i16', 'signed' => true],
+            Type::I_I32 => ['ct' => 'int32_t', 'min' => 'INT32_MIN', 'max' => 'INT32_MAX', 'name' => 'i32', 'signed' => true],
+            Type::I_I64 => ['ct' => 'int64_t', 'min' => 'INT64_MIN', 'max' => 'INT64_MAX', 'name' => 'i64', 'signed' => true],
+            Type::I_U8 => ['ct' => 'uint8_t', 'min' => '0', 'max' => 'UINT8_MAX', 'name' => 'u8', 'signed' => false],
+            Type::I_U16 => ['ct' => 'uint16_t', 'min' => '0', 'max' => 'UINT16_MAX', 'name' => 'u16', 'signed' => false],
+            Type::I_U32 => ['ct' => 'uint32_t', 'min' => '0', 'max' => 'UINT32_MAX', 'name' => 'u32', 'signed' => false],
+            Type::I_U64 => ['ct' => 'uint64_t', 'min' => '0', 'max' => 'UINT64_MAX', 'name' => 'u64', 'signed' => false],
+            default => null,
+        };
+    }
+
+    /**
+     * 生成 `__r = checked(a <op> b)` 的 C 语句文本（含溢出检查），$rVar 已由调用方声明为
+     * int64_t（有符号）/ uint64_t（无符号）。窄于 64 位的类型拓宽计算后做目标类型范围检查；
+     * i64/u64 直接走专用检查助手（更窄类型在 64 位域内不可能溢出）。
+     */
+    private function checkedIntOpStmt(string $rVar, int $type, string $a, string $op, string $b): string
+    {
+        $lim = $this->intLimits($type);
+        if ($type === Type::I_I64) {
+            $fn = ['+' => 'tphp_add_i64', '-' => 'tphp_sub_i64', '*' => 'tphp_mul_i64'][$op];
+            return $rVar . ' = ' . $fn . '(' . $a . ', ' . $b . ');';
+        }
+        if ($type === Type::I_U64) {
+            $fn = ['+' => 'tphp_add_u64', '-' => 'tphp_sub_u64', '*' => 'tphp_mul_u64'][$op];
+            return $rVar . ' = ' . $fn . '((uint64_t)(' . $a . '), (uint64_t)(' . $b . '));';
+        }
+        $wide = $lim['signed'] ? 'int64_t' : 'uint64_t';
+        $stmt = $rVar . ' = (' . $wide . ')(' . $a . ') ' . $op . ' (' . $wide . ')(' . $b . ');';
+        $cond = $lim['signed']
+            ? '(' . $rVar . ' < ' . $lim['min'] . ' || ' . $rVar . ' > ' . $lim['max'] . ')'
+            : '(' . $rVar . ' > ' . $lim['max'] . ')';
+        return $stmt . ' if (' . $cond . ') { tphp_panic("integer overflow: 值超出 '
+            . $lim['name'] . ' 范围"); }';
+    }
+
+    /** 复合赋值运算符 → 二元运算符字符（溢出防护计算用；/ % 走既有除零路径）。 */
+    private function compoundOpChar(TokenKind $op): string
+    {
+        return match ($op) {
+            TokenKind::PlusEq => '+',
+            TokenKind::MinusEq => '-',
+            default => '*',
         };
     }
 
@@ -940,37 +976,58 @@ trait GenExprTrait
         };
     }
 
-    /** 自增自减：变量直接生成，数组元素走 get/set 对（带越界检查）。 */
+    /** 自增自减：变量直接生成，数组元素走 get/set 对（带越界检查）；整型溢出 panic（规范 16 章）。 */
     private function genIncDec(Expr $target, TokenKind $op, bool $prefix): string
     {
-        $text = $this->opText($op);
-        $delta = $op === TokenKind::Inc ? ' + 1' : ' - 1';
+        $delta = $op === TokenKind::Inc ? '+' : '-';
 
         if ($target instanceof IndexExpr) {
             $base = $this->genExpr($target->base);
             $idx = $this->genExpr($target->index);
             $elem = $this->table->arrayElemOf($target->base->type);
             if ($elem === Type::I_INT) {
-                if ($prefix) {
-                    return '({ tphp_arr_set_int(' . $base . ', ' . $idx
-                        . ', tphp_arr_get_int(' . $base . ', ' . $idx . ')' . $delta . '); '
-                        . 'tphp_arr_get_int(' . $base . ', ' . $idx . '); })';
-                }
+                // i32 元素：拓宽计算 + 范围检查（C 下有符号溢出是 UB）
                 return '({ int32_t __old = tphp_arr_get_int(' . $base . ', ' . $idx . '); '
-                    . 'tphp_arr_set_int(' . $base . ', ' . $idx . ', __old' . $delta . '); __old; })';
+                    . 'int64_t __r = (int64_t)__old ' . $delta . ' 1; '
+                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: 值超出 i32 范围"); } '
+                    . 'tphp_arr_set_int(' . $base . ', ' . $idx . ', (int32_t)__r); '
+                    . ($prefix ? '__r; })' : '__old; })');
             }
-            // 其余标量元素：raw 读取 + 写回
+            $lim = $this->intLimits($elem);
+            if ($lim !== null) {
+                // 其余整型元素（raw 存储）：同样拓宽检查
+                $decl = $lim['signed'] ? 'int64_t' : 'uint64_t';
+                return '({ ' . $lim['ct'] . ' __old; tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__old); '
+                    . $decl . ' __r; '
+                    . $this->checkedIntOpStmt('__r', $elem, '__old', $delta, '1') . ' '
+                    . $lim['ct'] . ' __nv = (' . $lim['ct'] . ')__r; '
+                    . 'tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__nv); '
+                    . ($prefix ? '__nv; })' : '__old; })');
+            }
+            // 非整型标量元素：raw 读取 + 写回
             $ctype = $this->elemCType($elem);
             $get = 'tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__v)';
             if ($prefix) {
-                return '({ ' . $ctype . ' __v; ' . $get . '; __v = __v' . $delta . '; '
+                return '({ ' . $ctype . ' __v; ' . $get . '; __v = __v' . ($delta === '+' ? ' + 1' : ' - 1') . '; '
                     . 'tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__v); __v; })';
             }
             return '({ ' . $ctype . ' __v; ' . $get . '; ' . $ctype . ' __old = __v; '
-                . '__v = __v' . $delta . '; tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__v); __old; })';
+                . '__v = __v' . ($delta === '+' ? ' + 1' : ' - 1') . '; tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__v); __old; })';
         }
 
         $lv = $this->genLValue($target);
+        $t = $target->type;
+        $lim = $this->intLimits($t);
+        if ($lim !== null) {
+            // 整型：取址单次求值 → 拓宽计算 + 范围检查 → 写回（溢出 panic，规范 16 章）
+            $decl = $lim['signed'] ? 'int64_t' : 'uint64_t';
+            return '({ ' . $lim['ct'] . '* __ip = &(' . $lv . '); '
+                . $lim['ct'] . ' __old = *__ip; ' . $decl . ' __r; '
+                . $this->checkedIntOpStmt('__r', $t, '(*__ip)', $delta, '1') . ' '
+                . '*__ip = (' . $lim['ct'] . ')__r; '
+                . ($prefix ? '*__ip' : '__old') . '; })';
+        }
+        $text = $this->opText($op);
         return $prefix ? '(' . $text . '(' . $lv . '))' : '((' . $lv . ')' . $text . ')';
     }
 
@@ -982,6 +1039,8 @@ trait GenExprTrait
             $text = $cap;
         } elseif ($e->sym !== null && $this->isBoxedSym($e->sym)) {
             $text = '(*' . Names::localVar($e->name) . '_box)';
+        } elseif ($e->sym !== null && $e->sym->byRef) {
+            $text = '(*' . Names::localVar($e->name) . ')'; // 引用参数：C 侧是指针，读写都解引用
         } else {
             $text = Names::localVar($e->name);
         }
@@ -1129,13 +1188,6 @@ trait GenExprTrait
         $vt = $e->value->type;
         $tt = $e->type;
         switch ($e->op) {
-            case TokenKind::DotEq:
-                return $lv . ' = tphp_str_concat(' . $lv . ', ' . $this->toStrExpr($value, $vt) . ')';
-            case TokenKind::PowEq:
-                if ($tt === Type::I_INT) {
-                    return $lv . ' = tphp_int_pow(' . $lv . ', ' . $value . ')';
-                }
-                return $lv . ' = pow((double)(' . $lv . '), (double)(' . $value . '))';
             case TokenKind::SlashEq:
             case TokenKind::PercentEq:
                 // 复合除/取模与 genBinary 的除零保护对称
@@ -1148,6 +1200,14 @@ trait GenExprTrait
                 }
                 return $lv . ' ' . $this->opText($e->op) . ' ' . $value;
             default:
+                // 整型复合赋值：溢出 panic（规范 16 章：不做隐式收窄、不静默回绕）
+                $lim = $this->intLimits($tt);
+                if ($lim !== null && in_array($e->op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
+                    $decl = $lim['signed'] ? 'int64_t' : 'uint64_t';
+                    return '({ ' . $lim['ct'] . '* __ap = &(' . $lv . '); ' . $decl . ' __r; '
+                        . $this->checkedIntOpStmt('__r', $tt, '(*__ap)', $this->compoundOpChar($e->op), $value) . ' '
+                        . '*__ap = (' . $lim['ct'] . ')__r; *__ap; })';
+                }
                 return $lv . ' ' . $this->opText($e->op) . ' ' . $value;
         }
     }
@@ -1187,7 +1247,7 @@ trait GenExprTrait
         return '({ ' . $ctype . ' __wv = (' . $value . '); tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__wv); })';
     }
 
-    /** 数组元素的复合赋值：get/set 对（保留越界检查）。 */
+    /** 数组元素的复合赋值：get/set 对（保留越界检查）；整型溢出 panic（规范 16 章）。 */
     private function genCompoundIndexAssign(AssignExpr $e, string $value): string
     {
         $target = $e->target;
@@ -1195,24 +1255,21 @@ trait GenExprTrait
         $idx = $this->genExpr($target->index);
         $elem = $this->table->arrayElemOf($target->base->type);
         $op = $e->op;
-
-        if ($op === TokenKind::DotEq && $elem === Type::I_STRING) {
-            $cur = 'tphp_arr_get_str(' . $base . ', ' . $idx . ')';
-            $next = 'tphp_str_concat(' . $cur . ', ' . $this->toStrExpr($value, $e->value->type) . ')';
-            return 'tphp_arr_set_str(' . $base . ', ' . $idx . ', ' . $next . ')';
-        }
+        $arithOp = $this->compoundOpChar($op); // + - *（/ % 走除零路径，其余不可达）
 
         if ($elem === Type::I_INT) {
             $get = 'tphp_arr_get_int(' . $base . ', ' . $idx . ')';
-            if ($op === TokenKind::PowEq) {
-                $next = 'tphp_int_pow(' . $get . ', ' . $value . ')';
-            } elseif (($op === TokenKind::SlashEq || $op === TokenKind::PercentEq)
+            if (($op === TokenKind::SlashEq || $op === TokenKind::PercentEq)
                 && !($e->value instanceof IntLit && $e->value->value !== 0)) {
                 // 复合除/取模零检查（下标元素）
                 $msg = $op === TokenKind::SlashEq ? 'division by zero' : 'modulo by zero';
                 $opch = $op === TokenKind::SlashEq ? '/' : '%';
                 $next = '({ int32_t __d = (' . $value . '); if (__d == 0) { tphp_panic("' . $msg
                     . '"); } (' . $get . ') ' . $opch . ' __d; })';
+            } elseif (in_array($op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
+                $next = '({ int64_t __r = (int64_t)(' . $get . ') ' . $arithOp . ' (int64_t)(' . $value . '); '
+                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: 值超出 i32 范围"); } '
+                    . '(int32_t)__r; })';
             } else {
                 $next = '(' . $get . ' ' . $this->opText($op) . ' (' . $value . '))';
             }
@@ -1222,22 +1279,25 @@ trait GenExprTrait
         if ($elem === Type::I_F64 || $elem === Type::I_FLOAT) {
             $fn = $elem === Type::I_F64 ? ['tphp_arr_get_double', 'tphp_arr_set_double'] : ['tphp_arr_get_float', 'tphp_arr_set_float'];
             $get = $fn[0] . '(' . $base . ', ' . $idx . ')';
-            if ($op === TokenKind::PowEq) {
-                $next = 'pow((double)(' . $get . '), (double)(' . $value . '))';
-            } else {
-                $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
-            }
+            $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
             return $fn[1] . '(' . $base . ', ' . $idx . ', ' . $next . ')';
         }
 
-        // c.* 标量元素
+        $lim = $this->intLimits($elem);
+        if ($lim !== null && in_array($op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
+            // 其余整型元素（raw 存储）：拓宽计算 + 范围检查
+            $decl = $lim['signed'] ? 'int64_t' : 'uint64_t';
+            $getR = '({ ' . $lim['ct'] . ' __v; tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__v); __v; })';
+            return '({ ' . $decl . ' __r; '
+                . $this->checkedIntOpStmt('__r', $elem, $getR, $arithOp, $value) . ' '
+                . $lim['ct'] . ' __nv = (' . $lim['ct'] . ')__r; '
+                . 'tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__nv); __nv; })';
+        }
+
+        // 其余标量元素：raw 读取 + 写回
         $ctype = $this->elemCType($elem);
         $get = '({ ' . $ctype . ' __v; tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__v); __v; })';
-        if ($op === TokenKind::PowEq) {
-            $next = '((' . $ctype . ')pow((double)(' . $get . '), (double)(' . $value . ')))';
-        } else {
-            $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
-        }
+        $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
         return '({ ' . $ctype . ' __nv = ' . $next . '; tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__nv); })';
     }
 
@@ -1295,7 +1355,7 @@ trait GenExprTrait
         $paramTypes = $fn !== null && !$fn->isBuiltin
             ? array_map(fn ($p) => $p->type, $fn->params)
             : null;
-        $args = $this->genArgs($this->padDefaultArgs($e->args, $fn), $paramTypes, $this->variadicOf($fn));
+        $args = $this->genArgs($this->padDefaultArgs($e->args, $fn), $paramTypes, $this->variadicOf($fn), $this->byRefOf($fn));
         $call = $this->fnName($e->name) . '(' . $args . ')';
         // 非 !T 调用不可能失败：零开销直调（规范 15 章失败只出现在签名上）
         if ($fn === null || !$fn->mayPanic) {
@@ -1426,7 +1486,7 @@ trait GenExprTrait
      * @param list<Expr> $args @param list<int>|null $paramTypes 形参类型（接口形参需要 itab 包装）
      * @param array{index: int, elem: int}|null $variadic 可变参数（规范 04 章）：index 起的尾参收集进 T[] 数组
      */
-    private function genArgs(array $args, ?array $paramTypes = null, ?array $variadic = null): string
+    private function genArgs(array $args, ?array $paramTypes = null, ?array $variadic = null, ?array $byRef = null): string
     {
         $texts = [];
         $vi = $variadic['index'] ?? -1;
@@ -1434,6 +1494,11 @@ trait GenExprTrait
         foreach ($args as $i => $arg) {
             if ($vi >= 0 && $i >= $vi) {
                 break; // 尾参统一收集为数组
+            }
+            // 引用实参（规范 16 章）：取可写存储地址，不做 hoist / 包装
+            if ($byRef !== null && ($byRef[$i] ?? false)) {
+                $texts[] = $this->refArgText($arg);
+                continue;
             }
             // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）
             $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
@@ -1481,6 +1546,33 @@ trait GenExprTrait
         return null;
     }
 
+    /** 引用形参位标记数组（genArgs 第4参）；无函数则 null。 */
+    private function byRefOf(?FnSymbol $fn): ?array
+    {
+        if ($fn === null || $fn->isBuiltin) {
+            return null;
+        }
+        return array_map(fn ($p) => (bool) $p->byRef, $fn->params);
+    }
+
+    /**
+     * 引用实参取址（规范 16 章：实参必须是可写存储位置）。
+     * 数组元素逐层做冻结检查——常量数组经引用别名修改在调用处即 panic（规范 07 章）。
+     */
+    private function refArgText(Expr $arg): string
+    {
+        if ($arg instanceof IndexExpr) {
+            for ($c = $arg; $c instanceof IndexExpr; $c = $c->base) {
+                $this->w('tphp_arr_write_check(' . $this->genExpr($c->base) . ');');
+            }
+            $base = $this->genExpr($arg->base);
+            $idx = $this->genExpr($arg->index);
+            $ptrT = $this->elemCType($this->table->arrayElemOf($arg->base->type));
+            return '(' . $ptrT . '*)tphp_arr_elem_ptr(' . $base . ', ' . $idx . ')';
+        }
+        return '&' . $this->genLValue($arg);
+    }
+
     /**
      * 调用点补齐缺省实参（参数默认值为标量/null 字面量，Checker 已校验实参个数合法）。
      * 默认值在调用方展开为普通实参（C 无默认参数机制）。
@@ -1510,7 +1602,7 @@ trait GenExprTrait
         }
         $ctor = $class?->findMethod('__construct');
         $call = Names::newHelper($e->class) . '('
-            . $this->genArgs($this->padDefaultArgs($e->args, $ctor), $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor)) . ')';
+            . $this->genArgs($this->padDefaultArgs($e->args, $ctor), $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null, $this->variadicOf($ctor), $this->byRefOf($ctor)) . ')';
         if ($ctor !== null && $ctor->mayPanic) {
             return $this->wrapFailable($call, $e->type);
         }
@@ -1529,7 +1621,7 @@ trait GenExprTrait
         $ctor = $class->findMethod('__construct');
         $args = $this->padDefaultArgs($args, $ctor);
         $paramTypes = $ctor !== null ? array_map(fn ($p) => $p->type, $ctor->params) : null;
-        $argsText = $this->genArgs($args, $paramTypes, $this->variadicOf($ctor));
+        $argsText = $this->genArgs($args, $paramTypes, $this->variadicOf($ctor), $this->byRefOf($ctor));
         $ctorCall = $ctor !== null
             ? Names::method($class->name, '__construct') . '(&__s' . ($argsText !== '' ? ', ' . $argsText : '') . '); '
             : '';
@@ -1692,7 +1784,7 @@ trait GenExprTrait
         if ($this->table->isInterface($ot)) {
             $iface = $this->table->interfaceByCode($ot);
             $sig = $iface->findMethod($e->name);
-            $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null, $this->variadicOf($sig));
+            $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null, $this->variadicOf($sig), $this->byRefOf($sig));
             if ($e->obj instanceof VarExpr || $e->obj instanceof ThisExpr) {
                 $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('对 null 接口调用方法') . ';');
                 $call = '((const ' . Names::itabType($iface->name) . ' *)(' . $objText . '.itab))->'
@@ -1723,7 +1815,7 @@ trait GenExprTrait
             ? '&(' . $objText . ')'
             : $this->castedSelf($objText, $recv, $owner);
         $args = $selfArg . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn),
-            array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn));
+            array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn));
 
         if ($this->isLeaf($recv)) {
             // 无子类：直接调用
@@ -1750,9 +1842,9 @@ trait GenExprTrait
         return '(' . $this->cType($owner->code) . ')(' . $objText . ')';
     }
 
-    private function genArgsSuffix(array $args, ?array $paramTypes = null, ?array $variadic = null): string
+    private function genArgsSuffix(array $args, ?array $paramTypes = null, ?array $variadic = null, ?array $byRef = null): string
     {
-        $texts = $this->genArgs($args, $paramTypes, $variadic);
+        $texts = $this->genArgs($args, $paramTypes, $variadic, $byRef);
         return $texts !== '' ? ', ' . $texts : '';
     }
 
@@ -1822,13 +1914,13 @@ trait GenExprTrait
         if ($fn->isCtor) {
             // parent::__construct(...) / self::__construct(...)
             $call = Names::method($owner->name, '__construct')
-                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+                . '((' . $this->cType($owner->code) . ')self' . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn)) . ')';
             if (!$fn->mayPanic) {
                 return $call;
             }
             return $this->wrapFailable($call, Type::I_VOID);
         }
-        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn)) . ')';
+        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn)) . ')';
         if (!$fn->mayPanic) {
             return $call;
         }

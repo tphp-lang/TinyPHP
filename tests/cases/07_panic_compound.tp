@@ -1,0 +1,9 @@
+// expect-panic: integer overflow
+
+// 规范 16 章：复合赋值不做隐式收窄，$u8 += 1 溢出同样 panic
+function main(): void
+{
+    $m:u8 = 255;
+    $m += 1;
+    println($m);
+}

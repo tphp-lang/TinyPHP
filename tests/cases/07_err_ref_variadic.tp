@@ -1,0 +1,11 @@
+// expect-error: 引用与可变参数不能组合
+
+// 规范 16 章：& 与 ... 在参数声明位置争同一个槽
+function f(int &...$xs): void
+{
+}
+
+function main(): void
+{
+    f(1, 2);
+}
