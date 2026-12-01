@@ -5,8 +5,8 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-12-01（续五：legacy 删除 + 挂账 #2/#3/#6/#10/#11 全部处置（含 R29 类→接口赋值漏 incref
-> 段错误修复），95/5/7 全绿——阶段 9 完成）
+> 更新：2026-12-01（阶段 10 完成：README/doc 全量重写对齐 17 章、phpc.md/package.md 删除、
+> runtime 死代码清理（#18）、R34 内联临时取属性泄漏修复——96/5/7 全绿，**十个阶段全部完成**）
 
 ## P1 — 当前阶段内
 
@@ -29,7 +29,7 @@
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
 | 4 | or{} 内 `err` 常量保留（兼容旧形式），规范 15 章未定义其去留 | 规范符合性疑点 | 待规范定稿 |
-| 12 | ~~`tests/legacy/` 旧用例待按 17 章重建~~ ✅ 2026-12-01（续五）目录已删（git 历史留痕）；README/doc 大量旧语法描述、phpc.md/package.md 应删 | 文档债 | 阶段 10 |
+| 12 | ~~`tests/legacy/` 旧用例待按 17 章重建~~ ✅ 2026-12-01（续五）目录已删（git 历史留痕）；~~README/doc 大量旧语法描述、phpc.md/package.md 应删~~ ✅ 阶段 10 完成（README/compiler/grammar/type/closure/function/memory/not-doing 重写，phpc.md/package.md 删除，analysis.md 加历史存档横幅） | ~~文档债~~ 已清偿 | 移已解决区 |
 
 ## P3 — 边缘 / 维护项（顺手处理，不主动排期）
 
@@ -40,11 +40,9 @@
 | 15 | 范围循环 `low..high` 的上限溢出无防护（如 `0..2147483647` 时 C 层 `i++` 溢出 UB） | 极边缘边界 | 待定（可在阶段 7 一并评估） |
 | 16 | 悬空 `..` 在少数上下文（如条件表达式内）报错信息不精确（落到通用「期望 X」文案） | 体验问题 | 阶段 10 顺手 |
 | 17 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 能力，规范未定稿） | 表达力 | 不做（除非规范定稿） |
-| 18 | runtime 死代码：`tphp_object.h` 的 cmem 统计、`tphp_str_c` 无调用方 | 代码卫生 | 阶段 10 |
 | 19 | panic 输出格式/退出码为规范待定项，当前实现：`panic: msg` + exit(1)（err_uncaught 与 tphp_panic 风格已统一） | 规范符合性 | 待规范定稿 |
 | 20 | `for (; cond; post)` 空初始化段：当前落到通用「意外的 Token」报错（parseFor 初始化段必须是声明） | 规范 09 章未定义该形态，体验问题 | 待规范定稿 |
 | 21 | `INT_MIN / -1` 整数除法溢出：C 下 UB/硬件异常，当前仅有除零检查（规范只要求除零 panic） | 极边缘边界 | 待定（可在阶段 8 一并评估） |
-| 30 | **内联临时对象取属性泄漏**：`(new User())->name` 临时对象不释放（leaks=N）；同形态方法调用 `(new Dog())->describe()` 不泄漏（12_class_const 在用）。13_iface_props 初版暴露，用例已改变量规避 | 内存卫生（有 leaks=0 兜底） | P3 顺手 |
 | 2 | 接口 `?->` 接收者暂报错（itab 胖指针收窄的空安全访问未实现）；struct ?-> 走可空值类型路径不受影响。反例 13_err_iface_nullsafe 固定行为 | 表达力缺口，有明确报错 | 待规范/需求拉动再实现 |
 
 ## 已解决（留痕）
@@ -84,3 +82,5 @@
 | R31 | **#10 接口核对落地两处规范 13 章缺口**：① 接口静态方法原被 Parser 拒绝（与语法概要 `public static function create(): self;` 冲突）→ 支持 + InterfaceSymbol.staticMethods 独立存储（不进 itab）+ validateImplements 校验；② 接口方法 `: self` 延迟绑定 → 签名记接口码 + FnSymbol.retIsSelf、signaturesMatch 按实现类码比对、Gen itab 槽位 tphp_selfret_* thunk（类包装 TphpIface / struct 装箱） | 用例 13_iface_self、13_iface_props | 2026-12-01（续五） |
 | R32 | **#3 接口方法参数默认值**：实测静默接受但 Gen itab 调用点不补缺省实参 → C 层 `too few arguments`（陷阱）；规范 13 章无此写法 → Parser 拒绝 `interface method parameters cannot have default values` | 反例 13_err_iface_param_default | 2026-12-01（续五） |
 | R33 | **#6 边界反例固定**：in 对 struct 元素数组 / 可空·接口元素数组、for 遍历可空元素数组（实现已有报错，补反例防回归）；顺带确认元素可空数组须写 `(?int)[]`（`?int[]` 是可空数组，规范 14 章括号消歧） | 反例 16_err_in_struct、16_err_in_nullable、09_err_for_nullable | 2026-12-01（续五） |
+| R34 | **内联临时对象取属性泄漏**（P3 #30）：`(new User())->name` 新鲜接收者不释放——genPropFetch 缺 rcHoist（genMethodCall 有同规则） | genPropFetch 补新鲜堆值接收者 hoist；用例 12_inline_prop | 2026-12-01（阶段 10） |
+| R35 | **#18 runtime 死代码**：cmem 统计（tphp_mem_track_cmem 零调用方，phpc 删除后残留）、tphp_str_c 无调用方 | runtime 两处删除；--mem-stats 输出去掉 cmem 字段（run.php 过滤按 mem: 前缀不受影响） | 2026-12-01（阶段 10） |

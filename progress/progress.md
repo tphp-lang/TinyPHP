@@ -1,9 +1,9 @@
 ﻿# 进度总览
 
-> 更新于 2026-12-01（续五）（**阶段 9 完成**：legacy 目录删除（70 文件）；挂账项 #2/#3/#6/#10/#11 全部处置——
-> 匿名类删除、接口静态方法 + `: self` 延迟绑定落地（规范 13 章缺口）、in/for 边界反例固定、
-> 接口方法默认值改编译错误、接口 `?->` 反例固定；顺带修 R29 类→接口赋值漏 incref 段错误。
-> run 95 / cross 5 / dot 7 全绿。详见 [tasks.md](tasks.md) 与 [log.md](log.md) 续五）
+> 更新于 2026-12-01（续六）（**阶段 10 完成——十个阶段全部完成**：README/doc 全量重写对齐
+> TinyPHPGrammar 17 章、phpc.md/package.md 删除、runtime 死代码清理（#18）、
+> R34 内联临时取属性泄漏修复。run 96 / cross 5 / dot 7 全绿。
+> 详见 [tasks.md](tasks.md) 与 [log.md](log.md) 续六）
 > 分支：`main`（提交直接落在 main）
 
 ## 阶段状态
@@ -20,13 +20,13 @@
 | 7 | 表达式与运算符：14 级优先级核对（修 !in minPrec 守卫）、删位运算/`**`/`.` 拼接/`?:`/非规范复合赋值（Parser 拒绝+替代提示）、**引用参数 `&` 全链路**（声明细则/C 签名/取址/RC 借用语义）、`++/--` 与复合赋值整型溢出 panic（i64/u64 专用助手）、string `+` 拼接与数组 `+` 报错、or 白名单补三元；修 R13-R15（in 字面量泄漏/推断声明误伤引用参数/methodSignature 漏 `*`） | ✅ | `bc0fa76` |
 | 8 | 内置方法与函数：数组 32 方法 + 字符串 25 方法（UTF-8 字符语义）+ 回调类方法（map/filter/reduce/sortBy 等）+ printf（编译期格式校验）/strval/intval/floatval/boolval/sqrt/TPHP_VERSION + **移除 len/dump/implode/unset**（->length()/->join()/println 替代）+ println 全类型打印（数组递归/?T/null/类名/枚举 Color::Red/接口运行时类名）+ dump(depth)/clone（类与 struct）+ **struct→接口装箱**（装箱类型/itab thunk/instanceof 静态折叠）+ 整值浮点打印 X.0；余项：类常量数组（#5）、?-> 接收者边界（#2）、接口方法默认值（#3）→ 阶段 9 | ✅ | `a343a67`、`61e3f03`、`50ef909`、`1816dbc` |
 | 9 | 测试与示例重建（按 17 章，全绿 = 端到端验收）：**17 章全部有专属用例**；examples 03/04 重建、legacy 语义缺口补齐、10 命名空间、#22~#25、常量块复检（含 static::）、输出英文化、legacy 目录删除、挂账 #2/#3/#6/#10/#11 全部处置（含 R29 段错误修复） | ✅ 完成 | `f8ae6f2`、`25e1478`、`6103633`、`552abef`、`d6494bb`、`885ef6f` |
-| 10 | 文档同步与收尾（README/doc 旧语法、phpc.md/package.md 删除、runtime 死代码清理 #18、P3 边缘项） | ⬜ | — |
+| 10 | 文档同步与收尾：README/doc 全量重写对齐 17 章、phpc.md/package.md 删除、runtime 死代码清理（#18/R35）、R34 内联临时取属性泄漏修复（12_inline_prop） | ✅ 完成 | `5befa7c`、`33cd79b` |
 
 ## 当前测试基线
 
 | 命令 | 结果 |
 | :--- | :--- |
-| `tests/run.php` | **95 通过 / 0 失败**（2026-12-01 续五：挂账项处置 +8 用例，含 leaks=0） |
+| `tests/run.php` | **96 通过 / 0 失败**（2026-12-01 续六：阶段 10 收官，含 leaks=0） |
 | `tests/cross.php` | 5 通过 / 0 失败 |
 | `tests/dot.php` | 7 通过 / 0 失败 |
 

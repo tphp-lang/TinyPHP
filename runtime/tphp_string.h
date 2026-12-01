@@ -119,29 +119,14 @@ static String tphp_str_copy(const char *bytes, int32_t length)
 /* ---------------------------------------------------------------- 操作 */
 
 /*
- * 取 String 的 C 字符串指针。两条路径的安全边界完全不同：
- *  - tphp_str_cref(&s)：指向调用方对象，调用期间始终有效——任何 String 都可用；
- *  - tphp_str_c(s)（按值）：仅限 .rodata 字面量（is_lit，u.data 指向静态存储，
- *    副本销毁无影响）。SSO 值经按值传参返回 u.local 会指向已销毁的参数副本。
+ * 取 String 的 C 字符串指针：指向调用方对象，调用期间始终有效——任何 String 都可用。
+ * 注意不要对「按值参数」的 SSO 内联存储取指针：按值传参的 u.local 指向已销毁的
+ * 参数副本（见下方 tphp_str_eq 的注释）。
  */
 static const char *tphp_str_cref(const String *s)
 {
     return s->is_local ? s->u.local : s->u.data;
 }
-
-/* 仅用于 .rodata 字面量（见 tphp_str_cref 注释）。
- * clang 静态分析不知道 is_local 恒为 false 这一调用约定，保守告警，压制。 */
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wreturn-stack-address"
-#endif
-static const char *tphp_str_c(const String s)
-{
-    return s.is_local ? s.u.local : s.u.data;
-}
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
 
 static String tphp_str_concat(String a, String b)
 {
@@ -164,8 +149,8 @@ static bool tphp_str_eq(String a, String b)
     if (a.length == 0) {
         return true;
     }
-    /* 不要写 memcmp(tphp_str_c(a), tphp_str_c(b), ...)：
-     * tphp_str_c 返回指向"按值参数副本内联存储"的指针，同一表达式里出现
+    /* 不要写 memcmp(按值参数内联指针, ...)：
+     * 按值传参的 u.local 指向"参数副本"的内联存储，同一表达式里出现
      * 第二次结构体按值调用时，TCC(Win64) 会复用前一个临时槽，第一个指针悬空。
      * 直接访问参数字段——参数是调用方实参临时，本调用期间稳定。 */
     const char *pa = a.is_local ? a.u.local : a.u.data;

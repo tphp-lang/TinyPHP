@@ -823,3 +823,33 @@ cross 5/5、dot 7/7 全绿。examples/04 复跑正常。
 
 **阶段 9 完成**。进入阶段 10：文档同步（README/doc 旧语法、phpc.md/package.md 删除）、
 runtime 死代码清理（#18）、P3 边缘项顺手处理。
+
+## 2026-12-01（续六：阶段 10 文档同步与收尾——十个阶段全部完成）
+
+### 落地内容（三批提交）
+
+1. ✅ **第一批 `5befa7c`**：删除 doc/phpc.md、doc/package.md（规范外能力文档）；
+   README.md 全量重写——开篇示例（interface + or{} 兜底）与命名空间多文件示例均实测编译运行；
+   语言概览/CLI/交叉编译/库模式/内存安全全部对齐现行实现；compiler.md 重写（.tp 后缀、
+   目录输入、function main 入口、namespace 目录映射）；not-doing.md 按现状重写
+   （object/匿名类改「不做」保留存档理由）
+2. ✅ **第二批 `33cd79b`**：doc/ 七份重写——grammar.md（doc 内 EBNF 速查，权威指向 17 章）、
+   type.md（i8~u64 一等化/fn 类型/struct 值语义/elem_flags 3）、closure.md（fn 类型 + use 捕获；
+   **$this 不可用与嵌套闭包限制均实测确认**）、function.md（现行内置清单）、memory.md（删 phpc/map、
+   补借用 vs 装箱所有权说明）、release.md（删 ext/）、analysis.md（历史存档横幅）
+3. ✅ **第三批（本轮）**：
+   - **#18 runtime 死代码清理**：tphp_object.h 删 cmem 统计（tphp_mem_track_cmem 零调用方）、
+     tphp_string.h 删 tphp_str_c；--mem-stats 输出去掉 cmem 字段（run.php 过滤按 mem: 前缀不受影响）
+   - **R34 修复**：内联临时对象取属性泄漏（P3 #30）——genPropFetch 对新鲜堆值接收者补 rcHoist
+     （与 genMethodCall 同规则）；`(new User())->name` 不再泄漏；新增用例 12_inline_prop
+4. ✅ 全量回归 **96/5/7 全绿**
+
+### 后续（重构计划十阶段已全部完成）
+
+- 剩余 P3 边缘项均为规范未定稿依赖（#14/#15/#19/#20/#21）或待需求拉动（#2 接口 ?->），
+  无主动排期项；规范修订时按 tasks.md 未决表跟进
+- push 由用户操作
+
+### 测试基线（2026-12-01 续六）
+
+`tests/run.php` → **96/96**、cross 5/5、dot 7/7 全绿。

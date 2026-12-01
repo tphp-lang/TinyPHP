@@ -9,7 +9,24 @@
 > 2026-12-01（续五）：**legacy 目录删除（70 文件）+ 挂账项 #2/#3/#6/#10/#11 全部处置**——
 > 匿名类删除（#11）、接口静态方法 + `: self` 延迟绑定落地（#10，含 R29 类→接口赋值漏 incref 修复）、
 > in/for 边界反例固定（#6）、接口方法默认值改编译错误（#3 关闭）、接口 `?->` 反例固定（#2 转 P3）。
-> **95/5/7 全绿，阶段 9 完成。下次进入阶段 10（文档同步 + runtime 死代码清理）。**
+> **95/5/7 全绿，阶段 9 完成。**
+> 2026-12-01（续六）：**阶段 10 完成**——README/doc 全量重写对齐 17 章（README/compiler/grammar/
+> type/closure/function/memory/not-doing，phpc.md/package.md 删除，analysis.md 历史存档横幅）、
+> runtime 死代码清理（#18：cmem 统计 + tphp_str_c）、R34 内联临时取属性泄漏修复
+> （genPropFetch 补 rcHoist + 用例 12_inline_prop）。**96/5/7 全绿，十个阶段全部完成。**
+
+## 已完成：阶段 10 — 文档同步与收尾（2026-12-01）
+
+1. ✅ **删除规范外文档**：doc/phpc.md、doc/package.md
+2. ✅ **README.md 全量重写**：开篇示例（interface + or{} 兜底）实测跑通；语言概览对齐 17 章；
+   CLI 对齐现行 --help；多文件命名空间目录映射规则；生成 C 示例用真实产物
+3. ✅ **doc/ 七份重写/清理**：grammar.md（EBNF 速查）、type.md（现行类型总表）、
+   closure.md（fn 类型 + 捕获，$this 不可用/嵌套闭包限制实测确认）、function.md（内置清单）、
+   memory.md（删 phpc/map，补借用 vs 装箱所有权）、release.md（删 ext/）、
+   not-doing.md（object/匿名类改「不做」）、analysis.md（历史存档横幅）
+4. ✅ **runtime 死代码清理（#18）**：cmem 统计 + tphp_str_c 删除，--mem-stats 输出去 cmem 字段
+5. ✅ **R34 修复**：`(new X())->prop` 内联临时泄漏——genPropFetch 补 rcHoist；用例 12_inline_prop
+6. ✅ 全量 96/5/7 全绿
 
 ## 已完成：阶段 9 — 测试与示例重建（2026-11-30 开工，2026-12-01 续五完成）
 
@@ -257,10 +274,10 @@
 | ~~`in` 对可空元素 / 接口元素数组的支持、struct 元素数组（无值相等语义）~~ ✅ 2026-12-01（续五）反例固定（16_err_in_nullable/16_err_in_struct） | 已固定 |
 | ~~for 遍历可空元素数组——Checker 明确报错~~ ✅ 2026-12-01（续五）反例固定（09_err_for_nullable） | 已固定 |
 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 现有能力） | 不做（除非规范定稿） |
-| `runtime/tphp_object.h` 的 cmem 统计成死代码；`tphp_str_c` 无调用方 | 阶段 10 |
+| ~~`runtime/tphp_object.h` 的 cmem 统计成死代码；`tphp_str_c` 无调用方~~ ✅ 阶段 10 已清理（#18/R35） | 已完成 |
 | ~~`tests/legacy/` 旧用例阶段 9 重建时作参考~~ ✅ 2026-12-01（续五）目录已删（用户指令，git 历史留痕） | 已完成 |
-| README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删） | 阶段 10 |
-| R30：内联临时对象取属性 `(new X())->prop` 泄漏（方法调用形态不泄漏） | P3 |
+| ~~README 与 doc/ 大量旧语法描述（phpc.md/package.md 应删）~~ ✅ 阶段 10 已重写清偿 | 已完成 |
+| ~~R30：内联临时对象取属性 `(new X())->prop` 泄漏~~ ✅ 阶段 10 已修（R34，12_inline_prop） | 已完成 |
 | Gen 侧标签深度预登记（collectLabels）与 rcScopeBegin 位置人工镜像——新增块类构造时须同步 | 长期注意 |
 | for 推断声明初始化 `for ($i = 0; ...)` 会在循环作用域新建变量：外层同名变量被遮蔽（沿用 MinPHP 行为，规范未定义） | 待规范定稿 |
 

@@ -264,7 +264,7 @@ struct tphp_class_Dog {
   字符串池 + 值语义；struct 值语义；越界/空指针 → panic；变量零初始化
 - **自动回收**：编译器按精确类型插桩引用计数，语句尾释放临时、作用域退出释放堆局部、
   break/continue/return 全覆盖
-- **可验证**：`--mem-stats` 退出打印 `mem: arrays A/F objects O/F cmem C/F leaks=N`；
+- **可验证**：`--mem-stats` 退出打印 `mem: arrays A/F objects O/F leaks=N`；
   测试架对所有用例断言 `leaks=0`
 - **已知例外**：引用循环不回收（文档化；直接自引用 `$o->f = $o` / `$this->f = $this`
   编译期告警）

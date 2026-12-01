@@ -13,13 +13,10 @@ static int64_t tphp_mem_arr_allocs = 0;
 static int64_t tphp_mem_arr_frees = 0;
 static int64_t tphp_mem_obj_allocs = 0;
 static int64_t tphp_mem_obj_frees = 0;
-static int64_t tphp_mem_cmem_allocs = 0;
-static int64_t tphp_mem_cmem_frees = 0;
 static bool tphp_mem_stats_on = false;
 
 static void tphp_mem_track_array(int delta) { tphp_mem_arr_allocs += delta > 0; tphp_mem_arr_frees += delta < 0; }
 static void tphp_mem_track_object(int delta) { tphp_mem_obj_allocs += delta > 0; tphp_mem_obj_frees += delta < 0; }
-static void tphp_mem_track_cmem(int delta) { tphp_mem_cmem_allocs += delta > 0; tphp_mem_cmem_frees += delta < 0; }
 
 typedef struct {
     int32_t refcount;
@@ -152,12 +149,10 @@ static void tphp_mem_report(void)
         return;
     }
     int64_t leaks = (tphp_mem_arr_allocs - tphp_mem_arr_frees)
-        + (tphp_mem_obj_allocs - tphp_mem_obj_frees)
-        + (tphp_mem_cmem_allocs - tphp_mem_cmem_frees);
-    printf("mem: arrays %lld/%lld objects %lld/%lld cmem %lld/%lld leaks=%lld\n",
+        + (tphp_mem_obj_allocs - tphp_mem_obj_frees);
+    printf("mem: arrays %lld/%lld objects %lld/%lld leaks=%lld\n",
            (long long)tphp_mem_arr_allocs, (long long)tphp_mem_arr_frees,
            (long long)tphp_mem_obj_allocs, (long long)tphp_mem_obj_frees,
-           (long long)tphp_mem_cmem_allocs, (long long)tphp_mem_cmem_frees,
            (long long)leaks);
     fflush(stdout);
 }

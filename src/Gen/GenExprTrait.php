@@ -1547,7 +1547,11 @@ trait GenExprTrait
     /** 属性访问：类属性（C 指针无字段布局，Checker 已拒绝）。 */
     private function genPropFetch(PropFetch $e): string
     {
-        $objText = $this->genExpr($e->obj);
+        // 接收者是新鲜堆值产生式（如 `(new User())->name`）：hoist 入临时，语句尾释放
+        //（与 genMethodCall 同规则；缺失会导致临时对象泄漏，R30）
+        $objText = $this->isFreshProducer($e->obj) && $this->isHeapType($e->obj->type)
+            ? $this->rcHoist($e->obj)
+            : $this->genExpr($e->obj);
         $ot = $e->obj->type;
         if ($this->table->isClass($ot) && $this->table->classByCode($ot)?->isStruct
             && !($e->obj instanceof ThisExpr)) {

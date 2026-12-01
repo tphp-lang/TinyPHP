@@ -1,0 +1,27 @@
+// 内联临时对象成员访问：新鲜接收者须 hoist 入临时并在语句尾释放（R30，规范 12 章）
+// expect:
+// guest
+// 12
+// 7
+
+class User
+{
+    public string $name = "guest";
+
+    public function id(): int
+    {
+        return 12;
+    }
+}
+
+class Box
+{
+    public int $v = 7;
+}
+
+function main(): void
+{
+    println((new User())->name);   // 属性读取（修复前临时对象泄漏）
+    println((new User())->id());   // 方法调用
+    println((new Box())->v);       // 另一类型同形态
+}
