@@ -674,3 +674,42 @@ AskUserQuestion 后用户裁决 **「全部修复（推荐）」**。
   若规范将来明确，改 `lsbChainText` 调用点一处即可
 - 工作区有 3 个**仅行尾差异**的文件（`runtime/prelude.h`、`runtime/tphp_object.h`、
   `src/Checker/Checker.php`——与 HEAD 内容逐字节等价，仅 LF vs CRLF），非本轮改动，提交时未纳入
+
+## 2026-12-01（续二：编译器用户可见输出全部改英文）
+
+### 背景与裁决
+
+用户：「检查一下，编译器这边报错或者提示等信息都用英文吧，用中文不合适。」
+AskUserQuestion 两项裁决：
+1. **范围** = 全部用户可见输出（编译期诊断 + Builder/Cc 致命错误 + 构建进度 + `--help`）
+2. **规范引用**保留，英文化为 `(spec N)`（如 `（规范 12 章）` → `(spec 12)`）
+
+### 覆盖面（60 文件 / 608 行改动，改后仍全绿）
+
+| 层 | 文件 | 内容 |
+| :-- | :-- | :-- |
+| 词法 | `Scanner.php` | 23 条 |
+| 语法 | `Parser.php` + `Parser{Expr,Decl,Stmt}Trait` | 141 条（含 `expect(kind, '描述')` 30 处） |
+| 语义 | `CheckExprTrait` / `CheckDeclTrait` / `CheckStmtTrait` / `CheckBuiltinMethodTrait` / `Checker` | 293 条 + 显示名 `'匿名类'` → `anonymous class` |
+| CLI | `Builder.php` / `Cc.php` / `Pref.php` | 致命错误、构建进度、用法错误、`--help` 整块 |
+| 生成代码 | `GenExprTrait` | 拼进 C 的 panic 文本（null 成员访问 / null 接口调用 / i32 溢出 / u64 转换） |
+| 运行时 | `runtime/prelude.h` | 18 条 `tphp_panic`（cast/integer overflow 系列） |
+| 用例 | `tests/cases/*_err_*.tp` | 45 条 `// expect-error:` 断言同步为英文子串 |
+
+翻译约定：插值与拼接结构一字不动只翻中文片段；全角标点转半角；句首小写无句末句号；
+内部排期括号（「随阶段 8 一起落地」）删除，规范依据保留为 `(spec N)`；
+**PHP/C 注释与文档块一律保持中文**（已用 grep 复核，剩余中文命中全部在注释内）。
+
+### 保留中文的部分（有意为之）
+
+- `tests/run.php` / `cross.php` / `dot.php` 的测试架输出（`FAIL …（编译失败）`）——非编译器输出
+- `tests/cases/06_panic_error.tp` 的 `error("硬 panic")`——**被测程序自己的字符串**，不是编译器消息
+- 全部源码注释与文档块
+
+### 测试基线（2026-12-01）
+
+`tests/run.php` → **77/77**、`cross.php` → 5/5、`dot.php` → 7/7 全绿；`php -l` 14 个改动文件全过。
+**已提交 `552abef`**。
+
+> 注：上一条「仅行尾差异」记录中的 `src/Checker/Checker.php` 已因本次翻译产生真实改动并随
+> `552abef` 提交；`runtime/tphp_object.h` 仍为仅行尾差异，未纳入。
