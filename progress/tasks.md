@@ -2,6 +2,7 @@
 
 > 2026-11-30（三）：**阶段 6 ✅ / 阶段 7 ✅ / 阶段 8 ✅ 均完成**（阶段 8：run 60 / cross 5 / dot 7 全绿）。
 > 2026-11-30（续二）：**#22/#23/#24/#25 规范修复完成并提交 `25e1478`**，run 68 / cross 5 / dot 7 全绿。
+> 2026-12-01：**常量块复检完成**——首字母大写、覆盖可见性收窄、类常量数组（#5）、`static::` 延迟绑定四项落地，run 77 / cross 5 / dot 7 全绿，已提交 `6103633`。
 > **阶段 9 进行中——下次开工从待办③（10_namespace 用例）继续。**
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
@@ -132,6 +133,36 @@
   dump 截断字面量/enumNameStr/dump helper 类名前缀/echo 类名（4 处），统一走 `cEscape`，
   长度参数用**原串**（C 运行时长度 = 转义前）。
 
+### 本轮已完成（2026-12-01：常量块复检——TinyPHPGrammar 11-30 修订后未同步的实现缺口）
+
+用户指令「检查一下常量那一块，之前更新了 TinyPHPGrammar 但昨晚没同步更新，可能有误差」→ 对照 07/12/13 章
+逐条核对，发现 4 个缺口 + 挂账 #5，经用户裁决 **「全部修复」** 一次性落地：
+
+1. ✅ **常量名首字母大写**（规范 07/12 章）：`registerClassConst`（类/枚举常量）与 `LocalConstStmt`（函数级常量）
+   各加首字母判定；首字母小写 = 按变量处理的标识符 → 编译错误。
+   用例 `12_err_const_lowername`、`12_err_localconst_lowername`
+2. ✅ **覆盖常量可见性不可收窄**（规范 12 章「约束与接口常量一致」+ 13 章接口常量只能 public）：
+   `checkConstOverride` 增 `$vis` 参数 + `visRank` 比对（private 0 / protected 1 / default 2）；
+   `validateImplements` 接口常量循环要求实现侧必须 public。
+   用例 `12_err_const_vis_narrow`、`13_err_const_vis_narrow`
+3. ✅ **#5 类常量数组**：`emitConsts` 把文件级/类级/接口级数组常量统一收进惰性初始化全局通道，
+   `genStaticConstName` 对数组常量包 `tphp_const_ready_*`；只读写保护（`IndexExpr + StaticConst` 基）已补。
+   用例 `12_const_array`、`12_err_const_array_write`
+4. ✅ **`static::` 延迟静态绑定**（规范 12 章，本轮最大件）：
+   - Parser：`parsePrimary` 的 `KwSelf/KwParent` 分支扩为含 `KwStatic`
+   - Checker：`resolveStaticClass('static')` 返回当前类（类外 / 闭包内分别报错）；
+     `markLsbUse` 在 `checkStaticConst`/`checkStaticCall` 标记 `FnSymbol.usesLsb`
+   - Gen：静态方法签名追加隐藏形参 `const int32_t *__lsb`（`paramListC` 按 `usesLsb` 追加）；
+     `curIsStatic` 标志（genMethod/genGlobalFn/genClosure 存取恢复）；
+     调用点传链——`self::/parent::/类名::` 传 `tphp_tchain_<类>`（静态绑定）、`static::` 传
+     实例方法的 self vt 链 / 静态方法的 `__lsb`；仅当「当前类 ∪ 子类」存在覆盖时生成
+     `tphp_lsbcall_*` / `tphp_lsbconst_*` 分派器（`switch (__lsb[0])`，链继续下传给用到 `static::` 的实现）
+   - 决策（闭包内禁用、`static::$prop ≡ self::$prop`、链传递与分派粒度）已录入
+     [refactor-plan.md](../doc/refactor-plan.md) 第六节「阶段 9 落地新增决策」
+   - 用例 `12_static_lsb`（15 断言：常量/静态方法/嵌套链下传/实例方法 self vt/struct/继承不覆盖）
+     + `12_err_static_scope`、`12_err_static_closure`
+5. ✅ **全量验证**：run **77/77**、cross 5/5、dot 7/7 全绿（新增 9 用例）。
+
 ### 待办（下次从这里继续）
 
 > **2026-11-30（续二）更新**：用户裁决「除非规范写得有问题，否则严格按规范」→ 一批规范修复已完成并提交
@@ -154,7 +185,7 @@
 4. legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建（03_array_string、04_class
    仍用 `echo` 多参/`var_dump`/`array<Shape>` 旧语法，编译失败 62/23 错）
    —— 注意 legacy 中旧类常量形式（`public const string VERSION`）现按规范报错，改写时迁移
-5. 挂账项：#5 类常量数组、#2 `?->` 接收者边界、#3 接口方法默认值、#6 `in` 边界再评
+5. 挂账项：#2 `?->` 接收者边界、#3 接口方法默认值、#6 `in` 边界再评（#5 类常量数组 ✅ 2026-12-01 已关闭）
 6. 全绿 → 收尾 progress → 本地提交
 
 ### 记录：发现但未修（log.md 2026-11-30（续二）「发现但未修」节）
@@ -181,7 +212,7 @@
 | ~~`dump` 对 struct/枚举的输出格式（dump(depth) 深度参数）~~ ✅ 阶段 8 已落地 | 已完成 |
 | 匿名类 `new class(...)`——规范无，未删 | 阶段 9 |
 | ~~`??`/`?->` 的 Scanner 旧文案~~ ✅ 阶段 6 实现 `?->` 时已换（QuestionArrow token + 现行 `??` 报错文案） | 已完成 |
-| **类常量数组**：文件级/函数级数组常量已支持，类常量数组暂报错（生成机制随阶段 8） | 阶段 9 |
+| ~~**类常量数组**：文件级/函数级数组常量已支持，类常量数组暂报错（生成机制随阶段 8）~~ ✅ 2026-12-01 已落地（issues R24 / #5 关闭） | 已完成 |
 | 接口方法上的参数默认值：itab 动态分发无法静态补缺省实参——接口方法默认值暂不支持（Gen 调用点不补齐） | 阶段 9 定语义 |
 
 ## 未决事项 / 注意点

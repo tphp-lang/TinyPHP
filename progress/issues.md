@@ -5,12 +5,13 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-11-30（续二：#22/#23/#24 修复完成，已提交 `25e1478`）
+> 更新：2026-12-01（常量规范复检：首字母/覆盖收窄/类常量数组/#5、`static::` 延迟绑定全部落地）
 
 ## P1 — 当前阶段内
 
 > 阶段 9 进行中（2026-11-30 开工）。#22/#23/#24 已修复并提交（`25e1478`）；
-> #25/#26 已解决关闭。P1 当前无阻塞项——下次开工补 10_namespace 用例。
+> #25/#26 已解决关闭。2026-12-01 常量块复检：#5 与三处校验缺口、`static::` 全部落地。
+> P1 当前无阻塞项——下次开工补 10_namespace 用例。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
@@ -27,7 +28,6 @@
 | 2 | `?->` 接收者边界：接口（itab 分发收窄）与 struct（tag 解包）接收者暂报错 | 表达力缺口，有明确报错 | 阶段 9 |
 | 3 | 接口方法上的参数默认值不支持（itab 动态分发无法静态补缺省实参） | 表达力缺口 | 阶段 9 定语义 |
 | 4 | or{} 内 `err` 常量保留（兼容旧形式），规范 15 章未定义其去留 | 规范符合性疑点 | 待规范定稿 |
-| 5 | 类常量不支持数组类型（文件级/函数级已支持；类常量走 #define 宏机制，数组需要惰性初始化） | 表达力缺口，有明确报错 | 阶段 9 |
 | 6 | `in` 对 struct 元素数组（无值相等语义）；for 遍历可空元素数组——可空/接口元素装箱已随阶段 8 落地，边界用例再评 | 有明确报错 | 阶段 9 |
 | 10 | interface 核对未做：接口中 `self` 指实现类（延迟绑定）、接口属性契约（声明不占存储/默认值沿用）——机制已在，需按 13 章示例验证 | 规范符合性未验证 | 阶段 9 |
 | 11 | 匿名类 `new class(...)` 规范无但未删（靠 legacy 兼容路径存活） | 规范外残留 | 阶段 9 删除 |
@@ -74,3 +74,7 @@
 | R21 | **#8 dump/枚举输出格式未定** | `dump(depth)` 自动生成（默认深度 1 仅顶层；struct 自身层级始终展开）；枚举 `Color::Red`；整值浮点补 `.0`；枚举不提供 dump/clone | 2026-11-30 |
 | R22 | **#9 内置方法整体缺口** | 数组 32 + 字符串 25 方法、回调 7 方法、printf/转换函数/TPHP_VERSION、移除 len/dump/implode/unset 并迁移用例（阶段 8 四批次 `a343a67` `61e3f03` `50ef909` `1816dbc`） | 2026-11-30 |
 | R23 | **#26 类名 C 字符串字面量未转义**：命名空间类 `math\Calculator` 生成 `"math\Calculator"` → TCC `unknown escape sequence '\C'` + 运行时类名错 | 6 处统一 `cEscape`（GenDeclTrait vtable/vtbox name；GenBuiltinMethodTrait dump 截断/enumNameStr/dump helper 前缀/echo 类名），长度参数用原串（C 运行时长度 = 转义前）；60/5/7 全绿 | 2026-11-30（`f8ae6f2`） |
+| R24 | **#5 类常量不支持数组**：类常量走 `#define` 宏，数组无法宏展开 → 一律报错 | `emitConsts` 把文件级/类级/接口级数组常量统一收进惰性初始化全局通道（`tphp_const_ready_*` + `tphp_consts_cleanup`）；`genStaticConstName` 对数组常量包 ready 调用；用例 `12_const_array`、`12_err_const_array_write` | 2026-12-01（`6103633`） |
+| R25 | **常量名首字母大写未校验**（规范 07/12 章）：类常量与函数级常量 `public name = 1`、`const count = 1` 均编译通过 | `registerClassConst` 与 `LocalConstStmt` 分支各加首字母判定（`mb_strtolower($f) === $f && mb_strtoupper($f) !== $f`）；用例 `12_err_const_lowername`、`12_err_localconst_lowername` | 2026-12-01（`6103633`） |
+| R26 | **覆盖常量可见性可收窄**（规范 12/13 章）：子类 `private` 覆盖父类 `public`、实现类 `private` 覆盖接口常量均编译通过 | `checkConstOverride` 加 `$vis` 参数 + `visRank`（private 0/protected 1/default 2）比对；`validateImplements` 接口常量循环要求 `public`；用例 `12_err_const_vis_narrow`、`13_err_const_vis_narrow` | 2026-12-01（`6103633`） |
+| R27 | **`static::` 延迟静态绑定未实现**（规范 12 章）：`static::CONST` / `static::method()` 一律按定义处解析，子类覆盖不生效 | Parser `KwSelf/KwParent` 扩为含 `KwStatic`；Checker `resolveStaticClass('static')` 返回当前类（类外/闭包报错）+ `markLsbUse` 标记；Gen 静态方法加隐藏形参 `__lsb`、调用点传链、存在覆盖时生成 `switch (__lsb[0])` 分派器（链继续下传）；实例方法经 self 的 vt 链取链；用例 `12_static_lsb` + 2 反例 | 2026-12-01（`6103633`） |

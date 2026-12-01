@@ -609,3 +609,68 @@ M  src/Table/InterfaceSymbol.php        +consts/findConst/props/findProp
   暂按现状；若将来需要，调整收集顺序或两阶段注册
 - **struct 字段与接口属性契约**：struct 不实现接口（规范 17），未做交叉验证用例
 - `parseInterfaceRest` 中 `rejectPromotedParams($params, '接口方法')` 保留——规范 13 无提升参数
+
+## 2026-12-01（阶段 9 续：常量块复检——TinyPHPGrammar 11-30 修订未同步的实现缺口）
+
+### 背景
+
+用户：「检查一下常量那一块，因为之前更新了 TinyPHPGrammar，在昨晚时并没有同步更新，可能有误差什么的。」
+→ 对照 07（常量）/12（类常量与 `::`）/13（接口常量）三章逐条核对既有实现，冒烟复现 **4 个缺口 + 挂账 #5**；
+AskUserQuestion 后用户裁决 **「全部修复（推荐）」**。
+
+### 复现（修复前冒烟 build/smoke_const_gap*.tp）
+
+- `public legs = 4;`（类常量首字母小写）、`const local = 1;`（函数级常量首字母小写）→ 编译通过 ❌
+- 子类 `private LEGS = 2;` 覆盖父类 `public`、实现类 `private` 覆盖接口常量 → 编译通过 ❌
+- 类常量 `Config::ITEMS[0]` → 有明确报错（挂账 #5）❌
+- `static::LEGS` / `static::method()` → 按定义处解析，子类覆盖不生效 ❌（规范 12 章要求取运行时类）
+
+### 修复（4 项 + #5）
+
+1. **常量名首字母大写**（规范 07/12 章）：`registerClassConst`（类/枚举常量）与 `LocalConstStmt`（函数级）
+   各加首字母判定 `mb_strtolower($f) === $f && mb_strtoupper($f) !== $f` → 编译错误（首字母小写按变量处理）
+2. **覆盖常量可见性不可收窄**（规范 12「约束与接口常量一致」+ 13 接口常量只能 public）：
+   `checkConstOverride` 增 `$vis` 参数 + `visRank`（private 0 / protected 1 / default 2）比对；
+   `validateImplements` 接口常量循环要求实现侧必须 public
+3. **#5 类常量数组**：`emitConsts` 把文件级/类级/接口级数组常量统一收进惰性初始化全局通道
+   （`tphp_const_ready_*` + `tphp_consts_cleanup` 汇总）；`genStaticConstName` 对数组常量包 ready 调用；
+   `checkAssign` 补 `IndexExpr + StaticConst` 基的只读写保护
+4. **`static::` 延迟静态绑定**（本轮最大件，规范 12 章）：
+   - **Parser** `parsePrimary`：`KwSelf/KwParent` 分支扩为三 case，返回 `'static'` 的 NameExpr
+     （裸关键字仍由 Checker 报错）
+   - **Checker**：`resolveStaticClass('static')` → 当前类（类外报「static:: 只能在类中使用」、
+     闭包内报「static:: 不支持在闭包中使用」）；新增 `markLsbUse`（仅**静态方法体内**标记
+     `FnSymbol.usesLsb`），挂在 `checkStaticConst` 与 `checkStaticCall`
+   - **Gen**：
+     - `paramListC` 对 `isStatic && usesLsb` 追加 `const int32_t *__lsb`（`methodSignature`/`emitProtos`
+       同源 → 签名与原型自动一致；`buildVtable` 已排除静态方法，虚表/itab 不受影响）
+     - 新增 `curIsStatic`（genMethod / genGlobalFn / genClosure 存取恢复）
+     - `lsbChainText()`：静态方法 → `__lsb`；实例方法 → `((TphpVTHead*)((TphpObjHead*)self)->vt)->chain`；
+       struct 无对象头 → `tphp_tchain_<struct>`（不可继承，链恒为自身）
+     - 调用点传链：`self::/parent::/类名::` → `tphp_tchain_<解析类>`（静态绑定）；`static::` → 运行时链
+     - 分派：仅当「当前类 ∪ 全部子类」中存在**覆盖**（成员声明处不同）时才生成
+       `tphp_lsbcall_*` / `tphp_lsbconst_*`（`switch (__lsb[0])` → 转发到最近声明处，
+       `usesLsb` 的实现继续收链）；无覆盖 → 与 `self::` 等价静态取宏/直调
+   - 新增决策已录入 [refactor-plan.md](../doc/refactor-plan.md) 第六节「阶段 9 落地新增决策」
+
+### 测试基线（2026-12-01）
+
+- `tests/run.php` → **77/77**、`cross.php` → 5/5、`dot.php` → 7/7（+9 用例，含 leaks=0）
+- 新增用例：`12_const_array`、`12_err_const_array_write`、`12_err_const_lowername`、
+  `12_err_localconst_lowername`、`12_err_const_vis_narrow`、`13_err_const_vis_narrow`、
+  `12_static_lsb`（15 断言）、`12_err_static_scope`、`12_err_static_closure`
+- **已提交 `6103633`**（8 源文件 + 9 用例，564/50）；本文件与 refactor-plan/issues/tasks/progress
+  随后单独提交
+
+### 发现但未修（记录待办）
+
+- **`static::` 解析错误位置传 `null`** → 报 `<unknown>:1:1`——与既有 `self::`/`parent::` 同款
+  （`resolveStaticClass(string $name)` 无 pos 参数），本轮不改签名
+- **静态 `__construct`**：实测 `static function __construct(int $n)` + `new A(1)` → TCC
+  `too many arguments to function`（newHelper 向静态构造器透传 `self`）——**既有未定义形态**
+  （规范 12 无静态构造器），其体内 `static::` 亦未覆盖，不处理
+- **`parent::` 传链取 `tphp_tchain_<父类>`**：PHP 的 LSB 会把 called class 保持为调用处的类，
+  规范 12 只写 `parent::` = 「定义当前成员的父类」，按 settled 设计取解析到的父类；
+  若规范将来明确，改 `lsbChainText` 调用点一处即可
+- 工作区有 3 个**仅行尾差异**的文件（`runtime/prelude.h`、`runtime/tphp_object.h`、
+  `src/Checker/Checker.php`——与 HEAD 内容逐字节等价，仅 LF vs CRLF），非本轮改动，提交时未纳入
