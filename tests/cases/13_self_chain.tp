@@ -1,0 +1,39 @@
+// : self 链式返回（自 legacy 24_self_chain 按新语法重建，规范 12 章）
+// expect:
+// 1+2i
+// 4+6i
+// 8+12i
+
+class Complex
+{
+    public i32 $re;
+    public i32 $im;
+
+    public function __construct(i32 $re, i32 $im)
+    {
+        $this->re = $re;
+        $this->im = $im;
+    }
+
+    // : self 链式：返回 $this 继续操作
+    public function add(i32 $re, i32 $im): self
+    {
+        $this->re = $this->re + $re;
+        $this->im = $this->im + $im;
+        return $this;
+    }
+
+    public function show(): void
+    {
+        println(strval($this->re) + "+" + strval($this->im) + "i");
+    }
+}
+
+function main(): void
+{
+    $c = new Complex(1, 2);
+    $c->show();
+    // 链式：add 返回 $this，继续 add
+    $c->add(2, 2)->add(1, 2)->show();
+    $c->add(4, 6)->show();
+}

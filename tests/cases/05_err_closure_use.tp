@@ -1,0 +1,10 @@
+// expect-error: must be captured with use (...)
+// function 闭包体内引用外部变量必须 use (...) 捕获（规范 04 章）
+function main(): void
+{
+    $outer:int = 10;
+    $f = function (int $v): int {
+        return $v + $outer;
+    };
+    println($f(1));
+}

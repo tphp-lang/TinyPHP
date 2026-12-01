@@ -1,0 +1,89 @@
+// 闭包语义（自 legacy 20_closure/66_closure_callable_use 按新语法重建，规范 04 章 + doc/closure.md）：
+// 箭头闭包自动按值捕获 / function 闭包 use 按值捕获 / 引用捕获 use (&$x) 逃逸共享 /
+// 返回闭包捕获参数 / 捕获 fn 类型变量与 fn 形参体内调用 / 管道传闭包
+// expect:
+// 8
+// 15
+// 30
+// 1
+// 2
+// 3
+// 100
+// hello closure
+// 20
+// 9
+// 105
+// 57
+
+function apply(int $v, fn(int): int $f): int
+{
+    return $f($v);
+}
+
+function makeAdder(int $base): fn(int): int
+{
+    return fn(int $x): int => $x + $base; // 箭头闭包自动按值捕获参数 $base
+}
+
+function main(): void
+{
+    // 1. 箭头闭包：自动按值捕获
+    $step:int = 5;
+    $add = fn(int $v): int => $v + $step;
+    println($add(3)); // 8
+    println(apply(10, $add)); // 15
+
+    // 2. function 闭包 + use 按值捕获
+    $factor:int = 3;
+    $mul = function (int $v) use ($factor): int {
+        return $v * $factor;
+    };
+    println($mul(10)); // 30
+
+    // 3. 引用捕获计数器：闭包逃逸后盒子仍存活，内外共享
+    $count:int = 0;
+    $next = function () use (&$count): int {
+        $count = $count + 1;
+        return $count;
+    };
+    println($next()); // 1
+    println($next()); // 2
+    println($next()); // 3
+
+    // 4. 返回闭包的函数（捕获参数）+ 签名随返回值流动
+    $plus100 = makeAdder(100);
+    println($plus100(0)); // 100
+
+    // 5. 闭包体内多条语句 + 捕获变量参与拼接
+    $greeting:string = "hello";
+    $greet = function (string $who) use ($greeting): string {
+        return $greeting + " " + $who;
+    };
+    println($greet("closure")); // hello closure
+
+    // 6. 引用捕获参数（跨函数共享）
+    $total:int = 0;
+    $acc = function (int $v) use (&$total): void {
+        $total = $total + $v;
+    };
+    $acc(12);
+    $acc(8);
+    println($total); // 20
+
+    // 7. 管道 + 占位符：管道值插入 apply 首参
+    println(4 |> apply(##, $add)); // 9
+
+    // 8. 捕获 fn 类型变量并在闭包体内调用（签名随捕获流动）
+    $cb:fn(int): int = fn(int $x): int => $x + 100;
+    $inner = function (int $x) use ($cb): int {
+        return $cb($x);
+    };
+    println($inner(5)); // 105
+
+    // 9. 先声明后赋值（重赋值路径）+ 闭包 fn 形参体内调用
+    $c:fn(int, fn(int): int): int;
+    $c = function (int $x, fn(int): int $f): int {
+        return $f($x) + 7;
+    };
+    println($c(5, fn(int $v): int => $v * 10)); // 57
+}

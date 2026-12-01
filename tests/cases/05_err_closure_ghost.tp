@@ -1,0 +1,7 @@
+// expect-error: undefined variable
+// 箭头闭包按值捕获也要求名字有定义：引用未定义变量编译失败
+function main(): void
+{
+    $f = fn(int $v): int => $v + $ghost;
+    println($f(1));
+}

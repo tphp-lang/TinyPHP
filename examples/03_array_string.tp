@@ -1,38 +1,39 @@
 
 // 数组与字符串（类型自动推导风格）
 
-function average(array<int> $values): double
+function average(int[] $values): f64
 {
     $sum = 0;
-    foreach ($values as $v) {
+    for ($values as $v) {
         $sum += $v;
     }
-    return (double)$sum / (double)$values->length();
+    return (f64)$sum / (f64)$values->length();
 }
 
 function main(): void
 {
     $scores = [92, 87, 95, 78, 88];
-    echo "平均分: ", average($scores), "\n";
+    println("平均分: " + strval(average($scores)));
 
     // 追加与下标
-    $scores[] = 100;
+    $scores->push(100);
     $scores[0] = 93;
-    var_dump($scores);
+    println($scores);
 
     // 嵌套数组
     $matrix = [[1, 0, 0], [0, 1, 0]];
-    foreach ($matrix as $row) {
-        foreach ($row as $cell) {
-            echo $cell, " ";
+    for ($matrix as $row) {
+        for ($row as $cell) {
+            print($cell);
+            print(" ");
         }
-        echo "\n";
+        println("");
     }
 
     // 字符串插值与拼接
     $lang = "TinyPHP";
     $ver = "0.3";
-    echo "$lang $ver — PHP 子集 → C\n";
-    echo "长度: ", $lang->length(), "\n";
-    echo "首字符: ", $lang[0], "\n";
+    println("{$lang} {$ver} — PHP 子集 → C");
+    println("长度: " + strval($lang->length()));
+    println("首字符: " + $lang[0]);
 }

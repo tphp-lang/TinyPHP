@@ -8,25 +8,25 @@ class Shape
     {
         $this->name = $name;
     }
-    public function area(): double
+    public function area(): f64
     {
         return 0.0;
     }
     public function describe(): string
     {
-        return $this->name . " 的面积是 " . (string)$this->area();
+        return $this->name + " 的面积是 " + (string)$this->area();
     }
 }
 
 class Circle extends Shape
 {
-    public double $radius;
-    public function __construct(double $radius)
+    public f64 $radius;
+    public function __construct(f64 $radius)
     {
         parent::__construct("circle");
         $this->radius = $radius;
     }
-    public function area(): double
+    public function area(): f64
     {
         return 3.14159265 * $this->radius * $this->radius;
     }
@@ -34,15 +34,15 @@ class Circle extends Shape
 
 class Rect extends Shape
 {
-    public double $w;
-    public double $h;
-    public function __construct(double $w, double $h)
+    public f64 $w;
+    public f64 $h;
+    public function __construct(f64 $w, f64 $h)
     {
         parent::__construct("rect");
         $this->w = $w;
         $this->h = $h;
     }
-    public function area(): double
+    public function area(): f64
     {
         return $this->w * $this->h;
     }
@@ -60,12 +60,12 @@ class Counter
 function main(): void
 {
     // 多态数组：经 vtable 动态分发
-    array<Shape> $shapes = [new Circle(2.0), new Rect(3.0, 4.0)];
-    foreach ($shapes as $shape) {
-        echo $shape->describe(), "\n";
+    $shapes:Shape[] = [new Circle(2.0), new Rect(3.0, 4.0)];
+    for ($shapes as $shape) {
+        println($shape->describe());
     }
 
-    Counter $a = new Counter();
-    Counter $b = new Counter();
-    echo "实例数: ", Counter::$instances, "\n";
+    $a = new Counter();
+    $b = new Counter();
+    println("实例数: " + strval(Counter::$instances));
 }

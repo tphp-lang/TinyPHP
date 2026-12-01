@@ -743,3 +743,37 @@ dot 7/7 全绿；`php -l` Parser.php / run.php 过。
 ### 下次开工
 
 待办④：legacy 语义用例改写 + examples 03/04 重建（注意旧类常量形式迁移）。
+
+
+## 2026-12-01（续四：examples 03/04 重建 + legacy 语义缺口补齐）
+
+### 落地内容（待办④，阶段 9 端到端验收基本完成）
+
+1. ✅ **examples/03_array_string.tp、04_class.tp 重建**（原为旧语法，62/23 个编译错误清零）：
+   迁移点：`array<int>`→`int[]`、`double`→`f64`、`foreach`→`for` 六式、`echo` 多参→`println`/`print`、
+   `.`拼接→`+`、`var_dump`→`println`（数组打印）、`$a[] =`→`->push()`、前缀声明→`$x:Type` 后置
+   （`Shape[] $x` 前缀形式解析器不支持——规范 03 只有后置冒号形式）、`(string)/(f64)` cast 保留。
+   两个示例编译运行输出正确（多态 vtable、嵌套数组、插值、下标读取）。
+2. ✅ **legacy 语义盘点**（58 个 .php 用例 vs 87 个新用例对照）：
+   - 已被新用例覆盖：管道（07_pipe）、收窄（06_nullable）、判空、数组/字符串方法、错误处理等
+   - **真缺口：闭包 use 捕获（0 用例！阶段 6/7 机制）、instanceof（仅 struct fold false）、:self 链式（0 用例）**
+3. ✅ **迁移 4 个 legacy 用例语义 → 5 个新用例**（全过，含 leaks=0）：
+   - `05_closure`：12 断言——箭头闭包自动按值捕获 / use 按值 / **引用捕获 use (&$x) 盒子逃逸共享** /
+     返回闭包捕获参数 / 捕获 fn 类型变量体内调用 / 闭包 fn 形参体内调用 / 先声明后赋值重赋路径 /
+     管道 `4 |> apply(##, $add)` 传闭包
+   - `05_err_closure_use`：未 use 报文 `must be captured with use (...)`
+   - `05_err_closure_ghost`：箭头闭包引用未定义变量 `undefined variable`
+   - `13_self_chain`：: self 链式返回（Complex 三连 add）
+   - `13_instanceof`：类层级/接口/枚举/编译期折叠（无继承关系 → 常量 false）
+   - callable→fn(int): int 类型迁移顺畅（签名随捕获/赋值流动机制全部健在）
+4. ⏸ **legacy/ 目录未删**：约半数用例是规范外特性（anon class/abstract/final/unset/PHP 标签），
+   作历史参考保留；删除与否待用户决策。
+
+### 测试基线（2026-12-01 续四）
+
+`tests/run.php` → **87/87**（+5）、cross 5/5、dot 7/7 全绿。
+
+### 下次开工
+
+待办⑤：挂账项再评（#2 ?-> 接收者边界、#3 接口方法默认值、#6 in 边界、#10 interface self 核对、
+#11 匿名类删除）→ 全绿收尾 → legacy 处置决策。

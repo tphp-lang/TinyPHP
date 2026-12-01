@@ -5,7 +5,8 @@
 > 2026-12-01：**常量块复检完成**——首字母大写、覆盖可见性收窄、类常量数组（#5）、`static::` 延迟绑定四项落地，run 77 / cross 5 / dot 7 全绿，已提交 `6103633`。
 > 2026-12-01（续二）：**编译器用户可见输出全部改英文**（诊断/CLI/`--help`/panic 文本，+45 条 expect-error 同步），提交 `552abef`，77/5/7 全绿。
 > 2026-12-01（续三）：**10 命名空间用例落地**（run.php 多文件支持 + 5 用例 + Parser 裸名别名解析修复），82/5/7 全绿。
-> **阶段 9 进行中——下次开工从待办④（legacy 改写 + examples 03/04 重建）继续。**
+> 2026-12-01（续四）：**examples 03/04 重建 + legacy 语义缺口补齐**（闭包 use 捕获/instanceof/:self 链式 +5 用例），87/5/7 全绿。
+> **阶段 9 基本完成——下次开工从待办⑤（挂账项再评）或收尾（legacy 目录处置决策）继续。**
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -190,9 +191,20 @@
    - **顺带修 Parser 裸名解析缺口**：`resolveFunctionName`/`resolveConstName` 补 classImports 回退——
      `use math\Point;` 后 `Point(...)` 裸构造与 `Point{...}` 字面量原报 `undefined function/class`
      （裸名只查函数/常量导入表，不查类导入表）
-4. legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建（03_array_string、04_class
-   仍用 `echo` 多参/`var_dump`/`array<Shape>` 旧语法，编译失败 62/23 错）
-   —— 注意 legacy 中旧类常量形式（`public const string VERSION`）现按规范报错，改写时迁移
+4. ~~legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建~~ ✅ **2026-12-01（续四）完成**：
+   - **examples/03_array_string、04_class 重建**（`array<>`→`T[]`、`double`→`f64`、`foreach`→`for` 六式、
+     `echo` 多参→`println`/`print`、`.`→`+`、`var_dump`→`println`、`(string)` cast 保留、`$a[] =`→`->push()`、
+     前缀声明→`$x:Type` 后置），编译运行全过
+   - **legacy 语义盘点**（82 用例对照）：管道/收窄/判空/泛型数组方法等已被新用例覆盖；
+     **真缺口 = 闭包 use 捕获、instanceof、:self 链式**——迁移 4 个 legacy 用例语义：
+     - `05_closure`（自 20_closure + 66_closure_callable_use）：箭头闭包自动捕获 / use 按值 /
+       引用捕获 use (&$x) 盒子逃逸 / 返回闭包 / 捕获 fn 变量与 fn 形参体内调用 / 管道传闭包
+     - `05_err_closure_use`、`05_err_closure_ghost`（自 23/21）：未 use 报文
+       `must be captured with use (...)`；箭头闭包引用未定义变量
+     - `13_self_chain`（自 24）：c.i32→i32，: self 链式返回
+     - `13_instanceof`（自 52）：abstract 已删 → 普通父类；类层级/接口/枚举/编译期折叠 false
+   - **legacy 目录处置（待用户决策）**：未删除——58 个 .php 用例中约半数是规范外特性
+     （anon class/abstract/final/unset/PHP 标签），作历史参考保留；若决定删除请明确指示
 5. 挂账项：#2 `?->` 接收者边界、#3 接口方法默认值、#6 `in` 边界再评（#5 类常量数组 ✅ 2026-12-01 已关闭）
 6. 全绿 → 收尾 progress → 本地提交
 

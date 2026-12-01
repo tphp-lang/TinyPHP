@@ -1,0 +1,65 @@
+// instanceof：类层级 / 接口 / 枚举 / 编译期折叠（自 legacy 52_instanceof 按新语法重建，规范 12/13/11 章）
+// expect:
+// dog is Animal: true
+// dog is Dog: true
+// dog is Cat: false
+// shape is Circle: true
+// circle is Shape: true
+// suit is Suit: true
+// notAnimal: false
+
+interface Shape
+{
+}
+
+class Animal
+{
+    public function sound(): string
+    {
+        return "...";
+    }
+}
+
+class Dog extends Animal
+{
+    public function sound(): string
+    {
+        return "wang";
+    }
+}
+
+class Cat extends Animal
+{
+    public function sound(): string
+    {
+        return "miao";
+    }
+}
+
+class Circle implements Shape
+{
+    public f64 $r = 1.0;
+}
+
+enum Suit: string
+{
+    case Hearts = 'H';
+}
+
+function main(): void
+{
+    $a:Animal = new Dog();
+    println("dog is Animal: " + ($a instanceof Animal ? "true" : "false"));
+    println("dog is Dog: " + ($a instanceof Dog ? "true" : "false"));
+    println("dog is Cat: " + ($a instanceof Cat ? "true" : "false"));
+
+    $s:Shape = new Circle();
+    println("shape is Circle: " + ($s instanceof Circle ? "true" : "false"));
+    println("circle is Shape: " + ($s instanceof Shape ? "true" : "false"));
+
+    println("suit is Suit: " + (Suit::Hearts instanceof Suit ? "true" : "false"));
+
+    // 编译期折叠：无继承关系 → 常量 false
+    $c = new Cat();
+    println("notAnimal: " + ($c instanceof Circle ? "true" : "false"));
+}
