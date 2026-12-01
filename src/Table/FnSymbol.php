@@ -34,6 +34,7 @@ final class FnSymbol
         public bool $isDtor = false, // __destruct 用户析构（对象引用归零时先于字段释放调用）
         public bool $needsDepthGuard = true, // 在调用环上（或未分析）→ 插深度保护；Checker 环检测后收敛
         public bool $forceDepthGuard = false, // 经闭包等不可静态分析的调用 → 强制保护
+        public bool $usesLsb = false, // 静态方法体内使用 static::（延迟静态绑定）→ 签名携带链参数（规范 12 章）
     ) {}
 
     /** 方法体（AST 语句表）。 */

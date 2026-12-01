@@ -1,0 +1,122 @@
+// expect:
+// 4
+// 2
+// 4
+// 动物
+// 鸟
+// 动物
+// 鸟
+// 2
+// 4
+// static:鸟
+// self:动物
+// Base/base
+// Derived/derived
+// Base/base
+// 2
+
+// 规范 12 章：static:: 延迟静态绑定（取运行时类）；self:: 静态绑定（取定义处）
+class Animal
+{
+    public LEGS = 4;
+    public string const NAME = "动物";
+
+    public static function legs(): int
+    {
+        return static::LEGS;
+    }
+
+    public static function who(): string
+    {
+        return static::NAME;
+    }
+
+    // 链经 static:: 继续下传：运行时类在嵌套调用中保持不变
+    public static function outer(): string
+    {
+        return static::inner();
+    }
+
+    public static function inner(): string
+    {
+        return static::NAME;
+    }
+
+    public function legsOf(): int
+    {
+        return static::LEGS;
+    }
+
+    public function nameOf(): string
+    {
+        return self::NAME;
+    }
+}
+
+class Bird extends Animal
+{
+    public LEGS = 2;
+    public string const NAME = "鸟";
+}
+
+class Fish extends Animal
+{
+}
+
+class Base
+{
+    public string const TAG = "base";
+
+    public static function tag(): string
+    {
+        return "Base";
+    }
+
+    public static function via(): string
+    {
+        return static::tag() + "/" + static::TAG;
+    }
+}
+
+class Derived extends Base
+{
+    public string const TAG = "derived";
+
+    public static function tag(): string
+    {
+        return "Derived";
+    }
+}
+
+class Plain extends Base
+{
+}
+
+struct Point
+{
+    public int const DIM = 2;
+
+    public static function dim(): int
+    {
+        return static::DIM;
+    }
+}
+
+function main(): void
+{
+    println(Animal::legs());
+    println(Bird::legs());
+    println(Fish::legs());
+    println(Animal::who());
+    println(Bird::who());
+    println(Animal::outer());
+    println(Bird::outer());
+    println((new Bird())->legsOf());
+    println((new Animal())->legsOf());
+    println("static:" + Bird::who());
+    println("self:" + (new Bird())->nameOf());
+    println(Base::via());
+    println(Derived::via());
+    println(Plain::via());
+    println(Point::dim());
+}

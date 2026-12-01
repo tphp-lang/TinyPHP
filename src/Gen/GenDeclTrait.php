@@ -127,6 +127,10 @@ trait GenDeclTrait
         foreach ($fn->params as $param) {
             $parts[] = $this->cType($param->type) . ($param->byRef ? '* ' : ' ') . Names::localVar($param->name);
         }
+        if ($fn->isStatic && $fn->usesLsb) {
+            // 延迟静态绑定（规范 12 章）：static:: 经运行时类型链解析，链由调用点传入
+            $parts[] = 'const int32_t *__lsb';
+        }
         return implode(', ', $parts);
     }
 
@@ -144,26 +148,53 @@ trait GenDeclTrait
     private function emitConsts(): void
     {
         $this->begin('consts');
-        $arrayConsts = [];
-        foreach ($this->table->consts as $const) {
+        $arrayConsts = []; // list<array{cvar: string, mangled: string, value: ArrayLit, type: int}>
+        $collectArray = function (string $cvar, string $mangled, \Tphp\Table\ConstSymbol $const) use (&$arrayConsts): bool {
             if ($this->table->isArray($const->type) && $const->value instanceof \Tphp\Ast\expr\ArrayLit) {
-                $arrayConsts[] = $const;
+                $arrayConsts[] = ['cvar' => $cvar, 'mangled' => $mangled, 'value' => $const->value, 'type' => $const->type];
+                return true;
+            }
+            return false;
+        };
+        foreach ($this->table->consts as $const) {
+            if ($collectArray(Names::constMacro($const->name), Names::mangle($const->name), $const)) {
                 continue;
             }
             $this->w('#define ' . Names::constMacro($const->name) . ' '
                 . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
         }
+        foreach ($this->classesTopo() as $class) {
+            foreach ($class->consts as $const) {
+                if ($collectArray(Names::classConstMacro($class->name, $const->name),
+                    Names::mangle($class->name) . '_' . Names::mangle($const->name), $const)) {
+                    continue;
+                }
+                $this->w('#define ' . Names::classConstMacro($class->name, $const->name) . ' '
+                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
+            }
+        }
+        // 接口常量（规范 13 章：经接口名访问恒为接口值；实现类未覆盖时经类名访问也归到此宏）
+        foreach ($this->table->ifaces as $iface) {
+            foreach ($iface->consts as $const) {
+                if ($collectArray(Names::classConstMacro($iface->name, $const->name),
+                    Names::mangle($iface->name) . '_' . Names::mangle($const->name), $const)) {
+                    continue;
+                }
+                $this->w('#define ' . Names::classConstMacro($iface->name, $const->name) . ' '
+                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
+            }
+        }
         if ($arrayConsts !== []) {
             $this->hasArrayConsts = true;
             // 每个常量：全局指针定义（globals 节）+ 惰性构建函数（helpers 节）
             $cleanupBody = '';
-            foreach ($arrayConsts as $const) {
-                $cvar = Names::constMacro($const->name);
-                $ready = 'tphp_const_ready_' . Names::mangle($const->name);
+            foreach ($arrayConsts as $ac) {
+                $cvar = $ac['cvar'];
+                $ready = 'tphp_const_ready_' . $ac['mangled'];
                 $this->sections['globals'] .= 'static Array* ' . $cvar . " = NULL;\n";
                 $code = 'static void ' . $ready . "(void)\n{\n";
                 $code .= '    if (' . $cvar . " != NULL) { return; }\n";
-                $code .= $this->genArrayConstInit($cvar, $const->value, $const->type);
+                $code .= $this->genArrayConstInit($cvar, $ac['value'], $ac['type']);
                 $code .= '    ' . $cvar . "->frozen = 1;\n";
                 $code .= "}\n\n";
                 $this->sections['helpers'] .= $code;
@@ -171,19 +202,6 @@ trait GenDeclTrait
             }
             // 退出清理（进程期存活的常量数组 → mem-stats leaks=0 断言依赖）
             $this->sections['helpers'] .= "static void tphp_consts_cleanup(void)\n{\n" . $cleanupBody . "}\n\n";
-        }
-        foreach ($this->classesTopo() as $class) {
-            foreach ($class->consts as $const) {
-                $this->w('#define ' . Names::classConstMacro($const->owner->name, $const->name) . ' '
-                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
-            }
-        }
-        // 接口常量（规范 13 章：经接口名访问恒为接口值；实现类未覆盖时经类名访问也归到此宏）
-        foreach ($this->table->ifaces as $iface) {
-            foreach ($iface->consts as $const) {
-                $this->w('#define ' . Names::classConstMacro($iface->name, $const->name) . ' '
-                    . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
-            }
         }
         if ($this->table->consts !== [] || $this->classesHaveConsts()) {
             $this->w('');
@@ -836,6 +854,7 @@ trait GenDeclTrait
     {
         $this->curRet = $fn->ret;
         $this->curClassSym = null;
+        $this->curIsStatic = false;
         $this->curFnMayPanic = $fn->mayPanic;
         $this->sourceLine($fn->pos);
         $this->w($this->cType($fn->ret) . ' ' . $this->fnName($fn->name) . '(' . $this->paramListC($fn) . ')');
@@ -864,6 +883,7 @@ trait GenDeclTrait
     {
         $this->curRet = $fn->ret;
         $this->curClassSym = $class;
+        $this->curIsStatic = $fn->isStatic;
         $this->curFnMayPanic = $fn->mayPanic;
         $this->sourceLine($fn->pos);
         $this->w($this->methodSignature($fn, $class));

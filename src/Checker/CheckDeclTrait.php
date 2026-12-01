@@ -424,14 +424,23 @@ trait CheckDeclTrait
                     );
                 }
             }
-            // 常量覆盖（规范 13 章：实现类可覆盖接口常量，类型不能变）
+            // 常量覆盖（规范 13 章：实现类可覆盖接口常量，类型不能变、可见性必须 public）
             foreach ($iface->consts as $iname => $iconst) {
                 $own = $sym->consts[$iname] ?? null;
-                if ($own !== null && $own->type !== $iconst->type) {
+                if ($own === null) {
+                    continue;
+                }
+                if ($own->type !== $iconst->type) {
                     $this->error(
                         "覆盖接口 {$iface->name} 常量 {$iname} 类型必须相同：接口为 "
                         . $this->table->displayName($iconst->type)
                         . '，实现类为 ' . $this->table->displayName($own->type),
+                        $own->pos,
+                    );
+                }
+                if ($own->vis !== 'public') {
+                    $this->error(
+                        "覆盖接口 {$iface->name} 常量 {$iname} 可见性必须为 public（不能收窄）",
                         $own->pos,
                     );
                 }
@@ -474,6 +483,12 @@ trait CheckDeclTrait
     private function registerClassConst(ClassSymbol $sym, object $cc): void
     {
         $pos = $cc->typeRef?->pos ?? $cc->pos;
+        // 规范 12 章：类常量名首字母必须大写
+        $first = mb_substr($cc->name, 0, 1);
+        if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+            $this->error("类常量 '{$cc->name}' 首字母必须大写", $pos);
+            return;
+        }
         if (isset($sym->consts[$cc->name])) {
             $this->error("类常量 '{$cc->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $pos);
             return;
@@ -498,7 +513,7 @@ trait CheckDeclTrait
                 return;
             }
             $cc->value->isEnumCase = true; // Gen：按单例指针表达式生成
-            $this->checkConstOverride($sym, $inherited, $type, $pos);
+            $this->checkConstOverride($sym, $inherited, $type, $cc->vis, $pos);
             $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, $cc->vis, $sym, $pos);
             return;
         }
@@ -515,31 +530,46 @@ trait CheckDeclTrait
         if (!$this->validConstType($type, true, $pos)) {
             return;
         }
-        if ($this->table->isArray($type)) {
-            // 类常量数组：生成机制（#define → 惰性全局）待随阶段 8 一起开放
-            $this->error('类常量暂不支持数组类型（文件级/函数级数组常量可用）', $pos);
-            return;
-        }
+        // 类常量数组（#5，规范 07/12 章：与普通常量同机制）：Gen 走惰性初始化全局通道
         if ($cc->value !== null && !$this->literalMatchesType($cc->value, $type)) {
             $this->error(
                 "类常量值类型与 {$this->table->displayName($type)} 不匹配",
                 $cc->value->pos,
             );
         }
-        $this->checkConstOverride($sym, $inherited, $type, $pos);
+        $this->checkConstOverride($sym, $inherited, $type, $cc->vis, $pos);
         $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, $cc->vis, $sym, $pos);
     }
 
-    /** 规范 12 章：子类覆盖父类常量时类型必须相同。 */
-    private function checkConstOverride(ClassSymbol $sym, ?ConstSymbol $inherited, int $type, ?Pos $pos): void
+    /** 规范 12 章：子类覆盖父类常量时类型必须相同、可见性不可收窄。 */
+    private function checkConstOverride(ClassSymbol $sym, ?ConstSymbol $inherited, int $type, string $vis, ?Pos $pos): void
     {
-        if ($inherited !== null && $inherited->type !== $type) {
+        if ($inherited === null) {
+            return;
+        }
+        if ($inherited->type !== $type) {
             $this->error(
                 "覆盖父类常量类型必须相同：父类为 {$this->table->displayName($inherited->type)}"
                 . '，本类为 ' . $this->table->displayName($type),
                 $pos,
             );
         }
+        if ($this->visRank($vis) < $this->visRank($inherited->vis)) {
+            $this->error(
+                "覆盖父类常量可见性不可收窄：父类为 {$inherited->vis}，本类为 {$vis}",
+                $pos,
+            );
+        }
+    }
+
+    /** 可见性等级：private(0) < protected(1) < public(2)。 */
+    private function visRank(string $vis): int
+    {
+        return match ($vis) {
+            'private' => 0,
+            'protected' => 1,
+            default => 2,
+        };
     }
 
     /** 接口常量（规范 13 章：public NAME = 值;——实现类可覆盖，经接口名访问恒为接口值）。 */

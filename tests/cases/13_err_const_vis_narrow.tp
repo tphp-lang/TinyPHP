@@ -1,0 +1,11 @@
+// expect-error: 可见性必须为 public
+// 规范 13 章：接口常量只能 public，实现类覆盖不能收窄
+interface Named
+{
+    public KIND = "x";
+}
+class Impl implements Named
+{
+    private KIND = "x";
+}
+function main(): void {}

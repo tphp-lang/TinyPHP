@@ -1,0 +1,30 @@
+// expect:
+// 1
+// 3
+// a b
+// 10
+// 5
+// true
+
+// 规范 07/12 章：类常量支持数组（惰性初始化 + 只读冻结），与顶层数组常量同机制
+class Config
+{
+    public ITEMS = [1, 2, 3];
+    public TAGS = ["a", "b"];
+    public NEST = [[5, 6], [7]];
+}
+
+class Sub extends Config
+{
+    public ITEMS = [9, 10]; // 覆盖：类型仍为 int[]
+}
+
+function main(): void
+{
+    println(Config::ITEMS[0]);
+    println(Config::ITEMS->length());
+    println(Config::TAGS[0] + " " + Config::TAGS[1]);
+    println(Sub::ITEMS[1]);
+    println(Config::NEST[0][0]);
+    println(1 in Config::ITEMS);
+}

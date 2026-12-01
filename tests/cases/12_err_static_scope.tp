@@ -1,0 +1,7 @@
+// expect-error: static:: 只能在类中使用
+// 规范 12 章：static:: 是类内关键字
+function f(): int
+{
+    return static::X;
+}
+function main(): void {}

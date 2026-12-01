@@ -1,0 +1,11 @@
+// expect-error: 覆盖父类常量可见性不可收窄
+// 规范 12 章：覆盖父类常量时类型必须相同、可见性不可收窄
+class Base
+{
+    public LEVEL = 1;
+}
+class Child extends Base
+{
+    private LEVEL = 1;
+}
+function main(): void {}

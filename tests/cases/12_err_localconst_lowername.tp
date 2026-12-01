@@ -1,0 +1,7 @@
+// expect-error: 常量 'count' 首字母必须大写
+// 规范 07 章：函数级常量与文件级常量同规则
+function main(): void
+{
+    const count = 1;
+    println(count);
+}

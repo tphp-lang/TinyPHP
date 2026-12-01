@@ -1,0 +1,10 @@
+// expect-error: 不可修改
+// 规范 07 章：数组常量不可修改（直接写元素编译报错）
+class Config
+{
+    public ITEMS = [1, 2, 3];
+}
+function main(): void
+{
+    Config::ITEMS[0] = 9;
+}

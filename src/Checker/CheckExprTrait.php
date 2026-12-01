@@ -598,7 +598,7 @@ trait CheckExprTrait
         if ($class === null) {
             return Type::NONE;
         }
-        // 枚举 case 引用：类型 = 枚举类（单例，== 即指针恒等）
+        $this->markLsbUse($e->class);
         if ($class->isEnum) {
             $case = $class->findEnumCase($e->name);
             if ($case !== null) {
@@ -1477,6 +1477,16 @@ trait CheckExprTrait
                 );
             }
         }
+        // 类/接口常量数组同规则（规范 12 章「和普通常量定义机制一样」）
+        if ($target instanceof IndexExpr && $target->base instanceof StaticConst) {
+            $t = $this->checkExpr($target->base);
+            if ($this->table->isArray($t)) {
+                $this->error(
+                    "常量数组 '{$target->base->class}::{$target->base->name}' 不可修改（数组常量带只读标记，规范 07 章）",
+                    $target->pos,
+                );
+            }
+        }
 
         // 赋值即失效：该变量此前若处于收窄态，赋值后不再成立
         if ($target instanceof VarExpr) {
@@ -1701,6 +1711,18 @@ trait CheckExprTrait
 
     private function resolveStaticClass(string $name): ?ClassSymbol
     {
+        if ($name === 'static') {
+            // 延迟静态绑定（规范 12 章）：类型按当前类解析（覆盖类型必须一致）；Gen 按运行时链分派
+            if ($this->curClass === null) {
+                $this->error('static:: 只能在类中使用', null);
+                return null;
+            }
+            if ($this->closureDepth > 0) {
+                $this->error('static:: 不支持在闭包中使用', null);
+                return null;
+            }
+            return $this->curClass;
+        }
         if ($name === 'self') {
             if ($this->curClass === null) {
                 $this->error('self:: 只能在类中使用', null);
@@ -1725,6 +1747,21 @@ trait CheckExprTrait
     private function checkStaticProp(StaticProp $e): int
     {
         return $this->resolveStaticProp($e);
+    }
+
+    /**
+     * static:: 出现在静态方法体内 → 标记需要延迟链参数（规范 12 章）。
+     *  实例方法经 self 的 vt 链取运行时类，无需参数；静态属性不允许遮蔽，static::$prop ≡ self::$prop。
+     */
+    private function markLsbUse(string $cls): void
+    {
+        if ($cls !== 'static') {
+            return;
+        }
+        $fn = $this->curFn;
+        if ($fn !== null && $fn->isStatic && $fn->isMethod) {
+            $fn->usesLsb = true;
+        }
     }
 
     private function resolveStaticProp(StaticProp $e): int
@@ -2114,6 +2151,7 @@ trait CheckExprTrait
             }
             return Type::NONE;
         }
+        $this->markLsbUse($e->class);
         $fn = $class->findMethod($e->method);
         if ($fn === null) {
             $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->method}()", $e->pos);

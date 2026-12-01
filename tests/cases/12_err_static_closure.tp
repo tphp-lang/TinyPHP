@@ -1,0 +1,13 @@
+// expect-error: static:: 不支持在闭包中使用
+// 规范 12 章：闭包无类上下文，无法取运行时类
+class A
+{
+    public int const X = 1;
+
+    public static function go(): int
+    {
+        $g = fn(): int => static::X;
+        return $g();
+    }
+}
+function main(): void {}

@@ -212,6 +212,12 @@ trait CheckStmtTrait
         }
 
         if ($s instanceof LocalConstStmt) {
+            // 规范 07 章：常量名首字母必须大写（文件级/函数级通用）
+            $first = mb_substr($s->name, 0, 1);
+            if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+                $this->error("常量 '{$s->name}' 首字母必须大写（首字母小写的标识符按变量处理）", $s->pos);
+                return;
+            }
             $type = $s->typeRef !== null ? $this->resolveTypeRef($s->typeRef) : Type::NONE;
             if ($type !== Type::NONE && !$this->table->isScalar($type) && !$this->table->isArray($type)) {
                 $this->error('常量类型必须是标量或数组（对象不是常量的合法类型，命名对象集合请用枚举）', $s->pos);

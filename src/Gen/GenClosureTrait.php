@@ -105,6 +105,7 @@ trait GenClosureTrait
         $savedIndent = $this->indent;
         $savedRet = $this->curRet;
         $savedClass = $this->curClassSym;
+        $savedIsStatic = $this->curIsStatic;
         $savedCur = $this->cur;
         $savedFile = $this->curFile;
         $map = [];
@@ -122,6 +123,7 @@ trait GenClosureTrait
         $this->indent = 1;
         $this->curRet = $e->sig['ret'];
         $this->curClassSym = null;
+        $this->curIsStatic = false;
         $this->curFnMayPanic = false; // 闭包无 ! 返回声明：error() 视为硬 panic
         $this->sourceLine($e->pos);
         $this->curDepthGuard = true; // thunk 静态不可分析，恒插深度保护
@@ -155,6 +157,7 @@ trait GenClosureTrait
         $this->indent = $savedIndent;
         $this->curRet = $savedRet;
         $this->curClassSym = $savedClass;
+        $this->curIsStatic = $savedIsStatic;
         $this->cur = $savedCur;
         $this->curFile = $savedFile;
         $this->curDepthGuard = $savedDepthGuard;

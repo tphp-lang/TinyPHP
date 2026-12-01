@@ -41,6 +41,7 @@ use Tphp\Ast\expr\ThisExpr;
 use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Table\ClassSymbol;
+use Tphp\Table\ConstSymbol;
 use Tphp\Table\FnSymbol;
 use Tphp\Token\TokenKind;
 use Tphp\Type\Type;
@@ -55,6 +56,12 @@ trait GenExprTrait
 {
     /** 当前生成的类（self::/parent:: 解析用）。 */
     private ?ClassSymbol $curClassSym = null;
+
+    /** 当前函数是否静态方法：static:: 的链取自 __lsb 参数（否则取 self 的 vt 链）。 */
+    private bool $curIsStatic = false;
+
+    /** @var array<string, bool> 已生成的 static:: 分派器（方法/常量各一份，按名去重） */
+    private array $lsbEmitted = [];
 
     /** @var array<string, bool> 无子类的类缓存 */
     private array $leafCache = [];
@@ -1743,10 +1750,13 @@ trait GenExprTrait
         return $this->leafCache[$key] = true;
     }
 
-    /** self::/parent::/类名 → 具体类。 */
+    /** self::/parent::/static::/类名 → 具体类。 */
     private function resolveClass(string $name): ?ClassSymbol
     {
         if ($name === 'self') {
+            return $this->curClassSym;
+        }
+        if ($name === 'static') {
             return $this->curClassSym;
         }
         if ($name === 'parent') {
@@ -1771,28 +1781,127 @@ trait GenExprTrait
             $ptr = 'tphp_e_' . Names::mangle($class->name) . '_' . $e->name;
             return '({ ' . $init . '(); ' . $ptr . '; })';
         }
-        // 接口常量（规范 13 章：经接口名访问恒为接口值）
-        $iface = $this->table->ifaces[$e->class] ?? null;
+        // static::：延迟静态绑定（规范 12 章）——按运行时类型链取运行时类的值
+        if ($e->class === 'static') {
+            return $this->genLsbConstName($e);
+        }
+        [$ownerName, $csym] = $this->staticConstOwner($this->resolveClass($e->class), $e->class, $e->name);
+        return $this->constRefText($ownerName, $e->name, $csym);
+    }
+
+    /**
+     * 类常量声明处：[声明类名, 常量符号]。
+     * 接口名恒为接口值；类沿父链找，未声明则取继承实现的接口常量（规范 13 章）。
+     *
+     * @return array{string, ?ConstSymbol}
+     */
+    private function staticConstOwner(?ClassSymbol $recv, string $origName, string $constName): array
+    {
+        $iface = $this->table->ifaces[$origName] ?? null;
         if ($iface !== null) {
-            return Names::classConstMacro($iface->name, $e->name);
+            return [$iface->name, $iface->findConst($constName)];
         }
-        $recv = $this->resolveClass($e->class);
-        for ($c = $recv; $c !== null; $c = $c->parent) {
-            if (isset($c->consts[$e->name])) {
-                return Names::classConstMacro($c->name, $e->name);
-            }
-        }
-        // 类未声明 → 继承实现的接口常量（规范 13 章）；宏按**声明接口**输出（与 emitConsts 一致）
         if ($recv !== null) {
+            for ($c = $recv; $c !== null; $c = $c->parent) {
+                if (isset($c->consts[$constName])) {
+                    return [$c->name, $c->consts[$constName]];
+                }
+            }
             foreach ($this->classInterfaces($recv) as $ifc) {
                 foreach ($ifc->extendsClosure() as $ancName => $anc) {
-                    if (isset($anc->consts[$e->name])) {
-                        return Names::classConstMacro($ancName, $e->name);
+                    if (isset($anc->consts[$constName])) {
+                        return [$ancName, $anc->consts[$constName]];
                     }
                 }
             }
+            return [$recv->name, null];
         }
-        return Names::classConstMacro($recv->name ?? $e->class, $e->name);
+        return [$origName, null];
+    }
+
+    /** 声明处 → C 访问文本：标量为宏，数组常量包惰性初始化。 */
+    private function constRefText(string $ownerName, string $constName, ?ConstSymbol $csym): string
+    {
+        $ref = Names::classConstMacro($ownerName, $constName);
+        if ($csym !== null && $this->table->isArray($csym->type)) {
+            $ready = 'tphp_const_ready_' . Names::mangle($ownerName) . '_' . Names::mangle($constName);
+            return '({ ' . $ready . '(); ' . $ref . '; })';
+        }
+        return $ref;
+    }
+
+    /**
+     * static::CONST：运行时类 ∈ {当前类 ∪ 全部子类}；有子类覆盖（声明处不同）才生成分派器，
+     * 否则与 self:: 等价直接取宏（struct/枚举不可继承 → 恒走此分支）。
+     */
+    private function genLsbConstName(StaticConst $e): string
+    {
+        $base = $this->curClassSym;
+        if ($base === null) {
+            return '0 /* unreachable */';
+        }
+        [$baseOwner, $baseCsym] = $this->staticConstOwner($base, $base->name, $e->name);
+        $cases = []; // 类 id → [声明类名, 常量符号]
+        foreach ($this->table->subclassesOf($base) as $d) {
+            if ($d === $base) {
+                continue;
+            }
+            $pair = $this->staticConstOwner($d, $d->name, $e->name);
+            if ($pair[0] !== $baseOwner) {
+                $cases[$d->code] = $pair;
+            }
+        }
+        if ($cases === []) {
+            return $this->constRefText($baseOwner, $e->name, $baseCsym);
+        }
+        return $this->emitLsbConstDispatcher($base, $e->name, $baseOwner, $baseCsym, $cases)
+            . '(' . $this->lsbChainText() . ')';
+    }
+
+    /**
+     * static::CONST 分派器：按 __lsb[0]（运行时类 id）取对应声明处的值。
+     *
+     * @param array<int, array{string, ?ConstSymbol}> $cases
+     */
+    private function emitLsbConstDispatcher(
+        ClassSymbol $base,
+        string $constName,
+        string $baseOwner,
+        ?ConstSymbol $baseCsym,
+        array $cases,
+    ): string {
+        $name = 'tphp_lsbconst_' . Names::mangle($base->name) . '_' . Names::mangle($constName);
+        if (isset($this->lsbEmitted[$name])) {
+            return $name;
+        }
+        $this->lsbEmitted[$name] = true;
+        $retC = $this->cType($baseCsym?->type ?? Type::I_INT);
+        $lines = [];
+        foreach ($cases as $code => $pair) {
+            $lines[] = '    case ' . $code . ': return ' . $this->constRefText($pair[0], $constName, $pair[1]) . ';';
+        }
+        $lines[] = '    default: return ' . $this->constRefText($baseOwner, $constName, $baseCsym) . ';';
+        $params = 'const int32_t *__lsb';
+        $this->sections['protos'] .= 'static ' . $retC . ' ' . $name . '(' . $params . ");\n";
+        $this->sections['helpers'] .= 'static ' . $retC . ' ' . $name . '(' . $params . ")\n{\n    switch (__lsb[0]) {\n"
+            . implode("\n", $lines) . "\n    }\n}\n\n";
+        return $name;
+    }
+
+    /**
+     * static:: 调用点/取值点的运行时类型链：
+     * 静态方法取 __lsb 参数；实例方法取 self 对象 vt 头的链；struct 无对象头但不可继承 → 链恒为自身。
+     */
+    private function lsbChainText(): string
+    {
+        if ($this->curIsStatic) {
+            return '__lsb';
+        }
+        $cls = $this->curClassSym;
+        if ($cls !== null && $cls->isStruct) {
+            return Names::typeChain($cls->name);
+        }
+        return '((TphpVTHead *)((TphpObjHead *)self)->vt)->chain';
     }
 
     private function genStaticCall(StaticCall $e): string
@@ -1816,11 +1925,95 @@ trait GenExprTrait
             }
             return $this->wrapFailable($call, Type::I_VOID);
         }
-        $call = Names::method($owner->name, $e->method) . '(' . $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn)) . ')';
+        $argList = $this->genArgs($this->padDefaultArgs($e->args, $fn), array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn));
+        if ($e->class === 'static') {
+            $call = $this->genLsbStaticCall($e, $class, $fn, $argList);
+        } else {
+            // 静态绑定：self/parent/类名的链编译期已知，static:: 在被调方法内按它解析
+            $chain = $fn->usesLsb ? Names::typeChain($class->name) : null;
+            $call = Names::method($owner->name, $e->method)
+                . '(' . $this->appendLsbArg($argList, $chain) . ')';
+        }
         if (!$fn->mayPanic) {
             return $call;
         }
         return $this->wrapFailable($call, $fn->ret);
+    }
+
+    /** 实参文本尾部追加延迟链（无实参时不补逗号）。 */
+    private function appendLsbArg(string $argList, ?string $chain): string
+    {
+        if ($chain === null) {
+            return $argList;
+        }
+        return $argList !== '' ? $argList . ', ' . $chain : $chain;
+    }
+
+    /**
+     * static::method()：运行时类可能覆盖该方法 → 生成按类型链分派的转发器（规范 12 章）。
+     * 无覆盖时与 self::method() 等价直接调用（目标用到 static:: 时仍需传链）。
+     */
+    private function genLsbStaticCall(StaticCall $e, ClassSymbol $base, FnSymbol $fn, string $argList): string
+    {
+        $chain = $this->lsbChainText();
+        $cases = []; // 类 id → 覆盖实现
+        foreach ($this->table->subclassesOf($base) as $d) {
+            if ($d === $base) {
+                continue;
+            }
+            $impl = $d->findMethod($e->method);
+            if ($impl !== null && $impl->ownerClass !== $fn->ownerClass) {
+                $cases[$d->code] = $impl;
+            }
+        }
+        if ($cases === []) {
+            return Names::method($fn->ownerClass->name, $e->method)
+                . '(' . $this->appendLsbArg($argList, $fn->usesLsb ? $chain : null) . ')';
+        }
+        $disp = $this->emitLsbCallDispatcher($base, $e->method, $fn, $cases);
+        return $disp . '(' . $this->appendLsbArg($argList, $chain) . ')';
+    }
+
+    /**
+     * static::method() 分派器：按 __lsb[0]（运行时类 id）转发到最近声明处。
+     *
+     * @param array<int, FnSymbol> $cases
+     */
+    private function emitLsbCallDispatcher(ClassSymbol $base, string $method, FnSymbol $fn, array $cases): string
+    {
+        $name = 'tphp_lsbcall_' . Names::mangle($base->name) . '_' . $method;
+        if (isset($this->lsbEmitted[$name])) {
+            return $name;
+        }
+        $this->lsbEmitted[$name] = true;
+        $params = [];
+        $argNames = [];
+        foreach ($fn->params as $p) {
+            $params[] = $this->cType($p->type) . ($p->byRef ? '* ' : ' ') . Names::localVar($p->name);
+            $argNames[] = Names::localVar($p->name);
+        }
+        $params[] = 'const int32_t *__lsb';
+        $plist = implode(', ', $params);
+        $lines = [];
+        foreach ($cases as $code => $impl) {
+            $lines[] = '    case ' . $code . ': return ' . $this->lsbForwardCall($impl, $argNames) . ';';
+        }
+        $lines[] = '    default: return ' . $this->lsbForwardCall($fn, $argNames) . ';';
+        $retC = $this->cType($fn->ret);
+        $this->sections['protos'] .= 'static ' . $retC . ' ' . $name . '(' . $plist . ");\n";
+        $this->sections['helpers'] .= 'static ' . $retC . ' ' . $name . '(' . $plist . ")\n{\n    switch (__lsb[0]) {\n"
+            . implode("\n", $lines) . "\n    }\n}\n\n";
+        return $name;
+    }
+
+    /** 分派器分支：目标方法体内也用 static:: 时把链继续传下去。 */
+    private function lsbForwardCall(FnSymbol $f, array $argNames): string
+    {
+        $args = $argNames;
+        if ($f->usesLsb) {
+            $args[] = '__lsb';
+        }
+        return Names::method($f->ownerClass->name, $f->name) . '(' . implode(', ', $args) . ')';
     }
 
     // ------------------------------------------------------------------ 强转

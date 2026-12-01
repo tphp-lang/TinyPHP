@@ -608,9 +608,14 @@ trait ParserExprTrait
                 return $this->at(new NameExpr($this->resolveConstName($t->lit)), $t->pos);
             case TokenKind::KwSelf:
             case TokenKind::KwParent:
+            case TokenKind::KwStatic:
                 $this->next();
-                // 只为 self::/parent:: 服务；裸 self/parent 由 Checker 报错
-                return $this->at(new NameExpr($t->kind === TokenKind::KwSelf ? 'self' : 'parent'), $t->pos);
+                // 只为 self::/parent::/static:: 服务；裸关键字由 Checker 报错
+                return $this->at(new NameExpr(match ($t->kind) {
+                    TokenKind::KwSelf => 'self',
+                    TokenKind::KwParent => 'parent',
+                    default => 'static',
+                }), $t->pos);
             case TokenKind::KwNew:
                 $this->next();
                 if ($this->is(TokenKind::KwClass)) {
