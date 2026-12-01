@@ -1,7 +1,7 @@
 # 打包与分发（CI）
 
 TinyPHP 编译器的发布形态：**单文件 `tphp[.exe]`**（`micro.sfx` + `tphp.phar` 拼接）+ **随包真文件**的
-`runtime/`、`tcc/`、`ext/`。CI 由 `.github/workflows/package.yml` 完成，产物只上传 **Actions Artifacts**
+`runtime/`、`tcc/`。CI 由 `.github/workflows/package.yml` 完成，产物只上传 **Actions Artifacts**
 （不发 GitHub Release）。
 
 ## 一、发布包布局（解压即用，运行期零解压）
@@ -11,12 +11,11 @@ tphp-<os>-<arch>/
   tphp[.exe]     编译器本体：micro.sfx + tphp.phar 拼接
   runtime/       C 运行时头文件（TCC -I 需要，必须是真文件）
   tcc/           对应平台的 TCC 包**原样解出**（含交叉编译器，见 TCC.md）
-  ext/           自带包（#import 的唯一来源）
   README.md / LICENSE
 ```
 
 **为什么不做首跑解压**：TCC 读不了 `phar://`，也无法执行 phar 内的二进制。旧版（`C:\project\php\TinyPHP`）
-把 `include/`+`tcc/`+`ext/` 塞进 phar，首次运行解压到安装目录 —— 既慢又要写权限。新版直接以真文件
+把 `include/`+`tcc/` 塞进 phar，首次运行解压到安装目录 —— 既慢又要写权限。新版直接以真文件
 随包分发，运行期**不写安装目录任何文件**。
 
 **验证方式**（CI 冒烟会做）：换到非安装目录运行编译器；对比运行前后包内文件数不变。
@@ -30,7 +29,7 @@ tphp-<os>-<arch>/
 3. `$_SERVER['argv'][0]` 的所在目录 —— 源码模式 `php main.php ...`
 4. 源码根 `dirname(__DIR__, 2)` —— 兜底
 
-`runtime/`、`tcc/`、`ext/` 一律按 `Paths::root()` 解析，**与 CWD 无关**。
+`runtime/`、`tcc/` 一律按 `Paths::root()` 解析，**与 CWD 无关**。
 
 ## 三、随包 TCC 的 host × target 映射
 
@@ -58,19 +57,19 @@ TCC 的目标平台在编译 tcc 自身时由 `TCC_TARGET_*` 宏决定（`-arch`
 - TCC 包来自 `tphp-lang/tccbin` **最新 release**（`releases/latest/download/<包名>` 稳定链接，资产名不含版本号）
 - 触发：push `main` / PR / 手动；产物名 `tphp-<target>`
 - 组装由 `build.php --dist` 完成 —— **CI 与本地是同一条命令**（拼接/拷贝/解 TCC 包全在 PHP 内）
-- 冒烟：换 CWD 跑 `hello`（纯编译）与 `#import hello`（走随包 `ext/`）
+- 冒烟：换 CWD 跑 `hello`（纯编译）
 
 ## 五、本地手动复现（Windows 示例，全程纯 PHP）
 
 ```bash
 # 1) 下载两个包：micro（内含 micro.sfx）与对应平台的 TCC 包（TCC.md）
-# 2) 一条命令组装完整发布目录 —— 拼接单文件 / 拷贝 runtime+ext / 解 TCC 包全由 build.php 完成
+# 2) 一条命令组装完整发布目录 —— 拼接单文件 / 拷贝 runtime / 解 TCC 包全由 build.php 完成
 php -d phar.readonly=0 build.php \
   --dist build/dist/tphp-win-x86_64 \
   --micro build/micro-win.zip \
   --tcc-zip build/tcc-win.zip
 # 3) 运行（换 CWD 亦可）
-build/dist/tphp-win-x86_64/tphp.exe run examples/01_hello.php -o /tmp/hello.exe
+build/dist/tphp-win-x86_64/tphp.exe run examples/01_hello.tp -o /tmp/hello.exe
 ```
 
 `--micro` 也可以直接给解出的 `micro.sfx` 文件；`--bin` 可显式指定单文件输出路径；

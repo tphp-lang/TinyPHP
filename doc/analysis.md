@@ -1,5 +1,10 @@
 # TinyPHP 综合分析报告
 
+> **历史存档**：本报告为 2026-09-09 的基线快照（commit 004，e7c2df0），语言与实现
+> 已按 TinyPHPGrammar 17 章大规模重构（map/callable/trait/throw/phpc/包管理等已删除，
+> 类型系统重做）——文中「短板与建议」仅作历史参考，现状以 README 与
+> [not-doing.md](not-doing.md) 为准。
+
 > 2026-09-09 · 基线：commit 004（e7c2df0）· 全部数据为当日实测
 > 环境：Windows 11 x64 · PHP 8.5.1 NTS VC++ x64（编译器宿主 + 对照）· 自带 TCC（后端）
 
