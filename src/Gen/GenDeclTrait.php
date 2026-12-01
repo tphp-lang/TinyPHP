@@ -595,10 +595,23 @@ trait GenDeclTrait
                     $this->w('/* ---- 接口 itab 实例 ---- */');
                     $any = true;
                 }
+                // 接口方法 : self 的槽位 thunk：原型必须先于 itab 初始化器（同处 protos 段）
+                $selfRets = [];
+                foreach ($iface->orderedMethods() as $name => $sig) {
+                    if ($this->table->isInterface($sig->ret)) {
+                        $selfRets[$name] = $sig;
+                        $this->w($this->selfRetThunkProto($class, $iface, $name, $sig));
+                    }
+                }
                 $this->w('static const ' . Names::itabType($iface->name) . ' '
                     . Names::itabInstance($class->name, $iface->name) . ' = {');
                 $this->indent = 1;
                 foreach ($iface->orderedMethods() as $name => $sig) {
+                    if (isset($selfRets[$name])) {
+                        $this->emitSelfRetThunkBody($class, $iface, $name, $sig);
+                        $this->w('.' . $name . ' = ' . $this->selfRetThunkName($class, $iface, $name) . ',');
+                        continue;
+                    }
                     $impl = $class->isStruct
                         ? $this->boxThunkName($class, $name)
                         : $this->findMethodImpl($class, $name);
@@ -630,6 +643,54 @@ trait GenDeclTrait
             }
         }
         return $out;
+    }
+
+    /** 接口方法 : self 的 itab 槽位 thunk 名（规范 13 章延迟绑定）。 */
+    private function selfRetThunkName(ClassSymbol $class, InterfaceSymbol $iface, string $name): string
+    {
+        return 'tphp_selfret_' . Names::mangle($class->name) . '_' . Names::mangle($iface->name) . '_' . Names::mangle($name);
+    }
+
+    /** self 槽位 thunk 原型（写在 itab 初始化器之前，同处 protos 段）。 */
+    private function selfRetThunkProto(ClassSymbol $class, InterfaceSymbol $iface, string $name, FnSymbol $sig): string
+    {
+        $params = ['void *self'];
+        foreach ($sig->params as $p) {
+            $params[] = $this->cType($p->type) . ($p->byRef ? '*' : '') . ' ' . Names::localVar($p->name);
+        }
+        return 'static TphpIface ' . $this->selfRetThunkName($class, $iface, $name) . '(' . implode(', ', $params) . ');';
+    }
+
+    /** self 槽位 thunk 函数体：调最近实现，把实现类指针/值包装为接口胖指针返回。 */
+    private function emitSelfRetThunkBody(ClassSymbol $class, InterfaceSymbol $iface, string $name, FnSymbol $sig): void
+    {
+        $thunk = $this->selfRetThunkName($class, $iface, $name);
+        $params = ['void *self'];
+        $args = [];
+        foreach ($sig->params as $p) {
+            $pn = Names::localVar($p->name);
+            $params[] = $this->cType($p->type) . ($p->byRef ? '*' : '') . ' ' . $pn;
+            $args[] = $pn;
+        }
+        $plist = implode(', ', $params);
+        $argList = $args !== [] ? ', ' . implode(', ', $args) : '';
+        $itab = Names::itabInstance($class->name, $iface->name);
+        if ($class->isStruct) {
+            // struct：调方法得值 → 装箱（复用 box 类型 / vtable / dtor，规范 17 章）
+            $m = Names::mangle($class->name);
+            $dtor = $this->structNeedsRc($class) ? 'tphp_boxdtor_' . $m : 'NULL';
+            $rc = $this->structNeedsRc($class) ? '    ' . $this->structRcHelper($class, true) . "(&__bx->value);\n" : '';
+            $body = '    tphp_box_' . $m . ' *__bx = (tphp_box_' . $m . '*)tphp_object_alloc(sizeof(tphp_box_'
+                . $m . '), (void *)&tphp_vtbox_' . $m . ', ' . $dtor . ");\n"
+                . '    __bx->value = ' . Names::method($class->name, $name)
+                . '(&((tphp_box_' . $m . '*)self)->value' . $argList . ");\n"
+                . $rc
+                . '    return (TphpIface){ (void *)__bx, (const void *)&' . $itab . " };\n";
+        } else {
+            $body = '    return (TphpIface){ (void *)' . $this->findMethodImpl($class, $name)
+                . '((' . $this->cType($class->code) . ')self' . $argList . '), (const void *)&' . $itab . " };\n";
+        }
+        $this->sections['helpers'] .= 'static TphpIface ' . $thunk . '(' . $plist . ")\n{\n" . $body . "}\n\n";
     }
 
     // ------------------------------------------------------------------ 原型

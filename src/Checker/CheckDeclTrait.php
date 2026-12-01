@@ -92,9 +92,6 @@ trait CheckDeclTrait
                     continue;
                 }
                 $sym = new ClassSymbol($fq, $this->table->allocClassCode(), null, $decl->pos);
-                if ($decl->isAnon) {
-                    $sym->displayName = 'anonymous class';
-                }
                 if ($decl->isStruct) {
                     $sym->isStruct = true;
                 }
@@ -155,15 +152,26 @@ trait CheckDeclTrait
                 }
                 $sym = $this->table->ifaces[$prefix . $decl->name];
                 foreach ($decl->methods as $method) {
-                    if (isset($sym->methods[$method->name])) {
+                    if (isset($sym->methods[$method->name]) || isset($sym->staticMethods[$method->name])) {
                         $this->error("interface method '{$method->name}' is defined more than once", $sym->pos);
                         continue;
                     }
                     $fn = new FnSymbol($method->name, $method->ret?->pos);
-                    $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
+                    // 接口中的 self 指实现类（延迟绑定，规范 13 章）：签名记录为接口码，
+                    // 经接口调用时静态类型为接口本身；实现类签名匹配时按实现类码比对
+                    if ($method->ret !== null && $method->ret->name === 'self') {
+                        $fn->ret = $sym->code;
+                        $fn->retIsSelf = true;
+                    } else {
+                        $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
+                    }
                     $fn->mayPanic = $method->ret?->mayPanic ?? false;
                     $this->registerParams($fn, $method->params);
-                    $sym->methods[$method->name] = $fn;
+                    if ($method->isStatic) {
+                        $sym->staticMethods[$method->name] = $fn; // 静态方法不进 itab
+                    } else {
+                        $sym->methods[$method->name] = $fn;
+                    }
                 }
                 // 常量与属性契约（规范 13 章；常量值仅支持标量字面量——接口先于枚举收集）
                 foreach ($decl->consts as $cc) {
@@ -417,9 +425,26 @@ trait CheckDeclTrait
                     );
                     continue;
                 }
-                if (!$this->signaturesMatch($fn, $sig)) {
+                if (!$this->signaturesMatch($fn, $sig, $sym)) {
                     $this->error(
                         "signature of {$name}() in class {$this->clsLabel($sym)} does not match interface {$iface->name}",
+                        $fn->pos,
+                    );
+                }
+            }
+            // 接口静态方法（规范 13 章）：实现类必须提供同签名 public static 方法
+            foreach ($iface->staticMethods as $name => $sig) {
+                $fn = $sym->findMethod($name);
+                if ($fn === null || !$fn->isStatic) {
+                    $this->error(
+                        "class {$this->clsLabel($sym)} implements interface {$iface->name} but is missing static method {$name}()",
+                        $sig->pos,
+                    );
+                    continue;
+                }
+                if (!$this->signaturesMatch($fn, $sig, $sym)) {
+                    $this->error(
+                        "signature of static {$name}() in class {$this->clsLabel($sym)} does not match interface {$iface->name}",
                         $fn->pos,
                     );
                 }
@@ -467,9 +492,17 @@ trait CheckDeclTrait
         }
     }
 
-    private function signaturesMatch(FnSymbol $impl, FnSymbol $sig): bool
+    private function signaturesMatch(FnSymbol $impl, FnSymbol $sig, ClassSymbol $class): bool
     {
-        if (count($impl->params) !== count($sig->params) || $impl->ret !== $sig->ret) {
+        if (count($impl->params) !== count($sig->params)) {
+            return false;
+        }
+        // 接口方法 : self（延迟绑定）：实现类返回类型须为实现类自身
+        if ($sig->retIsSelf) {
+            if ($impl->ret !== $class->code) {
+                return false;
+            }
+        } elseif ($impl->ret !== $sig->ret) {
             return false;
         }
         foreach ($impl->params as $i => $param) {

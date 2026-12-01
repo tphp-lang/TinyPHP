@@ -1,0 +1,16 @@
+// expect-error: in does not support arrays with struct elements
+
+// in 不支持 struct 元素数组（struct 无值相等语义，规范 16/17 章）
+
+struct Point
+{
+    public f64 $x = 0.0;
+    public f64 $y = 0.0;
+}
+
+function main(): void
+{
+    $pts:Point[] = [Point{x: 1.0, y: 2.0}];
+    $p = Point{x: 1.0, y: 2.0};
+    println($p in $pts ? "yes" : "no");
+}

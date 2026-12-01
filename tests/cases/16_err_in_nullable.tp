@@ -1,0 +1,9 @@
+// expect-error: in does not yet support arrays with nullable or interface elements
+
+// in 不支持可空元素数组（成员判断无法表达「元素为 null」的比较语义，规范 16/14 章）
+
+function main(): void
+{
+    $arr:(?int)[] = [1, null, 3];
+    println(1 in $arr ? "yes" : "no");
+}

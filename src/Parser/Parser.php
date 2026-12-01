@@ -44,12 +44,6 @@ final class Parser
     /** @var array<string, string> use const 导入表 */
     private array $constImports = [];
 
-    /** 匿名类升格产生的合成 ClassDecl（解析结束后并入 File->decls）。 @var list<object> */
-    private array $anonClassDecls = [];
-
-    /** 匿名类合成名序号（跨文件递增，保证全局唯一）。 */
-    private int $anonClassSeq = 0;
-
     public function __construct(private readonly Errors $errors) {}
 
     public function parseFile(string $path, string $src): File
@@ -71,12 +65,7 @@ final class Parser
             $this->fileNs = $namespace;
         }
 
-        // 匿名类升格：解析期间收集的合成 ClassDecl 并入本文件声明列表
-        $this->anonClassDecls = [];
         $decls = $this->parseTopLevel();
-        foreach ($this->anonClassDecls as $anonDecl) {
-            $decls[] = $anonDecl;
-        }
         $file = new File($path, $decls, $namespace);
         return $file;
     }

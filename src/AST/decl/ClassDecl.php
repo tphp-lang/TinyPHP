@@ -19,7 +19,4 @@ final class ClassDecl extends Node
         public readonly array $implements = [],
         public readonly bool $isStruct = false, // struct 声明（规范 17 章：值语义复合类型）
     ) {}
-
-    /** 匿名类升格产生的合成类（诊断中显示为「匿名类」，不泄漏 `_anon_class_<n>` 内部名）。 */
-    public bool $isAnon = false;
 }

@@ -1,0 +1,11 @@
+// expect-error: for iteration over arrays with nullable elements is not supported yet
+
+// for 不遍历可空元素数组（规范 09/14 章：元素绑定无 null 表示，需先过滤或用下标访问）
+
+function main(): void
+{
+    $arr:(?int)[] = [1, null, 3];
+    for ($arr as $v) {
+        println($v);
+    }
+}

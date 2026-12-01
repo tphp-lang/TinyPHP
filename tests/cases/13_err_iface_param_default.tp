@@ -1,0 +1,22 @@
+// expect-error: interface method parameters cannot have default values
+
+// 接口方法签名是纯契约（规范 13 章）：默认值属于实现，itab 分发无法静态补缺省
+
+interface Greeter
+{
+    public function greet(string $name = "world"): void;
+}
+
+class En implements Greeter
+{
+    public function greet(string $name = "world"): void
+    {
+        println("hi " + $name);
+    }
+}
+
+function main(): void
+{
+    $g:Greeter = new En();
+    $g->greet();
+}

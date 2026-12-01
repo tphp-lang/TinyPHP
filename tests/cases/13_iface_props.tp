@@ -1,0 +1,81 @@
+// 接口属性契约与常量默认值：不占存储、可覆盖、省略沿用接口默认值——规范 13 章
+// expect:
+// guest
+// unnamed
+// 100
+// 30
+// 5
+// turbo
+// std
+
+interface Named
+{
+    public string $name = "unnamed"; // 属性契约，带默认值
+    public int $id;                  // 属性契约，无默认值
+}
+
+class User implements Named
+{
+    public string $name = "guest"; // 覆盖接口默认值
+    public int $id = 7;
+}
+
+class Robot implements Named
+{
+    public int $id = 0;
+    // $name 不声明 → 编译器按契约合成，沿用接口默认值 "unnamed"
+}
+
+interface Shape
+{
+    public MAX_SIDES = 100;
+    public function area(): f64;
+}
+
+class Circle implements Shape
+{
+    public f64 $r = 1.0;
+
+    public function area(): f64
+    {
+        return 3.14159 * $this->r * $this->r;
+    }
+}
+
+interface Config
+{
+    public TIMEOUT = 30;           // 常量默认值
+    public string $mode = "std";   // 属性默认值
+}
+
+class FastConfig implements Config
+{
+    public TIMEOUT = 5;            // 覆盖常量（类型不变）
+    public string $mode = "turbo";
+}
+
+class StdConfig implements Config
+{
+    // 全部省略 → 沿用接口默认值
+    public int $pad = 0;
+}
+
+function main(): void
+{
+    // 属性契约：覆盖 vs 沿用
+    $u = new User();
+    println($u->name);                 // guest
+    $r = new Robot();
+    println($r->name);                 // unnamed
+
+    // 接口常量：接口名访问恒为接口值，实现类名可覆盖
+    println(Shape::MAX_SIDES);         // 100
+    println(Config::TIMEOUT);          // 30
+    println(FastConfig::TIMEOUT);      // 5
+
+    // 属性默认值沿用
+    $fc = new FastConfig();
+    println($fc->mode);                // turbo
+    $sc = new StdConfig();
+    println($sc->mode);                // std
+}

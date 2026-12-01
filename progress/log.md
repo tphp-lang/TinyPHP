@@ -777,3 +777,49 @@ dot 7/7 全绿；`php -l` Parser.php / run.php 过。
 
 待办⑤：挂账项再评（#2 ?-> 接收者边界、#3 接口方法默认值、#6 in 边界、#10 interface self 核对、
 #11 匿名类删除）→ 全绿收尾 → legacy 处置决策。
+
+## 2026-12-01（续五：legacy 删除 + 挂账项 #2/#3/#6/#10/#11 全部处置 → 阶段 9 完成）
+
+### 落地内容
+
+1. ✅ **tests/legacy/ 目录删除**（用户指令）：70 个文件（58 cases .php + multi/ 4 组 + full.php）回收站删除 + 空目录清理。历史留痕在 git 历史。
+2. ✅ **#11 匿名类删除**（规范 12 章无 `new class`）：
+   - Parser：`parseAnonClass()` 整体删除；parsePrimary 的 KwNew 分支遇 KwClass 报错
+     `anonymous class is not part of the language (spec 12)` + 花括号深度计数吞类体恢复；parseFile 匿名类合并循环、
+     `anonClassDecls`/`anonClassSeq` 字段、AST `ClassDecl.isAnon`、Checker displayName 分支全部清除
+   - 反例 `12_err_anon_class`
+3. ✅ **#10 接口核对 → 发现并落地两处规范缺口**（规范 13 章语法概要明确允许，实现缺失）：
+   - **接口静态方法**：Parser 原报 `interfaces do not support static methods`（与规范 13 章
+     `public static function create(): self;` 冲突）→ 支持解析；`InterfaceSymbol.staticMethods` 单独存储
+     （不进 itab——静态方法无动态分发）；`validateImplements` 校验实现类必须提供同签名 public static 方法
+   - **接口方法 `: self` 延迟绑定**：接口签名中 self 解析为接口码 + `FnSymbol.retIsSelf` 标记；
+     `signaturesMatch` 对 self 签名按实现类码比对；经接口调用静态类型 = 接口本身（itab 槽位返回 TphpIface）；
+     Gen 新增 `tphp_selfret_<Class>_<Iface>_<m>` 槽位 thunk——类实现包装为胖指针、struct 实现装箱返回
+   - 用例 `13_iface_self`（静态工厂 create():self / 经接口变量 map():self 链式 / instanceof 收窄读结果）、
+     `13_iface_props`（属性契约覆盖与沿用合成 / 接口常量覆盖 / 接口名访问恒为接口值）
+4. ✅ **#6 边界反例固定**（实现已有报错，补反例防回归）：`16_err_in_struct`（struct 无值相等语义）、
+   `16_err_in_nullable`（`(?int)[]` 元素可空——**注意 `?int[]` 是可空数组不是元素可空**，规范 14 章括号消歧）、
+   `09_err_for_nullable`（for 迭代 as 语法）
+5. ✅ **#3 关闭——接口方法参数默认值改为编译错误**：实测发现接口签名默认值被静默接受但 Gen itab 调用点
+   不补缺省实参 → C 层 `too few arguments`（陷阱而非功能）；规范 13 章签名概要无默认值 →
+   Parser 拒绝 `interface method parameters cannot have default values`；反例 `13_err_iface_param_default`
+6. ✅ **#2 固定——接口 `?->` 保持显式报错**：itab 胖指针收窄的空安全访问未实现（工作量大，暂不支持）；
+   反例 `13_err_iface_nullsafe` 固定行为。#2 保留为 P3（不再标「阶段 9」）。
+7. ✅ **R29 修复：类 → 接口赋值借用语义漏 incref**（13_iface_self 暴露段错误 0xC0000005）：
+   `$c:Collection = $l` 生成的 C 无引用计数操作，作用域结束对同一对象双重 unref。根因：genLocalDecl 注释
+   「装箱值是新鲜堆值，所有权移交」只对 struct 装箱成立（有真实分配）；类包装只是包胖指针、借用源对象。
+   修复：genAssign 的 `$ifaceWrapped` 新鲜值判定与 genLocalDecl 的 `$freshBox` 豁免均改为仅 struct 装箱。
+8. 📌 **R30 新发现未修（P3）：内联临时对象取属性泄漏**——`(new User())->name` 临时对象不释放（leaks=N），
+   同形态方法调用 `(new Dog())->describe()` 不泄漏（12_class_const 在用）。13_iface_props 初版暴露，
+   用例已改用变量规避。
+
+### 测试基线（2026-12-01 续五）
+
+`tests/run.php` → **95/95**（+8：13_iface_self、13_iface_props、12_err_anon_class、
+16_err_in_struct、16_err_in_nullable、09_err_for_nullable、13_err_iface_param_default、13_err_iface_nullsafe）、
+cross 5/5、dot 7/7 全绿。examples/04 复跑正常。
+
+### 下次开工
+
+**阶段 9 完成**。进入阶段 10：文档同步（README/doc 旧语法、phpc.md/package.md 删除）、
+runtime 死代码清理（#18）、P3 边缘项顺手处理。

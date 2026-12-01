@@ -35,6 +35,7 @@ final class FnSymbol
         public bool $needsDepthGuard = true, // 在调用环上（或未分析）→ 插深度保护；Checker 环检测后收敛
         public bool $forceDepthGuard = false, // 经闭包等不可静态分析的调用 → 强制保护
         public bool $usesLsb = false, // 静态方法体内使用 static::（延迟静态绑定）→ 签名携带链参数（规范 12 章）
+        public bool $retIsSelf = false, // 接口方法返回类型为 self（规范 13 章：延迟绑定到实现类；签名记录为接口码）
     ) {}
 
     /** 方法体（AST 语句表）。 */

@@ -264,19 +264,26 @@ trait ParserDeclTrait
                 continue;
             }
             $this->match(TokenKind::KwPublic);
-            if ($this->match(TokenKind::KwStatic)) {
-                $this->errHere('interfaces do not support static methods');
-                $this->recoverMember();
-                continue;
-            }
+            $isStatic = $this->match(TokenKind::KwStatic);
 
             if ($this->match(TokenKind::KwFunction)) {
                 $mname = $this->expect(TokenKind::Ident, 'method name')->lit;
                 $params = $this->parseParamList();
                 $this->rejectPromotedParams($params, 'interface method');
+                foreach ($params as $p) {
+                    if ($p->hasDefault) {
+                        $this->errHere('interface method parameters cannot have default values (signatures are pure contracts; defaults belong to implementations)');
+                        break;
+                    }
+                }
                 $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
                 $this->expect(TokenKind::Semicolon, "';' (interface methods have only a signature, no body)");
-                $methods[] = new InterfaceMethod($mname, $params, $ret);
+                $methods[] = new InterfaceMethod($mname, $params, $ret, $isStatic);
+                continue;
+            }
+            if ($isStatic) {
+                $this->errHere('static is only allowed on interface methods (spec 13)');
+                $this->recoverMember();
                 continue;
             }
 
@@ -480,44 +487,6 @@ trait ParserDeclTrait
         $decl = new ClassDecl($name, $extends, $props, $methods, $classConsts, $implements, $isStruct);
         $decl->pos = $nameTok->pos;
         return $decl;
-    }
-
-    /**
-     * 匿名类表达式 `new class [(args)] [extends X] implements A [, B ...] { members }`
-     * （`class` 已由调用方确认，尚未消费）。
-     *
-     * 「升格」：Parser 就地构造一个合成命名的普通 ClassDecl，NewExpr 引用其合成名；
-     * 下游（Checker / Gen）与普通 `new 类名(...)` 走同一通路。
-     * 强制 `implements`：匿名类 = 就地写的接口实现，必须至少实现一个具名接口。
-     */
-    private function parseAnonClass(): NewExpr
-    {
-        $classTok = $this->expect(TokenKind::KwClass, "'class'");
-        $args = [];
-        if ($this->match(TokenKind::Lparen)) {
-            $args = $this->parseArgs();
-        }
-        $extends = $this->match(TokenKind::KwExtends)
-            ? $this->resolveClassName($this->parseQualifiedName())
-            : null;
-        $implements = [];
-        if ($this->match(TokenKind::KwImplements)) {
-            do {
-                $implements[] = $this->resolveClassName($this->parseQualifiedName());
-            } while ($this->match(TokenKind::Comma));
-        }
-        if ($implements === []) {
-            $this->errHere('anonymous class must implement at least one interface (an anonymous class is an inline interface implementation; this language has no universal erased header like object)');
-        }
-        $this->expect(TokenKind::Lbrace, "'{'");
-        [$props, $methods, $classConsts] = $this->parseMemberList();
-        $this->expect(TokenKind::Rbrace, "'}'");
-        $name = '_anon_class_' . (++$this->anonClassSeq);
-        $decl = new ClassDecl($name, $extends, $props, $methods, $classConsts, $implements, false, false);
-        $decl->pos = $classTok->pos;
-        $decl->isAnon = true;
-        $this->anonClassDecls[] = $decl;
-        return new NewExpr($name, $args);
     }
 
     /**

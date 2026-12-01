@@ -1,0 +1,65 @@
+// 接口中的 self 指实现类（延迟绑定，等价 static）——规范 13 章
+// expect:
+// made
+// 2, 4, 6
+// 2, 3, 4
+
+interface Factory
+{
+    public static function create(): self; // self = 实现类
+}
+
+class UserFactory implements Factory
+{
+    public string $label = "?";
+
+    public static function create(): self
+    {
+        $f = new UserFactory();
+        $f->label = "made";
+        return $f;
+    }
+}
+
+interface Collection
+{
+    public function map(fn(int): int $f): self; // self = 实现类，链式返回
+}
+
+class IntList implements Collection
+{
+    public int[] $items;
+
+    public function map(fn(int): int $f): self
+    {
+        $r = new IntList();
+        $r->items = [];
+        for ($i = 0; $i < $this->items->length(); $i++) {
+            $r->items[] = $f($this->items[$i]);
+        }
+        return $r;
+    }
+}
+
+function main(): void
+{
+    // 静态工厂：接口中 create(): self，实现类返回 UserFactory
+    $f = UserFactory::create();
+    println($f->label);
+
+    $l = new IntList();
+    $l->items = [1, 2, 3];
+    $c:Collection = $l;
+
+    // 经接口类型调用，self 链式（静态类型 Collection，实际执行 IntList::map）
+    $doubled = $c->map(fn(int $x): int => $x * 2);
+    if ($doubled instanceof IntList) {
+        println($doubled->items->join(", ")); // 2, 4, 6
+    }
+
+    // 链式：map 返回 self，继续 map
+    $chained = $c->map(fn(int $x): int => $x + 2)->map(fn(int $x): int => $x - 1);
+    if ($chained instanceof IntList) {
+        println($chained->items->join(", ")); // 2, 3, 4
+    }
+}

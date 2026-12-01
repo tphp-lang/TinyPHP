@@ -5,13 +5,13 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-12-01（续四：examples 03/04 重建、legacy 语义缺口（闭包/instanceof/self 链）补齐，87/5/7 全绿）
+> 更新：2026-12-01（续五：legacy 删除 + 挂账 #2/#3/#6/#10/#11 全部处置（含 R29 类→接口赋值漏 incref
+> 段错误修复），95/5/7 全绿——阶段 9 完成）
 
 ## P1 — 当前阶段内
 
-> 阶段 9 进行中（2026-11-30 开工）。#22/#23/#24 已修复并提交（`25e1478`）；
-> #25/#26 已解决关闭。2026-12-01 常量块复检：#5 与三处校验缺口、`static::` 全部落地。
-> P1 当前无阻塞项——下次开工补 10_namespace 用例。
+> 阶段 9 已完成（2026-12-01 续五，95/5/7 全绿）。P1 当前无阻塞项——下次进入阶段 10（文档同步 +
+> runtime 死代码清理），见 P2 #12 与 P3 #18。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
@@ -23,15 +23,13 @@
 
 ## P2 — 挂账到明确阶段
 
+> 2026-12-01（续五）：#3/#6/#10/#11 已处置关闭（移已解决区 R29-R33）；#2 反例固定后降级 P3。
+> P2 当前无挂账项——阶段 10 文档债见 #12。
+
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
-| 2 | `?->` 接收者边界：接口（itab 分发收窄）与 struct（tag 解包）接收者暂报错 | 表达力缺口，有明确报错 | 阶段 9 |
-| 3 | 接口方法上的参数默认值不支持（itab 动态分发无法静态补缺省实参） | 表达力缺口 | 阶段 9 定语义 |
 | 4 | or{} 内 `err` 常量保留（兼容旧形式），规范 15 章未定义其去留 | 规范符合性疑点 | 待规范定稿 |
-| 6 | `in` 对 struct 元素数组（无值相等语义）；for 遍历可空元素数组——可空/接口元素装箱已随阶段 8 落地，边界用例再评 | 有明确报错 | 阶段 9 |
-| 10 | interface 核对未做：接口中 `self` 指实现类（延迟绑定）、接口属性契约（声明不占存储/默认值沿用）——机制已在，需按 13 章示例验证 | 规范符合性未验证 | 阶段 9 |
-| 11 | 匿名类 `new class(...)` 规范无但未删（靠 legacy 兼容路径存活） | 规范外残留 | 阶段 9 删除 |
-| 12 | `tests/legacy/` 旧用例待按 17 章重建（阶段 9 主线）；README/doc 大量旧语法描述、phpc.md/package.md 应删 | 文档债 | 阶段 9/10 |
+| 12 | ~~`tests/legacy/` 旧用例待按 17 章重建~~ ✅ 2026-12-01（续五）目录已删（git 历史留痕）；README/doc 大量旧语法描述、phpc.md/package.md 应删 | 文档债 | 阶段 10 |
 
 ## P3 — 边缘 / 维护项（顺手处理，不主动排期）
 
@@ -46,6 +44,8 @@
 | 19 | panic 输出格式/退出码为规范待定项，当前实现：`panic: msg` + exit(1)（err_uncaught 与 tphp_panic 风格已统一） | 规范符合性 | 待规范定稿 |
 | 20 | `for (; cond; post)` 空初始化段：当前落到通用「意外的 Token」报错（parseFor 初始化段必须是声明） | 规范 09 章未定义该形态，体验问题 | 待规范定稿 |
 | 21 | `INT_MIN / -1` 整数除法溢出：C 下 UB/硬件异常，当前仅有除零检查（规范只要求除零 panic） | 极边缘边界 | 待定（可在阶段 8 一并评估） |
+| 30 | **内联临时对象取属性泄漏**：`(new User())->name` 临时对象不释放（leaks=N）；同形态方法调用 `(new Dog())->describe()` 不泄漏（12_class_const 在用）。13_iface_props 初版暴露，用例已改变量规避 | 内存卫生（有 leaks=0 兜底） | P3 顺手 |
+| 2 | 接口 `?->` 接收者暂报错（itab 胖指针收窄的空安全访问未实现）；struct ?-> 走可空值类型路径不受影响。反例 13_err_iface_nullsafe 固定行为 | 表达力缺口，有明确报错 | 待规范/需求拉动再实现 |
 
 ## 已解决（留痕）
 
@@ -79,3 +79,8 @@
 | R26 | **覆盖常量可见性可收窄**（规范 12/13 章）：子类 `private` 覆盖父类 `public`、实现类 `private` 覆盖接口常量均编译通过 | `checkConstOverride` 加 `$vis` 参数 + `visRank`（private 0/protected 1/default 2）比对；`validateImplements` 接口常量循环要求 `public`；用例 `12_err_const_vis_narrow`、`13_err_const_vis_narrow` | 2026-12-01（`6103633`） |
 | R27 | **`static::` 延迟静态绑定未实现**（规范 12 章）：`static::CONST` / `static::method()` 一律按定义处解析，子类覆盖不生效 | Parser `KwSelf/KwParent` 扩为含 `KwStatic`；Checker `resolveStaticClass('static')` 返回当前类（类外/闭包报错）+ `markLsbUse` 标记；Gen 静态方法加隐藏形参 `__lsb`、调用点传链、存在覆盖时生成 `switch (__lsb[0])` 分派器（链继续下传）；实例方法经 self 的 vt 链取链；用例 `12_static_lsb` + 2 反例 | 2026-12-01（`6103633`） |
 | R28 | **use 类别名不参与裸名解析**（10_namespace 用例暴露）：`use math\Point;` 后 `Point(...)` 裸构造报 `undefined function 'Point()'`、`Point{...}` 字面量报 `Point is not a struct`——Parser `resolveFunctionName`/`resolveConstName` 只查函数/常量导入表，不查 classImports | 两处各补 classImports 回退（裸构造 ≡ new / struct 字面量按类解析，规范 17）；10_namespace 正例即覆盖 | 2026-12-01（续三） |
+| R29 | **类 → 接口赋值借用语义漏 incref（段错误 0xC0000005）**：`$c:Collection = $l` 生成的 C 无引用操作，作用域结束对同一对象双重 unref——genLocalDecl 注释「装箱值是新鲜堆值，所有权移交」只对 struct 装箱成立，类包装仅包胖指针借用源对象 | genAssign 的 `$ifaceWrapped` 新鲜值判定与 genLocalDecl 的 `$freshBox` 豁免均改为仅 struct 装箱（类包装照常走借用补引用）；13_iface_self 暴露并验证 | 2026-12-01（续五） |
+| R30 | **#11 匿名类删除**（规范 12 章无 `new class`）：parseAnonClass/parseFile 合并循环/anonClassDecls/anonClassSeq/ClassDecl.isAnon/Checker displayName 分支全链路清除；KwNew 遇 KwClass 报错 + 花括号深度计数吞类体恢复 | 反例 12_err_anon_class（报文 `anonymous class is not part of the language (spec 12)`） | 2026-12-01（续五） |
+| R31 | **#10 接口核对落地两处规范 13 章缺口**：① 接口静态方法原被 Parser 拒绝（与语法概要 `public static function create(): self;` 冲突）→ 支持 + InterfaceSymbol.staticMethods 独立存储（不进 itab）+ validateImplements 校验；② 接口方法 `: self` 延迟绑定 → 签名记接口码 + FnSymbol.retIsSelf、signaturesMatch 按实现类码比对、Gen itab 槽位 tphp_selfret_* thunk（类包装 TphpIface / struct 装箱） | 用例 13_iface_self、13_iface_props | 2026-12-01（续五） |
+| R32 | **#3 接口方法参数默认值**：实测静默接受但 Gen itab 调用点不补缺省实参 → C 层 `too few arguments`（陷阱）；规范 13 章无此写法 → Parser 拒绝 `interface method parameters cannot have default values` | 反例 13_err_iface_param_default | 2026-12-01（续五） |
+| R33 | **#6 边界反例固定**：in 对 struct 元素数组 / 可空·接口元素数组、for 遍历可空元素数组（实现已有报错，补反例防回归）；顺带确认元素可空数组须写 `(?int)[]`（`?int[]` 是可空数组，规范 14 章括号消歧） | 反例 16_err_in_struct、16_err_in_nullable、09_err_for_nullable | 2026-12-01（续五） |

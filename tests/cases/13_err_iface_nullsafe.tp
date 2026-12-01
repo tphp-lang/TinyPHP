@@ -1,0 +1,22 @@
+// expect-error: interface receivers are not supported for ?-> yet
+
+// 接口 ?-> 暂不支持（挂账 #2：itab 胖指针收窄的空安全访问待实现，规范 14 章）
+
+interface Greeter
+{
+    public function greet(): void;
+}
+
+class En implements Greeter
+{
+    public function greet(): void
+    {
+        println("hi");
+    }
+}
+
+function main(): void
+{
+    $g:?Greeter = null;
+    $g?->greet();
+}

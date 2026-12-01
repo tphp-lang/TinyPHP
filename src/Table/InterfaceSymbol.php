@@ -18,6 +18,14 @@ final class InterfaceSymbol
     /** @var array<string, FnSymbol> 方法名 → 签名 */
     public array $methods = [];
 
+    /**
+     * 接口静态方法（规范 13 章：public static function create(): self;）。
+     * 纯契约、不进 itab；实现类必须提供同签名的 public static 方法。
+     *
+     * @var array<string, FnSymbol>
+     */
+    public array $staticMethods = [];
+
     /** @var list<InterfaceSymbol> 已解析的父接口 */
     public array $extends = [];
 

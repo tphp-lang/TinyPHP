@@ -619,7 +619,25 @@ trait ParserExprTrait
             case TokenKind::KwNew:
                 $this->next();
                 if ($this->is(TokenKind::KwClass)) {
-                    return $this->at($this->parseAnonClass(), $t->pos);
+                    // 匿名类 `new class {...}` 规范无（阶段 9 删除，#11）：报错并吞掉类体恢复
+                    $this->next();
+                    $this->errHere("anonymous class is not part of the language (spec 12): declare a named class and instantiate it");
+                    while (!$this->is(TokenKind::Eof)) {
+                        if ($this->is(TokenKind::Lbrace)) {
+                            $depth = 0;
+                            do {
+                                if ($this->is(TokenKind::Lbrace)) {
+                                    $depth++;
+                                } elseif ($this->is(TokenKind::Rbrace)) {
+                                    $depth--;
+                                }
+                                $this->next();
+                            } while ($depth > 0 && !$this->is(TokenKind::Eof));
+                            break;
+                        }
+                        $this->next();
+                    }
+                    return $this->at(new NullLit(), $t->pos); // 错误恢复占位值
                 }
                 $class = $this->resolveClassName($this->parseQualifiedName());
                 $this->expect(TokenKind::Lparen, "'('");

@@ -1133,11 +1133,12 @@ trait GenExprTrait
                 && $e->type !== $e->value->type) {
                 $value = '(' . $this->cType($e->type) . ')(' . $value . ')';
             }
-            // 类/struct → 接口：包 itab 胖指针（装箱值是新鲜堆值，所有权移交目标）
+            // 类/struct → 接口：包 itab 胖指针（struct 装箱是新鲜堆值，所有权移交目标；
+            // 类包装只是借源对象，借用语义由下方 fresh=false 补引用）
             $ifaceWrapped = false;
             if ($this->needsIfaceWrap($e->value, $e->type)) {
                 $value = $this->genIfaceWrap($e->value, $value, $e->type);
-                $ifaceWrapped = true;
+                $ifaceWrapped = $this->table->classByCode($e->value->type)?->isStruct ?? false;
             }
             // fn 类型 / 接口 ← null 需要 zero 结构体而不是 NULL 指针
             if (($this->table->isFnType($e->type) || $this->table->isInterface($e->type))
