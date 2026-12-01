@@ -1,4 +1,4 @@
-// expect-error: 闭包参数不支持引用
+// expect-error: closure parameters do not support
 
 // fn 类型签名（规范 04 章 fn(T): U）无法表达 &，闭包参数不支持引用
 function main(): void

@@ -36,7 +36,7 @@ trait ParserDeclTrait
         while (!$this->is(TokenKind::Eof)) {
             if ($this->match(TokenKind::KwUse)) {
                 if ($declared) {
-                    $this->errHere('use 必须出现在所有类/函数/常量声明之前');
+                    $this->errHere('use must appear before all class/function/constant declarations');
                 }
                 $this->parseUseDecl();
                 continue;
@@ -72,7 +72,7 @@ trait ParserDeclTrait
                 continue;
             }
             if ($this->is(TokenKind::KwNamespace)) {
-                $this->errHere('namespace 必须是文件第一条声明，且每文件只能有一个');
+                $this->errHere('namespace must be the first declaration in the file, and only one is allowed per file');
                 $this->next();
                 continue;
             }
@@ -83,7 +83,7 @@ trait ParserDeclTrait
                 $decls[] = $this->parseConstRest();
                 continue;
             }
-            $this->errHere('顶层只允许 namespace / use / function / class / struct / interface / enum / const 声明');
+            $this->errHere('only namespace / use / function / class / struct / interface / enum / const declarations are allowed at the top level');
             $this->next();
         }
         return $decls;
@@ -96,7 +96,7 @@ trait ParserDeclTrait
     private function parseEnumDecl(): EnumDecl
     {
         $nameTok = $this->peek(); // 枚举名（'enum' 已由 parseTopLevel 消费）
-        $name = $this->expect(TokenKind::Ident, '枚举名')->lit;
+        $name = $this->expect(TokenKind::Ident, 'enum name')->lit;
 
         $backing = null;
         if ($this->match(TokenKind::Colon)) {
@@ -119,7 +119,7 @@ trait ParserDeclTrait
             // case X [= literal];
             if ($this->match(TokenKind::KwCase)) {
                 $seenCase = true;
-                $cTok = $this->expect(TokenKind::Ident, 'case 名');
+                $cTok = $this->expect(TokenKind::Ident, 'case name');
                 $value = null;
                 if ($this->match(TokenKind::Eq)) {
                     $value = $this->parseUnary(); // 整数/字符串字面量（Checker 校验类型）
@@ -129,7 +129,7 @@ trait ParserDeclTrait
                 continue;
             }
             if (!$seenCase && $this->is(TokenKind::KwPublic)) {
-                $this->errHere('case 必须出现在枚举体最前（PHP 语义）');
+                $this->errHere('cases must appear first in the enum body (PHP semantics)');
                 $this->next();
                 continue;
             }
@@ -138,7 +138,7 @@ trait ParserDeclTrait
             if ($this->match(TokenKind::KwPublic)) {
                 $vis = 'public';
             } elseif ($this->match(TokenKind::KwPrivate) || $this->match(TokenKind::KwProtected)) {
-                $this->errHere('枚举成员只能是 public');
+                $this->errHere('enum members must be public');
             }
             $isStatic = $this->match(TokenKind::KwStatic);
 
@@ -149,7 +149,7 @@ trait ParserDeclTrait
                 if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
                     // 类型省略：public const NAME = 1
                 } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
                     $typeRef = $this->parseTypeRef();
                 }
                 $consts[] = $this->parseClassConstRest($vis, $typeRef);
@@ -166,12 +166,12 @@ trait ParserDeclTrait
                     $consts[] = $this->parseClassConstRest($vis, $typeRef);
                     continue;
                 }
-                $this->errHere('期望常量名');
+                $this->errHere('expected constant name');
                 $this->recoverMember();
                 continue;
             }
-            $this->expect(TokenKind::KwFunction, "'function' 或 'case'");
-            $mnameTok = $this->expect(TokenKind::Ident, '方法名');
+            $this->expect(TokenKind::KwFunction, "'function' or 'case'");
+            $mnameTok = $this->expect(TokenKind::Ident, 'method name');
             $params = $this->parseParamList();
             $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
             $body = $this->parseBracedBlock();
@@ -216,7 +216,7 @@ trait ParserDeclTrait
                 }
                 $name = $this->parseQualifiedName();
                 $alias = $this->match(TokenKind::KwAs)
-                    ? $this->expect(TokenKind::Ident, '别名')->lit
+                    ? $this->expect(TokenKind::Ident, 'alias')->lit
                     : (($pos = strrpos($name, '\\')) !== false ? substr($name, $pos + 1) : $name);
                 $this->registerUse($itemKind, $prefix . '\\' . $name, $alias);
             } while ($this->match(TokenKind::Comma));
@@ -224,7 +224,7 @@ trait ParserDeclTrait
         } else {
             // 普通导入：use 前缀 [as 别名];
             $alias = $this->match(TokenKind::KwAs)
-                ? $this->expect(TokenKind::Ident, '别名')->lit
+                ? $this->expect(TokenKind::Ident, 'alias')->lit
                 : (($pos = strrpos($prefix, '\\')) !== false ? substr($prefix, $pos + 1) : $prefix);
             $this->registerUse($kind, $prefix, $alias);
         }
@@ -245,7 +245,7 @@ trait ParserDeclTrait
     /** 接口声明（规范 13 章）：interface I [extends A, B] { 方法签名; 常量; 属性契约; } */
     private function parseInterfaceRest(): InterfaceDecl
     {
-        $nameTok = $this->expect(TokenKind::Ident, '接口名');
+        $nameTok = $this->expect(TokenKind::Ident, 'interface name');
         $extends = [];
         if ($this->match(TokenKind::KwExtends)) {
             do {
@@ -259,23 +259,23 @@ trait ParserDeclTrait
         $props = [];
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
             if ($this->match(TokenKind::KwPrivate) || $this->match(TokenKind::KwProtected)) {
-                $this->errHere('接口成员只能是 public（规范 13 章）');
+                $this->errHere('interface members must be public (spec 13)');
                 $this->recoverMember();
                 continue;
             }
             $this->match(TokenKind::KwPublic);
             if ($this->match(TokenKind::KwStatic)) {
-                $this->errHere('接口不支持静态方法');
+                $this->errHere('interfaces do not support static methods');
                 $this->recoverMember();
                 continue;
             }
 
             if ($this->match(TokenKind::KwFunction)) {
-                $mname = $this->expect(TokenKind::Ident, '方法名')->lit;
+                $mname = $this->expect(TokenKind::Ident, 'method name')->lit;
                 $params = $this->parseParamList();
-                $this->rejectPromotedParams($params, '接口方法');
+                $this->rejectPromotedParams($params, 'interface method');
                 $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
-                $this->expect(TokenKind::Semicolon, "';'（接口方法只有签名，没有方法体）");
+                $this->expect(TokenKind::Semicolon, "';' (interface methods have only a signature, no body)");
                 $methods[] = new InterfaceMethod($mname, $params, $ret);
                 continue;
             }
@@ -285,7 +285,7 @@ trait ParserDeclTrait
                 && $this->peekKindAt(1) === TokenKind::Var
             ) {
                 $typeRef = $this->parseTypeRef();
-                $pnameTok = $this->expect(TokenKind::Var, '属性名');
+                $pnameTok = $this->expect(TokenKind::Var, 'property name');
                 $hasDefault = false;
                 $default = null;
                 if ($this->match(TokenKind::Eq)) {
@@ -306,7 +306,7 @@ trait ParserDeclTrait
                 if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
                     // 类型省略
                 } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
                     $typeRef = $this->parseTypeRef();
                 }
                 $consts[] = $this->parseClassConstRest('public', $typeRef);
@@ -323,12 +323,12 @@ trait ParserDeclTrait
                     $consts[] = $this->parseClassConstRest('public', $typeRef);
                     continue;
                 }
-                $this->errHere('期望方法名、属性名或常量名');
+                $this->errHere('expected method name, property name, or constant name');
                 $this->recoverMember();
                 continue;
             }
 
-            $this->errHere("期望 'function'、属性或常量声明");
+            $this->errHere("expected 'function', property, or constant declaration");
             $this->recoverMember();
         }
         $this->expect(TokenKind::Rbrace, "'}'");
@@ -342,13 +342,13 @@ trait ParserDeclTrait
     private function parseConstRest(): ConstDecl
     {
         $kwTok = $this->peek();
-        $nameTok = $this->expect(TokenKind::Ident, '常量名');
+        $nameTok = $this->expect(TokenKind::Ident, 'constant name');
         $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
         $value = null;
         if ($this->match(TokenKind::Eq)) {
             $value = $this->parseUnary(); // 字面量 + 一元（Checker 校验）
         } elseif ($typeRef === null) {
-            $this->errHere('常量必须给出值或显式类型（无类型无值无法确定类型）');
+            $this->errHere('constant must have a value or an explicit type (type cannot be inferred without either)');
         }
         $this->expect(TokenKind::Semicolon, "';'");
         $decl = new ConstDecl($nameTok->lit, $typeRef, $value);
@@ -358,9 +358,9 @@ trait ParserDeclTrait
 
     private function parseFunctionRest(): object
     {
-        $nameTok = $this->expect(TokenKind::Ident, '函数名');
+        $nameTok = $this->expect(TokenKind::Ident, 'function name');
         $params = $this->parseParamList();
-        $this->rejectPromotedParams($params, '全局函数');
+        $this->rejectPromotedParams($params, 'global function');
         $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
         $body = $this->parseBracedBlock();
         $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body);
@@ -396,31 +396,31 @@ trait ParserDeclTrait
                     $this->next();
                     $byRef = true;
                     if ($typeRef->nullable) {
-                        $this->errHere('引用不能是可空类型（规范 16 章）');
+                        $this->errHere('a reference cannot be a nullable type (spec 16)');
                     }
                     if ($typeRef->name === 'string') {
-                        $this->errHere('string 不能取引用——不可变（规范 16 章）');
+                        $this->errHere('string cannot be taken by reference; it is immutable (spec 16)');
                     }
                 }
                 if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
                     $isVariadic = true;
                 }
                 if ($byRef && $isVariadic) {
-                    $this->errHere('引用与可变参数不能组合（规范 16 章）');
+                    $this->errHere('reference and variadic cannot be combined (spec 16)');
                 }
                 if ($isVariadic && $seenVariadic) {
-                    $this->errHere('可变参数只能是最后一个参数（只能有一个）');
+                    $this->errHere('a variadic parameter must be the last parameter (only one allowed)');
                 }
                 $seenVariadic = $seenVariadic || $isVariadic;
-                $name = substr($this->expect(TokenKind::Var, '参数名')->lit, 1);
+                $name = substr($this->expect(TokenKind::Var, 'parameter name')->lit, 1);
                 $hasDefault = false;
                 $default = null;
                 if ($this->match(TokenKind::Eq)) {
                     if ($byRef) {
-                        $this->errHere('引用参数不能带默认值（规范 16 章）');
+                        $this->errHere('a reference parameter cannot have a default value (spec 16)');
                     }
                     if ($isVariadic) {
-                        $this->errHere('可变参数不能带默认值（实参个数本来就为零到多）');
+                        $this->errHere('a variadic parameter cannot have a default value (its argument count is already zero to many)');
                         $this->parseExpr();
                     } else {
                         $hasDefault = true;
@@ -435,7 +435,7 @@ trait ParserDeclTrait
                     break; // 尾逗号（多行参数声明的标准写法，规范 12 章提升示例）
                 }
                 if ($seenVariadic && !$this->is(TokenKind::Rparen)) {
-                    $this->errHere('可变参数必须是最后一个参数');
+                    $this->errHere('a variadic parameter must be the last parameter');
                     // 继续解析以消费后续参数（尽量多报错）
                 }
             }
@@ -449,7 +449,7 @@ trait ParserDeclTrait
     {
         foreach ($params as $p) {
             if ($p->vis !== null) {
-                $this->errHere($where . '的参数不能带可见性修饰符（属性提升仅限 __construct 参数，规范 12 章）');
+                $this->errHere($where . ' parameters cannot have visibility modifiers (property promotion is limited to __construct parameters, spec 12)');
                 return;
             }
         }
@@ -457,12 +457,12 @@ trait ParserDeclTrait
 
     private function parseClassRest(bool $isStruct = false): object
     {
-        $nameTok = $this->expect(TokenKind::Ident, $isStruct ? 'struct 名' : '类名');
+        $nameTok = $this->expect(TokenKind::Ident, $isStruct ? 'struct name' : 'class name');
         $name = $nameTok->lit;
         $extends = null;
         if ($this->match(TokenKind::KwExtends)) {
             if ($isStruct) {
-                $this->errHere('struct 不能继承（规范 17 章：值语义复合类型）');
+                $this->errHere('struct cannot extend another type (spec 17: value-semantic composite type)');
                 $this->resolveClassName($this->parseQualifiedName()); // 消费，尽量多报错
             } else {
                 $extends = $this->resolveClassName($this->parseQualifiedName());
@@ -507,7 +507,7 @@ trait ParserDeclTrait
             } while ($this->match(TokenKind::Comma));
         }
         if ($implements === []) {
-            $this->errHere('匿名类必须 implements 至少一个接口（匿名类 = 就地的接口实现；本语言没有 object 那样的万能擦除写头）');
+            $this->errHere('anonymous class must implement at least one interface (an anonymous class is an inline interface implementation; this language has no universal erased header like object)');
         }
         $this->expect(TokenKind::Lbrace, "'{'");
         [$props, $methods, $classConsts] = $this->parseMemberList();
@@ -533,7 +533,7 @@ trait ParserDeclTrait
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
             // 规范 12 章：类常量不能以 const 开头（普通常量的 [const] 前置形式不适用于类体）
             if ($this->is(TokenKind::KwConst)) {
-                $this->errHere('类常量不能以 const 开头（规范 12 章：[可见性] [类型] [const] NAME = 值）——请写 public NAME = 1 或 public string const NAME = 1');
+                $this->errHere('class constants cannot start with const (spec 12: [visibility] [type] [const] NAME = value); write public NAME = 1 or public string const NAME = 1');
             }
             $vis = 'public';
             $isStatic = false;
@@ -553,7 +553,7 @@ trait ParserDeclTrait
             }
 
             if ($this->match(TokenKind::KwFunction)) {
-                $mnameTok = $this->expect(TokenKind::Ident, '方法名');
+                $mnameTok = $this->expect(TokenKind::Ident, 'method name');
                 $params = $this->parseParamList();
                 $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
                 $body = $this->parseBracedBlock();
@@ -561,7 +561,7 @@ trait ParserDeclTrait
                     // 构造器属性提升（规范 12 章）：提升参数 → 属性声明 + 构造体开头隐式赋值
                     $body = $this->desugarPromotedParams($params, $body, $props, $mnameTok->pos);
                 } else {
-                    $this->rejectPromotedParams($params, $isStatic ? '静态方法' : '普通方法');
+                    $this->rejectPromotedParams($params, $isStatic ? 'static method' : 'regular method');
                 }
                 $method = new ClassMethod($vis, $isStatic, $mnameTok->lit, $params, $ret, $body);
                 $method->pos = $mnameTok->pos;
@@ -578,7 +578,7 @@ trait ParserDeclTrait
                     // 类型省略：public const NAME = 1
                 } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
                     // 旧顺序 const TYPE NAME——规范要求 const 位于类型之后
-                    $this->errHere('类常量的 const 应位于类型之后（规范 12 章：[可见性] [类型] [const] NAME = 值）');
+                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
                     $typeRef = $this->parseTypeRef();
                 }
                 $isConst = true;
@@ -594,14 +594,14 @@ trait ParserDeclTrait
                 } elseif ($this->is(TokenKind::Ident)) {
                     $isConst = true; // public string TYPE = "dog"（const 省略）
                 } else {
-                    $this->errHere('期望属性名（$name）或常量名');
+                    $this->errHere('expected property name ($name) or constant name');
                     $this->recoverMember();
                     continue;
                 }
             } elseif ($this->is(TokenKind::KwVar) || $this->is(TokenKind::Var)) {
                 // 属性（类型省略，按值推导）
             } else {
-                $this->errHere('期望属性、方法或常量声明');
+                $this->errHere('expected property, method, or constant declaration');
                 $this->next(); // 防死循环
                 continue;
             }
@@ -618,7 +618,7 @@ trait ParserDeclTrait
                     ? $this->parseTypeRef()
                     : null; // 类型可省略（按值推导）
             }
-            $pnameTok = $this->expect(TokenKind::Var, '属性名');
+            $pnameTok = $this->expect(TokenKind::Var, 'property name');
             $pname = substr($pnameTok->lit, 1);
             $hasDefault = false;
             $default = null;
@@ -640,12 +640,12 @@ trait ParserDeclTrait
      */
     private function parseClassConstRest(string $vis, ?TypeRef $typeRef): ClassConstDecl
     {
-        $nameTok = $this->expect(TokenKind::Ident, '常量名');
+        $nameTok = $this->expect(TokenKind::Ident, 'constant name');
         $value = null;
         if ($this->match(TokenKind::Eq)) {
             $value = $this->parseExpr();
         } elseif ($typeRef === null) {
-            $this->errHere('常量的类型和值不能同时省略（规范 12 章）');
+            $this->errHere("a constant's type and value cannot both be omitted (spec 12)");
         }
         $this->expect(TokenKind::Semicolon, "';'");
         $cc = new ClassConstDecl($vis, $typeRef, $nameTok->lit, $value);
@@ -681,11 +681,11 @@ trait ParserDeclTrait
                 continue;
             }
             if ($p->typeRef === null) {
-                $this->errHere("提升参数 \${$p->name} 必须显式声明类型（提升即属性声明，属性必须有类型）");
+                $this->errHere("promoted parameter \${$p->name} must declare a type explicitly (promotion is a property declaration; properties must be typed)");
                 continue;
             }
             if ($p->isVariadic) {
-                $this->errHere("可变参数 \${$p->name} 不能提升为属性");
+                $this->errHere("variadic parameter \${$p->name} cannot be promoted to a property");
                 continue;
             }
             $prop = new ClassProp($p->vis, false, $p->typeRef, $p->name, $p->hasDefault, $p->default);
@@ -719,12 +719,12 @@ trait ParserDeclTrait
             $this->next();
             $nt = $this->peek();
             if ($nt->kind === TokenKind::Question) {
-                $this->errHere('?? 是非法的重复前缀（可空类型不存在嵌套）');
+                $this->errHere('?? is an illegal repeated prefix (nullable types cannot nest)');
                 $this->next();
                 return new TypeRef('<error>')->withPos($t->pos);
             }
             if (!$nt->kind->isTypeStart()) {
-                $this->errHere("'?' 后必须跟类型");
+                $this->errHere("'?' must be followed by a type");
                 $this->next();
                 return new TypeRef('<error>')->withPos($t->pos);
             }
@@ -736,13 +736,13 @@ trait ParserDeclTrait
         // T[] 数组后缀（可连用：int[][]）
         while ($this->is(TokenKind::Lbracket)) {
             $this->next();
-            $this->expect(TokenKind::Rbracket, "']'（T[] 数组后缀）");
+            $this->expect(TokenKind::Rbracket, "']' (T[] array suffix)");
             $ref = new TypeRef('array', $ref);
         }
 
         if ($nullable) {
             if ($ref->name === 'void') {
-                $this->errHere('?void 不成立（void 不是值类型）');
+                $this->errHere('?void is invalid (void is not a value type)');
             }
             $ref = new TypeRef($ref->name, $ref->elem, true, false, $ref->fnParams, $ref->fnRet);
         }
@@ -767,7 +767,7 @@ trait ParserDeclTrait
         }
         if ($this->is(TokenKind::Amp)) {
             // 规范 16 章：不能返回引用
-            $this->errHere('不能返回引用（规范 16 章）');
+            $this->errHere('cannot return a reference (spec 16)');
             $this->next();
         }
         return $ref;
@@ -808,12 +808,12 @@ trait ParserDeclTrait
 
         if ($kind === TokenKind::Question) {
             // ?!int / 裸 ? 出现在 T 位置
-            $this->errHere($afterBang ? '! 与 ? 不能组合（!?int 非法）' : '? 与 ! 不能组合（?!int 非法）');
+            $this->errHere($afterBang ? '! and ? cannot be combined (!?int is invalid)' : '? and ! cannot be combined (?!int is invalid)');
             $this->next();
             return new TypeRef('<error>')->withPos($t->pos);
         }
         if ($kind === TokenKind::Not) {
-            $this->errHere('! 只能出现在返回类型位置（: !T）');
+            $this->errHere('! can only appear in a return type position (: !T)');
             $this->next();
             return new TypeRef('<error>')->withPos($t->pos);
         }
@@ -835,12 +835,12 @@ trait ParserDeclTrait
             }
             while ($this->is(TokenKind::Backslash)) {
                 $this->next();
-                $name .= '\\' . $this->expect(TokenKind::Ident, '名字')->lit;
+                $name .= '\\' . $this->expect(TokenKind::Ident, 'name')->lit;
             }
             return new TypeRef($this->resolveClassName($name))->withPos($t->pos);
         }
 
-        $this->errHere('期望类型');
+        $this->errHere('expected type');
         $this->next();
         return new TypeRef('<error>')->withPos($t->pos);
     }
@@ -854,7 +854,7 @@ trait ParserDeclTrait
         if (!$this->is(TokenKind::Rparen)) {
             while (true) {
                 if ($this->is(TokenKind::Var)) {
-                    $this->errHere('fn 类型参数只写类型，不带 $ 变量名');
+                    $this->errHere('fn type parameters write only the type, without a $ variable name');
                 }
                 $params[] = $this->parseTypeRef();
                 if (!$this->match(TokenKind::Comma)) {
@@ -863,7 +863,7 @@ trait ParserDeclTrait
             }
         }
         $this->expect(TokenKind::Rparen, "')'");
-        $this->expect(TokenKind::Colon, "':'（fn 类型必须写返回类型）");
+        $this->expect(TokenKind::Colon, "':' (fn type must specify a return type)");
         $ret = $this->parseTypeRef();
         return new TypeRef('fn', null, false, false, $params, $ret)->withPos($t->pos);
     }

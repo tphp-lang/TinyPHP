@@ -1,4 +1,4 @@
-// expect-error: 调用处与表达式中不写 &
+// expect-error: references are written in parameter
 
 // 规范 16 章：引用只在声明处标注，调用处不写 &
 function f(int &$x): void

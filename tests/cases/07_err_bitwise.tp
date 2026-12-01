@@ -1,4 +1,4 @@
-// expect-error: 位运算
+// expect-error: bitwise | is not supported
 
 // 规范 16 章：位运算（| ^ & << >>）暂未引入，出现即报错
 function main(): void

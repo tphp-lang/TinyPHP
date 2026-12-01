@@ -1,4 +1,4 @@
-// expect-error: 区间 .. 只能用于
+// expect-error: range .. may only be used in for range loops
 
 // 区间不能作为值赋给变量（规范 16 章：.. 仅限 for 与 match）
 function take(): void

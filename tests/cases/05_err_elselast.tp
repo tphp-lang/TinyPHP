@@ -1,4 +1,4 @@
-// expect-error: else 分支必须是最后一个
+// expect-error: the else branch of match must be the last
 
 // match 的 else 分支必须在最后（规范 09 章示例形态）
 function pick(int $x): string

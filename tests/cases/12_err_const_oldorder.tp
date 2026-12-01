@@ -1,4 +1,4 @@
-// expect-error: const 应位于类型之后
+// expect-error: const for a class constant must
 class B
 {
     public const int SECRET = 7;

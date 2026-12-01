@@ -1,4 +1,4 @@
-// expect-error: 引用参数不能带默认值
+// expect-error: a reference parameter cannot have a
 
 // 规范 16 章：引用要求必须绑定调用方变量，不能省略
 function f(int &$x = 0): void

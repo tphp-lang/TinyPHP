@@ -1,4 +1,4 @@
-// expect-error: 类常量 'name' 首字母必须大写
+// expect-error: class constant 'name' must start
 // 规范 07/12 章：常量名首字母必须大写（首字母小写的标识符按变量处理）
 class Config
 {

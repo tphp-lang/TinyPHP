@@ -32,18 +32,18 @@ trait CheckBuiltinMethodTrait
         switch ($e->name) {
             case 'dump':
                 if (count($e->args) > 1) {
-                    $this->error('dump() 最多一个深度参数（规范 12 章：dump(int $depth = 1)）', $e->pos);
+                    $this->error('dump() takes at most one depth argument (spec 12: dump(int $depth = 1))', $e->pos);
                 }
                 if (isset($e->args[0])) {
                     $at = $this->checkExpr($e->args[0]);
                     if (!$this->table->isIntLike($at)) {
-                        $this->error('dump() 深度参数须为 int（得到 ' . $this->table->displayName($at) . '）', $e->args[0]->pos);
+                        $this->error('dump() depth parameter must be int (got ' . $this->table->displayName($at) . ')', $e->args[0]->pos);
                     }
                 }
                 return Type::I_STRING;
             case 'clone':
                 if (count($e->args) !== 0) {
-                    $this->error('clone() 不接受参数', $e->pos);
+                    $this->error('clone() takes no arguments', $e->pos);
                     foreach ($e->args as $a) {
                         $this->checkExpr($a);
                     }
@@ -60,13 +60,13 @@ trait CheckBuiltinMethodTrait
     private function checkPrintf(CallExpr $e): int
     {
         if (count($e->args) < 1) {
-            $this->error('printf() 需要格式串参数', $e->pos);
+            $this->error('printf() requires a format string argument', $e->pos);
             return Type::I_VOID;
         }
         $fmtArg = $e->args[0];
         $this->checkExpr($fmtArg);
         if (!$fmtArg instanceof StrLit) {
-            $this->error('printf() 格式串必须是字符串字面量（编译期校验，规范 04 章）', $fmtArg->pos);
+            $this->error('printf() format string must be a string literal (compile-time check, spec 04)', $fmtArg->pos);
             foreach (array_slice($e->args, 1) as $a) {
                 $this->checkExpr($a);
             }
@@ -75,7 +75,7 @@ trait CheckBuiltinMethodTrait
         $specs = $this->printfSpecs($fmtArg->value, $e->pos);
         $rest = array_slice($e->args, 1);
         if (count($rest) < count($specs)) {
-            $this->error('printf() 参数个数少于转换符个数（需要 ' . count($specs) . '，得到 ' . count($rest) . '）', $e->pos);
+            $this->error('printf() fewer arguments than conversion specifiers (need ' . count($specs) . ', got ' . count($rest) . ')', $e->pos);
         }
         foreach ($specs as $i => $conv) {
             if (!isset($rest[$i])) {
@@ -89,7 +89,7 @@ trait CheckBuiltinMethodTrait
             };
             if (!$ok) {
                 $this->error(
-                    "printf() %{$conv} 与实参类型不匹配（得到 " . $this->table->displayName($at) . '）',
+                    "printf() %{$conv} does not match the argument type (got " . $this->table->displayName($at) . ')',
                     $rest[$i]->pos,
                 );
             }
@@ -137,7 +137,7 @@ trait CheckBuiltinMethodTrait
                 continue;
             }
             if (strpos('dsfexXoc', $c) === false) {
-                $this->error("printf() 不支持的转换符 %{$c}（规范 04 章：%d %s %f %e %x %X %o %c %%）", $pos);
+                $this->error("printf() unsupported conversion specifier %{$c} (spec 04: %d %s %f %e %x %X %o %c %%)", $pos);
             } else {
                 $out[] = $c;
             }
@@ -150,7 +150,7 @@ trait CheckBuiltinMethodTrait
     private function checkConvertCall(CallExpr $e, string $name): int
     {
         if (count($e->args) !== 1) {
-            $this->error("{$name}() 只接受一个参数", $e->pos);
+            $this->error("{$name}() accepts only one argument", $e->pos);
             foreach ($e->args as $a) {
                 $this->checkExpr($a);
             }
@@ -164,7 +164,7 @@ trait CheckBuiltinMethodTrait
             default => !$num, // intval / floatval / sqrt 需要数值
         };
         if ($bad) {
-            $this->error("{$name}() 参数类型不匹配（得到 " . $this->table->displayName($at) . '）', $e->args[0]->pos);
+            $this->error("{$name}() parameter type mismatch (got " . $this->table->displayName($at) . ')', $e->args[0]->pos);
         }
         return match ($name) {
             'strval' => Type::I_STRING,
@@ -180,7 +180,7 @@ trait CheckBuiltinMethodTrait
         $n = count($e->args);
         if ($n < $min || $n > $max) {
             $want = $min === $max ? (string) $min : $min . '~' . $max;
-            $this->error("'{$e->name}()' 参数个数不对（期望 {$want}，得到 {$n}）", $e->pos);
+            $this->error("'{$e->name}()' wrong number of arguments (expected {$want}, got {$n})", $e->pos);
             foreach ($e->args as $a) {
                 $this->checkExpr($a);
             }
@@ -195,8 +195,8 @@ trait CheckBuiltinMethodTrait
         $at = $this->checkExpr($e->args[$i]);
         if ($want !== Type::NONE && !$this->assignableExpr($want, $e->args[$i])) {
             $this->error(
-                "'{$e->name}()' 第 " . ($i + 1) . " 个参数应为 {$what}：期望 "
-                . $this->table->displayName($want) . '，得到 ' . $this->table->displayName($at),
+                "'{$e->name}()' parameter " . ($i + 1) . " must be {$what}: expected "
+                . $this->table->displayName($want) . ', got ' . $this->table->displayName($at),
                 $e->args[$i]->pos,
             );
         }
@@ -211,7 +211,7 @@ trait CheckBuiltinMethodTrait
      */
     private function checkBuiltinCallback(MethodCall $e, Expr $arg, array $wantParams, int $wantRet): int
     {
-        $label = "'{$e->name}()' 回调";
+        $label = "'{$e->name}()' callback";
         if ($arg instanceof NameExpr) {
             $fn = $this->table->fns[$arg->name] ?? null;
             if ($fn === null || $fn->isBuiltin) {
@@ -219,14 +219,14 @@ trait CheckBuiltinMethodTrait
                 return Type::NONE;
             }
             if (count($fn->params) !== count($wantParams)) {
-                $this->error($label . "参数个数不匹配（期望 " . count($wantParams) . '，得到 ' . count($fn->params) . '）', $arg->pos);
+                $this->error($label . "parameter count mismatch (expected " . count($wantParams) . ', got ' . count($fn->params) . ')', $arg->pos);
                 return Type::NONE;
             }
             foreach ($wantParams as $i => $wp) {
                 if (!$this->assignable($wp, $fn->params[$i]->type)) {
                     $this->error(
-                        $label . "第 " . ($i + 1) . " 个参数类型不匹配：回调需要 "
-                        . $this->table->displayName($fn->params[$i]->type) . '，元素是 '
+                        $label . "parameter " . ($i + 1) . " type mismatch: callback needs "
+                        . $this->table->displayName($fn->params[$i]->type) . ', element is '
                         . $this->table->displayName($wp),
                         $arg->pos,
                     );
@@ -235,8 +235,8 @@ trait CheckBuiltinMethodTrait
             }
             if ($wantRet !== Type::NONE && !$this->assignable($wantRet, $fn->ret)) {
                 $this->error(
-                    $label . '返回类型不匹配：期望 ' . $this->table->displayName($wantRet)
-                    . '，得到 ' . $this->table->displayName($fn->ret),
+                    $label . 'return type mismatch: expected ' . $this->table->displayName($wantRet)
+                    . ', got ' . $this->table->displayName($fn->ret),
                     $arg->pos,
                 );
                 return Type::NONE;
@@ -250,20 +250,20 @@ trait CheckBuiltinMethodTrait
             return Type::NONE;
         }
         if (!$this->table->isFnType($ft)) {
-            $this->error($label . '需要 fn 类型（得到 ' . $this->table->displayName($ft) . '）', $arg->pos);
+            $this->error($label . 'requires fn type (got ' . $this->table->displayName($ft) . ')', $arg->pos);
             return Type::NONE;
         }
         $ps = $this->table->fnParamsOf($ft);
         $ret = $this->table->fnRetOf($ft);
         if (count($ps) !== count($wantParams)) {
-            $this->error($label . '参数个数不匹配（期望 ' . count($wantParams) . '，得到 ' . count($ps) . '）', $arg->pos);
+            $this->error($label . 'parameter count mismatch (expected ' . count($wantParams) . ', got ' . count($ps) . ')', $arg->pos);
             return Type::NONE;
         }
         foreach ($wantParams as $i => $wp) {
             if (!$this->assignable($wp, $ps[$i])) {
                 $this->error(
-                    $label . '第 ' . ($i + 1) . ' 个参数类型不匹配：回调需要 '
-                    . $this->table->displayName($ps[$i]) . '，元素是 ' . $this->table->displayName($wp),
+                    $label . 'parameter ' . ($i + 1) . ' type mismatch: callback needs '
+                    . $this->table->displayName($ps[$i]) . ', element is ' . $this->table->displayName($wp),
                     $arg->pos,
                 );
                 return Type::NONE;
@@ -271,8 +271,8 @@ trait CheckBuiltinMethodTrait
         }
         if ($wantRet !== Type::NONE && !$this->assignable($wantRet, $ret)) {
             $this->error(
-                $label . '返回类型不匹配：期望 ' . $this->table->displayName($wantRet)
-                . '，得到 ' . $this->table->displayName($ret),
+                $label . 'return type mismatch: expected ' . $this->table->displayName($wantRet)
+                . ', got ' . $this->table->displayName($ret),
                 $arg->pos,
             );
             return Type::NONE;
@@ -286,7 +286,7 @@ trait CheckBuiltinMethodTrait
         if ($this->orderable($t, $t)) {
             return true;
         }
-        $this->error("'{$e->name}()' 要求元素可比较（数值或字符串），得到 " . $this->table->displayName($t), $e->pos);
+        $this->error("'{$e->name}()' requires comparable elements (numeric or string), got " . $this->table->displayName($t), $e->pos);
         return false;
     }
 
@@ -294,11 +294,11 @@ trait CheckBuiltinMethodTrait
     private function bmRequireSearchable(MethodCall $e, int $t): bool
     {
         if ($this->table->isNullable($t) || $this->table->isInterface($t)) {
-            $this->error("'{$e->name}()' 暂不支持可空元素与接口元素数组（装箱语义）", $e->pos);
+            $this->error("'{$e->name}()' nullable element and interface element arrays are not supported yet (boxing semantics)", $e->pos);
             return false;
         }
         if ($this->table->isClass($t) && $this->table->classByCode($t)?->isStruct) {
-            $this->error("'{$e->name}()' 不支持 struct 元素数组（struct 没有值相等语义）", $e->pos);
+            $this->error("'{$e->name}()' struct element arrays are not supported (struct has no value equality semantics)", $e->pos);
             return false;
         }
         return true;
@@ -457,13 +457,13 @@ trait CheckBuiltinMethodTrait
 
             case 'push':
                 if ($this->bmArity($e, 1, 1)) {
-                    $this->bmArg($e, 0, $T, '元素类型');
+                    $this->bmArg($e, 0, $T, 'element type');
                 }
                 return Type::I_VOID;
 
             case 'pushAll':
                 if ($this->bmArity($e, 1, 1)) {
-                    $this->bmArg($e, 0, $arrT, '数组');
+                    $this->bmArg($e, 0, $arrT, 'array');
                 }
                 return Type::I_VOID;
 
@@ -474,7 +474,7 @@ trait CheckBuiltinMethodTrait
             case 'insert':
                 if ($this->bmArity($e, 2, 2)) {
                     $this->bmArg($e, 0, $I, 'int');
-                    $this->bmArg($e, 1, $T, '元素类型');
+                    $this->bmArg($e, 1, $T, 'element type');
                 }
                 return Type::I_VOID;
 
@@ -497,7 +497,7 @@ trait CheckBuiltinMethodTrait
             case 'indexOf':
             case 'lastIndexOf':
                 if ($this->bmArity($e, 1, 1)) {
-                    $this->bmArg($e, 0, $T, '元素类型');
+                    $this->bmArg($e, 0, $T, 'element type');
                     $this->bmRequireSearchable($e, $T);
                 }
                 return $this->table->nullableOf($I);
@@ -505,7 +505,7 @@ trait CheckBuiltinMethodTrait
             case 'contains':
             case 'count':
                 if ($this->bmArity($e, 1, 1)) {
-                    $this->bmArg($e, 0, $T, '元素类型');
+                    $this->bmArg($e, 0, $T, 'element type');
                     $this->bmRequireSearchable($e, $T);
                 }
                 return $e->name === 'count' ? $I : Type::I_BOOL;
@@ -519,7 +519,7 @@ trait CheckBuiltinMethodTrait
 
             case 'concat':
                 if ($this->bmArity($e, 1, 1)) {
-                    $this->bmArg($e, 0, $arrT, '数组');
+                    $this->bmArg($e, 0, $arrT, 'array');
                 }
                 return $arrT;
 
@@ -544,14 +544,14 @@ trait CheckBuiltinMethodTrait
                     $this->bmArg($e, 0, $S, 'string');
                 }
                 if (!$this->table->isScalar($T)) {
-                    $this->error("'join()' 只支持标量元素数组，得到 " . $this->table->displayName($T), $e->pos);
+                    $this->error("'join()' only supports arrays of scalar elements, got " . $this->table->displayName($T), $e->pos);
                 }
                 return $S;
 
             case 'sum':
                 $this->bmArity($e, 0, 0);
                 if (!$this->table->isNumeric($T)) {
-                    $this->error("'sum()' 只支持数值数组，得到 " . $this->table->displayName($T), $e->pos);
+                    $this->error("'sum()' only supports numeric arrays, got " . $this->table->displayName($T), $e->pos);
                 }
                 return $T;
 
@@ -565,7 +565,7 @@ trait CheckBuiltinMethodTrait
                 if ($this->bmArity($e, 1, 1)) {
                     $u = $this->checkBuiltinCallback($e, $e->args[0], [$T], Type::NONE);
                     if ($u !== Type::NONE && $this->table->isVoid($u)) {
-                        $this->error("'map()' 回调不能返回 void", $e->args[0]->pos);
+                        $this->error("'map()' callback must not return void", $e->args[0]->pos);
                         return $arrT;
                     }
                     return $u === Type::NONE ? $arrT : $this->table->arrayOf($u);

@@ -115,7 +115,7 @@ final class Checker
         // self 返回类型：方法声明的返回类型 = 声明类（: self 链式返回）
         if ($ref->name === 'self') {
             if ($this->curClass === null) {
-                $this->error('self 类型只能在类方法声明中使用', $ref->pos);
+                $this->error('self type can only be used in class method declarations', $ref->pos);
                 return Type::NONE;
             }
             return $this->curClass->code;
@@ -126,7 +126,7 @@ final class Checker
             foreach ($ref->fnParams ?? [] as $p) {
                 $pc = $this->resolveTypeRef($p);
                 if ($pc === Type::NONE || $pc === Type::I_VOID) {
-                    $this->error('fn 类型的参数类型无效（不能是 void）', $p->pos);
+                    $this->error('parameter type of an fn type is invalid (must not be void)', $p->pos);
                     return Type::NONE;
                 }
                 $params[] = $pc;
@@ -143,7 +143,7 @@ final class Checker
             }
             $elem = $this->resolveTypeRef($ref->elem);
             if ($elem === Type::NONE || $elem === Type::I_VOID) {
-                $this->error('T[] 的元素类型无效', $ref->pos);
+                $this->error('element type of T[] is invalid', $ref->pos);
                 return Type::NONE;
             }
             $code = $this->table->arrayOf($elem);
@@ -163,7 +163,7 @@ final class Checker
         }
         if ($code === null) {
             if ($ref->name !== '<error>') {
-                $this->error("未知类型 '{$ref->name}'", $ref->pos);
+                $this->error("unknown type '{$ref->name}'", $ref->pos);
             }
             return Type::NONE;
         }
@@ -301,7 +301,7 @@ final class Checker
     private function narrowHint(int $dst, int $src): string
     {
         return $dst === Type::I_F32 && $src === Type::I_F64
-            ? '（f64 → f32 会损失精度，需显式 (f32) 强转）'
+            ? '(f64 → f32 loses precision, an explicit (f32) cast is required)'
             : '';
     }
 
@@ -310,10 +310,10 @@ final class Checker
     {
         $dn = $this->table->displayName($dst);
         if ($value instanceof NullLit && !$this->table->isNullable($dst)) {
-            return '（null 不能赋给 ' . $dn . '，需声明为 ?' . $dn . '）';
+            return '(null cannot be assigned to ' . $dn . ', declare it as ?' . $dn . ')';
         }
         if ($this->table->isNullable($value->type) && !$this->table->isNullable($dst)) {
-            return '（可空值需先判空收窄再赋给 ' . $dn . '）';
+            return '(nullable value must be null-checked and narrowed before assignment to ' . $dn . ')';
         }
         return '';
     }
@@ -327,14 +327,14 @@ final class Checker
         $obj = $target->obj;
         if ($obj instanceof VarExpr && $value instanceof VarExpr && $obj->name === $value->name) {
             $this->errors->warn(
-                "字段赋值形成自引用循环（\${$value->name}->{$target->name} = \${$value->name}）："
-                . '引用计数无法回收循环引用，对象将泄漏（见 doc/memory.md）',
+                "field assignment creates a self-referencing cycle (\${$value->name}->{$target->name} = \${$value->name}): "
+                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/memory.md)',
                 $value->pos,
             );
         } elseif ($obj instanceof ThisExpr && $value instanceof ThisExpr) {
             $this->errors->warn(
-                "字段赋值形成自引用循环（\$this->{$target->name} = \$this）："
-                . '引用计数无法回收循环引用，对象将泄漏（见 doc/memory.md）',
+                "field assignment creates a self-referencing cycle (\$this->{$target->name} = \$this): "
+                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/memory.md)',
                 $value->pos,
             );
         }
@@ -667,15 +667,15 @@ final class Checker
     {
         if (!$this->table->isNullable($recvType)) {
             $this->error(
-                '?-> 的接收者必须是可空类型（'
-                . $this->table->displayName($recvType) . ' 非空，直接用 -> 即可）',
+                'receiver of ?-> must be a nullable type ('
+                . $this->table->displayName($recvType) . ' is not nullable, just use ->)',
                 $obj->pos,
             );
             return;
         }
         $elem = $this->table->nullableElemOf($recvType);
         if ($this->table->isInterface($elem)) {
-            $this->error('?-> 暂不支持接口接收者（itab 分发收窄随后续阶段开放）', $obj->pos);
+            $this->error('interface receivers are not supported for ?-> yet', $obj->pos);
         }
     }
 }

@@ -125,11 +125,11 @@ final class Parser
     public function parseQualifiedName(bool $stopBeforeGroup = false): string
     {
         $leading = $this->match(TokenKind::Backslash);
-        $parts = [$this->expect(TokenKind::Ident, '名字')->lit];
+        $parts = [$this->expect(TokenKind::Ident, 'name')->lit];
         while ($this->is(TokenKind::Backslash)
             && !($stopBeforeGroup && $this->peekKindAt(1) === TokenKind::Lbrace)) {
             $this->next();
-            $parts[] = $this->expect(TokenKind::Ident, '名字')->lit;
+            $parts[] = $this->expect(TokenKind::Ident, 'name')->lit;
         }
         $name = implode('\\', $parts);
         return $leading ? ltrim($name, '\\') : $name;
@@ -182,7 +182,7 @@ final class Parser
             return $this->next();
         }
         $found = $this->peek()->lit !== '' ? "'{$this->peek()->lit}'" : $this->peekKind()->name;
-        $this->errHere("期望 {$what}，得到 {$found}");
+        $this->errHere("expected {$what}, got {$found}");
         return $this->peek();
     }
 
@@ -207,7 +207,7 @@ final class Parser
         $this->i = 0;
         $expr = $this->parseExpr();
         if (!$this->is(TokenKind::Eof)) {
-            $this->errHere('插值 {} 中含有多余内容');
+            $this->errHere('extra content in interpolation {}');
         }
         $this->toks = $savedToks;
         $this->i = $savedI;

@@ -1,4 +1,4 @@
-// expect-error: match 不穷尽
+// expect-error: match not exhaustive
 
 // 无 else 且 int 主体无法编译期验证覆盖 → 编译错误（决策表：穷尽性编译检查）
 function pick(int $x): string

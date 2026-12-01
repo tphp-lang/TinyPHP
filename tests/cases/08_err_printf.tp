@@ -1,4 +1,4 @@
-// expect-error: 参数个数少于转换符个数
+// expect-error: printf() fewer arguments than conversion
 
 // 规范 04 章：printf 转换符与实参在编译期校验
 function main(): void

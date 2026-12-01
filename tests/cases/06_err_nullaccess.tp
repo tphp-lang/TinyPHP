@@ -1,4 +1,4 @@
-// expect-error: 可空值可能为 null
+// expect-error: nullable value may be null
 
 // 可空值直接访问成员是编译错误，必须判空 / ?-> / or{}（规范 14 章）
 class Dog

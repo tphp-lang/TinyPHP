@@ -1,4 +1,4 @@
-// expect-error: 数组不支持 +
+// expect-error: arrays do not support +
 
 // 规范 16 章：数组 + 拼接已删除（语义反转会静默产出错误结果）
 function main(): void

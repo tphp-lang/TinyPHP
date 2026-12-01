@@ -1,4 +1,4 @@
-// expect-error: 需显式 strval
+// expect-error: string and numbers do not convert
 function main(): void
 {
     $s:string = "age = ";

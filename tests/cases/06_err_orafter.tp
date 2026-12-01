@@ -1,4 +1,4 @@
-// expect-error: or 块之后不能再接
+// expect-error: cannot follow an or block
 
 // or 是兜底不是放行：块后不允许成员访问，沿可空链用 ?->（规范 15 章形式三）
 class User

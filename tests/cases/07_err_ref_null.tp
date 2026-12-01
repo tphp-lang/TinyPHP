@@ -1,4 +1,4 @@
-// expect-error: 引用不能是可空类型
+// expect-error: a reference cannot be a nullable type
 
 // 规范 16 章：引用必须指向确定的可写存储位置
 function f(?int &$x): void

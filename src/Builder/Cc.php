@@ -55,7 +55,7 @@ final class Cc
         ];
         $proc = proc_open($escaped, $descriptors, $pipes);
         if (!is_resource($proc)) {
-            fwrite(STDERR, "TinyPHP: 无法启动 C 编译器\n");
+            fwrite(STDERR, "TinyPHP: cannot start C compiler\n");
             return null;
         }
         fclose($pipes[0]);
@@ -72,7 +72,7 @@ final class Cc
             fwrite(STDERR, $stderr);
         }
         if ($code !== 0) {
-            fwrite(STDERR, "TinyPHP: C 编译失败（退出码 {$code}）\n");
+            fwrite(STDERR, "TinyPHP: C compilation failed (exit code {$code})\n");
             return null;
         }
         return $exeFile;
@@ -137,7 +137,7 @@ final class Cc
             if ($hostOs === 'linux') {
                 // native TCC 的目标架构在编译期已定，只能产出本机架构
                 if ($hostArch !== $pref->arch) {
-                    return self::noTcc($target, $hostOs . '/' . ($hostArch === '' ? '?' : $hostArch), 'Linux 主机的 native TCC 只能产出本机架构的 ELF');
+                    return self::noTcc($target, $hostOs . '/' . ($hostArch === '' ? '?' : $hostArch), 'native TCC on a Linux host can only produce ELF for the host architecture');
                 }
                 return $dir . '/tcc';
             }
@@ -148,18 +148,18 @@ final class Cc
             // macOS 目标只能在 macOS 宿主上编译：随包原生 tcc 产出本机架构的 Mach-O
             // （交叉编译器按目标命名，但 macOS 没有对应的交叉 tcc）。
             if ($hostOs !== 'darwin') {
-                return self::noTcc($target, $hostOs, 'macOS 目标只能在 macOS 宿主上编译（需原生 tcc 产出 Mach-O）');
+                return self::noTcc($target, $hostOs, 'macOS targets can only be compiled on a macOS host (native tcc is required to produce Mach-O)');
             }
             return $dir . '/tcc';
         }
 
-        return self::noTcc($target, $hostOs, '不支持的目标系统');
+        return self::noTcc($target, $hostOs, 'unsupported target system');
     }
 
     private static function noTcc(string $target, string $host, string $why): null
     {
-        fwrite(STDERR, "TinyPHP: 没有可用于 目标 {$target}（host {$host}）的随包 TCC —— {$why}\n");
-        fwrite(STDERR, "TinyPHP: 请确认发布包完整（应含 tcc/ 目录），或用 --cc 指定外部编译器\n");
+        fwrite(STDERR, "TinyPHP: no bundled TCC available for target {$target} (host {$host}) - {$why}\n");
+        fwrite(STDERR, "TinyPHP: make sure the release package is complete (it must contain the tcc/ directory), or use --cc to specify an external compiler\n");
         return null;
     }
 }

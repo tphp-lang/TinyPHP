@@ -1,4 +1,4 @@
-// expect-error: 属性提升仅限 __construct
+// expect-error: regular method parameters cannot have
 
 // 普通方法参数不能提升属性（规范 12 章）
 class Bad

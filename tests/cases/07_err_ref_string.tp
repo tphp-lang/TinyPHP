@@ -1,4 +1,4 @@
-// expect-error: string 不能取引用
+// expect-error: string cannot be taken by reference
 
 // 规范 16 章：string 不可变，修改必然产生新串
 function f(string &$s): void

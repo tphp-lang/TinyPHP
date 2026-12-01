@@ -1,4 +1,4 @@
-// expect-error: 类常量值类型与 int 不匹配
+// expect-error: class constant value type does not
 class C
 {
     public int const N = "not-int";

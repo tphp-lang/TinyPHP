@@ -1,4 +1,4 @@
-// expect-error: 不可比较
+// expect-error: int and null are not comparable
 function main(): void
 {
     $a:int = 1;

@@ -1,4 +1,4 @@
-// expect-error: 类常量不能以 const 开头
+// expect-error: class constants cannot start with const
 class A
 {
     const NAME = 1;

@@ -113,7 +113,7 @@ final class Scanner
                 $label .= $this->step();
             }
             if ($this->peek() !== "'") {
-                $this->error("nowdoc 终止引号缺失：<<<'{$label}");
+                $this->error("nowdoc missing closing quote: <<<'{$label}");
                 return;
             }
             $this->step();
@@ -122,7 +122,7 @@ final class Scanner
             $this->step(); // <<"Label" 形式 = heredoc
         }
         if ($label === '') {
-            $this->error('heredoc 缺少标签：<<< 后应为标识符');
+            $this->error('heredoc missing label: expected an identifier after <<<');
             return;
         }
         // 开标签行剩余内容必须为空白
@@ -130,7 +130,7 @@ final class Scanner
             $this->step();
         }
         if (!$this->eof() && $this->peek() !== "\n") {
-            $this->error('heredoc 开标签行尾只允许空白');
+            $this->error('only whitespace allowed at end of heredoc opening label line');
             return;
         }
         if (!$this->eof()) {
@@ -160,7 +160,7 @@ final class Scanner
                 $rest = substr($bare, strlen($label));
                 if (preg_match('/^[ \t]*$/', $rest) === 1 || preg_match('/^[ \t]*;/', $rest) === 1) {
                     $this->errors->add(
-                        "heredoc 结束标识必须顶格独占一行，标识后紧跟分号（期望 '{$label};'）",
+                        "heredoc ending label must start at column 1 on its own line, immediately followed by a semicolon (expected '{$label};')",
                         $linePos,
                     );
                     $closed = true; // 按结束行恢复，避免级联解析错误
@@ -170,7 +170,7 @@ final class Scanner
             $lines[] = $line;
         }
         if (!$closed) {
-            $this->error("heredoc 未终止：缺少 {$label} 结束行");
+            $this->error("unterminated heredoc: missing {$label} ending line");
             return;
         }
         // 先内容（pos = 开标签处），后结束行的 `;`（归还给语句层）
@@ -187,13 +187,13 @@ final class Scanner
     {
         // 开反引号已由 scanOperator 的 step() 消费，这里从字符本体开始
         if ($this->eof() || $this->peek() === "\n") {
-            $this->error('未闭合的字符字面量（期望 `x`）');
+            $this->error('unterminated character literal (expected `x`)');
             return;
         }
         $ch = $this->step();
         if ($ch === '\\') {
             if ($this->eof()) {
-                $this->error('未闭合的字符字面量（期望 `x`）');
+                $this->error('unterminated character literal (expected `x`)');
                 return;
             }
             $esc = $this->step();
@@ -207,12 +207,12 @@ final class Scanner
                 default => null,
             };
             if ($ch === null) {
-                $this->error("字符字面量不支持的转义 '\\{$esc}'");
+                $this->error("unsupported escape '\\{$esc}' in character literal");
                 return;
             }
         }
         if ($this->eof() || $this->peek() !== '`') {
-            $this->error('字符字面量必须是单个字符（期望 `x`）');
+            $this->error('character literal must be a single character (expected `x`)');
             return;
         }
         $this->step(); // 闭反引号
@@ -241,7 +241,7 @@ final class Scanner
                     $this->step();
                 }
                 if ($this->eof()) {
-                    $this->errors->add('未闭合的块注释', $start);
+                    $this->errors->add('unterminated block comment', $start);
                     return;
                 }
                 $this->step();
@@ -286,19 +286,19 @@ final class Scanner
             $this->step();
             $this->step();
             if (!$this->takeWhile(fn ($c) => ctype_xdigit($c))) {
-                $this->error('无效的十六进制字面量');
+                $this->error('invalid hex literal');
             }
         } elseif ($this->peek() === '0' && ($this->peek(1) === 'b' || $this->peek(1) === 'B')) {
             $this->step();
             $this->step();
             if (!$this->takeWhile(fn ($c) => $c === '0' || $c === '1')) {
-                $this->error('无效的二进制字面量');
+                $this->error('invalid binary literal');
             }
         } elseif ($this->peek() === '0' && ($this->peek(1) === 'o' || $this->peek(1) === 'O')) {
             $this->step();
             $this->step();
             if (!$this->takeWhile(fn ($c) => $c >= '0' && $c <= '7')) {
-                $this->error('无效的八进制字面量');
+                $this->error('invalid octal literal');
             }
         } else {
             $this->takeWhile(fn ($c) => ctype_digit($c));
@@ -322,7 +322,7 @@ final class Scanner
 
         // 123abc 之类的残缺数字
         if (ctype_alpha($this->peek()) || $this->peek() === '_') {
-            $this->error('数字字面量后不能直接跟字母');
+            $this->error('letter cannot directly follow a numeric literal');
         }
 
         $this->emit($isFloat ? TokenKind::FloatLit : TokenKind::IntLit, $start);
@@ -332,7 +332,7 @@ final class Scanner
     {
         $this->step(); // $
         if (!ctype_alpha($this->peek()) && $this->peek() !== '_') {
-            $this->error('$ 后必须是标识符');
+            $this->error('$ must be followed by an identifier');
             return;
         }
         $this->takeWhile(fn ($c) => ctype_alnum($c) || $c === '_');
@@ -359,7 +359,7 @@ final class Scanner
         $begin = $this->i;
         while (true) {
             if ($this->eof() || $this->peek() === "\n") {
-                $this->error('未闭合的字符串字面量');
+                $this->error('unterminated string literal');
                 break;
             }
             $c = $this->peek();
@@ -394,19 +394,19 @@ final class Scanner
 
         // 明确拒绝的 PHP 运算符
         if ($c === '=' && $c2 === '=' && $c3 === '=') {
-            $this->error('不支持 ===（本语言类型固定，== 即恒等）');
+            $this->error('=== is not supported (types are fixed in this language, == is identity)');
             return;
         }
         if ($c === '!' && $c2 === '=' && $c3 === '=') {
-            $this->error('不支持 !==（本语言类型固定，!= 即恒等）');
+            $this->error('!== is not supported (types are fixed in this language, != is identity)');
             return;
         }
         if ($c === '<' && $c2 === '=' && $c3 === '>') {
-            $this->error('不支持 <=> 太空船运算符');
+            $this->error('<=> spaceship operator is not supported');
             return;
         }
         if ($c === '?' && $c2 === '?') {
-            $this->error('不支持 ?? 运算符（可空语义见规范 14 章：判空收窄 / or 兜底）');
+            $this->error('?? operator is not supported (see spec 14 for null semantics: null-check narrowing / or fallback)');
             return;
         }
         if ($c === '?' && $c2 === '-' && $c3 === '>') {
@@ -438,7 +438,7 @@ final class Scanner
                 $this->step();
                 $this->emit(TokenKind::HashHash, $start);
             } else {
-                $this->error("未知字符 '#'");
+                $this->error("unknown character '#'");
             }
             return;
         }
@@ -447,7 +447,7 @@ final class Scanner
             return;
         }
         if ($c === '@') {
-            $this->error("意外的字符 '{$c}'");
+            $this->error("unexpected character '{$c}'");
             return;
         }
 
@@ -520,7 +520,7 @@ final class Scanner
             return;
         }
 
-        $this->error("意外的字符 '{$c}'");
+        $this->error("unexpected character '{$c}'");
     }
 
     // ------------------------------------------------------------------ 辅助

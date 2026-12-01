@@ -90,7 +90,7 @@ trait CheckExprTrait
         }
         if ($e instanceof ThisExpr) {
             if ($this->curFn === null || !$this->curFn->isMethod || $this->curFn->isStatic) {
-                $this->error('$this 只能在实例方法中使用', $e->pos);
+                $this->error('$this can only be used in instance methods', $e->pos);
                 return Type::NONE;
             }
             return $this->curFn->ownerClass->code;
@@ -114,7 +114,7 @@ trait CheckExprTrait
             return $this->checkIncDec($e->expr, $e, $e->op);
         }
         if ($e instanceof TernaryExpr) {
-            $this->requireBool($e->cond, '三元表达式条件');
+            $this->requireBool($e->cond, 'ternary condition');
             // then 分支在条件为真时求值：可据条件中的 instanceof 事实收窄
             $saved = $this->applyFacts($this->narrowFacts($e->cond));
             $tt = $this->checkExpr($e->then);
@@ -123,8 +123,8 @@ trait CheckExprTrait
             $common = $this->commonType($tt, $et);
             if ($common === Type::NONE) {
                 $this->error(
-                    '三元表达式两个分支类型不一致：'
-                    . $this->table->displayName($tt) . ' 与 ' . $this->table->displayName($et),
+                    'ternary branches have mismatched types: '
+                    . $this->table->displayName($tt) . ' and ' . $this->table->displayName($et),
                     $e->pos,
                 );
             }
@@ -181,7 +181,7 @@ trait CheckExprTrait
         }
         if ($e instanceof CharLit) {
             if (!$this->patternCtx) {
-                $this->error('反引号字符字面量只能用于 match 范围模式（规范 09 章）', $e->pos);
+                $this->error('backtick char literal can only be used in match range patterns (spec 09)', $e->pos);
                 return Type::NONE;
             }
             return Type::I_INT;
@@ -220,7 +220,7 @@ trait CheckExprTrait
             $e->isLocal = false;
             return $global->type;
         }
-        $this->error("未定义的名字 '{$e->name}'", $e->pos);
+        $this->error("undefined name '{$e->name}'", $e->pos);
         return Type::NONE;
     }
 
@@ -245,7 +245,7 @@ trait CheckExprTrait
             $this->checkOrBlock($e, $ret, false);
             return $ret;
         }
-        $this->error('or 左侧必须是可能失败的表达式（?T 值或 !T 调用，规范 15 章）', $e->pos);
+        $this->error('or left side must be a potentially failing expression (?T value or !T call, spec 15)', $e->pos);
         return Type::NONE;
     }
 
@@ -305,7 +305,7 @@ trait CheckExprTrait
         foreach ($e->block as $i => $stmt) {
             if (($stmt instanceof ReturnStmt || $stmt instanceof BreakStmt || $stmt instanceof ContinueStmt)
                 && $i < count($e->block) - 1) {
-                $this->errors->warn('or 块内跳转之后的语句不可达（含兜底值）', $e->block[$i + 1]->pos);
+                $this->errors->warn('statement after a jump in an or block is unreachable (including the fallback value)', $e->block[$i + 1]->pos);
                 break;
             }
         }
@@ -318,14 +318,14 @@ trait CheckExprTrait
             }
             if ($expectType !== Type::NONE && !$this->assignableExpr($expectType, $last->expr)) {
                 $this->error(
-                    'or 块兜底值类型不匹配：期望 ' . $this->table->displayName($expectType)
-                    . '，得到 ' . $this->table->displayName($last->expr->type) . $this->narrowHint($expectType, $last->expr->type),
+                    'or block fallback value type mismatch: expected ' . $this->table->displayName($expectType)
+                    . ', got ' . $this->table->displayName($last->expr->type) . $this->narrowHint($expectType, $last->expr->type),
                     $e->pos,
                 );
             }
             return;
         }
-        $this->error('or 块必须以表达式或跳转语句（return/break/continue）结尾', $e->pos);
+        $this->error('or block must end with an expression or a jump statement (return/break/continue)', $e->pos);
     }
 
     // ------------------------------------------------------------------ match / if 表达式 / for 表达式
@@ -354,7 +354,7 @@ trait CheckExprTrait
             foreach ($arm->patterns as $p) {
                 if ($p->kind === 'else') {
                     if ($elseSeen) {
-                        $this->error('match 只能有一个 else 分支', $p->pos);
+                        $this->error('match can only have one else branch', $p->pos);
                     }
                     $elseSeen = true;
                     continue;
@@ -387,8 +387,8 @@ trait CheckExprTrait
             $common = $common === null ? $t : $this->commonType($common, $t);
             if ($common === Type::NONE) {
                 $this->error(
-                    'match 分支类型不一致（含 void 与非 void 混用）：无法统合，'
-                    . '表达式式 match 各分支必须产生同类型值',
+                    'match arm types are inconsistent (mixing void and non-void): cannot unify, '
+                    . 'all arms of an expression match must produce values of the same type',
                     $e->pos,
                 );
                 return Type::NONE;
@@ -410,8 +410,8 @@ trait CheckExprTrait
             $rt = $this->checkExpr($p->high);
             if (!$this->table->isIntLike($lt) || !$this->table->isIntLike($rt)) {
                 $this->error(
-                    '范围模式两端必须是整数或反引号字符（得到 '
-                    . $this->table->displayName($lt) . ' 与 ' . $this->table->displayName($rt) . '）',
+                    'range pattern bounds must be integers or backtick chars (got '
+                    . $this->table->displayName($lt) . ' and ' . $this->table->displayName($rt) . ')',
                     $p->pos,
                 );
                 return;
@@ -419,14 +419,14 @@ trait CheckExprTrait
             // 主体：整数直接比较；单字符 string 按首字符码比较（规范 09 章示例 $c = "t"）
             if (!$this->table->isIntLike($subjT) && $subjT !== Type::I_STRING) {
                 $this->error(
-                    '范围模式的主体必须是整数或字符串（得到 ' . $this->table->displayName($subjT) . '）',
+                    'range pattern subject must be an integer or string (got ' . $this->table->displayName($subjT) . ')',
                     $p->pos,
                 );
                 return;
             }
             $t = $this->promoteInts($lt, $rt);
             if ($t === Type::NONE) {
-                $this->error('范围模式两端值域无共同整型，需显式强转', $p->pos);
+                $this->error('range pattern bounds have no common integer type, an explicit cast is required', $p->pos);
                 return;
             }
             $p->type = $t;
@@ -449,8 +449,8 @@ trait CheckExprTrait
                     $p->class = $name;
                     if (!$this->table->isClass($subjT) && !$this->table->isInterface($subjT)) {
                         $this->error(
-                            '类名模式的主体必须是对象（得到 '
-                            . $this->table->displayName($subjT) . '）',
+                            'class-name pattern subject must be an object (got '
+                            . $this->table->displayName($subjT) . ')',
                             $p->pos,
                         );
                     }
@@ -475,8 +475,8 @@ trait CheckExprTrait
         }
         if (!$this->comparable($t, $subjT)) {
             $this->error(
-                'match 模式类型与主体不匹配：模式 '
-                . $this->table->displayName($t) . '，主体 '
+                'match pattern type does not match subject: pattern '
+                . $this->table->displayName($t) . ', subject '
                 . $this->table->displayName($subjT),
                 $p->pos,
             );
@@ -500,8 +500,8 @@ trait CheckExprTrait
             }
             if ($missing !== []) {
                 $this->error(
-                    'match 不穷尽：枚举 ' . $subjClass->name . ' 缺少 case '
-                    . implode('、', $missing) . '（无 else 分支，规范 09 章）',
+                    'match not exhaustive: enum ' . $subjClass->name . ' is missing case '
+                    . implode(', ', $missing) . ' (no else branch, spec 09)',
                     $e->pos,
                 );
             }
@@ -509,13 +509,13 @@ trait CheckExprTrait
         }
         if ($subjT === Type::I_BOOL) {
             if (!isset($coveredBools['true']) || !isset($coveredBools['false'])) {
-                $this->error('match 不穷尽：bool 主体缺少 true/false 分支（无 else 分支，规范 09 章）', $e->pos);
+                $this->error('match not exhaustive: bool subject is missing true/false branch (no else branch, spec 09)', $e->pos);
             }
             return;
         }
         $this->error(
-            'match 不穷尽：主体类型 ' . $this->table->displayName($subjT)
-            . ' 无法编译期验证覆盖完整性，请补 else 分支（规范 09 章）',
+            'match not exhaustive: coverage completeness of subject type ' . $this->table->displayName($subjT)
+            . ' cannot be verified at compile time, add an else branch (spec 09)',
             $e->pos,
         );
     }
@@ -523,20 +523,20 @@ trait CheckExprTrait
     /** if 表达式（规范 09 章）：条件 bool；两分支末表达式类型统合。 */
     private function checkIfExpr(IfExpr $e): int
     {
-        $this->requireBool($e->cond, 'if 表达式条件');
-        $tt = $this->checkBranchValue($e->then, 'if 表达式 then 分支', $e->pos);
+        $this->requireBool($e->cond, 'if expression condition');
+        $tt = $this->checkBranchValue($e->then, 'if expression then branch', $e->pos);
         if ($e->else === null) {
             return Type::NONE; // Parser 已报错
         }
-        $et = $this->checkBranchValue($e->else, 'if 表达式 else 分支', $e->pos);
+        $et = $this->checkBranchValue($e->else, 'if expression else branch', $e->pos);
         if ($tt === Type::NONE || $et === Type::NONE) {
             return Type::NONE;
         }
         $common = $this->commonType($tt, $et);
         if ($common === Type::NONE) {
             $this->error(
-                'if 表达式两个分支类型不一致：'
-                . $this->table->displayName($tt) . ' 与 ' . $this->table->displayName($et),
+                'if expression branches have mismatched types: '
+                . $this->table->displayName($tt) . ' and ' . $this->table->displayName($et),
                 $e->pos,
             );
         }
@@ -554,12 +554,12 @@ trait CheckExprTrait
         $this->scope = $saved;
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
         if (!$last instanceof ExprStmt) {
-            $this->error("{$what}必须以表达式语句结尾提供值", $pos);
+            $this->error("{$what} must end with an expression statement providing a value", $pos);
             return Type::NONE;
         }
         $t = $last->expr->type;
         if ($t === Type::NONE || $t === Type::I_VOID) {
-            $this->error("{$what}的末表达式必须产生值", $pos);
+            $this->error("{$what} last expression must produce a value", $pos);
             return Type::NONE;
         }
         return $t;
@@ -571,12 +571,12 @@ trait CheckExprTrait
         $this->checkStmt($e->loop); // 复用 ForStmt 的作用域/循环变量/主体检查
         $last = $e->loop->body !== [] ? $e->loop->body[count($e->loop->body) - 1] : null;
         if (!$last instanceof ExprStmt) {
-            $this->error('for 表达式的循环体必须以表达式语句结尾提供值（规范 09 章）', $e->pos);
+            $this->error('for expression loop body must end with an expression statement providing a value (spec 09)', $e->pos);
             return Type::NONE;
         }
         $t = $last->expr->type;
         if ($t === Type::NONE || $t === Type::I_VOID) {
-            $this->error('for 表达式的末表达式必须产生值', $e->pos);
+            $this->error('for expression last expression must produce a value', $e->pos);
             return Type::NONE;
         }
         return $t;
@@ -589,7 +589,7 @@ trait CheckExprTrait
         if ($iface !== null) {
             $c = $iface->findConst($e->name);
             if ($c === null) {
-                $this->error("接口 {$iface->name} 没有常量 {$e->name}", $e->pos);
+                $this->error("interface {$iface->name} has no constant {$e->name}", $e->pos);
                 return Type::NONE;
             }
             return $c->type;
@@ -615,11 +615,11 @@ trait CheckExprTrait
                     return $c->type;
                 }
             }
-            $this->error("类 {$class->name} 没有常量 {$e->name}", $e->pos);
+            $this->error("class {$class->name} has no constant {$e->name}", $e->pos);
             return Type::NONE;
         }
         if ($const->owner !== null && !$this->canAccess($const->owner, $const->vis)) {
-            $this->error("无法访问 {$const->owner->name} 的 {$const->vis} 常量 {$e->name}", $e->pos);
+            $this->error("cannot access {$const->owner->name}'s {$const->vis} constant {$e->name}", $e->pos);
             return Type::NONE;
         }
         return $const->type;
@@ -629,7 +629,7 @@ trait CheckExprTrait
     {
         $sym = $this->scope->find($e->name);
         if ($sym === null) {
-            $this->error("未定义的变量 \${$e->name}", $e->pos);
+            $this->error("undefined variable \${$e->name}", $e->pos);
             return Type::NONE;
         }
         $this->gateClosureVar($e->name, $e->pos);
@@ -658,11 +658,11 @@ trait CheckExprTrait
             return; // 未定义：由调用方报错
         }
         if ($owner->fn !== $ctx['containerFn']) {
-            $this->error('嵌套闭包只能捕获直接外层函数/闭包的变量', $pos);
+            $this->error('nested closures can only capture variables of the directly enclosing function/closure', $pos);
             return;
         }
         if (!$ctx['auto']) {
-            $this->error("闭包体内的变量 \${$name} 必须 use (...) 捕获", $pos);
+            $this->error("variable \${$name} in closure body must be captured with use (...)", $pos);
             return;
         }
         $sym = $owner->vars[$name];
@@ -706,7 +706,7 @@ trait CheckExprTrait
             foreach ($e->params as $p) {
                 $t = $this->resolveTypeRef($p->typeRef);
                 if ($t === Type::NONE || $t === Type::I_VOID) {
-                    $this->error('闭包参数类型无效', $p->pos);
+                    $this->error('invalid closure parameter type', $p->pos);
                 }
                 $paramTypes[] = $t;
                 $closureFn->params[] = new ParamSymbol($t, $p->name, $p->hasDefault, $p->default, $p->pos);
@@ -718,12 +718,12 @@ trait CheckExprTrait
         foreach ($e->captures as $c) {
             $sym = $this->scope->find($c['name']);
             if ($sym === null) {
-                $this->error("捕获变量 \${$c['name']} 不存在", $e->pos);
+                $this->error("captured variable \${$c['name']} does not exist", $e->pos);
                 continue;
             }
             if ($c['byRef']) {
                 if ($this->closureDepth > 0 || $sym->isCapture) {
-                    $this->error('引用捕获的变量必须是直接外层函数的局部变量/参数', $e->pos);
+                    $this->error('by-reference captured variable must be a local variable/parameter of the directly enclosing function', $e->pos);
                 } else {
                     $sym->boxed = true;
                 }
@@ -733,7 +733,7 @@ trait CheckExprTrait
         foreach ($e->params as $p) {
             foreach ($resolved as $c) {
                 if ($c['name'] === $p->name) {
-                    $this->error("捕获变量 \${$p->name} 与闭包参数同名", $p->pos);
+                    $this->error("captured variable \${$p->name} has the same name as a closure parameter", $p->pos);
                 }
             }
         }
@@ -802,8 +802,8 @@ trait CheckExprTrait
                         $closureFn->ret = $last->expr->type;
                     } elseif (!$this->assignable($closureFn->ret, $last->expr->type)) {
                         $this->error(
-                            'fn 块体末表达式类型与返回类型不匹配：期望 '
-                            . $this->table->displayName($closureFn->ret) . '，得到 '
+                            'fn block last expression type does not match return type: expected '
+                            . $this->table->displayName($closureFn->ret) . ', got '
                             . $this->table->displayName($last->expr->type),
                             $last->expr->pos,
                         );
@@ -836,15 +836,15 @@ trait CheckExprTrait
             if ($this->curFn !== null) {
                 $this->curFn->forceDepthGuard = true;
             }
-            return $this->checkClosureCallArgs($sig, $e->args, $e->pos, '闭包');
+            return $this->checkClosureCallArgs($sig, $e->args, $e->pos, 'closure');
         }
         $name = $e->callee instanceof VarExpr ? $e->callee->name : '';
         $sym = $name !== '' ? $this->scope->find($name) : null;
         if ($sym === null || !$this->table->isFnType($sym->type)) {
             $this->error(
                 $sym === null
-                    ? "未定义的变量 \${$name}"
-                    : "变量 \${$name} 不可调用（类型 {$this->table->displayName($sym->type)} 不是 fn 类型）",
+                    ? "undefined variable \${$name}"
+                    : "variable \${$name} is not callable (type {$this->table->displayName($sym->type)} is not an fn type)",
                 $e->pos,
             );
             foreach ($e->args as $arg) {
@@ -861,7 +861,7 @@ trait CheckExprTrait
         if ($this->curFn !== null) {
             $this->curFn->forceDepthGuard = true;
         }
-        return $this->checkClosureCallArgs($sig, $e->args, $e->pos, '闭包');
+        return $this->checkClosureCallArgs($sig, $e->args, $e->pos, 'closure');
     }
 
     /** 闭包/fn 调用的实参检查（含具名函数适配 fn 类型形参）。 */
@@ -869,11 +869,11 @@ trait CheckExprTrait
     {
         $n = count($args);
         if ($n > count($sig['params'])) {
-            $this->error($what . '调用参数过多', $pos);
+            $this->error($what . ' call has too many arguments', $pos);
         }
         foreach ($sig['params'] as $i => $pt) {
             if ($i >= $n) {
-                $this->error($what . '调用缺少第 ' . ($i + 1) . ' 个参数', $pos);
+                $this->error($what . ' call is missing argument ' . ($i + 1), $pos);
                 continue;
             }
             if ($this->table->isFnType($pt) && $args[$i] instanceof NameExpr) {
@@ -881,8 +881,8 @@ trait CheckExprTrait
             }
             $at = $this->checkExpr($args[$i]);
             if (!$this->assignableExpr($pt, $args[$i])) {
-                $this->error($what . '调用第 ' . ($i + 1) . ' 个参数类型不匹配：期望 '
-                    . $this->table->displayName($pt) . '，得到 '
+                $this->error($what . ' call argument ' . ($i + 1) . ' type mismatch: expected '
+                    . $this->table->displayName($pt) . ', got '
                     . $this->table->displayName($at), $args[$i]->pos);
             }
         }
@@ -903,7 +903,7 @@ trait CheckExprTrait
         foreach ($fn->params as $p) {
             if ($p->byRef) {
                 $this->error(
-                    "函数 {$arg->name}() 带引用参数，不能作 fn 类型值（fn 类型签名无法表达 &，规范 04/16 章）",
+                    "function {$arg->name}() has by-reference parameters and cannot be used as an fn type value (fn type signatures cannot express &, spec 04/16)",
                     $arg->pos,
                 );
                 $arg->fnAdapterFailed = true;
@@ -914,8 +914,8 @@ trait CheckExprTrait
         $ret = $this->table->fnRetOf($fnType);
         if (count($fn->params) !== count($params)) {
             $this->error(
-                "函数 {$arg->name}() 参数个数（" . count($fn->params) . '）与 fn 类型（'
-                . count($params) . '）不一致',
+                "function {$arg->name}() parameter count (" . count($fn->params) . ') does not match fn type ('
+                . count($params) . ')',
                 $arg->pos,
             );
             $arg->fnAdapterFailed = true;
@@ -924,8 +924,8 @@ trait CheckExprTrait
         foreach ($params as $i => $pt) {
             if (!$this->assignable($fn->params[$i]->type, $pt)) {
                 $this->error(
-                    "函数 {$arg->name}() 第 " . ($i + 1) . " 个参数类型与 fn 类型不匹配：fn 需要 "
-                    . $this->table->displayName($pt) . '，函数声明是 '
+                    "function {$arg->name}() parameter " . ($i + 1) . " type does not match fn type: fn requires "
+                    . $this->table->displayName($pt) . ', function declares '
                     . $this->table->displayName($fn->params[$i]->type),
                     $arg->pos,
                 );
@@ -935,8 +935,8 @@ trait CheckExprTrait
         }
         if ($ret !== Type::I_VOID && !$this->assignable($ret, $fn->ret)) {
             $this->error(
-                "函数 {$arg->name}() 返回类型与 fn 类型不匹配：fn 需要 "
-                . $this->table->displayName($ret) . '，函数声明是 '
+                "function {$arg->name}() return type does not match fn type: fn requires "
+                . $this->table->displayName($ret) . ', function declares '
                 . $this->table->displayName($fn->ret),
                 $arg->pos,
             );
@@ -955,7 +955,7 @@ trait CheckExprTrait
             $t = $this->checkExpr($part);
             if (!$this->table->isScalar($t)) {
                 $this->error(
-                    '插值表达式必须是标量（得到 ' . $this->table->displayName($t) . '）',
+                    'interpolated expression must be a scalar (got ' . $this->table->displayName($t) . ')',
                     $part->pos,
                 );
             }
@@ -974,8 +974,8 @@ trait CheckExprTrait
             $common = $this->commonType($t, $et);
             if ($common === Type::NONE) {
                 $this->error(
-                    '数组元素类型不一致：' . $this->table->displayName($t)
-                    . ' 与 ' . $this->table->displayName($et),
+                    'array element types are inconsistent: ' . $this->table->displayName($t)
+                    . ' and ' . $this->table->displayName($et),
                     $e->items[$i]->pos,
                 );
                 return Type::NONE;
@@ -992,8 +992,8 @@ trait CheckExprTrait
             $t = $this->checkExpr($item);
             if (!$this->assignableExpr($elem, $item)) {
                 $this->error(
-                    '数组元素类型不匹配：期望 ' . $this->table->displayName($elem)
-                    . '，得到 ' . $this->table->displayName($t) . $this->narrowHint($elem, $t),
+                    'array element type mismatch: expected ' . $this->table->displayName($elem)
+                    . ', got ' . $this->table->displayName($t) . $this->narrowHint($elem, $t),
                     $item->pos,
                 );
             }
@@ -1006,7 +1006,7 @@ trait CheckExprTrait
         $objT = $this->checkExpr($e->obj);
         if (!$this->table->isClass($objT) && !$this->table->isInterface($objT)) {
             $this->error(
-                'instanceof 左侧必须是对象（得到 ' . $this->table->displayName($objT) . '）',
+                'instanceof left side must be an object (got ' . $this->table->displayName($objT) . ')',
                 $e->obj->pos,
             );
             return Type::I_BOOL;
@@ -1019,7 +1019,7 @@ trait CheckExprTrait
         $iface = $this->table->ifaces[$e->class] ?? null;
         if ($cls === null && $iface === null) {
             if ($e->class !== '<error>') {
-                $this->error("instanceof 右侧的类/接口 '{$e->class}' 未定义", $e->pos);
+                $this->error("undefined class/interface '{$e->class}' on the right of instanceof", $e->pos);
             }
             return Type::I_BOOL;
         }
@@ -1235,24 +1235,24 @@ trait CheckExprTrait
         $base = $this->checkExpr($e->base);
         if ($this->table->isString($base)) {
             if ($e->index === null) {
-                $this->error('字符串不可变，不能追加写', $e->pos);
+                $this->error('strings are immutable and cannot be append-assigned', $e->pos);
                 return Type::NONE;
             }
-            $this->requireIntLike($e->index, '字符串下标');
+            $this->requireIntLike($e->index, 'string index');
             return Type::I_STRING;
         }
         if ($this->table->isArray($base)) {
             if ($e->index === null) {
-                $this->error('数组追加写（$a[] = v）只能作为赋值目标', $e->pos);
+                $this->error('array append assignment ($a[] = v) can only be used as an assignment target', $e->pos);
                 return Type::NONE;
             }
-            $this->requireIntLike($e->index, '数组下标');
+            $this->requireIntLike($e->index, 'array index');
             return $this->table->arrayElemOf($base);
         }
         $this->error(
             $e->index === null
-                ? '只有数组可以追加写'
-                : $this->table->displayName($base) . ' 类型不支持下标访问',
+                ? 'only arrays can be append-assigned'
+                : $this->table->displayName($base) . ' type does not support index access',
             $e->pos,
         );
         return Type::NONE;
@@ -1273,7 +1273,7 @@ trait CheckExprTrait
             if ($this->table->isBool($lt) && $this->table->isBool($rt)) {
                 return Type::I_BOOL;
             }
-            $this->error('逻辑运算只支持 bool', $e->pos);
+            $this->error('logical operators only support bool', $e->pos);
             return Type::NONE;
         }
 
@@ -1286,7 +1286,7 @@ trait CheckExprTrait
                 if ($table->isArray($lt) || $table->isArray($rt)) {
                     // 规范 16 章：数组 + 拼接已移除（同名运算符语义反转会静默产出错误结果）
                     $this->error(
-                        '数组不支持 +（规范 16 章：$a->concat($b) 返回新数组 / $a->pushAll($b) 原地追加）',
+                        'arrays do not support + (spec 16: $a->concat($b) returns a new array / $a->pushAll($b) appends in place)',
                         $e->pos,
                     );
                     return Type::NONE;
@@ -1301,8 +1301,8 @@ trait CheckExprTrait
                     }
                     $this->error(
                         $op === TokenKind::Plus
-                            ? 'string 与数值不互相转换，需显式 strval()（规范 16 章）'
-                            : 'string 只能用 + 拼接，不能参与算术运算（规范 16 章）',
+                            ? 'string and numbers do not convert implicitly, use an explicit strval() (spec 16)'
+                            : 'string can only be concatenated with + and cannot take part in arithmetic (spec 16)',
                         $e->pos,
                     );
                     return Type::NONE;
@@ -1313,7 +1313,7 @@ trait CheckExprTrait
                 if ($table->isIntLike($lt) && $table->isIntLike($rt)) {
                     return $this->numericPromoteExpr($lt, $e->left, $rt, $e->right);
                 }
-                $this->error('取模运算只支持整数类型', $e->pos);
+                $this->error('modulo only supports integer types', $e->pos);
                 return Type::NONE;
 
             case TokenKind::EqEq:
@@ -1322,8 +1322,8 @@ trait CheckExprTrait
                     return Type::I_BOOL;
                 }
                 $this->error(
-                    $this->table->displayName($lt) . ' 与 '
-                    . $this->table->displayName($rt) . ' 不可比较',
+                    $this->table->displayName($lt) . ' and '
+                    . $this->table->displayName($rt) . ' are not comparable',
                     $e->pos,
                 );
                 return Type::NONE;
@@ -1335,7 +1335,7 @@ trait CheckExprTrait
                 if ($this->orderable($lt, $rt)) {
                     return Type::I_BOOL;
                 }
-                $this->error('关系比较只支持数值与字符串', $e->pos);
+                $this->error('relational comparison only supports numbers and strings', $e->pos);
                 return Type::NONE;
 
             case TokenKind::KwIn:
@@ -1344,7 +1344,7 @@ trait CheckExprTrait
                 if ($rt === Type::I_STRING) {
                     if ($lt !== Type::I_STRING) {
                         $this->error(
-                            '字符串成员判断要求左侧为 string（得到 ' . $this->table->displayName($lt) . '）',
+                            'string membership test requires the left side to be string (got ' . $this->table->displayName($lt) . ')',
                             $e->pos,
                         );
                         return Type::NONE;
@@ -1355,19 +1355,19 @@ trait CheckExprTrait
                     $elem = $this->table->arrayElemOf($rt);
                     if ($this->table->isNullable($elem) || $this->table->isInterface($elem)) {
                         $this->error(
-                            'in 暂不支持可空元素与接口元素数组（装箱语义随阶段 8 一起落地）',
+                            'in does not yet support arrays with nullable or interface elements',
                             $e->pos,
                         );
                         return Type::NONE;
                     }
                     if ($this->table->isClass($elem) && $this->table->classByCode($elem)?->isStruct) {
-                        $this->error('in 不支持 struct 元素数组（struct 没有值相等语义）', $e->pos);
+                        $this->error('in does not support arrays with struct elements (structs have no value-equality semantics)', $e->pos);
                         return Type::NONE;
                     }
                     if (!$this->assignableExpr($elem, $e->left)) {
                         $this->error(
-                            'in 左侧类型须与数组元素类型一致：容器元素 '
-                            . $this->table->displayName($elem) . '，左侧 '
+                            'in left side type must match the array element type: container element '
+                            . $this->table->displayName($elem) . ', left side '
                             . $this->table->displayName($lt),
                             $e->pos,
                         );
@@ -1376,7 +1376,7 @@ trait CheckExprTrait
                     return Type::I_BOOL;
                 }
                 $this->error(
-                    'in 右侧必须是数组或字符串（得到 ' . $this->table->displayName($rt) . '）',
+                    'in right side must be an array or string (got ' . $this->table->displayName($rt) . ')',
                     $e->pos,
                 );
                 return Type::NONE;
@@ -1385,11 +1385,11 @@ trait CheckExprTrait
                 if ($table->isBool($lt) && $table->isBool($rt)) {
                     return Type::I_BOOL;
                 }
-                $this->error('逻辑运算只支持 bool', $e->pos);
+                $this->error('logical operators only support bool', $e->pos);
                 return Type::NONE;
 
             default:
-                $this->error('不支持的运算符', $e->pos);
+                $this->error('unsupported operator', $e->pos);
                 return Type::NONE;
         }
     }
@@ -1397,20 +1397,20 @@ trait CheckExprTrait
     private function requireNumericPair(int $lt, Expr $le, int $rt, Expr $re, ?Pos $pos): int
     {
         if ($lt === Type::I_BOOL || $rt === Type::I_BOOL) {
-            $this->error('bool 不参与算术运算', $pos);
+            $this->error('bool does not take part in arithmetic', $pos);
             return Type::NONE;
         }
         if (!$this->table->isNumeric($lt) || !$this->table->isNumeric($rt)) {
             $this->error(
-                $this->table->displayName($lt) . ' 与 '
-                . $this->table->displayName($rt) . ' 不能做算术运算',
+                $this->table->displayName($lt) . ' and '
+                . $this->table->displayName($rt) . ' cannot perform arithmetic',
                 $pos,
             );
             return Type::NONE;
         }
         $p = $this->numericPromoteExpr($lt, $le, $rt, $re);
         if ($p === Type::NONE) {
-            $this->error('i64 与 u64 的值域没有共同整型，运算需显式强转到同一类型', $pos);
+            $this->error('i64 and u64 have no common integer type, the operation requires an explicit cast to the same type', $pos);
         }
         return $p;
     }
@@ -1422,21 +1422,21 @@ trait CheckExprTrait
             case TokenKind::Plus:
                 $t = $this->checkExpr($e->expr);
                 if (!$this->table->isNumeric($t) || $t === Type::I_BOOL) {
-                    $this->error('一元 +/- 只支持数值类型', $e->pos);
+                    $this->error('unary +/- only supports numeric types', $e->pos);
                     return Type::NONE;
                 }
                 return $t;
             case TokenKind::Not:
                 $t = $this->checkExpr($e->expr);
                 if (!$this->table->isBool($t)) {
-                    $this->error('! 需要 bool 操作数', $e->pos);
+                    $this->error('! requires a bool operand', $e->pos);
                     return Type::NONE;
                 }
                 return Type::I_BOOL;
             case TokenKind::Tilde:
                 $t = $this->checkExpr($e->expr);
                 if (!$this->table->isIntLike($t)) {
-                    $this->error('~ 只支持整数类型', $e->pos);
+                    $this->error('~ only supports integer types', $e->pos);
                     return Type::NONE;
                 }
                 return $t;
@@ -1449,12 +1449,12 @@ trait CheckExprTrait
     {
         $t = $this->checkExpr($operand);
         if (!$this->table->isNumeric($t) || $t === Type::I_BOOL) {
-            $this->error('自增自减只支持数值变量', $node->pos);
+            $this->error('increment/decrement only supports numeric variables', $node->pos);
             return Type::NONE;
         }
         if (!$operand instanceof VarExpr && !$operand instanceof PropFetch
             && !$operand instanceof StaticProp && !$operand instanceof IndexExpr) {
-            $this->error('自增自减的操作数必须是变量', $node->pos);
+            $this->error('increment/decrement operand must be a variable', $node->pos);
             return Type::NONE;
         }
         return $t;
@@ -1472,7 +1472,7 @@ trait CheckExprTrait
             $csym = $this->scope->findConst($base->name) ?? $this->table->consts[$base->name] ?? null;
             if ($csym !== null && $this->table->isArray($csym->type)) {
                 $this->error(
-                    "常量数组 '{$base->name}' 不可修改（数组常量带只读标记，规范 07 章）",
+                    "constant array '{$base->name}' cannot be modified (array constants are read-only, spec 07)",
                     $target->pos,
                 );
             }
@@ -1482,7 +1482,7 @@ trait CheckExprTrait
             $t = $this->checkExpr($target->base);
             if ($this->table->isArray($t)) {
                 $this->error(
-                    "常量数组 '{$target->base->class}::{$target->base->name}' 不可修改（数组常量带只读标记，规范 07 章）",
+                    "constant array '{$target->base->class}::{$target->base->name}' cannot be modified (array constants are read-only, spec 07)",
                     $target->pos,
                 );
             }
@@ -1513,8 +1513,8 @@ trait CheckExprTrait
                 $this->warnSelfCycle($target, $e->value);
                 if ($targetType !== Type::NONE && !$this->assignableExpr($targetType, $e->value)) {
                     $this->error(
-                        '赋值类型不匹配：期望 ' . $this->table->displayName($targetType)
-                        . '，得到 ' . $this->table->displayName($vt)
+                        'assignment type mismatch: expected ' . $this->table->displayName($targetType)
+                        . ', got ' . $this->table->displayName($vt)
                         . $this->narrowHint($targetType, $vt) . $this->nullAssignHint($targetType, $e->value),
                         $e->value->pos,
                     );
@@ -1546,7 +1546,7 @@ trait CheckExprTrait
         };
         if ($common === Type::NONE || !$this->assignable($targetType, $common)) {
             $this->error(
-                "复合赋值运算符与目标类型 {$this->table->displayName($targetType)} 不匹配"
+                "compound assignment operator does not match target type {$this->table->displayName($targetType)}"
                 . $this->narrowHint($targetType, $common),
                 $e->pos,
             );
@@ -1564,7 +1564,7 @@ trait CheckExprTrait
         $target = $e->target;
         if ($e->value instanceof ArrayLit && $e->value->items === []) {
             $this->error(
-                '空数组无法推断元素类型，请显式声明：T[] $' . $target->name . ' = []',
+                'cannot infer element type of an empty array, declare it explicitly: T[] $' . $target->name . ' = []',
                 $e->pos,
             );
             return Type::NONE;
@@ -1596,7 +1596,7 @@ trait CheckExprTrait
         if ($t instanceof VarExpr) {
             $sym = $this->scope->find($t->name);
             if ($sym === null) {
-                $this->error("未定义的变量 \${$t->name}", $t->pos);
+                $this->error("undefined variable \${$t->name}", $t->pos);
                 return Type::NONE;
             }
             $this->gateClosureVar($t->name, $t->pos);
@@ -1608,17 +1608,17 @@ trait CheckExprTrait
         if ($t instanceof IndexExpr) {
             $base = $this->checkExpr($t->base);
             if ($this->table->isString($base)) {
-                $this->error('字符串不可变，不能下标赋值', $t->pos);
+                $this->error('strings are immutable and cannot be assigned by index', $t->pos);
                 return Type::NONE;
             }
             if (!$this->table->isArray($base)) {
-                $this->error($this->table->displayName($base) . ' 类型不能下标赋值', $t->pos);
+                $this->error($this->table->displayName($base) . ' type cannot be assigned by index', $t->pos);
                 return Type::NONE;
             }
             if ($t->index === null) {
                 return $this->table->arrayElemOf($base); // $a[] = v
             }
-            $this->requireIntLike($t->index, '数组下标');
+            $this->requireIntLike($t->index, 'array index');
             return $this->table->arrayElemOf($base);
         }
 
@@ -1629,7 +1629,7 @@ trait CheckExprTrait
                 if ($this->table->isClass($ot)) {
                     $cls = $this->table->classByCode($ot);
                     if ($cls->isEnum && ($t->name === 'name' || $t->name === 'value')) {
-                        $this->error("枚举 case 的 ->{$t->name} 是只读的", $t->pos);
+                        $this->error("enum case ->{$t->name} is read-only", $t->pos);
                         return Type::NONE;
                     }
                 }
@@ -1641,7 +1641,7 @@ trait CheckExprTrait
             return $this->resolveStaticProp($t);
         }
 
-        $this->error('无效的赋值目标', $t->pos);
+        $this->error('invalid assignment target', $t->pos);
         return Type::NONE;
     }
 
@@ -1654,16 +1654,16 @@ trait CheckExprTrait
             $this->requireNullSafeReceiver($e->obj, $ot);
             $class = $this->table->classByCode($this->table->nullableElemOf($ot));
             if ($class === null) {
-                $this->error('?-> 的接收者必须是可空的对象类型', $e->pos);
+                $this->error('receiver of ?-> must be a nullable object type', $e->pos);
                 return Type::NONE;
             }
             $prop = $class->findProp($e->name);
             if ($prop === null) {
-                $this->error("类 {$this->clsLabel($class)} 没有属性 \${$e->name}", $e->pos);
+                $this->error("class {$this->clsLabel($class)} has no property \${$e->name}", $e->pos);
                 return Type::NONE;
             }
             if (!$this->canAccess($prop->owner, $prop->vis)) {
-                $this->error("无法访问 {$prop->owner->name} 的 {$prop->vis} 属性 \${$e->name}", $e->pos);
+                $this->error("cannot access {$prop->owner->name}'s {$prop->vis} property \${$e->name}", $e->pos);
                 return Type::NONE;
             }
             $e->nullSafeInnerType = $prop->type;
@@ -1673,13 +1673,13 @@ trait CheckExprTrait
         if (!$this->table->isClass($ot)) {
             if ($this->table->isNullable($ot)) {
                 $this->error(
-                    '可空值可能为 null，需先判空再访问属性（'
-                    . $this->table->displayName($ot) . '）',
+                    'nullable value may be null, null-check it before accessing properties ('
+                    . $this->table->displayName($ot) . ')',
                     $e->pos,
                 );
             } else {
                 $this->error(
-                    $this->table->displayName($ot) . ' 类型没有属性 $' . $e->name,
+                    $this->table->displayName($ot) . ' type has no property $' . $e->name,
                     $e->pos,
                 );
             }
@@ -1695,15 +1695,15 @@ trait CheckExprTrait
         }
         $prop = $class->findProp($e->name);
         if ($prop === null) {
-            $this->error("类 {$this->clsLabel($class)} 没有属性 \${$e->name}", $e->pos);
+            $this->error("class {$this->clsLabel($class)} has no property \${$e->name}", $e->pos);
             return Type::NONE;
         }
         if ($prop->isStatic) {
-            $this->error("静态属性请用 {$this->clsLabel($class)}::\${$e->name} 访问", $e->pos);
+            $this->error("static property; use {$this->clsLabel($class)}::\${$e->name} to access it", $e->pos);
             return Type::NONE;
         }
         if (!$this->canAccess($prop->owner, $prop->vis)) {
-            $this->error("无法访问 {$this->clsLabel($prop->owner)} 的 {$prop->vis} 属性 \${$e->name}", $e->pos);
+            $this->error("cannot access {$this->clsLabel($prop->owner)}'s {$prop->vis} property \${$e->name}", $e->pos);
             return Type::NONE;
         }
         return $prop->type;
@@ -1714,32 +1714,32 @@ trait CheckExprTrait
         if ($name === 'static') {
             // 延迟静态绑定（规范 12 章）：类型按当前类解析（覆盖类型必须一致）；Gen 按运行时链分派
             if ($this->curClass === null) {
-                $this->error('static:: 只能在类中使用', null);
+                $this->error('static:: can only be used inside a class', null);
                 return null;
             }
             if ($this->closureDepth > 0) {
-                $this->error('static:: 不支持在闭包中使用', null);
+                $this->error('static:: is not supported inside closures', null);
                 return null;
             }
             return $this->curClass;
         }
         if ($name === 'self') {
             if ($this->curClass === null) {
-                $this->error('self:: 只能在类中使用', null);
+                $this->error('self:: can only be used inside a class', null);
                 return null;
             }
             return $this->curClass;
         }
         if ($name === 'parent') {
             if ($this->curClass?->parent === null) {
-                $this->error('当前类没有父类，不能用 parent::', null);
+                $this->error('current class has no parent class, parent:: cannot be used', null);
                 return null;
             }
             return $this->curClass->parent;
         }
         $class = $this->table->classes[$name] ?? null;
         if ($class === null) {
-            $this->error("未定义的类 '{$name}'", null);
+            $this->error("undefined class '{$name}'", null);
         }
         return $class;
     }
@@ -1772,15 +1772,15 @@ trait CheckExprTrait
         }
         $prop = $class->findProp($e->name);
         if ($prop === null) {
-            $this->error("类 {$this->clsLabel($class)} 没有属性 \${$e->name}", $e->pos);
+            $this->error("class {$this->clsLabel($class)} has no property \${$e->name}", $e->pos);
             return Type::NONE;
         }
         if (!$prop->isStatic) {
-            $this->error("实例属性请用 ->\${$e->name} 访问", $e->pos);
+            $this->error("instance property; use ->\${$e->name} to access it", $e->pos);
             return Type::NONE;
         }
         if (!$this->canAccess($prop->owner, $prop->vis)) {
-            $this->error("无法访问 {$this->clsLabel($prop->owner)} 的 {$prop->vis} 属性 \${$e->name}", $e->pos);
+            $this->error("cannot access {$this->clsLabel($prop->owner)}'s {$prop->vis} property \${$e->name}", $e->pos);
             return Type::NONE;
         }
         return $prop->type;
@@ -1795,12 +1795,12 @@ trait CheckExprTrait
         // 返回类型 = 永不返回（NONE），可与任何类型兼容。
         if ($e->name === 'error') {
             if (count($e->args) !== 1) {
-                $this->error('error() 接受 1 个 string 参数', $e->pos);
+                $this->error('error() takes exactly 1 string parameter', $e->pos);
                 return Type::NONE;
             }
             $t = $this->checkExpr($e->args[0]);
             if ($t !== Type::I_STRING) {
-                $this->error('error() 的消息必须是 string（得到 ' . $this->table->displayName($t) . '）', $e->args[0]->pos);
+                $this->error('error() message must be a string (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
             }
             $e->never = true;
             return Type::NONE;
@@ -1822,7 +1822,7 @@ trait CheckExprTrait
                 $e->class = $e->name;
                 return $this->checkConstruction($cls, $e->args, $e->pos, $cls->name);
             }
-            $this->error("未定义的函数 '{$e->name}()'", $e->pos);
+            $this->error("undefined function '{$e->name}()'", $e->pos);
             return Type::NONE;
         }
         if ($fn->isBuiltin) {
@@ -1847,7 +1847,7 @@ trait CheckExprTrait
         if ($fn->name === 'println' || $fn->name === 'print') {
             // 规范 04 章：单参数任意类型（数组/对象的递归打印语义属阶段 8，暂限标量）
             if (count($e->args) !== 1) {
-                $this->error("{$fn->name}() 只接受一个参数", $e->pos);
+                $this->error("{$fn->name}() takes only one argument", $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
                 }
@@ -1856,7 +1856,7 @@ trait CheckExprTrait
             $t = $this->checkExpr($e->args[0]);
             if (!$this->printableType($t)) {
                 $this->error(
-                    "{$fn->name}() 不支持打印该类型（得到 " . $this->table->displayName($t) . '）',
+                    "{$fn->name}() cannot print this type (got " . $this->table->displayName($t) . ')',
                     $e->args[0]->pos,
                 );
             }
@@ -1864,7 +1864,7 @@ trait CheckExprTrait
         }
 
         // 其余内置已随规范 04 章移除（len/dump/implode/unset）；未知内置兜底
-        $this->error("未知内置函数 {$fn->name}()", $e->pos);
+        $this->error("unknown builtin function {$fn->name}()", $e->pos);
         foreach ($e->args as $arg) {
             $this->checkExpr($arg);
         }
@@ -1881,8 +1881,8 @@ trait CheckExprTrait
                     $at = $this->checkExpr($args[$j]);
                     if (!$this->assignableExpr($param->variadicElem, $args[$j])) {
                         $this->error(
-                            "'{$fn->name}()' 第 " . ($j + 1) . " 个参数类型不匹配：期望 "
-                            . $this->table->displayName($param->variadicElem) . '，得到 '
+                            "'{$fn->name}()' argument " . ($j + 1) . " type mismatch: expected "
+                            . $this->table->displayName($param->variadicElem) . ', got '
                             . $this->table->displayName($at) . $this->narrowHint($param->variadicElem, $at),
                             $args[$j]->pos,
                         );
@@ -1900,16 +1900,16 @@ trait CheckExprTrait
                     // 引用实参必须是可写存储位置（规范 16 章：只能传变量）
                     $a = $args[$i];
                     if ($a instanceof NameExpr) {
-                        $this->error('不能引用常量（规范 16 章）', $a->pos);
+                        $this->error('constants cannot be passed by reference (spec 16)', $a->pos);
                     } elseif (!($a instanceof VarExpr || $a instanceof PropFetch
                         || $a instanceof IndexExpr || $a instanceof StaticProp)) {
-                        $this->error('引用参数的实参必须是变量、数组元素或属性——表达式没有存储位置（规范 16 章）', $a->pos);
+                        $this->error('argument of a by-reference parameter must be a variable, array element, or property - expressions have no storage location (spec 16)', $a->pos);
                     }
                     // 引用不支持隐式转换：取址要求实参类型与形参完全一致（否则 C 指针类型不匹配）
                     if ($at !== $param->type && $at !== Type::NONE) {
                         $this->error(
-                            '引用参数要求实参与形参类型一致（引用不支持隐式转换）：期望 '
-                            . $this->table->displayName($param->type) . '，得到 '
+                            'by-reference parameter requires argument and parameter types to match exactly (references do not support implicit conversion): expected '
+                            . $this->table->displayName($param->type) . ', got '
                             . $this->table->displayName($at),
                             $a->pos,
                         );
@@ -1917,18 +1917,18 @@ trait CheckExprTrait
                 }
                 if (!$this->assignableExpr($param->type, $args[$i])) {
                     $this->error(
-                        "'{$fn->name}()' 第 " . ($i + 1) . " 个参数类型不匹配：期望 "
-                        . $this->table->displayName($param->type) . '，得到 '
+                        "'{$fn->name}()' argument " . ($i + 1) . " type mismatch: expected "
+                        . $this->table->displayName($param->type) . ', got '
                         . $this->table->displayName($at) . $this->narrowHint($param->type, $at),
                         $args[$i]->pos,
                     );
                 }
             } elseif (!$param->hasDefault) {
-                $this->error("'{$fn->name}()' 缺少参数 \${$param->name}", $pos);
+                $this->error("'{$fn->name}()' missing parameter \${$param->name}", $pos);
             }
         }
         if ($n > count($fn->params)) {
-            $this->error("'{$fn->name}()' 参数过多", $pos);
+            $this->error("'{$fn->name}()' has too many arguments", $pos);
         }
     }
 
@@ -1937,7 +1937,7 @@ trait CheckExprTrait
     {
         $cls = $this->table->classes[$e->class] ?? null;
         if ($cls === null || !$cls->isStruct) {
-            $this->error("{$e->class} 不是 struct（{...} 字面量仅用于值语义 struct，规范 17 章）", $e->pos);
+            $this->error("{$e->class} is not a struct ({...} literals are only for value-semantics structs, spec 17)", $e->pos);
             return Type::NONE;
         }
         $instance = [];
@@ -1952,26 +1952,26 @@ trait CheckExprTrait
             if ($f['name'] === null) {
                 $positional = true;
             } elseif ($positional) {
-                $this->error('struct 字面量不能混用按名与位置形式', $e->pos);
+                $this->error('struct literal cannot mix named and positional forms', $e->pos);
                 return Type::NONE;
             }
             $prop = $f['name'] !== null ? $cls->findProp($f['name']) : ($instance[$i] ?? null);
             if ($prop === null) {
                 $this->error($f['name'] !== null
-                    ? "struct {$cls->name} 没有字段 \${$f['name']}"
-                    : "struct {$cls->name} 位置实参过多（第 " . ($i + 1) . " 个）", $f['value']->pos);
+                    ? "struct {$cls->name} has no field \${$f['name']}"
+                    : "struct {$cls->name} has too many positional arguments (at position " . ($i + 1) . ")", $f['value']->pos);
                 continue;
             }
             if (isset($seen[$prop->name])) {
-                $this->error("struct 字面量重复字段 \${$prop->name}", $f['value']->pos);
+                $this->error("struct literal has duplicate field \${$prop->name}", $f['value']->pos);
                 continue;
             }
             $seen[$prop->name] = true;
             $vt = $this->checkExpr($f['value']);
             if (!$this->assignableExpr($prop->type, $f['value'])) {
                 $this->error(
-                    'struct 字段类型不匹配：期望 ' . $this->table->displayName($prop->type)
-                    . '，得到 ' . $this->table->displayName($vt),
+                    'struct field type mismatch: expected ' . $this->table->displayName($prop->type)
+                    . ', got ' . $this->table->displayName($vt),
                     $f['value']->pos,
                 );
             }
@@ -1981,12 +1981,12 @@ trait CheckExprTrait
     private function checkNew(NewExpr $e): int
     {
         if (isset($this->table->ifaces[$e->class])) {
-            $this->error("接口 '{$e->class}' 不能实例化", $e->pos);
+            $this->error("interface '{$e->class}' cannot be instantiated", $e->pos);
             return Type::NONE;
         }
         $class = $this->table->classes[$e->class] ?? null;
         if ($class === null) {
-            $this->error("未定义的类 '{$e->class}'", $e->pos);
+            $this->error("undefined class '{$e->class}'", $e->pos);
             return Type::NONE;
         }
         return $this->checkConstruction($class, $e->args, $e->pos, $e->class);
@@ -1996,17 +1996,17 @@ trait CheckExprTrait
     private function checkConstruction(ClassSymbol $class, array $args, ?Pos $pos, string $label): int
     {
         if ($class->isEnum) {
-            $this->error("枚举 '{$label}' 不能实例化（case 是唯一的实例）", $pos);
+            $this->error("enum '{$label}' cannot be instantiated (cases are the only instances)", $pos);
             return Type::NONE;
         }
         $ctor = $class->findMethod('__construct'); // struct 无继承：仅自身构造器
         if ($ctor !== null) {
             if (!$this->canAccess($ctor->ownerClass, $ctor->vis)) {
-                $this->error("类 {$class->name} 的构造器不可访问", $pos);
+                $this->error("constructor of class {$class->name} is not accessible", $pos);
             }
             $this->checkArgs($ctor, $args, $pos);
         } elseif ($args !== []) {
-            $this->error("类 {$class->name} 没有 __construct，不能传参数", $pos);
+            $this->error("class {$class->name} has no __construct, arguments cannot be passed", $pos);
         }
         return $class->code;
     }
@@ -2020,7 +2020,7 @@ trait CheckExprTrait
             $this->requireNullSafeReceiver($e->obj, $ot);
             $class = $this->table->classByCode($this->table->nullableElemOf($ot));
             if ($class === null) {
-                $this->error('?-> 的接收者必须是可空的对象类型', $e->pos);
+                $this->error('receiver of ?-> must be a nullable object type', $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
                 }
@@ -2034,14 +2034,14 @@ trait CheckExprTrait
                     $e->nullSafeInnerType = $r;
                     return $this->table->nullableOf($r);
                 }
-                $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->name}()", $e->pos);
+                $this->error("class {$this->clsLabel($class)} has no method {$e->name}()", $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
                 }
                 return Type::NONE;
             }
             if (!$this->canAccess($fn->ownerClass, $fn->vis)) {
-                $this->error("无法访问 {$fn->ownerClass->name} 的 {$fn->vis} 方法 {$e->name}()", $e->pos);
+                $this->error("cannot access {$fn->ownerClass->name}'s {$fn->vis} method {$e->name}()", $e->pos);
                 return Type::NONE;
             }
             if ($this->curFn !== null) {
@@ -2059,7 +2059,7 @@ trait CheckExprTrait
             $iface = $this->table->interfaceByCode($ot);
             $sig = $iface->findMethod($e->name);
             if ($sig === null) {
-                $this->error("接口 {$iface->name} 没有方法 {$e->name}()", $e->pos);
+                $this->error("interface {$iface->name} has no method {$e->name}()", $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
                 }
@@ -2094,13 +2094,13 @@ trait CheckExprTrait
         if (!$this->table->isClass($ot)) {
             if ($this->table->isNullable($ot)) {
                 $this->error(
-                    '可空值可能为 null，需先判空再调用方法（'
-                    . $this->table->displayName($ot) . '）',
+                    'nullable value may be null, null-check it before calling methods ('
+                    . $this->table->displayName($ot) . ')',
                     $e->pos,
                 );
             } else {
                 $this->error(
-                    $this->table->displayName($ot) . ' 类型不能调用方法 ->' . $e->name . '()',
+                    $this->table->displayName($ot) . ' type cannot call method ->' . $e->name . '()',
                     $e->pos,
                 );
             }
@@ -2117,17 +2117,17 @@ trait CheckExprTrait
             if ($r !== null) {
                 return $r;
             }
-            $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->name}()", $e->pos);
+            $this->error("class {$this->clsLabel($class)} has no method {$e->name}()", $e->pos);
             foreach ($e->args as $arg) {
                 $this->checkExpr($arg);
             }
             return Type::NONE;
         }
         if ($fn->isStatic) {
-            $this->error("静态方法请用 {$this->clsLabel($class)}::{$e->name}() 调用", $e->pos);
+            $this->error("static method; call it with {$this->clsLabel($class)}::{$e->name}()", $e->pos);
         }
         if (!$this->canAccess($fn->ownerClass, $fn->vis)) {
-            $this->error("无法访问 {$this->clsLabel($fn->ownerClass)} 的 {$fn->vis} 方法 {$e->name}()", $e->pos);
+            $this->error("cannot access {$this->clsLabel($fn->ownerClass)}'s {$fn->vis} method {$e->name}()", $e->pos);
         }
         // 动态分发保守集：接收者类 + 全部子类的最近实现（运行时实际可能执行的符号）
         if ($this->curFn !== null) {
@@ -2154,17 +2154,17 @@ trait CheckExprTrait
         $this->markLsbUse($e->class);
         $fn = $class->findMethod($e->method);
         if ($fn === null) {
-            $this->error("类 {$this->clsLabel($class)} 没有方法 {$e->method}()", $e->pos);
+            $this->error("class {$this->clsLabel($class)} has no method {$e->method}()", $e->pos);
             foreach ($e->args as $arg) {
                 $this->checkExpr($arg);
             }
             return Type::NONE;
         }
         if (!$fn->isStatic && !$fn->isCtor) {
-            $this->error("不能用 :: 调用实例方法，请使用 ->{$e->method}()", $e->pos);
+            $this->error("cannot call an instance method with ::, use ->{$e->method}() instead", $e->pos);
         }
         if (!$this->canAccess($fn->ownerClass, $fn->vis)) {
-            $this->error("无法访问 {$fn->ownerClass->name} 的 {$fn->vis} 方法 {$e->method}()", $e->pos);
+            $this->error("cannot access {$fn->ownerClass->name}'s {$fn->vis} method {$e->method}()", $e->pos);
         }
         // 静态调用的动态绑定保守集（self::/parent:: 在子类上下文可能指向重写）
         if ($this->curFn !== null) {
@@ -2187,13 +2187,13 @@ trait CheckExprTrait
             return Type::NONE;
         }
         if ($this->table->isVoid($target)) {
-            $this->error('不能强转为 void', $e->pos);
+            $this->error('cannot cast to void', $e->pos);
             return Type::NONE;
         }
         if (!$this->allowedCast($target, $src)) {
             $this->error(
-                '不能把 ' . $this->table->displayName($src)
-                . ' 强转为 ' . $this->table->displayName($target),
+                'cannot cast ' . $this->table->displayName($src)
+                . ' to ' . $this->table->displayName($target),
                 $e->pos,
             );
             return Type::NONE;
@@ -2206,7 +2206,7 @@ trait CheckExprTrait
         $t = $this->checkExpr($e);
         if (!$this->table->isIntLike($t)) {
             $this->error(
-                "{$what}必须是整数类型（得到 " . $this->table->displayName($t) . '）',
+                "{$what} must be an integer type (got " . $this->table->displayName($t) . ')',
                 $e->pos,
             );
         }

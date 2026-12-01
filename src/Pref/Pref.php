@@ -83,29 +83,29 @@ final class Pref
                 if ($action === '') {
                     $action = $arg;
                 } else {
-                    $errors[] = "动作命令重复：{$action} 与 {$arg}";
+                    $errors[] = "duplicate action command: {$action} and {$arg}";
                 }
             } elseif ($arg === '-o') {
                 if ($i + 1 >= $count) {
-                    $errors[] = '-o 需要一个参数：-o <输出路径>';
+                    $errors[] = '-o requires an argument: -o <output path>';
                     break;
                 }
                 $output = $args[++$i];
             } elseif ($arg === '--cc') {
                 if ($i + 1 >= $count) {
-                    $errors[] = '--cc 需要一个参数：--cc <name>';
+                    $errors[] = '--cc requires an argument: --cc <name>';
                     break;
                 }
                 $cc = $args[++$i];
             } elseif ($arg === '--cflag') {
                 if ($i + 1 >= $count) {
-                    $errors[] = '--cflag 需要一个参数：--cflag <arg>';
+                    $errors[] = '--cflag requires an argument: --cflag <arg>';
                     break;
                 }
                 $cflags[] = $args[++$i];
             } elseif ($arg === '-os' || $arg === '-arch') {
                 if ($i + 1 >= $count) {
-                    $errors[] = "{$arg} 需要一个参数";
+                    $errors[] = "{$arg} requires an argument";
                     break;
                 }
                 if ($arg === '-os') {
@@ -116,18 +116,18 @@ final class Pref
             } elseif (str_starts_with($arg, '-o') && $arg !== '-os' && $arg !== '-arch') {
                 $output = substr($arg, 2);
             } elseif (str_starts_with($arg, '-')) {
-                $errors[] = "未知选项：{$arg}";
+                $errors[] = "unknown option: {$arg}";
             } elseif ($arg === '.' || $arg === './') {
                 // 当前目录**递归**收集全部 *.tp（跳过 vendor/build/.git 与隐藏目录），按路径排序
                 $files = self::tpFilesRecursive('.');
                 if ($files === []) {
-                    $errors[] = '当前目录没有 .tp 文件';
+                    $errors[] = 'no .tp files in the current directory';
                 }
                 foreach ($files as $file) {
                     $inputs[] = $file;
                 }
             } elseif (strtolower(substr($arg, -3)) !== '.tp') {
-                $errors[] = "文件必须是 *.tp 文件：{$arg}";
+                $errors[] = "file must be a *.tp file: {$arg}";
             } else {
                 $inputs[] = $arg;
             }
@@ -140,20 +140,20 @@ final class Pref
         $runFlag = $action === 'run';
 
         if (!$help && !$version && $inputs === []) {
-            $errors[] = '缺少输入文件（一个或多个 .tp 文件，或 . 表示当前目录）';
+            $errors[] = 'missing input files (one or more .tp files, or . for the current directory)';
         }
 
         if (!in_array($cc, ['tcc', 'gcc', 'clang'], true)) {
-            $errors[] = "不支持的 C 编译器：{$cc}（可选 tcc / gcc / clang）";
+            $errors[] = "unsupported C compiler: {$cc} (choose tcc / gcc / clang)";
         }
 
         // 目标解析：默认本机系统 + 本机架构；只指定 -os 时架构默认 x86_64
         [$os, $arch] = self::resolveTarget($explicitOs, $explicitArch);
 
         if (!isset(self::TARGETS[$os])) {
-            $errors[] = '不支持的目标系统：' . $os . '（可选 ' . implode(' / ', array_keys(self::TARGETS)) . '）';
+            $errors[] = 'unsupported target system: ' . $os . ' (choose ' . implode(' / ', array_keys(self::TARGETS)) . ')';
         } elseif (!in_array($arch, self::TARGETS[$os], true)) {
-            $errors[] = "目标 {$os} 不支持体系结构 {$arch}（可选 " . implode(' / ', self::TARGETS[$os]) . '）';
+            $errors[] = "target {$os} does not support architecture {$arch} (choose " . implode(' / ', self::TARGETS[$os]) . ')';
         }
 
         return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $cflags, $memStats, $help, $version, $errors);
@@ -238,25 +238,25 @@ TXT;
         // logo 用中国红（国旗红 #DE2910）；echoRgb 在非终端/管道输出时自动退化为纯文本
         return echoRgb($logo, 222, 41, 16) . <<<TXT
 
-用法: php main.php [命令] [file.tp ... | .] [指令]
+Usage: php main.php [command] [file.tp ... | .] [options]
 
-命令:
-    build         编译为可执行文件（默认）
-    run           编译后立即运行生成的可执行文件（仅本机目标）
+Commands:
+    build         compile to an executable (default)
+    run           compile and immediately run the executable (native target only)
 
-指令:
-    -o <path>     输出路径（默认当前目录 <入口文件名>[.exe]；C 源码默认输出到 build/，-o 时与产物同目录）
-    --emit-c      只生成 C 源码，不调用 C 编译器
-    --mem-stats   退出时打印内存分配/释放统计（leaks=N）
-    --cc <name>   C 编译器：tcc（默认）/ gcc / clang
-    -os <name>    目标系统：windows / linux / darwin（macOS 宿主默认 darwin）
-    -arch <name>  目标架构：x86_64（默认）/ i386(windows) / arm64(linux)
-    --no-main     不生成 main()（库模式，供固件/宿主程序调用）
-    --cflag <arg> 透传参数给 C 编译器（可多次使用）
+Options:
+    -o <path>     output path (default: current directory <entry filename>[.exe]; C source goes to build/ by default, or next to the output with -o)
+    --emit-c      generate C source only, do not invoke the C compiler
+    --mem-stats   print memory allocation/free statistics on exit (leaks=N)
+    --cc <name>   C compiler: tcc (default) / gcc / clang
+    -os <name>    target OS: windows / linux / darwin (default darwin on macOS hosts)
+    -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux)
+    --no-main     do not generate main() (library mode, for firmware/host programs)
+    --cflag <arg> pass arguments through to the C compiler (may be repeated)
 
-帮助:
-    -h, --help    显示帮助
-    -v, --version 显示版本
+Help:
+    -h, --help    show help
+    -v, --version show version
 
     
 TXT;

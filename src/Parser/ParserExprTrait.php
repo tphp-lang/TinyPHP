@@ -68,13 +68,13 @@ trait ParserExprTrait
     private function rejectAssignMsg(TokenKind $kind): ?string
     {
         return match ($kind) {
-            TokenKind::PowEq => '**= 幂运算（规范 16 章：用标准库函数）',
-            TokenKind::DotEq => '.= 字符串拼接（规范 16 章：字符串拼接用 +）',
-            TokenKind::AmpEq => '&= 位运算（规范 16 章：暂未引入，用标准库函数）',
-            TokenKind::PipeEq => '|= 位运算（规范 16 章：暂未引入，用标准库函数）',
-            TokenKind::CaretEq => '^= 位运算（规范 16 章：暂未引入，用标准库函数）',
-            TokenKind::ShlEq => '<<= 位运算（规范 16 章：暂未引入）',
-            TokenKind::ShrEq => '>>= 位运算（规范 16 章：暂未引入）',
+            TokenKind::PowEq => '**= power assignment (spec 16: use a stdlib function)',
+            TokenKind::DotEq => '.= string concatenation (spec 16: use + for string concatenation)',
+            TokenKind::AmpEq => '&= bitwise assignment (spec 16: not yet introduced, use a stdlib function)',
+            TokenKind::PipeEq => '|= bitwise assignment (spec 16: not yet introduced, use a stdlib function)',
+            TokenKind::CaretEq => '^= bitwise assignment (spec 16: not yet introduced, use a stdlib function)',
+            TokenKind::ShlEq => '<<= shift assignment (spec 16: not yet introduced)',
+            TokenKind::ShrEq => '>>= shift assignment (spec 16: not yet introduced)',
             default => null,
         };
     }
@@ -94,7 +94,7 @@ trait ParserExprTrait
         if (in_array($kind, self::ASSIGN_OPS, true)) {
             $rej = $this->rejectAssignMsg($kind);
             if ($rej !== null) {
-                $this->errHere('不支持 ' . $rej);
+                $this->errHere('unsupported ' . $rej);
                 $this->next();
                 $value = $this->parseAssign(); // 错误恢复：继续按赋值解析右值
                 return $this->at(new AssignExpr(TokenKind::Eq, $left, $value), $left->pos);
@@ -111,7 +111,7 @@ trait ParserExprTrait
     {
         if (!$e instanceof VarExpr && !$e instanceof IndexExpr
             && !$e instanceof PropFetch && !$e instanceof StaticProp) {
-            $this->errHere('赋值目标必须是变量、数组元素或属性');
+            $this->errHere('assignment target must be a variable, array element, or property');
         }
     }
 
@@ -133,7 +133,7 @@ trait ParserExprTrait
         }
         if ($this->is(TokenKind::KwOr) && $this->peekKindAt(1) === TokenKind::Lbrace) {
             if (!$this->orAttachable($left)) {
-                $this->errHere('or 不能出现在表达式中部，需用括号包裹整个 or 表达式（规范 15 章）');
+                $this->errHere('or cannot appear in the middle of an expression; wrap the entire or expression in parentheses (spec 15)');
             }
             $this->next(); // or
             $block = $this->parseBracedBlock(true); // 块体末分号可省（or { 0 } 形态，规范 15 章）
@@ -142,7 +142,7 @@ trait ParserExprTrait
             $nxt = $this->peekKind();
             if ($nxt === TokenKind::Arrow || $nxt === TokenKind::QuestionArrow
                 || $nxt === TokenKind::DoubleColon) {
-                $this->errHere('or 块之后不能再接 ->/::（or 是兜底不是放行，需沿可空链请用 ?->，规范 15 章）');
+                $this->errHere('-> or :: cannot follow an or block (or is a fallback, not a pass-through; use ?-> to continue a nullable chain, spec 15)');
                 $this->next();
             }
         }
@@ -179,7 +179,7 @@ trait ParserExprTrait
         if ($rhs instanceof ClosureExpr) {
             return new InvokeExpr($rhs, [$piped]); // x |> (fn...) = 以 x 调用闭包
         }
-        $this->errHere('「|>」右侧必须是函数调用、方法调用或静态调用');
+        $this->errHere('the right side of |> must be a function call, method call, or static call');
         return $rhs;
     }
 
@@ -191,7 +191,7 @@ trait ParserExprTrait
         foreach ($args as $a) {
             if ($a instanceof PlaceholderExpr) {
                 if ($filled) {
-                    $this->errHere('「|>」占位符 ## 在一次管道中只能出现一次');
+                    $this->errHere('placeholder ## may appear only once in a single pipe');
                 }
                 $out[] = $piped;
                 $filled = true;
@@ -218,7 +218,7 @@ trait ParserExprTrait
         if ($this->match(TokenKind::Question)) {
             if ($this->is(TokenKind::Colon)) {
                 // ?: 省略中段（规范 16 章不支持的运算符）：报错并按完整三元恢复
-                $this->errHere('不支持 ?: 省略中段的三元（写完整 ? :，规范 16 章）');
+                $this->errHere('?: ternary with omitted middle is not supported (write full ? :, spec 16)');
                 $this->next(); // :
                 return $this->parseTernary();
             }
@@ -251,13 +251,13 @@ trait ParserExprTrait
     private function rejectBinaryMsg(TokenKind $kind): ?string
     {
         return match ($kind) {
-            TokenKind::Pipe => '不支持位运算 |（规范 16 章：暂未引入，用标准库函数）',
-            TokenKind::Caret => '不支持位运算 ^（规范 16 章：暂未引入，用标准库函数）',
-            TokenKind::Amp => '不支持位运算 &（规范 16 章：暂未引入，用标准库函数；& 单独出现是取引用）',
-            TokenKind::Shl => '不支持位运算 <<（规范 16 章：暂未引入）',
-            TokenKind::Shr => '不支持位运算 >>（规范 16 章：暂未引入）',
-            TokenKind::Dot => '不支持 . 字符串拼接（规范 16 章：字符串拼接用 +）',
-            TokenKind::Pow => '不支持 ** 幂运算（规范 16 章：用标准库函数）',
+            TokenKind::Pipe => 'bitwise | is not supported (spec 16: not yet introduced, use a stdlib function)',
+            TokenKind::Caret => 'bitwise ^ is not supported (spec 16: not yet introduced, use a stdlib function)',
+            TokenKind::Amp => 'bitwise & is not supported (spec 16: not yet introduced, use a stdlib function; a lone & takes a reference)',
+            TokenKind::Shl => 'bitwise << is not supported (spec 16: not yet introduced)',
+            TokenKind::Shr => 'bitwise >> is not supported (spec 16: not yet introduced)',
+            TokenKind::Dot => '. string concatenation is not supported (spec 16: use + for string concatenation)',
+            TokenKind::Pow => '** power operator is not supported (spec 16: use a stdlib function)',
             default => null,
         };
     }
@@ -270,7 +270,7 @@ trait ParserExprTrait
             // （规范 16 章易错点表：`0...n` 三个点不是区间）。
             // `f(...)` 一等可调用 / 可变参数前缀不经过此路径（前者 Ellipsis 在表达式起始位由 parsePostfix 处理，后者在参数表）。
             if ($this->peekKind() === TokenKind::Ellipsis) {
-                $this->errHere('三个点不是区间（区间是 ..）');
+                $this->errHere('three dots is not a range (range is ..)');
                 $this->next();
                 continue;
             }
@@ -315,15 +315,15 @@ trait ParserExprTrait
     {
         if ($this->is(TokenKind::Var)) {
             $t = $this->peek();
-            $this->errHere('instanceof 右侧只支持类名或接口名（不支持动态类名——AOT 无运行期类型表查找）');
+            $this->errHere('the right side of instanceof must be a class or interface name (dynamic class names are not supported; AOT has no runtime type-table lookup)');
             $this->next();
             return $this->at(new InstanceOfExpr($left, '<error>'), $t->pos);
         }
-        $nameTok = $this->expect(TokenKind::Ident, '类名或接口名');
+        $nameTok = $this->expect(TokenKind::Ident, 'class or interface name');
         $name = $nameTok->lit;
         while ($this->is(TokenKind::Backslash)) {
             $this->next();
-            $name .= '\\' . $this->expect(TokenKind::Ident, '名字')->lit;
+            $name .= '\\' . $this->expect(TokenKind::Ident, 'name')->lit;
         }
         return $this->at(new InstanceOfExpr($left, $this->resolveClassName($name)), $nameTok->pos);
     }
@@ -334,7 +334,7 @@ trait ParserExprTrait
         if ($kind === TokenKind::Amp) {
             // & 取引用只在参数声明处标注（规范 16 章：调用处不写 &、无引用变量）
             $this->next();
-            $this->errHere('引用写在参数声明处（int &$x）；调用处与表达式中不写 &（规范 16 章）');
+            $this->errHere('references are written in parameter declarations (int &$x); do not write & at call sites or in expressions (spec 16)');
             return $this->parseUnary();
         }
         if (in_array($kind, [TokenKind::Minus, TokenKind::Plus, TokenKind::Not,
@@ -364,7 +364,7 @@ trait ParserExprTrait
             if ($kind === TokenKind::Arrow || $kind === TokenKind::QuestionArrow) {
                 $this->next();
                 $nullSafe = $kind === TokenKind::QuestionArrow;
-                $name = $this->expect(TokenKind::Ident, '属性或方法名')->lit;
+                $name = $this->expect(TokenKind::Ident, 'property or method name')->lit;
                 if ($this->match(TokenKind::Lparen)) {
                     $args = $this->parseArgs();
                     $e = $this->at(new MethodCall($e, $name, $args, $nullSafe), $e->pos);
@@ -441,7 +441,7 @@ trait ParserExprTrait
             if (!$this->is(TokenKind::Rparen)) {
                 do {
                     $byRef = $this->match(TokenKind::Amp);
-                    $name = substr($this->expect(TokenKind::Var, '捕获变量名')->lit, 1);
+                    $name = substr($this->expect(TokenKind::Var, 'captured variable name')->lit, 1);
                     $captures[] = ['name' => $name, 'byRef' => $byRef];
                 } while ($this->match(TokenKind::Comma));
             }
@@ -476,7 +476,7 @@ trait ParserExprTrait
     {
         foreach ($params as $p) {
             if ($p->byRef) {
-                $this->errHere('闭包参数不支持引用（fn 类型签名无法表达 &，规范 04/16 章未定义）');
+                $this->errHere('closure parameters do not support references (fn type signatures cannot express &; undefined in spec 04/16)');
                 return;
             }
         }
@@ -488,7 +488,7 @@ trait ParserExprTrait
             $name = substr($this->next()->lit, 1);
             return $this->at(new StaticProp($class, $name), $pos);
         }
-        $name = $this->expect(TokenKind::Ident, '常量名 / 静态属性 $name / 方法名')->lit;
+        $name = $this->expect(TokenKind::Ident, 'constant name / static property $name / method name')->lit;
         if ($this->match(TokenKind::Lparen)) {
             $args = $this->parseArgs();
             return $this->at(new StaticCall($class, $name, $args), $pos);
@@ -506,10 +506,10 @@ trait ParserExprTrait
                 if ($this->is(TokenKind::HashHash)) {
                     $t = $this->next();
                     if ($this->pipeRhsDepth === 0) {
-                        $this->errHere('「##」占位符只能在管道 |> 右侧的调用参数中使用');
+                        $this->errHere('placeholder ## may only be used in call arguments on the right side of pipe |>');
                     }
                     if (!$this->is(TokenKind::Comma) && !$this->is(TokenKind::Rparen)) {
-                        $this->errHere('「##」占位符后只能是 "," 或 ")"');
+                        $this->errHere('placeholder ## must be followed by "," or ")"');
                     }
                     $args[] = $this->at(new PlaceholderExpr(), $t->pos);
                 } else {
@@ -529,7 +529,7 @@ trait ParserExprTrait
     private function rejectDanglingRange(): void
     {
         if ($this->is(TokenKind::DotDot)) {
-            $this->errHere('区间 .. 只能用于 for 范围循环与 match 范围模式（规范 16 章）');
+            $this->errHere('range .. may only be used in for range loops and match range patterns (spec 16)');
             $this->next();
         }
     }
@@ -593,7 +593,7 @@ trait ParserExprTrait
                     $name = $t->lit;
                     while ($this->is(TokenKind::Backslash)) {
                         $this->next();
-                        $name .= '\\' . $this->expect(TokenKind::Ident, '名字')->lit;
+                        $name .= '\\' . $this->expect(TokenKind::Ident, 'name')->lit;
                     }
                     return $this->at(new NameExpr($name), $t->pos);
                 }
@@ -640,7 +640,7 @@ trait ParserExprTrait
                 $this->expect(TokenKind::Rparen, "')'");
                 return $e;
             default:
-                $this->errHere('意外的 Token，期望表达式');
+                $this->errHere('unexpected token, expected expression');
                 $this->next();
                 return $this->at(new NullLit(), $t->pos);
         }
@@ -701,10 +701,10 @@ trait ParserExprTrait
             foreach ($patterns as $p) {
                 if ($p->kind === 'else') {
                     if ($elseSeen) {
-                        $this->errHere('match 只能有一个 else 分支');
+                        $this->errHere('match may have only one else branch');
                     }
                     if (count($patterns) > 1) {
-                        $this->errHere('else 不能与其他模式组合在同一分支（else 是独立兜底分支）');
+                        $this->errHere('else cannot be combined with other patterns in the same branch (else is a standalone fallback branch)');
                     }
                     $elseSeen = true;
                     $elseArm = $arm;
@@ -715,7 +715,7 @@ trait ParserExprTrait
             }
         }
         if ($elseArm !== null && $arms[count($arms) - 1] !== $elseArm) {
-            $this->errors->add('match 的 else 分支必须是最后一个分支', $elseArm->pos);
+            $this->errors->add('the else branch of match must be the last branch', $elseArm->pos);
         }
         $this->expect(TokenKind::Rbrace, "'}'");
         return $this->at(new MatchExpr($subject, $arms), $subject->pos);
@@ -748,7 +748,7 @@ trait ParserExprTrait
         $this->expect(TokenKind::KwIf, "'if'");
         [$cond, $then, $else] = $this->parseIfExprHead();
         if ($else === null) {
-            $this->errHere('if 表达式必须带 else 分支（值上下文无隐式兜底）');
+            $this->errHere('if expression must have an else branch (no implicit fallback in value context)');
         }
         return $this->at(new IfExpr($cond, $then, $else), $cond->pos);
     }
@@ -885,7 +885,7 @@ trait ParserExprTrait
                 $name = substr($raw, $i + 1, $j - $i - 1);
                 $flush();
                 if ($name === 'this') {
-                    $this->errors->add('$this 不能裸插值，请使用 {$this->prop}', $t->pos);
+                    $this->errors->add('$this cannot be interpolated bare; use {$this->prop}', $t->pos);
                 } else {
                     $parts[] = $this->at(new VarExpr($name), $t->pos);
                 }
@@ -951,7 +951,7 @@ trait ParserExprTrait
             }
             $i++;
         }
-        $this->errors->add('插值 {$...} 缺少闭合的 }', $this->peek()->pos);
+        $this->errors->add('interpolation {$...} is missing closing }', $this->peek()->pos);
         return ['', $n];
     }
 }

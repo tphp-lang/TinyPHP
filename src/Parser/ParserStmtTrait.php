@@ -48,7 +48,7 @@ trait ParserStmtTrait
             // 表达式语句：expr ';'（fn 块体的末表达式可省分号，规范 04 章）
             $expr = $this->parseExpr();
             if ($this->is(TokenKind::DotDot)) {
-                $this->errHere('区间 .. 只能用于 for 范围循环与 match 范围模式（规范 16 章）');
+                $this->errHere('range .. may only be used in for range loops and match range patterns (spec 16)');
                 $this->next();
             }
             if (!($allowBareTail && $this->is(TokenKind::Rbrace))) {
@@ -128,17 +128,17 @@ trait ParserStmtTrait
             // 数组迭代：for ($arr as [$k =>] $v)
             $this->next();
             if ($this->match(TokenKind::Amp)) {
-                $this->errHere('for 循环变量不支持引用（循环变量是副本，按下标修改见规范 09 章）');
+                $this->errHere('for loop variables do not support references (loop variables are copies; see spec 09 for modifying by index)');
                 if (!$this->is(TokenKind::Var)) {
                     $this->next();
                 }
             }
-            $first = $this->expect(TokenKind::Var, '循环变量')->lit;
+            $first = $this->expect(TokenKind::Var, 'loop variable')->lit;
             $valName = substr($first, 1);
             $keyName = null;
             if ($this->match(TokenKind::FatArrow)) {
                 $keyName = $valName;
-                $valName = substr($this->expect(TokenKind::Var, '循环变量')->lit, 1);
+                $valName = substr($this->expect(TokenKind::Var, 'loop variable')->lit, 1);
             }
             $this->expect(TokenKind::Rparen, "')'");
             return new ForStmt(null, null, null, $this->parseBracedBlock(), $subject, $valName, $keyName);
@@ -149,14 +149,14 @@ trait ParserStmtTrait
             $this->next();
             $high = $this->parseExpr();
             if (!$this->is(TokenKind::KwAs)) {
-                $this->errHere('范围区间必须配合 as 使用（for (low..high as $i)）');
+                $this->errHere('a range must be used with as (for (low..high as $i))');
             }
             $this->next();
             if ($this->match(TokenKind::FatArrow)) {
-                $this->errHere('范围循环不支持 $k => $v 形式（区间没有下标）');
+                $this->errHere('range loops do not support the $k => $v form (a range has no indices)');
                 $this->next();
             }
-            $valName = substr($this->expect(TokenKind::Var, '循环变量')->lit, 1);
+            $valName = substr($this->expect(TokenKind::Var, 'loop variable')->lit, 1);
             $this->expect(TokenKind::Rparen, "')'");
             return new ForStmt(null, null, null, $this->parseBracedBlock(),
                 new \Tphp\Ast\expr\BinaryExpr(TokenKind::DotDot, $subject, $high), $valName);
@@ -171,7 +171,7 @@ trait ParserStmtTrait
             $this->next();
             return new ForStmt(null, $subject, null, $this->parseBracedBlock());
         }
-        $this->errHere("期望 'as'、';' 或 ')'");
+        $this->errHere("expected 'as', ';' or ')'");
         $this->next();
         return new ForStmt(null, null, null, $this->parseBracedBlock());
     }
@@ -191,7 +191,7 @@ trait ParserStmtTrait
     private function parseGoto(): Stmt
     {
         $this->expect(TokenKind::KwGoto, "'goto'");
-        $name = $this->expect(TokenKind::Ident, '标签名')->lit;
+        $name = $this->expect(TokenKind::Ident, 'label name')->lit;
         $this->expect(TokenKind::Semicolon, "';'");
         return new GotoStmt($name);
     }
@@ -199,7 +199,7 @@ trait ParserStmtTrait
     /** 标签语句（规范 09 章）：loop: */
     private function parseLabel(): Stmt
     {
-        $name = $this->expect(TokenKind::Ident, '标签名')->lit;
+        $name = $this->expect(TokenKind::Ident, 'label name')->lit;
         $this->expect(TokenKind::Colon, "':'");
         return new LabelStmt($name);
     }
@@ -251,7 +251,7 @@ trait ParserStmtTrait
     private function parseLocalDecl(bool $consumeSemi = true): Stmt
     {
         $hasVar = $this->match(TokenKind::KwVar);
-        $nameTok = $this->expect(TokenKind::Var, '变量名');
+        $nameTok = $this->expect(TokenKind::Var, 'variable name');
         $name = substr($nameTok->lit, 1);
         $typeRef = null;
         if ($this->match(TokenKind::Colon)) {
@@ -287,7 +287,7 @@ trait ParserStmtTrait
     private function parseLocalConst(): Stmt
     {
         $this->expect(TokenKind::KwConst, "'const'");
-        $name = $this->expect(TokenKind::Ident, '常量名')->lit;
+        $name = $this->expect(TokenKind::Ident, 'constant name')->lit;
         $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
         $this->expect(TokenKind::Eq, "'='");
         $value = $this->parseUnary(); // 字面量 + 一元（Checker 校验）

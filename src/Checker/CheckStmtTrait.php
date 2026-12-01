@@ -35,7 +35,7 @@ trait CheckStmtTrait
         foreach ($stmts as $stmt) {
             if ($afterError) {
                 // 规范 15 章：error() 之后同一作用域内的代码不可达（每块只提示一次）
-                $this->errors->warn('error() 之后的语句不可达', $stmt->pos);
+                $this->errors->warn('statements after error() are unreachable', $stmt->pos);
                 $afterError = false;
             }
             $this->checkStmt($stmt);
@@ -94,7 +94,7 @@ trait CheckStmtTrait
         }
 
         if ($s instanceof IfStmt) {
-            $this->requireBool($s->cond, 'if 条件');
+            $this->requireBool($s->cond, 'if condition');
             // then 分支：条件为真 ⇒ 条件中的 instanceof 事实成立，仅在该子作用域内生效
             $this->checkStmtsScoped($s->then, $this->narrowFacts($s->cond));
             // else 分支：条件为假不产生正向收窄
@@ -119,7 +119,7 @@ trait CheckStmtTrait
                     $this->checkStmt($s->init);
                 }
                 if ($s->cond !== null) {
-                    $this->requireBool($s->cond, 'for 条件');
+                    $this->requireBool($s->cond, 'for condition');
                 }
                 if ($s->post !== null) {
                     $this->checkExpr($s->post);
@@ -140,7 +140,7 @@ trait CheckStmtTrait
 
         if ($s instanceof LabelStmt) {
             if (isset($this->curLabels[$s->name])) {
-                $this->error("标签 '{$s->name}' 在函数内重复定义", $s->pos);
+                $this->error("label '{$s->name}' is defined more than once in the function", $s->pos);
             } else {
                 $this->curLabels[$s->name] = $this->blockDepth;
             }
@@ -155,14 +155,14 @@ trait CheckStmtTrait
 
         if ($s instanceof BreakStmt) {
             if ($this->loopDepth === 0 && $this->switchDepth === 0) {
-                $this->error('break 只能出现在循环或 switch 中', $s->pos);
+                $this->error('break can only appear inside a loop or switch', $s->pos);
             }
             return;
         }
 
         if ($s instanceof ContinueStmt) {
             if ($this->loopDepth === 0) {
-                $this->error('continue 只能出现在循环中', $s->pos);
+                $this->error('continue can only appear inside a loop', $s->pos);
             }
             return;
         }
@@ -172,7 +172,7 @@ trait CheckStmtTrait
             if ($fnRet === Type::NONE) {
                 // 箭头闭包返回类型推断（省略 : T 时取 return 表达式类型）
                 if ($s->expr === null) {
-                    $this->error('箭头闭包必须 return 一个值', $s->pos);
+                    $this->error('arrow closure must return a value', $s->pos);
                     return;
                 }
                 $this->curFn->ret = $this->checkExpr($s->expr);
@@ -183,23 +183,23 @@ trait CheckStmtTrait
                 if (!$this->table->isVoid($ret)) {
                     $this->error(
                         $this->curFn === null
-                            ? 'return 不能出现在函数外'
-                            : "函数必须返回 {$this->table->displayName($ret)} 类型的值",
+                            ? 'return cannot appear outside a function'
+                            : "function must return a value of type {$this->table->displayName($ret)}",
                         $s->pos,
                     );
                 }
                 return;
             }
             if ($this->table->isVoid($ret)) {
-                $this->error('void 函数不能返回值', $s->pos);
+                $this->error('void function cannot return a value', $s->pos);
                 $this->checkExpr($s->expr);
                 return;
             }
             $t = $this->checkExpr($s->expr);
             if (!$this->assignableExpr($ret, $s->expr)) {
                 $this->error(
-                    '返回类型不匹配：期望 ' . $this->table->displayName($ret)
-                    . '，得到 ' . $this->table->displayName($t) . $this->narrowHint($ret, $t),
+                    'return type mismatch: expected ' . $this->table->displayName($ret)
+                    . ', got ' . $this->table->displayName($t) . $this->narrowHint($ret, $t),
                     $s->expr->pos,
                 );
             }
@@ -215,12 +215,12 @@ trait CheckStmtTrait
             // 规范 07 章：常量名首字母必须大写（文件级/函数级通用）
             $first = mb_substr($s->name, 0, 1);
             if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
-                $this->error("常量 '{$s->name}' 首字母必须大写（首字母小写的标识符按变量处理）", $s->pos);
+                $this->error("constant '{$s->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $s->pos);
                 return;
             }
             $type = $s->typeRef !== null ? $this->resolveTypeRef($s->typeRef) : Type::NONE;
             if ($type !== Type::NONE && !$this->table->isScalar($type) && !$this->table->isArray($type)) {
-                $this->error('常量类型必须是标量或数组（对象不是常量的合法类型，命名对象集合请用枚举）', $s->pos);
+                $this->error('constant type must be a scalar or array (objects are not valid constant types, use an enum for named object collections)', $s->pos);
                 return;
             }
             if ($type === Type::NONE) {
@@ -229,7 +229,7 @@ trait CheckStmtTrait
                     $type = $this->inferArrayConstType($s->value);
                     if ($type === Type::NONE) {
                         if ($s->value->items === []) {
-                            $this->error('空数组常量必须用 : 显式声明元素类型（如 const EMPTY:int[] = []）', $s->value->pos);
+                            $this->error('empty array constant must declare its element type explicitly with : (e.g. const EMPTY:int[] = [])', $s->value->pos);
                         }
                         $s->varType = Type::NONE;
                         return;
@@ -237,19 +237,19 @@ trait CheckStmtTrait
                 } else {
                     $type = $this->inferLiteralType($s->value);
                     if (!$this->table->isScalar($type)) {
-                        $this->error('常量值必须是标量字面量', $s->value->pos);
+                        $this->error('constant value must be a scalar literal', $s->value->pos);
                         return;
                     }
                 }
             }
             if (!$this->literalMatchesType($s->value, $type)) {
                 $this->error(
-                    "常量值类型与 {$this->table->displayName($type)} 不匹配",
+                    "constant value type does not match {$this->table->displayName($type)}",
                     $s->value->pos,
                 );
             }
             if ($this->scope->findLocal($s->name) !== null || $this->scope->findConst($s->name) !== null) {
-                $this->error("常量 '{$s->name}' 在同一作用域重复声明", $s->pos);
+                $this->error("constant '{$s->name}' is declared more than once in the same scope", $s->pos);
                 return;
             }
             $s->varType = $type;
@@ -261,7 +261,7 @@ trait CheckStmtTrait
             if ($s->typeRef === null) {
                 // var $x = expr（无类型）：按值推断（规范 03 章无类型有值）
                 if ($s->init === null) {
-                    $this->error("变量 '\${$s->name}' 必须给出值或用 : 声明类型", $s->pos);
+                    $this->error("variable '\${$s->name}' must have a value or declare a type with :", $s->pos);
                     $s->varType = Type::NONE;
                     return;
                 }
@@ -285,18 +285,18 @@ trait CheckStmtTrait
             $type = $this->resolveTypeRef($s->typeRef);
             $s->varType = $type;
             if ($this->table->isVoid($type)) {
-                $this->error('变量类型不能是 void', $s->typeRef->pos);
+                $this->error('variable type cannot be void', $s->typeRef->pos);
             }
             if ($this->scope->findLocal($s->name) !== null) {
-                $this->error("变量 '\${$s->name}' 在同一作用域重复声明", $s->pos);
+                $this->error("variable '\${$s->name}' is declared more than once in the same scope", $s->pos);
             }
             if ($s->init === null
                 && ($this->table->isClass($type) || $this->table->isInterface($type))
                 && !$this->table->classByCode($type)?->isStruct) {
                 // 规范 12/13 章：对象/接口没有默认值，必须初始化（可空语义请写 ?T；struct 有零值豁免）
                 $this->error(
-                    $this->table->displayName($type) . ' 类型变量必须初始化'
-                    . '（对象/接口没有默认值；可能为空请声明为 ?' . $this->table->displayName($type) . '）',
+                    $this->table->displayName($type) . ' type variable must be initialized'
+                    . ' (objects/interfaces have no default value; declare it as ?' . $this->table->displayName($type) . ' if it may be null)',
                     $s->pos,
                 );
             }
@@ -310,8 +310,8 @@ trait CheckStmtTrait
                     $t = $this->checkExpr($s->init);
                     if (!$this->assignableExpr($type, $s->init)) {
                         $this->error(
-                            '初始化类型不匹配：期望 ' . $this->table->displayName($type)
-                            . '，得到 ' . $this->table->displayName($t)
+                            'initialization type mismatch: expected ' . $this->table->displayName($type)
+                            . ', got ' . $this->table->displayName($t)
                             . $this->narrowHint($type, $t) . $this->nullAssignHint($type, $s->init),
                             $s->init->pos,
                         );
@@ -345,15 +345,15 @@ trait CheckStmtTrait
             $rt = $this->checkExpr($subject->right);
             if (!$this->table->isIntLike($lt) || !$this->table->isIntLike($rt)) {
                 $this->error(
-                    '范围区间的 low 与 high 必须同为整数类型（得到 '
-                    . $this->table->displayName($lt) . ' 与 ' . $this->table->displayName($rt) . '）',
+                    'range bounds low and high must both be integer types (got '
+                    . $this->table->displayName($lt) . ' and ' . $this->table->displayName($rt) . ')',
                     $subject->pos,
                 );
                 return;
             }
             $t = $this->promoteInts($lt, $rt);
             if ($t === Type::NONE) {
-                $this->error('i64 与 u64 的值域没有共同整型，区间两端需显式强转到同一类型', $subject->pos);
+                $this->error('i64 and u64 have no common integer type in their value ranges, both ends of the range must be explicitly cast to the same type', $subject->pos);
                 return;
             }
             $subject->type = $t;
@@ -365,27 +365,27 @@ trait CheckStmtTrait
         $at = $this->checkExpr($subject);
         if (!$this->table->isArray($at)) {
             $this->error(
-                'for 迭代主体必须是数组（得到 ' . $this->table->displayName($at)
-                . '；范围循环写 low..high as $i）',
+                'for iteration subject must be an array (got ' . $this->table->displayName($at)
+                . '; for range loops write low..high as $i)',
                 $subject->pos,
             );
             return;
         }
         if ($s->keyName !== null) {
             if ($s->keyName === $s->valName) {
-                $this->error("循环变量 \${$s->keyName} 键与值不能同名", $s->pos);
+                $this->error("loop variable \${$s->keyName} cannot be used for both key and value", $s->pos);
             }
             $this->declareLoopVar($s->keyName, Type::I_INT, $s->pos, $s); // 下标恒为 int（规范 09 章）
         }
         $elem = $this->table->arrayElemOf($at);
         if ($this->table->isNullable($elem)) {
-            $this->error('for 遍历可空元素数组暂不支持（?T 元素语义随阶段 8 内置方法一起落地）', $subject->pos);
+            $this->error('for iteration over arrays with nullable elements is not supported yet', $subject->pos);
             return;
         }
         $cls = $this->table->isClass($elem) ? $this->table->classByCode($elem) : null;
         if ($cls !== null && $cls->isStruct && $this->structHasHeapFields($cls)) {
             // 与 tasks.md 挂账一致：含堆字段 struct 数组的释放语义随阶段 8/9
-            $this->error('for 遍历含堆字段 struct 元素的数组暂不支持（随阶段 8 一起落地）', $subject->pos);
+            $this->error('for iteration over arrays of struct elements with heap fields is not supported yet', $subject->pos);
             return;
         }
         $this->declareLoopVar($s->valName, $elem, $s->pos, $s);
@@ -423,8 +423,8 @@ trait CheckStmtTrait
     {
         if (isset($this->boxedNames[$name])) {
             $this->error(
-                "for 循环变量 \${$name} 不支持引用捕获（循环变量是副本，见规范 09 章；"
-                . '需要就地修改请按下标访问）',
+                "for loop variable \${$name} does not support reference capture (loop variables are copies, see spec 09; "
+                . 'to modify it in place, use index access)',
                 $pos,
             );
         }
@@ -436,7 +436,7 @@ trait CheckStmtTrait
         $t = $this->checkExpr($expr);
         if (!$this->table->isBool($t)) {
             $this->error(
-                "{$what}必须是 bool（得到 " . $this->table->displayName($t) . '）',
+                "{$what} must be bool (got " . $this->table->displayName($t) . ')',
                 $expr->pos,
             );
         }

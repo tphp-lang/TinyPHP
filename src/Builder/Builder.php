@@ -27,7 +27,7 @@ final class Builder
     {
         foreach ($this->pref->inputs as $input) {
             if (!is_file($input)) {
-                fwrite(STDERR, "TinyPHP: 找不到文件 {$input}\n");
+                fwrite(STDERR, "TinyPHP: file not found: {$input}\n");
                 return 1;
             }
         }
@@ -39,13 +39,13 @@ final class Builder
         foreach ($this->pref->inputs as $idx => $input) {
             $src = file_get_contents($input);
             if ($src === false) {
-                fwrite(STDERR, "TinyPHP: 无法读取 {$input}\n");
+                fwrite(STDERR, "TinyPHP: cannot read file: {$input}\n");
                 return 1;
             }
             // 顶层 function main（列首，避免把类内无修饰符的 main 方法误判为入口）
             if (preg_match('/^function\s+main\s*\(/m', $src) === 1) {
                 if ($entryIndex !== null) {
-                    fwrite(STDERR, "TinyPHP: 错误：发现多个包含 function main 的入口文件（{$this->pref->inputs[$entryIndex]} 与 {$input}）\n");
+                    fwrite(STDERR, "TinyPHP: multiple entry files containing function main: {$this->pref->inputs[$entryIndex]} and {$input}\n");
                     return 1;
                 }
                 $entryIndex = $idx;
@@ -105,16 +105,16 @@ final class Builder
 
         $dir = dirname($cPath);
         if (!is_dir($dir) && !mkdir($dir, 0777, true)) {
-            fwrite(STDERR, "TinyPHP: 无法创建目录 {$dir}\n");
+            fwrite(STDERR, "TinyPHP: cannot create directory: {$dir}\n");
             return 1;
         }
         file_put_contents($cPath, $cSource);
-        echo "生成 C 源码: {$cPath}\n";
+        echo "Generated C source: {$cPath}\n";
 
         $emitC = $this->pref->emitC;
         if ($this->pref->noMain && !$emitC) {
             // 库模式没有 main，无法链接可执行文件：退回只输出 C
-            echo "提示：--no-main 未生成 main()，仅输出 C 源码\n";
+            echo "note: --no-main does not generate main(); emitting C source only\n";
             $emitC = true;
         }
         if ($emitC) {
@@ -125,11 +125,11 @@ final class Builder
         if ($exe === null) {
             return 1;
         }
-        echo "编译完成: {$exe}\n";
+        echo "Build finished: {$exe}\n";
 
         if ($this->pref->run) {
             if (!$this->canRunHere()) {
-                fwrite(STDERR, "TinyPHP: 无法在本机运行 {$this->pref->os}/{$this->pref->arch} 目标的产物\n");
+                fwrite(STDERR, "TinyPHP: cannot run target {$this->pref->os}/{$this->pref->arch} output on this host\n");
                 return 1;
             }
             return $this->runExe($exe);
@@ -150,7 +150,7 @@ final class Builder
     private function report(Errors $errors): int
     {
         fwrite(STDERR, $errors->report());
-        fwrite(STDERR, '共 ' . $errors->count() . " 个错误\n");
+        fwrite(STDERR, $errors->count() . " error(s)\n");
         return 1;
     }
 
@@ -188,9 +188,9 @@ final class Builder
             $expected = implode('\\', $rel);
             if ($file->namespace !== $expected) {
                 $msg = $expected === ''
-                    ? "namespace 映射不一致：{$file->path} 在根目录，不能声明 namespace"
-                    : "namespace 映射不一致：{$file->path} 目录要求 namespace {$expected}，实际声明"
-                      . ($file->namespace === '' ? '（缺失）' : " {$file->namespace}");
+                    ? "namespace mapping mismatch: {$file->path} is in the root directory and must not declare a namespace"
+                    : "namespace mapping mismatch: {$file->path} directory requires namespace {$expected}, but declares"
+                      . ($file->namespace === '' ? ' (missing)' : " {$file->namespace}");
                 fwrite(STDERR, "TinyPHP: {$msg}\n");
                 return false; // 报告一次即可，避免逐文件刷屏
             }
@@ -206,7 +206,7 @@ final class Builder
             return;
         }
         fwrite(STDERR, $text);
-        fwrite(STDERR, '共 ' . $errors->warningCount() . " 个警告\n");
+        fwrite(STDERR, $errors->warningCount() . " warning(s)\n");
     }
 
     /**
@@ -226,7 +226,7 @@ final class Builder
         ];
         $proc = proc_open(escapeshellarg($exe), $descriptors, $pipes);
         if (!is_resource($proc)) {
-            fwrite(STDERR, "TinyPHP: 无法启动 {$exe}\n");
+            fwrite(STDERR, "TinyPHP: cannot start {$exe}\n");
             return 1;
         }
         $code = proc_close($proc);

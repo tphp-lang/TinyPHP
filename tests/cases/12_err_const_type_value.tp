@@ -1,4 +1,4 @@
-// expect-error: 类型和值不能同时省略
+// expect-error: a constant's type and value cannot
 class D
 {
     public X;

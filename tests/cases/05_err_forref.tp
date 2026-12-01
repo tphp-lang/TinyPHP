@@ -1,4 +1,4 @@
-// expect-error: 循环变量不支持引用
+// expect-error: for loop variables do not support reference
 
 // for 循环变量是副本，不支持取引用（规范 09 章：for ($arr as &$v) 是编译错误）
 function mutate(int[] $nums): void

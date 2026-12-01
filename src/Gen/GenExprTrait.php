@@ -956,8 +956,8 @@ trait GenExprTrait
         $cond = $lim['signed']
             ? '(' . $rVar . ' < ' . $lim['min'] . ' || ' . $rVar . ' > ' . $lim['max'] . ')'
             : '(' . $rVar . ' > ' . $lim['max'] . ')';
-        return $stmt . ' if (' . $cond . ') { tphp_panic("integer overflow: 值超出 '
-            . $lim['name'] . ' 范围"); }';
+        return $stmt . ' if (' . $cond . ') { tphp_panic("integer overflow: value out of '
+            . $lim['name'] . ' range"); }';
     }
 
     /** 复合赋值运算符 → 二元运算符字符（溢出防护计算用；/ % 走既有除零路径）。 */
@@ -998,7 +998,7 @@ trait GenExprTrait
                 // i32 元素：拓宽计算 + 范围检查（C 下有符号溢出是 UB）
                 return '({ int32_t __old = tphp_arr_get_int(' . $base . ', ' . $idx . '); '
                     . 'int64_t __r = (int64_t)__old ' . $delta . ' 1; '
-                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: 值超出 i32 范围"); } '
+                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: value out of i32 range"); } '
                     . 'tphp_arr_set_int(' . $base . ', ' . $idx . ', (int32_t)__r); '
                     . ($prefix ? '__r; })' : '__old; })');
             }
@@ -1263,7 +1263,7 @@ trait GenExprTrait
                     . '"); } (' . $get . ') ' . $opch . ' __d; })';
             } elseif (in_array($op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
                 $next = '({ int64_t __r = (int64_t)(' . $get . ') ' . $arithOp . ' (int64_t)(' . $value . '); '
-                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: 值超出 i32 范围"); } '
+                    . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: value out of i32 range"); } '
                     . '(int32_t)__r; })';
             } else {
                 $next = '(' . $get . ' ' . $this->opText($op) . ' (' . $value . '))';
@@ -1644,7 +1644,7 @@ trait GenExprTrait
             $cond = $this->inOrContext
                 ? '!tphp_err_has() && !(' . $baseText . ')'
                 : '!(' . $baseText . ')';
-            $this->w('if (' . $cond . ') ' . $this->panicCall('对 null 对象访问成员') . ';');
+            $this->w('if (' . $cond . ') ' . $this->panicCall('member access on null object') . ';');
         }
     }
 
@@ -1670,12 +1670,12 @@ trait GenExprTrait
             $sig = $iface->findMethod($e->name);
             $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null, $this->variadicOf($sig), $this->byRefOf($sig));
             if ($e->obj instanceof VarExpr || $e->obj instanceof ThisExpr) {
-                $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('对 null 接口调用方法') . ';');
+                $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('method call on null interface') . ';');
                 $call = '((const ' . Names::itabType($iface->name) . ' *)(' . $objText . '.itab))->'
                     . $e->name . '((' . $objText . '.obj)' . $args . ')';
             } else {
                 $call = '({ TphpIface __iv = ' . $objText . '; if (!__iv.obj) '
-                    . $this->panicCall('对 null 接口调用方法') . '; ((const '
+                    . $this->panicCall('method call on null interface') . '; ((const '
                     . Names::itabType($iface->name) . ' *)__iv.itab)->' . $e->name . '(__iv.obj' . $args . '); })';
             }
             if ($sig === null || !$sig->mayPanic) {
@@ -2152,7 +2152,7 @@ trait GenExprTrait
             'uint8_t' => 'tphp_cast_u8(tphp_cast_ifromf(' . $v . ', 0, UINT8_MAX))',
             'uint16_t' => 'tphp_cast_u16(tphp_cast_ifromf(' . $v . ', 0, UINT16_MAX))',
             'uint32_t' => 'tphp_cast_u32(tphp_cast_ifromf(' . $v . ', 0, UINT32_MAX))',
-            'uint64_t' => '(((' . $v . ') < 0.0) ? (tphp_panic("cast overflow: 负值不能转换为 u64"), (uint64_t)0) : tphp_cast_u64((int64_t)(' . $v . ')))',
+            'uint64_t' => '(((' . $v . ') < 0.0) ? (tphp_panic("cast overflow: negative value cannot convert to u64"), (uint64_t)0) : tphp_cast_u64((int64_t)(' . $v . ')))',
             default => '(int64_t)(' . $v . ')',
         };
     }

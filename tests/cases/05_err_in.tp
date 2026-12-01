@@ -1,4 +1,4 @@
-// expect-error: 左侧类型须与数组元素类型一致
+// expect-error: in left side type must match the array element
 
 // in 左侧类型与容器元素类型不一致（规范 16 章）
 function check(): void

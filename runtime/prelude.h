@@ -56,21 +56,21 @@ static tphp_opt_int32_t tphp_opt_i32(int32_t v)
 static int8_t tphp_cast_i8(int64_t v)
 {
     if (v < INT8_MIN || v > INT8_MAX) {
-        tphp_panic("cast overflow: 值超出 i8 范围");
+        tphp_panic("cast overflow: value out of i8 range");
     }
     return (int8_t)v;
 }
 static int16_t tphp_cast_i16(int64_t v)
 {
     if (v < INT16_MIN || v > INT16_MAX) {
-        tphp_panic("cast overflow: 值超出 i16 范围");
+        tphp_panic("cast overflow: value out of i16 range");
     }
     return (int16_t)v;
 }
 static int32_t tphp_cast_i32(int64_t v)
 {
     if (v < INT32_MIN || v > INT32_MAX) {
-        tphp_panic("cast overflow: 值超出 i32 范围");
+        tphp_panic("cast overflow: value out of i32 range");
     }
     return (int32_t)v;
 }
@@ -81,28 +81,28 @@ static int64_t tphp_cast_i64(int64_t v)
 static uint8_t tphp_cast_u8(int64_t v)
 {
     if (v < 0 || v > UINT8_MAX) {
-        tphp_panic("cast overflow: 值超出 u8 范围");
+        tphp_panic("cast overflow: value out of u8 range");
     }
     return (uint8_t)v;
 }
 static uint16_t tphp_cast_u16(int64_t v)
 {
     if (v < 0 || v > UINT16_MAX) {
-        tphp_panic("cast overflow: 值超出 u16 范围");
+        tphp_panic("cast overflow: value out of u16 range");
     }
     return (uint16_t)v;
 }
 static uint32_t tphp_cast_u32(int64_t v)
 {
     if (v < 0 || v > UINT32_MAX) {
-        tphp_panic("cast overflow: 值超出 u32 范围");
+        tphp_panic("cast overflow: value out of u32 range");
     }
     return (uint32_t)v;
 }
 static uint64_t tphp_cast_u64(int64_t v)
 {
     if (v < 0) {
-        tphp_panic("cast overflow: 负值不能转换为 u64");
+        tphp_panic("cast overflow: negative value cannot convert to u64");
     }
     return (uint64_t)v;
 }
@@ -110,15 +110,15 @@ static uint64_t tphp_cast_u64(int64_t v)
 static int64_t tphp_cast_ifromf(double v, int64_t lo, int64_t hi)
 {
     if (v != v || v <= (double)lo - 1.0 || v >= (double)hi + 1.0) {
-        tphp_panic("cast overflow: 浮点值超出范围");
+        tphp_panic("cast overflow: float value out of range");
     }
     if (v >= 0) {
         int64_t t = (int64_t)v;
-        if (t > hi) tphp_panic("cast overflow: 浮点值超出范围");
+        if (t > hi) tphp_panic("cast overflow: float value out of range");
         return t;
     }
     int64_t t = (int64_t)v;
-    if (t < lo) tphp_panic("cast overflow: 浮点值超出范围");
+    if (t < lo) tphp_panic("cast overflow: float value out of range");
     return t;
 }
 
@@ -129,14 +129,14 @@ static int64_t tphp_cast_ifromf(double v, int64_t lo, int64_t hi)
 static int64_t tphp_add_i64(int64_t a, int64_t b)
 {
     if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
-        tphp_panic("integer overflow: 值超出 i64 范围");
+        tphp_panic("integer overflow: value out of i64 range");
     }
     return a + b;
 }
 static int64_t tphp_sub_i64(int64_t a, int64_t b)
 {
     if ((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX + b)) {
-        tphp_panic("integer overflow: 值超出 i64 范围");
+        tphp_panic("integer overflow: value out of i64 range");
     }
     return a - b;
 }
@@ -146,16 +146,16 @@ static int64_t tphp_mul_i64(int64_t a, int64_t b)
         return 0;
     }
     if (b == -1) {
-        if (a == INT64_MIN) tphp_panic("integer overflow: 值超出 i64 范围");
+        if (a == INT64_MIN) tphp_panic("integer overflow: value out of i64 range");
         return -a;
     }
     if (a > 0) {
         if (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a) {
-            tphp_panic("integer overflow: 值超出 i64 范围");
+            tphp_panic("integer overflow: value out of i64 range");
         }
     } else {
         if (b > 0 ? a < INT64_MIN / b : b < INT64_MAX / a) {
-            tphp_panic("integer overflow: 值超出 i64 范围");
+            tphp_panic("integer overflow: value out of i64 range");
         }
     }
     return a * b;
@@ -163,21 +163,21 @@ static int64_t tphp_mul_i64(int64_t a, int64_t b)
 static uint64_t tphp_add_u64(uint64_t a, uint64_t b)
 {
     if (a > UINT64_MAX - b) {
-        tphp_panic("integer overflow: 值超出 u64 范围");
+        tphp_panic("integer overflow: value out of u64 range");
     }
     return a + b;
 }
 static uint64_t tphp_sub_u64(uint64_t a, uint64_t b)
 {
     if (a < b) {
-        tphp_panic("integer overflow: 值超出 u64 范围");
+        tphp_panic("integer overflow: value out of u64 range");
     }
     return a - b;
 }
 static uint64_t tphp_mul_u64(uint64_t a, uint64_t b)
 {
     if (b != 0 && a > UINT64_MAX / b) {
-        tphp_panic("integer overflow: 值超出 u64 范围");
+        tphp_panic("integer overflow: value out of u64 range");
     }
     return a * b;
 }

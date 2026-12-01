@@ -1,4 +1,4 @@
-// expect-error: static:: 不支持在闭包中使用
+// expect-error: static:: is not supported inside closures
 // 规范 12 章：闭包无类上下文，无法取运行时类
 class A
 {

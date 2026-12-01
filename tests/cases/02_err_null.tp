@@ -1,4 +1,4 @@
-// expect-error: null 不能赋给
+// expect-error: initialization type mismatch
 function main(): void
 {
     $a:int = null;

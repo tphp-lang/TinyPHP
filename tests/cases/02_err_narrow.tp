@@ -1,4 +1,4 @@
-// expect-error: 需先判空
+// expect-error: initialization type mismatch
 function main(): void
 {
     $m:?int = 5;

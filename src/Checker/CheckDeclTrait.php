@@ -71,7 +71,7 @@ trait CheckDeclTrait
         if (!$this->table->registerCSymbol($cName, $phpName)) {
             $other = $this->table->cNames[$cName];
             $this->error(
-                "C 符号名冲突：'{$cName}' 已被 {$other} 占用（{$phpName} 与之同名，请调整命名）",
+                "C symbol name conflict: '{$cName}' is already taken by {$other} ({$phpName} has the same name, please rename)",
                 $pos,
             );
         }
@@ -88,12 +88,12 @@ trait CheckDeclTrait
                 }
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->classes[$fq]) || isset($this->table->ifaces[$fq])) {
-                    $this->error("类 '{$fq}' 重复定义", $decl->pos);
+                    $this->error("class '{$fq}' is defined more than once", $decl->pos);
                     continue;
                 }
                 $sym = new ClassSymbol($fq, $this->table->allocClassCode(), null, $decl->pos);
                 if ($decl->isAnon) {
-                    $sym->displayName = '匿名类';
+                    $sym->displayName = 'anonymous class';
                 }
                 if ($decl->isStruct) {
                     $sym->isStruct = true;
@@ -116,7 +116,7 @@ trait CheckDeclTrait
                 }
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->ifaces[$fq]) || isset($this->table->classes[$fq])) {
-                    $this->error("接口 '{$fq}' 重复定义或与类名冲突", $decl->pos);
+                    $this->error("interface '{$fq}' is defined more than once or conflicts with a class name", $decl->pos);
                     continue;
                 }
                 $sym = new InterfaceSymbol($fq, $this->table->allocClassCode(), $decl->pos);
@@ -136,9 +136,9 @@ trait CheckDeclTrait
                 foreach ($decl->extends as $parentName) {
                     $parent = $this->table->ifaces[$parentName] ?? null;
                     if ($parent === null) {
-                        $this->error("父接口 '{$parentName}' 不存在", $decl->pos);
+                        $this->error("parent interface '{$parentName}' does not exist", $decl->pos);
                     } elseif ($parent === $sym || $parent->isSubinterfaceOf($sym)) {
-                        $this->error("接口 '{$fq}' 存在循环继承", $decl->pos);
+                        $this->error("interface '{$fq}' has circular inheritance", $decl->pos);
                     } else {
                         $sym->extends[] = $parent;
                     }
@@ -156,7 +156,7 @@ trait CheckDeclTrait
                 $sym = $this->table->ifaces[$prefix . $decl->name];
                 foreach ($decl->methods as $method) {
                     if (isset($sym->methods[$method->name])) {
-                        $this->error("接口方法 '{$method->name}' 重复定义", $sym->pos);
+                        $this->error("interface method '{$method->name}' is defined more than once", $sym->pos);
                         continue;
                     }
                     $fn = new FnSymbol($method->name, $method->ret?->pos);
@@ -187,18 +187,18 @@ trait CheckDeclTrait
                 }
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->consts[$fq])) {
-                    $this->error("常量 '{$fq}' 重复定义", $decl->pos);
+                    $this->error("constant '{$fq}' is defined more than once", $decl->pos);
                     continue;
                 }
                 // 规范 07 章：常量名首字母必须大写（首字母小写的标识符按变量处理）
                 $first = mb_substr($decl->name, 0, 1);
                 if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
-                    $this->error("常量名 '{$decl->name}' 首字母必须大写（首字母小写的标识符按变量处理）", $decl->pos);
+                    $this->error("constant name '{$decl->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $decl->pos);
                     continue;
                 }
                 if ($decl->typeRef === null && $decl->value === null) {
                     // 规范 07 章：无类型无值 → 编译错误
-                    $this->error("常量 '{$decl->name}' 必须给出值或用 : 声明类型", $decl->pos);
+                    $this->error("constant '{$decl->name}' must have a value or declare a type with :", $decl->pos);
                     continue;
                 }
                 $type = $decl->typeRef !== null
@@ -209,7 +209,7 @@ trait CheckDeclTrait
                 }
                 if ($decl->value !== null && !$this->literalMatchesType($decl->value, $type)) {
                     $this->error(
-                        "常量值类型与 {$this->table->displayName($type)} 不匹配",
+                        "constant value type does not match {$this->table->displayName($type)}",
                         $decl->value->pos,
                     );
                 }
@@ -230,7 +230,7 @@ trait CheckDeclTrait
         }
         if ($this->table->isNullable($type)) {
             // 规范 14 章：常量值不可变，null 常量没有意义
-            $this->error('常量不允许可空类型（const X:?int = null 编译不通过）', $pos);
+            $this->error('constants cannot be nullable (const X:?int = null does not compile)', $pos);
             return false;
         }
         if ($this->table->isArray($type)) {
@@ -239,7 +239,7 @@ trait CheckDeclTrait
         if ($this->table->isScalar($type)) {
             return true;
         }
-        $this->error('常量类型必须是标量或数组（对象不是常量的合法类型，命名对象集合请用枚举）', $pos);
+        $this->error('constant type must be a scalar or array (objects are not valid constant types, use an enum for named object collections)', $pos);
         return false;
     }
 
@@ -281,7 +281,7 @@ trait CheckDeclTrait
         $elem = null;
         foreach ($e->items as $item) {
             if (!$this->isConstLiteral($item)) {
-                $this->error('数组常量的元素必须是字面量（标量或嵌套数组字面量）', $item->pos);
+                $this->error('elements of array constants must be literals (scalars or nested array literals)', $item->pos);
                 return Type::NONE;
             }
             $t = $this->inferLiteralType($item);
@@ -290,12 +290,12 @@ trait CheckDeclTrait
             }
             $elem = $elem === null ? $t : $this->commonType($elem, $t);
             if ($elem === Type::NONE) {
-                $this->error('数组常量元素类型不一致', $item->pos);
+                $this->error('array constant element types are inconsistent', $item->pos);
                 return Type::NONE;
             }
         }
         if ($elem === Type::I_VOID || $this->table->isNullable($elem) || $elem === Type::I_NULL) {
-            $this->error('数组常量元素不能是可空类型或 void', $e->pos);
+            $this->error('array constant elements cannot be nullable or void', $e->pos);
             return Type::NONE;
         }
         $type = $this->table->arrayOf($elem);
@@ -331,9 +331,9 @@ trait CheckDeclTrait
                 if ($decl->extends !== null) {
                     $parent = $this->table->classes[$decl->extends] ?? null;
                     if ($parent === null) {
-                        $this->error("父类 '{$decl->extends}' 不存在", $decl->pos);
+                        $this->error("parent class '{$decl->extends}' does not exist", $decl->pos);
                     } elseif ($parent === $sym || $parent->isSubclassOf($sym)) {
-                        $this->error("类 '{$decl->name}' 存在循环继承", $decl->pos);
+                        $this->error("class '{$decl->name}' has circular inheritance", $decl->pos);
                     } else {
                         $sym->parent = $parent;
                     }
@@ -352,7 +352,7 @@ trait CheckDeclTrait
                 foreach ($decl->implements as $ifaceName) {
                     $iface = $this->table->ifaces[$ifaceName] ?? null;
                     if ($iface === null) {
-                        $this->error("接口 '{$ifaceName}' 不存在", $decl->pos);
+                        $this->error("interface '{$ifaceName}' does not exist", $decl->pos);
                         continue;
                     }
                     $sym->implements[] = $iface;
@@ -412,14 +412,14 @@ trait CheckDeclTrait
                 $fn = $sym->findMethod($name);
                 if ($fn === null) {
                     $this->error(
-                        "类 {$this->clsLabel($sym)} 实现接口 {$iface->name} 缺少方法 {$name}()",
+                        "class {$this->clsLabel($sym)} implements interface {$iface->name} but is missing method {$name}()",
                         $sig->pos,
                     );
                     continue;
                 }
                 if (!$this->signaturesMatch($fn, $sig)) {
                     $this->error(
-                        "类 {$this->clsLabel($sym)} 的 {$name}() 签名与接口 {$iface->name} 不一致",
+                        "signature of {$name}() in class {$this->clsLabel($sym)} does not match interface {$iface->name}",
                         $fn->pos,
                     );
                 }
@@ -432,15 +432,15 @@ trait CheckDeclTrait
                 }
                 if ($own->type !== $iconst->type) {
                     $this->error(
-                        "覆盖接口 {$iface->name} 常量 {$iname} 类型必须相同：接口为 "
+                        "type of constant {$iname} overriding interface {$iface->name} must be the same: interface has "
                         . $this->table->displayName($iconst->type)
-                        . '，实现类为 ' . $this->table->displayName($own->type),
+                        . ', implementing class has ' . $this->table->displayName($own->type),
                         $own->pos,
                     );
                 }
                 if ($own->vis !== 'public') {
                     $this->error(
-                        "覆盖接口 {$iface->name} 常量 {$iname} 可见性必须为 public（不能收窄）",
+                        "visibility of constant {$iname} overriding interface {$iface->name} must be public (cannot be narrowed)",
                         $own->pos,
                     );
                 }
@@ -457,9 +457,9 @@ trait CheckDeclTrait
                 }
                 if ($own->type !== $ip['type']) {
                     $this->error(
-                        "实现类属性 \${$pname} 类型与接口 {$iface->name} 契约不一致：契约为 "
+                        "type of property \${$pname} in the implementing class does not match contract of interface {$iface->name}: contract is "
                         . $this->table->displayName($ip['type'])
-                        . '，实现类为 ' . $this->table->displayName($own->type),
+                        . ', implementing class has ' . $this->table->displayName($own->type),
                         $own->pos,
                     );
                 }
@@ -486,11 +486,11 @@ trait CheckDeclTrait
         // 规范 12 章：类常量名首字母必须大写
         $first = mb_substr($cc->name, 0, 1);
         if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
-            $this->error("类常量 '{$cc->name}' 首字母必须大写", $pos);
+            $this->error("class constant '{$cc->name}' must start with an uppercase letter", $pos);
             return;
         }
         if (isset($sym->consts[$cc->name])) {
-            $this->error("类常量 '{$cc->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $pos);
+            $this->error("class constant '{$cc->name}' is defined more than once in class {$this->clsLabel($sym)}", $pos);
             return;
         }
         $inherited = $sym->findConst($cc->name); // 规范 12 章：子类可覆盖父类常量（类型必须相同）
@@ -501,13 +501,13 @@ trait CheckDeclTrait
                 return; // resolveStaticClass 已报错
             }
             if (!$refClass->isEnum || $refClass->findEnumCase($cc->value->name) === null) {
-                $this->error("常量值必须引用枚举 case（如 {$refClass->name}::CaseName）", $cc->value->pos);
+                $this->error("constant value must reference an enum case (e.g. {$refClass->name}::CaseName)", $cc->value->pos);
                 return;
             }
             $type = $cc->typeRef !== null ? $this->resolveTypeRef($cc->typeRef) : $refClass->code;
             if ($type !== $refClass->code) {
                 $this->error(
-                    "常量类型 {$this->table->displayName($type)} 与 case 所属枚举 {$refClass->name} 不匹配",
+                    "constant type {$this->table->displayName($type)} does not match enum {$refClass->name} that owns the case",
                     $pos,
                 );
                 return;
@@ -523,7 +523,7 @@ trait CheckDeclTrait
         } else {
             $type = $this->inferLiteralType($cc->value);
             if ($type === Type::NONE) {
-                $this->error('无法推导常量类型（值必须是标量字面量）', $cc->value?->pos ?? $pos);
+                $this->error('cannot infer constant type (value must be a scalar literal)', $cc->value?->pos ?? $pos);
                 return;
             }
         }
@@ -533,7 +533,7 @@ trait CheckDeclTrait
         // 类常量数组（#5，规范 07/12 章：与普通常量同机制）：Gen 走惰性初始化全局通道
         if ($cc->value !== null && !$this->literalMatchesType($cc->value, $type)) {
             $this->error(
-                "类常量值类型与 {$this->table->displayName($type)} 不匹配",
+                "class constant value type does not match {$this->table->displayName($type)}",
                 $cc->value->pos,
             );
         }
@@ -549,14 +549,14 @@ trait CheckDeclTrait
         }
         if ($inherited->type !== $type) {
             $this->error(
-                "覆盖父类常量类型必须相同：父类为 {$this->table->displayName($inherited->type)}"
-                . '，本类为 ' . $this->table->displayName($type),
+                "type of constant overriding parent class must be the same: parent class has {$this->table->displayName($inherited->type)}"
+                . ', this class has ' . $this->table->displayName($type),
                 $pos,
             );
         }
         if ($this->visRank($vis) < $this->visRank($inherited->vis)) {
             $this->error(
-                "覆盖父类常量可见性不可收窄：父类为 {$inherited->vis}，本类为 {$vis}",
+                "visibility of constant overriding parent class cannot be narrowed: parent class has {$inherited->vis}, this class has {$vis}",
                 $pos,
             );
         }
@@ -577,11 +577,11 @@ trait CheckDeclTrait
     {
         $pos = $cc->typeRef?->pos ?? $cc->pos;
         if (isset($sym->consts[$cc->name])) {
-            $this->error("接口常量 '{$cc->name}' 在接口 {$sym->name} 中重复定义", $pos);
+            $this->error("interface constant '{$cc->name}' is defined more than once in interface {$sym->name}", $pos);
             return;
         }
         if ($sym->findConst($cc->name) !== null) {
-            $this->error("接口常量 '{$cc->name}' 与父接口继承的常量冲突", $pos);
+            $this->error("interface constant '{$cc->name}' conflicts with a constant inherited from a parent interface", $pos);
             return;
         }
         if ($cc->typeRef !== null) {
@@ -589,7 +589,7 @@ trait CheckDeclTrait
         } else {
             $type = $this->inferLiteralType($cc->value);
             if ($type === Type::NONE) {
-                $this->error('无法推导接口常量类型（值必须是标量字面量；接口先于枚举收集）', $cc->value?->pos ?? $pos);
+                $this->error('cannot infer interface constant type (value must be a scalar literal)', $cc->value?->pos ?? $pos);
                 return;
             }
         }
@@ -597,11 +597,11 @@ trait CheckDeclTrait
             return;
         }
         if ($cc->value === null) {
-            $this->error('接口常量必须给出值（类型和值不能同时省略）', $pos);
+            $this->error('interface constant must have a value (type and value cannot both be omitted)', $pos);
             return;
         }
         if (!$this->literalMatchesType($cc->value, $type)) {
-            $this->error("接口常量值类型与 {$this->table->displayName($type)} 不匹配", $cc->value->pos);
+            $this->error("interface constant value type does not match {$this->table->displayName($type)}", $cc->value->pos);
         }
         $sym->consts[$cc->name] = new ConstSymbol($cc->name, $type, $cc->value, 'public', null, $pos);
     }
@@ -611,15 +611,15 @@ trait CheckDeclTrait
     {
         $pos = $prop->typeRef?->pos ?? $prop->pos;
         if (isset($sym->props[$prop->name])) {
-            $this->error("接口属性 '\${$prop->name}' 在接口 {$sym->name} 中重复定义", $pos);
+            $this->error("interface property '\${$prop->name}' is defined more than once in interface {$sym->name}", $pos);
             return;
         }
         if ($sym->findProp($prop->name) !== null) {
-            $this->error("接口属性 '\${$prop->name}' 与父接口继承的契约冲突", $pos);
+            $this->error("interface property '\${$prop->name}' conflicts with a contract inherited from a parent interface", $pos);
             return;
         }
         if ($prop->typeRef === null) {
-            $this->error("接口属性 '\${$prop->name}' 必须声明类型（契约要求类型明确）", $pos);
+            $this->error("interface property '\${$prop->name}' must declare a type (the contract requires an explicit type)", $pos);
             return;
         }
         $type = $this->resolveTypeRef($prop->typeRef);
@@ -628,15 +628,15 @@ trait CheckDeclTrait
             if ($this->table->isClass($type) && !$this->table->classByCode($type)?->isStruct
                 || $this->table->isInterface($type)
             ) {
-                $this->error("接口属性 '\${$prop->name}' 不能初始化对象类型（初始化留给实现类）", $pos);
+                $this->error("interface property '\${$prop->name}' cannot be initialized with an object type (initialization is left to the implementing class)", $pos);
                 return;
             }
             if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
-                $this->error('接口属性默认值必须是标量或 null 字面量', $pos);
+                $this->error('interface property default must be a scalar or null literal', $pos);
                 return;
             }
             if (!$this->literalMatchesType($prop->default, $type)) {
-                $this->error("接口属性默认值类型与 {$this->table->displayName($type)} 不匹配", $prop->default->pos);
+                $this->error("interface property default type does not match {$this->table->displayName($type)}", $prop->default->pos);
                 return;
             }
         }
@@ -652,12 +652,12 @@ trait CheckDeclTrait
     {
         $pos = $prop->typeRef?->pos ?? $prop->pos;
         if (isset($sym->props[$prop->name])) {
-            $this->error("属性 '{$prop->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $pos);
+            $this->error("property '{$prop->name}' is defined more than once in class {$this->clsLabel($sym)}", $pos);
             return;
         }
         if ($sym->findProp($prop->name) !== null) {
             $this->error(
-                "属性 '\${$prop->name}' 与父类中继承的属性冲突（本语言不允许属性遮蔽）",
+                "property '\${$prop->name}' conflicts with a property inherited from the parent class (property shadowing is not allowed in this language)",
                 $pos,
             );
             return;
@@ -665,33 +665,33 @@ trait CheckDeclTrait
         if ($prop->typeRef === null) {
             if ($sym->isStruct) {
                 // 规范 17 章：struct 字段必须有类型（大小编译期确定）
-                $this->error("struct 字段 \${$prop->name} 必须声明类型（值语义要求大小编译期确定）", $pos);
+                $this->error("struct field \${$prop->name} must declare a type (value semantics require the size to be known at compile time)", $pos);
                 return;
             }
             // 规范 12 章：类型可省略（按值推导）——必须有默认值
             if (!$prop->hasDefault || $prop->default === null) {
-                $this->error("属性 \${$prop->name} 省略类型时必须给出默认值（用于推导）", $pos);
+                $this->error("property \${$prop->name} must have a default value when the type is omitted (used for inference)", $pos);
                 return;
             }
             $type = $this->inferLiteralType($prop->default);
             if ($type === Type::NONE) {
-                $this->error("属性 \${$prop->name} 的默认值必须是标量字面量（用于推导类型）", $pos);
+                $this->error("default value of property \${$prop->name} must be a scalar literal (used to infer the type)", $pos);
                 return;
             }
         } else {
             $type = $this->resolveTypeRef($prop->typeRef);
             if ($sym->isStruct && $type === $sym->code) {
                 // 规范 17 章：struct 按值包含自身无意义（无限大小）
-                $this->error("struct 字段 \${$prop->name} 不能按值包含自身类型", $pos);
+                $this->error("struct field \${$prop->name} cannot contain its own type by value", $pos);
                 return;
             }
         }
         if ($prop->hasDefault) {
             if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
-                $this->error('属性默认值必须是标量或 null 字面量', $pos);
+                $this->error('property default must be a scalar or null literal', $pos);
             } elseif (!$this->literalMatchesType($prop->default, $type)) {
                 $this->error(
-                    "属性默认值类型与 {$this->table->displayName($type)} 不匹配",
+                    "property default type does not match {$this->table->displayName($type)}",
                     $prop->default->pos,
                 );
             }
@@ -706,11 +706,11 @@ trait CheckDeclTrait
     private function registerMethod(ClassSymbol $sym, object $method): void
     {
         if ($sym->isStruct && $method->name === '__destruct') {
-            $this->error('struct 不能定义 __destruct（值语义无引用计数，规范 17 章）', $method->pos);
+            $this->error('struct cannot define __destruct (value semantics have no reference counting, spec 17)', $method->pos);
             return;
         }
         if (isset($sym->methods[$method->name])) {
-            $this->error("方法 '{$method->name}' 在类 {$this->clsLabel($sym)} 中重复定义", $method->ret?->pos);
+            $this->error("method '{$method->name}' is defined more than once in class {$this->clsLabel($sym)}", $method->ret?->pos);
             return;
         }
         $fn = new FnSymbol(
@@ -737,20 +737,20 @@ trait CheckDeclTrait
         $seen = [];
         foreach ($params as $param) {
             if (isset($seen[$param->name])) {
-                $this->error("参数 '\${$param->name}' 重复", $param->typeRef->pos);
+                $this->error("parameter '\${$param->name}' is duplicated", $param->typeRef->pos);
                 continue;
             }
             $seen[$param->name] = true;
             $type = $this->resolveTypeRef($param->typeRef);
             if ($type === Type::I_VOID) {
-                $this->error('参数类型不能是 void', $param->typeRef->pos);
+                $this->error('parameter type cannot be void', $param->typeRef->pos);
             }
             if ($param->hasDefault) {
                 if ($param->default === null || !$this->isLiteralScalar($param->default)) {
-                    $this->error('参数默认值必须是标量或 null 字面量', $param->typeRef->pos);
+                    $this->error('parameter default must be a scalar or null literal', $param->typeRef->pos);
                 } elseif (!$this->literalMatchesType($param->default, $type)) {
                     $this->error(
-                        "参数默认值类型与 {$this->table->displayName($type)} 不匹配",
+                        "parameter default type does not match {$this->table->displayName($type)}",
                         $param->typeRef->pos,
                     );
                 }
@@ -759,7 +759,7 @@ trait CheckDeclTrait
             $sym->byRef = $param->byRef;
             if ($param->isVariadic) {
                 if ($type === Type::NONE || $type === Type::I_VOID || $this->table->isNullable($type)) {
-                    $this->error('可变参数类型无效（不能是 void / 可空类型）', $param->typeRef->pos);
+                    $this->error('invalid variadic parameter type (cannot be void or a nullable type)', $param->typeRef->pos);
                 }
                 // 函数体内按数组访问（规范 04 章）；实参校验用元素类型
                 $sym->isVariadic = true;
@@ -781,7 +781,7 @@ trait CheckDeclTrait
                 }
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->classes[$fq])) {
-                    $this->error("类/枚举 '{$decl->name}' 重复定义", $decl->pos);
+                    $this->error("class/enum '{$decl->name}' is defined more than once", $decl->pos);
                     continue;
                 }
                 $sym = new ClassSymbol($fq, $this->table->allocClassCode(), pos: $decl->pos);
@@ -789,7 +789,7 @@ trait CheckDeclTrait
                 if ($decl->backing !== null) {
                     $backing = $this->resolveTypeRef($decl->backing);
                     if ($backing !== Type::I_INT && $backing !== Type::I_STRING) {
-                        $this->error('枚举 backing 类型只能是 int 或 string', $decl->backing->pos);
+                        $this->error('enum backing type must be int or string', $decl->backing->pos);
                         $backing = Type::I_INT;
                     }
                     $sym->enumBacking = $backing;
@@ -800,14 +800,14 @@ trait CheckDeclTrait
                 $seen = [];
                 foreach ($decl->cases as $c) {
                     if (isset($seen[$c['name']])) {
-                        $this->error("case '{$c['name']}' 重复定义", $c['pos']);
+                        $this->error("case '{$c['name']}' is defined more than once", $c['pos']);
                         continue;
                     }
                     $seen[$c['name']] = true;
                     $value = $c['value'];
                     if ($sym->enumBacking !== null) {
                         if ($value === null) {
-                            $this->error("backed 枚举 case '{$c['name']}' 必须显式赋值（无自动赋值）", $c['pos']);
+                            $this->error("backed enum case '{$c['name']}' must be assigned a value explicitly (no automatic assignment)", $c['pos']);
                             continue;
                         }
                         $inner = $value instanceof UnaryExpr ? $value->expr : $value;
@@ -815,13 +815,13 @@ trait CheckDeclTrait
                             ? $inner instanceof IntLit
                             : $inner instanceof StrLit;
                         if (!$ok) {
-                            $this->error('case 值必须是与 backing 匹配的字面量（int → 整数，string → 单引号字符串）', $c['pos']);
+                            $this->error('case value must be a literal matching the backing type (int → integer, string → single-quoted string)', $c['pos']);
                             continue;
                         }
                         // 值唯一性（按字面量文本归一）
                         $vt = $sym->enumBacking === Type::I_INT ? $inner->value : $inner->value;
                         if (in_array($vt, array_column($sym->enumCases, 'v'), true)) {
-                            $this->error("case 值 {$vt} 与既有 case 重复", $c['pos']);
+                            $this->error("case value {$vt} duplicates an existing case", $c['pos']);
                             continue;
                         }
                         $sym->enumCases[] = ['name' => $c['name'], 'value' => $value, 'v' => $vt];
@@ -832,20 +832,20 @@ trait CheckDeclTrait
                         if ($value !== null) {
                             $inner = $value instanceof UnaryExpr ? $value->expr : $value;
                             if (!$inner instanceof IntLit) {
-                                $this->error('纯枚举 case 值必须是整数字面量（规范 11：自定义整数值）', $c['pos']);
+                                $this->error('pure enum case value must be an integer literal (spec 11: custom integer values)', $c['pos']);
                                 continue;
                             }
                             $ival = $value instanceof UnaryExpr ? -$inner->value : $inner->value;
                         }
                         if (in_array($ival, array_column($sym->enumCases, 'v'), true)) {
-                            $this->error("case 值 {$ival} 与既有 case 重复", $c['pos']);
+                            $this->error("case value {$ival} duplicates an existing case", $c['pos']);
                             continue;
                         }
                         $sym->enumCases[] = ['name' => $c['name'], 'value' => $value, 'v' => $ival];
                     }
                 }
                 if ($sym->enumBacking !== null && $sym->enumCases === []) {
-                    $this->error("backed 枚举 '{$decl->name}' 至少需要一个 case", $decl->pos);
+                    $this->error("backed enum '{$decl->name}' needs at least one case", $decl->pos);
                 }
 
                 // 方法 / 常量（复用类通道；: self 返回等特性自动可用）
@@ -855,7 +855,7 @@ trait CheckDeclTrait
                 }
                 foreach ($decl->methods as $method) {
                     if ($method->name === '__construct' || $method->name === '__destruct') {
-                        $this->error("枚举不能声明 {$method->name}", $method->pos);
+                        $this->error("enum cannot declare {$method->name}", $method->pos);
                         continue;
                     }
                     $this->registerMethod($sym, $method);
@@ -878,7 +878,7 @@ trait CheckDeclTrait
                 foreach ($decl->implements as $ifaceName) {
                     $iface = $this->table->ifaces[$ifaceName] ?? null;
                     if ($iface === null) {
-                        $this->error("接口 '{$ifaceName}' 不存在", $decl->pos);
+                        $this->error("interface '{$ifaceName}' does not exist", $decl->pos);
                         continue;
                     }
                     $sym->implements[] = $iface;
@@ -908,13 +908,13 @@ trait CheckDeclTrait
         foreach ($sym->methods as $name => $fn) {
             if ($fn->isDtor) {
                 if ($fn->isStatic) {
-                    $this->error('__destruct 不能是 static', $fn->pos);
+                    $this->error('__destruct cannot be static', $fn->pos);
                 }
                 if ($fn->params !== []) {
-                    $this->error('__destruct 不能有参数', $fn->pos);
+                    $this->error('__destruct cannot have parameters', $fn->pos);
                 }
                 if (!$this->table->isVoid($fn->ret)) {
-                    $this->error('__destruct 返回类型必须是 void', $fn->pos);
+                    $this->error('__destruct return type must be void', $fn->pos);
                 }
                 continue; // 不进 vtable（仅由运行时析构路径调用）
             }
@@ -936,7 +936,7 @@ trait CheckDeclTrait
                 }
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->fns[$fq])) {
-                    $this->error("函数 '{$decl->name}' 重复定义（或与内置函数冲突）", $decl->pos);
+                    $this->error("function '{$decl->name}' is defined more than once (or conflicts with a built-in function)", $decl->pos);
                     continue;
                 }
                 $fn = new FnSymbol($fq, $decl->pos);
@@ -954,14 +954,14 @@ trait CheckDeclTrait
         // 入口 = 全局命名空间的 function main(): void（规范 01.语法：入口规则和 C 一样）
         $fn = $this->table->fns['main'] ?? null;
         if ($fn === null) {
-            $this->error('程序入口必须是全局 function main(): void', new Pos($entryPath, 1, 1));
+            $this->error('program entry must be the global function main(): void', new Pos($entryPath, 1, 1));
             return;
         }
         if ($fn->params !== []) {
-            $this->error('function main() 不能有参数（规范入口签名为 function main(): void）', $fn->pos);
+            $this->error('function main() cannot have parameters (the spec entry signature is function main(): void)', $fn->pos);
         }
         if ($fn->ret !== Type::I_VOID) {
-            $this->error('function main() 的返回类型必须是 void', $fn->pos);
+            $this->error('return type of function main() must be void', $fn->pos);
         }
     }
 
@@ -1051,8 +1051,8 @@ trait CheckDeclTrait
         if ($ret !== Type::NONE && !$this->table->isVoid($ret) && !$this->table->isNullable($ret)
             && !$this->bodyTerminates($body)) {
             $this->error(
-                "函数 '{$fn->name}' 非空返回类型必须有 return 值（得到 "
-                . $this->table->displayName($ret) . '，规范 14 章）',
+                "function '{$fn->name}' with a non-nullable return type must return a value (got "
+                . $this->table->displayName($ret) . ', spec 14)',
                 $fn->pos,
             );
         }
@@ -1068,16 +1068,16 @@ trait CheckDeclTrait
             $depth = $this->curLabels[$g['name']] ?? null;
             if ($depth === null) {
                 $this->error(
-                    "goto 目标标签 '{$g['name']}' 在当前函数内不存在"
-                    . '（goto 只能跳转同一函数内的标签，规范 09 章）',
+                    "goto target label '{$g['name']}' does not exist in the current function"
+                    . ' (goto can only jump to labels within the same function, spec 09)',
                     $g['pos'],
                 );
                 continue;
             }
             if ($depth > $g['depth']) {
                 $this->error(
-                    "goto 不能跳入更深的块（标签 '{$g['name']}' 位于更内层作用域；"
-                    . '跳入会跳过堆变量的初始化，引用计数无法保证）',
+                    "goto cannot jump into a deeper block (label '{$g['name']}' is in a deeper scope; "
+                    . 'jumping there would skip heap variable initialization and reference counting cannot be guaranteed)',
                     $g['pos'],
                 );
             }
