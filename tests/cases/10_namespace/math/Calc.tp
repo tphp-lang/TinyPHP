@@ -1,0 +1,27 @@
+namespace math;
+
+// math\PI 与 geo\PI 同名：全局命名空间各留一份，use const 按命名空间区分
+const PI = 3.1415926;
+
+function add(int $a, int $b): int
+{
+    return $a + $b;
+}
+
+// 相对引用（规范 10：同一命名空间内直接写短名 add）
+function addAll(int ...$nums): int
+{
+    $total = 0;
+    for ($nums as $n) {
+        $total = add($total, $n);
+    }
+    return $total;
+}
+
+class Calculator
+{
+    public function inc(int $v): int
+    {
+        return $v + 1;
+    }
+}

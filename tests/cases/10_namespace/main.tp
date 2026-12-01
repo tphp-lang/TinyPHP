@@ -1,0 +1,55 @@
+// 规范 10 章：命名空间——目录映射、use 三类导入（单个/分组/别名）、全名直接使用、
+// 查找顺序（当前命名空间 → use → 全局命名空间）、同名常量经别名区分
+// expect:
+// 3
+// PI=3.14
+// GEO=2.72
+// 8
+// 6
+// hi from math
+// 1
+// Green
+// 1.5 2.5
+// [log] ok
+
+use math\Calculator;
+use math\{Color, Point};
+use function math\add;
+use function math\{hello};
+use function math\{addAll as total};
+use const math\PI;
+use const geo\PI as GEO_PI;
+
+// 全局命名空间函数：math 内的 hello() 经查找顺序 3（全局命名空间）调用到它
+function greet(): string
+{
+    return "hi";
+}
+
+function main(): void
+{
+    // use 单个导入（规范 10：use math\Calculator;）
+    $calc = new Calculator();
+    println($calc->inc(2)); // 3
+
+    // use const：同名字常量经别名区分（math\PI 与 geo\PI）
+    printf("PI=%.2f\n", PI);
+    printf("GEO=%.2f\n", GEO_PI);
+
+    // use function：单个 + 分组别名（addAll as total，内部相对引用同命名空间 add）
+    println(add(3, 5)); // 8
+    println(total(1, 2, 3)); // 6
+
+    // use function 导入 + 内部调用全局 greet()（查找顺序 3）
+    println(hello()); // hi from math
+
+    // use 分组导入：枚举与 struct
+    println(Color::Red->value); // 1
+    println(Color::Green->name); // Green
+    $p = Point{x: 1.5, y: 2.5}; // struct 字面量构造（无 __construct 的 struct）
+    println("{$p->x} {$p->y}"); // 1.5 2.5
+
+    // 全名直接使用（规范 10：不导入时可以用完整路径）
+    $logger = new math\Logger();
+    $logger->log("ok"); // [log] ok
+}

@@ -1,0 +1,5 @@
+// expect-error: must not declare a namespace
+// 规范 10 章常见错误：根目录（入口）文件声明了 namespace → 不允许
+namespace app;
+
+function main(): void {}

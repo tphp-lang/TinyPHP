@@ -1,0 +1,4 @@
+namespace geo;
+
+// 与 math\PI 同名常量：use const geo\PI as GEO_PI 区分（命名冲突解决）
+const PI = 2.71828;

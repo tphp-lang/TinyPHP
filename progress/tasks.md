@@ -4,7 +4,8 @@
 > 2026-11-30（续二）：**#22/#23/#24/#25 规范修复完成并提交 `25e1478`**，run 68 / cross 5 / dot 7 全绿。
 > 2026-12-01：**常量块复检完成**——首字母大写、覆盖可见性收窄、类常量数组（#5）、`static::` 延迟绑定四项落地，run 77 / cross 5 / dot 7 全绿，已提交 `6103633`。
 > 2026-12-01（续二）：**编译器用户可见输出全部改英文**（诊断/CLI/`--help`/panic 文本，+45 条 expect-error 同步），提交 `552abef`，77/5/7 全绿。
-> **阶段 9 进行中——下次开工从待办③（10_namespace 用例）继续。**
+> 2026-12-01（续三）：**10 命名空间用例落地**（run.php 多文件支持 + 5 用例 + Parser 裸名别名解析修复），82/5/7 全绿。
+> **阶段 9 进行中——下次开工从待办④（legacy 改写 + examples 03/04 重建）继续。**
 
 ## 已完成：阶段 6 — 错误处理（2026-11-30 收尾）
 
@@ -181,8 +182,14 @@
      Gen 接口宏）→ 未提交；属性契约矛盾已裁决「沿用接口默认值（示例优先）」
    - 新增 7 用例：11_enum_const、11_err_enum_const_case、12_class_const、12_err_const_start/oldorder/nomismatch/type_value
    - **未提交改动清单见 log.md 2026-11-30（续二）**
-3. **17 章缺口用例**：10_namespace（多文件，run.php 需支持多文件用例——目前 inputs 只有单文件路径，
-   可扩展 case 定义或用 `.` 收集）；11/12/13 核心示例已随第 2 项落地
+3. ~~**17 章缺口用例**：10_namespace~~ ✅ **2026-12-01（续三）完成**：
+   - `tests/run.php` 支持多文件用例（casesDir 子目录 + main.tp 入口，递归收集 .tp，expect 块从 main.tp 头部提取）
+   - 正例 `10_namespace/`（use 单个/分组/别名、use function、use const 同名常量别名区分、全名直接使用、
+     相对引用+可变参数、查找顺序 3 全局命名空间、命名空间内 enum/struct）+ 4 反例
+     （映射不一致/缺失/根目录声明 namespace/use 缺失类型）
+   - **顺带修 Parser 裸名解析缺口**：`resolveFunctionName`/`resolveConstName` 补 classImports 回退——
+     `use math\Point;` 后 `Point(...)` 裸构造与 `Point{...}` 字面量原报 `undefined function/class`
+     （裸名只查函数/常量导入表，不查类导入表）
 4. legacy 语义用例改写（类/接口/闭包/命名空间）、examples 03/04 重建（03_array_string、04_class
    仍用 `echo` 多参/`var_dump`/`array<Shape>` 旧语法，编译失败 62/23 错）
    —— 注意 legacy 中旧类常量形式（`public const string VERSION`）现按规范报错，改写时迁移

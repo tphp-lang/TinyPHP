@@ -1,0 +1,7 @@
+namespace other;
+
+// 目录映射是强制的：本文件在 lib/ 下必须声明 namespace lib
+function f(): int
+{
+    return 1;
+}

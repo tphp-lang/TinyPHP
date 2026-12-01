@@ -1,0 +1,5 @@
+// 子目录文件必须声明与目录一致的命名空间（本文件缺失 namespace）
+function f(): int
+{
+    return 1;
+}

@@ -1,0 +1,14 @@
+namespace math;
+
+// 命名空间内的枚举与 struct（规范 10 章声明段：enum/struct/interface 均可入命名空间）
+enum Color: int
+{
+    case Red = 1;
+    case Green = 2;
+}
+
+struct Point
+{
+    public f64 $x;
+    public f64 $y;
+}

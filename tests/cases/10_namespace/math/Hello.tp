@@ -1,0 +1,7 @@
+namespace math;
+
+// 查找顺序 3（规范 10）：当前命名空间与 use 都没有 greet 时，落到全局命名空间
+function hello(): string
+{
+    return greet() + " from math";
+}

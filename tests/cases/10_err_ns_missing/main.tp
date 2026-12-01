@@ -1,0 +1,3 @@
+// expect-error: namespace mapping mismatch
+// 规范 10 章常见错误：文件在 lib/ 下但未声明 namespace → 缺失
+function main(): void {}

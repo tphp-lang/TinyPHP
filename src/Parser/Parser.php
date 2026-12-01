@@ -95,7 +95,7 @@ final class Parser
         return $this->fileNs !== '' ? $this->fileNs . '\\' . $name : $name;
     }
 
-    /** 函数名：内置豁免 → use function 表 → 当前 ns 前缀。 */
+    /** 函数名：内置豁免 → use function 表 → use 类表（裸构造 Point(...) ≡ new，规范 17）→ 当前 ns 前缀。 */
     public function resolveFunctionName(string $name): string
     {
         if (in_array($name, ['println', 'print', 'printf', 'error', 'strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)
@@ -105,10 +105,13 @@ final class Parser
         if (isset($this->functionImports[$name])) {
             return $this->functionImports[$name];
         }
+        if (isset($this->classImports[$name])) {
+            return $this->classImports[$name]; // use 类导入的别名：裸构造调用按类解析
+        }
         return $this->fileNs !== '' ? $this->fileNs . '\\' . $name : $name;
     }
 
-    /** 常量名：use const 表 → 当前 ns 前缀。 */
+    /** 常量名：use const 表 → use 类表（Point{...} struct 字面量按类解析，规范 17）→ 当前 ns 前缀。 */
     public function resolveConstName(string $name): string
     {
         if (str_contains($name, '\\')) {
@@ -116,6 +119,9 @@ final class Parser
         }
         if (isset($this->constImports[$name])) {
             return $this->constImports[$name];
+        }
+        if (isset($this->classImports[$name])) {
+            return $this->classImports[$name]; // use 类导入的别名：Point{x...} 字面量按类解析
         }
         return $this->fileNs !== '' ? $this->fileNs . '\\' . $name : $name;
     }

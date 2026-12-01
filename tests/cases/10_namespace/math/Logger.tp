@@ -1,0 +1,10 @@
+namespace math;
+
+// main.tp 不经 use 导入，用全名 math\Logger 直接使用（规范 10「全名直接使用」）
+class Logger
+{
+    public function log(string $msg): void
+    {
+        println("[log] " + $msg);
+    }
+}

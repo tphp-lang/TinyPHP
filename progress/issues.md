@@ -5,7 +5,7 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-12-01（常量规范复检：首字母/覆盖收窄/类常量数组/#5、`static::` 延迟绑定全部落地）
+> 更新：2026-12-01（续三：10 命名空间用例落地，R28 Parser 裸名别名解析修复）
 
 ## P1 — 当前阶段内
 
@@ -78,3 +78,4 @@
 | R25 | **常量名首字母大写未校验**（规范 07/12 章）：类常量与函数级常量 `public name = 1`、`const count = 1` 均编译通过 | `registerClassConst` 与 `LocalConstStmt` 分支各加首字母判定（`mb_strtolower($f) === $f && mb_strtoupper($f) !== $f`）；用例 `12_err_const_lowername`、`12_err_localconst_lowername` | 2026-12-01（`6103633`） |
 | R26 | **覆盖常量可见性可收窄**（规范 12/13 章）：子类 `private` 覆盖父类 `public`、实现类 `private` 覆盖接口常量均编译通过 | `checkConstOverride` 加 `$vis` 参数 + `visRank`（private 0/protected 1/default 2）比对；`validateImplements` 接口常量循环要求 `public`；用例 `12_err_const_vis_narrow`、`13_err_const_vis_narrow` | 2026-12-01（`6103633`） |
 | R27 | **`static::` 延迟静态绑定未实现**（规范 12 章）：`static::CONST` / `static::method()` 一律按定义处解析，子类覆盖不生效 | Parser `KwSelf/KwParent` 扩为含 `KwStatic`；Checker `resolveStaticClass('static')` 返回当前类（类外/闭包报错）+ `markLsbUse` 标记；Gen 静态方法加隐藏形参 `__lsb`、调用点传链、存在覆盖时生成 `switch (__lsb[0])` 分派器（链继续下传）；实例方法经 self 的 vt 链取链；用例 `12_static_lsb` + 2 反例 | 2026-12-01（`6103633`） |
+| R28 | **use 类别名不参与裸名解析**（10_namespace 用例暴露）：`use math\Point;` 后 `Point(...)` 裸构造报 `undefined function 'Point()'`、`Point{...}` 字面量报 `Point is not a struct`——Parser `resolveFunctionName`/`resolveConstName` 只查函数/常量导入表，不查 classImports | 两处各补 classImports 回退（裸构造 ≡ new / struct 字面量按类解析，规范 17）；10_namespace 正例即覆盖 | 2026-12-01（续三） |

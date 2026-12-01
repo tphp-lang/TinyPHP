@@ -713,3 +713,33 @@ AskUserQuestion 两项裁决：
 
 > 注：上一条「仅行尾差异」记录中的 `src/Checker/Checker.php` 已因本次翻译产生真实改动并随
 > `552abef` 提交；`runtime/tphp_object.h` 仍为仅行尾差异，未纳入。
+
+
+## 2026-12-01（续三：10 命名空间用例落地——run.php 多文件支持 + Parser 裸名别名解析修复）
+
+### 落地内容（待办③，阶段 9 唯一缺口章补齐）
+
+1. ✅ **tests/run.php 支持多文件用例**：casesDir 下子目录 = 一个多文件用例（命名空间场景）。
+   递归收集全部 .tp 作输入（入口由 Builder 自动探测 = 含 function main 的文件）；expected /
+   expect-error / expect-panic 从子目录 main.tp 头部提取；缺 main.tp 的目录 SKIP。
+2. ✅ **正例 `10_namespace/`**（规范 10 章全形态）：use 单个导入、分组导入 `use math\{Color, Point}`、
+   use function 单个+分组别名（addAll as total 内部相对引用 + 可变参数）、use const 同名常量
+   别名区分（math\PI vs geo\PI）、全名直接使用 `new math\Logger()`、查找顺序 3（math 内函数调
+   全局 greet()）、命名空间内 enum/struct。
+3. ✅ **4 个反例**：映射不一致（10_err_ns_mismatch）、缺失（10_err_ns_missing）、根目录声明
+   namespace（10_err_ns_root，含 2 文件以触发映射校验——单文件编译跳过校验）、use 缺失类型
+   （10_err_use_missing，实际报文 `undefined class`）。
+4. ✅ **修 Parser 裸名解析缺口（R28）**：`resolveFunctionName` / `resolveConstName` 补 classImports
+   回退——use 类别名参与的 `Point(...)` 裸构造（≡ new，规范 17）与 `Point{...}` struct 字面量
+   原本只查函数/常量导入表而报 undefined。同名常量/函数导入优先级不变。
+5. ✅ struct 无 __construct 时用字面量 `Point{x: 1.5, y: 2.5}`（位置形式与带构造器裸调用已有
+   03_struct 用例覆盖）。
+
+### 测试基线（2026-12-01 续三）
+
+`tests/run.php` → **82/82**（+5：10_namespace、3 个映射反例、use 缺失反例）、cross 5/5、
+dot 7/7 全绿；`php -l` Parser.php / run.php 过。
+
+### 下次开工
+
+待办④：legacy 语义用例改写 + examples 03/04 重建（注意旧类常量形式迁移）。

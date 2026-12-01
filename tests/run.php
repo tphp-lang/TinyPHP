@@ -10,6 +10,10 @@ declare(strict_types=1);
  * `// expect-panic: <子串>` 表示期望运行时 panic（退出码 1，stderr 含该子串，
  *   不做 mem-stats 断言——panic 直接 exit(1) 不打印统计）。
  *
+ * 多文件用例（命名空间，规范 10 章）：tests/cases/<name>/ 目录，入口必须为
+ * `<name>/main.tp`（全局命名空间，expect 块写在其头部）；目录下其余 .tp 按命名空间
+ * 组织在子目录中，全部作为输入交给编译器（入口由 Builder 自动探测）。
+ *
  * 用法：php tests/run.php [用例名过滤]
  */
 
@@ -28,6 +32,39 @@ foreach (glob($casesDir . '/*.tp') ?: [] as $file) {
         continue;
     }
     $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file)];
+}
+
+/** 递归收集目录下全部 .tp 文件（多文件用例输入）。 @return list<string> */
+function collectTpFiles(string $dir): array
+{
+    $out = [];
+    foreach (glob($dir . '/*.tp') ?: [] as $f) {
+        $out[] = $f;
+    }
+    foreach (glob($dir . '/*', GLOB_ONLYDIR) ?: [] as $sub) {
+        foreach (collectTpFiles($sub) as $f) {
+            $out[] = $f;
+        }
+    }
+    return $out;
+}
+
+foreach (glob($casesDir . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
+    $name = basename($dir);
+    if ($filter !== null && !str_contains($name, $filter)) {
+        continue;
+    }
+    $main = $dir . '/main.tp';
+    if (!is_file($main)) {
+        echo "SKIP {$name}（多文件用例目录缺少入口 main.tp）\n";
+        continue;
+    }
+    $cases[$name] = [
+        'expected' => extractExpected($main),
+        'inputs' => collectTpFiles($dir),
+        'expectError' => extractExpectError($main),
+        'expectPanic' => extractExpectPanic($main),
+    ];
 }
 
 /** 提取文件头 `// expect-panic: <子串>`（期望运行时 panic：退出码 1）。 */
