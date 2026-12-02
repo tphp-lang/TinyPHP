@@ -14,6 +14,9 @@
 > type/closure/function/memory/not-doing，phpc.md/package.md 删除，analysis.md 历史存档横幅）、
 > runtime 死代码清理（#18：cmem 统计 + tphp_str_c）、R34 内联临时取属性泄漏修复
 > （genPropFetch 补 rcHoist + 用例 12_inline_prop）。**96/5/7 全绿，十个阶段全部完成。**
+> 2026-12-02：**维护批次**——#31 嵌套闭包修复（pendingClosures 收集，thunk 定义提升到文件作用域，
+> 用例 03_closure_nested）+ #33 heredoc 按用户裁决「删实现（严格按规范）」（Scanner 报错+跳体恢复，
+> TokenKind/Parser/文档同步，反例 06_err_heredoc/06_err_nowdoc）。**99/5/7 全绿。**
 
 ## 已完成：阶段 10 — 文档同步与收尾（2026-12-01）
 

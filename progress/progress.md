@@ -1,9 +1,8 @@
 ﻿# 进度总览
 
-> 更新于 2026-12-01（续六）（**阶段 10 完成——十个阶段全部完成**：README/doc 全量重写对齐
-> TinyPHPGrammar 17 章、phpc.md/package.md 删除、runtime 死代码清理（#18）、
-> R34 内联临时取属性泄漏修复。run 96 / cross 5 / dot 7 全绿。
-> 详见 [tasks.md](tasks.md) 与 [log.md](log.md) 续六）
+> 更新于 2026-12-02（**维护批次**：十个阶段于 2026-12-01 全部完成后，进入维护态——
+> #31 嵌套闭包修复（thunk 定义提升到文件作用域）+ #33 heredoc 按用户裁决「删实现（严格按规范）」；
+> run 99 / cross 5 / dot 7 全绿。详见 [tasks.md](tasks.md) 与 [log.md](log.md)）
 > 分支：`main`（提交直接落在 main）
 
 ## 阶段状态
@@ -26,7 +25,7 @@
 
 | 命令 | 结果 |
 | :--- | :--- |
-| `tests/run.php` | **96 通过 / 0 失败**（2026-12-01 续六：阶段 10 收官，含 leaks=0） |
+| `tests/run.php` | **99 通过 / 0 失败**（2026-12-02：+3 用例 03_closure_nested / 06_err_heredoc / 06_err_nowdoc，含 leaks=0） |
 | `tests/cross.php` | 5 通过 / 0 失败 |
 | `tests/dot.php` | 7 通过 / 0 失败 |
 

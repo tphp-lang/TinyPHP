@@ -19,7 +19,6 @@ enum TokenKind
     case FloatLit;
     case StrLit;      // '...' 单引号，原始内容
     case DStrLit;     // "..." 双引号，原始内容（可能含插值）
-    case NowdocLit;   // <<<'EOT' nowdoc，原文内容（无转义、无插值）
     case BacktickChar; // `x` 反引号字符字面量（match 范围模式，规范 09 章）
     case Ident;       // 名字（函数/类/类型别名 c.*）
     case Var;         // $name

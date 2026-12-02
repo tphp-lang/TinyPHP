@@ -1,0 +1,55 @@
+// 规范 04 章：嵌套闭包——内层 thunk 定义提升到文件作用域（issues #31）
+// expect:
+// 210
+// 11
+// 15
+// 25
+// deep nest
+
+function main(): void
+{
+    // 三层嵌套：每层把值经参数传入内层（捕获仅限直接外层，规范门控）
+    $a = fn(int $x): int => {
+        $b = fn(int $y): int => {
+            $c = fn(int $z): int => $z + 100;
+            return $c($y);
+        };
+        return $b($x) * 2;
+    };
+    println($a(5));
+
+    // 内层箭头闭包按值捕获直接外层闭包的局部
+    $mk = fn(): int => {
+        $n = 10;
+        $get = fn(): int => $n + 1;
+        return $get();
+    };
+    println($mk());
+
+    // 内层 function 闭包 use 捕获直接外层闭包的局部
+    $mk2 = fn(): int => {
+        $v = 5;
+        $f = function () use ($v): int {
+            return $v * 3;
+        };
+        return $f();
+    };
+    println($mk2());
+
+    // 循环体内创建嵌套闭包
+    $t = 0;
+    for (0..1 as $i) {
+        $mul = $i + 2;
+        $wrap = fn(): int => 5 * $mul;
+        $t += $wrap();
+    }
+    println($t);
+
+    // 嵌套闭包按值捕获堆值（string）——环境 dtor 路径
+    $mk3 = fn(): string => {
+        $s = " nest";
+        $f = fn(): string => "deep" + $s;
+        return $f();
+    };
+    println($mk3());
+}

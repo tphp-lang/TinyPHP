@@ -1,0 +1,9 @@
+// expect-error: heredoc/nowdoc is not supported
+// 规范 06 章未定义 nowdoc（<<<'EOT'）：报错并跳过体恢复
+function main(): void
+{
+    $s = <<<'EOT'
+raw text
+EOT;
+    println($s);
+}

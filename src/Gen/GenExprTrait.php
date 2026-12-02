@@ -2076,7 +2076,7 @@ trait GenExprTrait
             $call = Names::fn($e->name) . '(' . implode(', ', $argsC) . ')';
             $body = $sig['ret'] === Type::I_VOID ? $call . ';' : 'return (' . $retC . ')(' . $call . ');';
             $this->sections['protos'] .= 'static ' . $retC . ' ' . $sym . '(' . $plist . ");\n";
-            $this->sections['closures'] .= 'static ' . $retC . ' ' . $sym . '(' . $plist . ")\n{\n    (void)__env;\n    " . $body . "\n}\n\n";
+            $this->pendingClosures[] = 'static ' . $retC . ' ' . $sym . '(' . $plist . ")\n{\n    (void)__env;\n    " . $body . "\n}\n\n";
         }
         return '(Callable){ (void *)' . $sym . ', (void *)0 }';
     }

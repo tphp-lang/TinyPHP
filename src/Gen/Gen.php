@@ -79,6 +79,7 @@ final class Gen
         $this->emitTypes($decls);
         $this->emitProtos($decls);
         $this->emitBodies($decls);
+        $this->flushClosures(); // 嵌套闭包的 thunk/dtor 收集在 pendingClosures，此处统一落位
         if (!$this->noMain) {
             $this->emitMain();
             if ($this->memStats) {

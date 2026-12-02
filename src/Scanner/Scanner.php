@@ -93,89 +93,59 @@ final class Scanner
     }
 
     /**
-     * Heredoc / Nowdoc（<<<Label / <<<'Label'）。
-     * 内容自下一行起，到 `Label;` 结束行结束——结束标识必须顶格独占一行
-     * （从行首开始，前后不能衔接任何空白和字符），且标识后紧跟分号
-     * （规范 06 章 EOF 规则 1/3）；
-     * heredoc → DStrLit（支持插值），nowdoc → NowdocLit（原文，无转义处理）。
+     * heredoc/nowdoc（<<<EOT / <<<'EOT'）不支持（规范 06 章未定义该形态）。
+     * 报错后跳过整个 heredoc 体到顶格 `Label;` 结束行，产出空字符串字面量 +
+     * 归还分号，让解析以 `$x = "";` 形态继续（单次报错、无级联）。
      */
     private function scanHeredoc(Pos $start): void
     {
+        $this->error('heredoc/nowdoc is not supported (spec 06); use an interpolated string instead');
+        // 读取结束标签（容忍 <<<'EOT' / <<"EOT" 引号形式），用于跳过 heredoc 体
         $label = '';
         while (!$this->eof() && (ctype_alpha($this->peek()) || $this->peek() === '_')) {
             $label .= $this->step();
         }
-        $nowdoc = false;
-        if ($this->peek() === "'") {
-            $this->step();
+        if ($label !== '' && ($this->peek() === "'" || $this->peek() === '"')) {
+            $quote = $this->step();
             $label = '';
             while (!$this->eof() && (ctype_alpha($this->peek()) || $this->peek() === '_')) {
                 $label .= $this->step();
             }
-            if ($this->peek() !== "'") {
-                $this->error("nowdoc missing closing quote: <<<'{$label}");
-                return;
+            if (!$this->eof() && $this->peek() === $quote) {
+                $this->step();
             }
-            $this->step();
-            $nowdoc = true;
-        } elseif ($this->peek() === '"') {
-            $this->step(); // <<"Label" 形式 = heredoc
         }
         if ($label === '') {
-            $this->error('heredoc missing label: expected an identifier after <<<');
-            return;
+            return; // 标签无法识别：已报错，交由后续扫描继续
         }
-        // 开标签行剩余内容必须为空白
-        while (!$this->eof() && ($this->peek() === ' ' || $this->peek() === "\t" || $this->peek() === "\r")) {
+        // 开标签行剩余内容跳到行尾
+        while (!$this->eof() && $this->peek() !== "\n") {
             $this->step();
         }
-        if (!$this->eof() && $this->peek() !== "\n") {
-            $this->error('only whitespace allowed at end of heredoc opening label line');
-            return;
-        }
         if (!$this->eof()) {
-            $this->step(); // 行尾
+            $this->step();
         }
-        // 收集行直到 `label;` 结束行：结束标识必须行首顶格、独占一行，
-        // 标识后紧跟分号（规范 06 章 EOF 规则 1/3）；形似但不合规的结束行报错。
-        $lines = [];
-        $closed = false;
+        // 逐行跳过直到顶格 `label;` 结束行；形似结束行（缩进/缺分号）也按结束行恢复
         while (!$this->eof()) {
-            $linePos = $this->here();
             $lineStart = $this->i;
             while (!$this->eof() && $this->peek() !== "\n") {
                 $this->step();
             }
             $line = rtrim(substr($this->src, $lineStart, $this->i - $lineStart), "\r");
             if (!$this->eof()) {
-                $this->step(); // 行尾
+                $this->step();
             }
             if ($line === $label . ';') {
-                $closed = true;
                 break;
             }
-            // 形似结束行（缩进 / 分号前有空白 / 缺分号 / 结束行后带其他内容）→ 报错
             $bare = ltrim($line);
-            if (str_starts_with($bare, $label)) {
-                $rest = substr($bare, strlen($label));
-                if (preg_match('/^[ \t]*$/', $rest) === 1 || preg_match('/^[ \t]*;/', $rest) === 1) {
-                    $this->errors->add(
-                        "heredoc ending label must start at column 1 on its own line, immediately followed by a semicolon (expected '{$label};')",
-                        $linePos,
-                    );
-                    $closed = true; // 按结束行恢复，避免级联解析错误
-                    break;
-                }
+            if (str_starts_with($bare, $label)
+                && preg_match('/^[ \t]*;?[ \t]*$/', substr($bare, strlen($label))) === 1) {
+                break;
             }
-            $lines[] = $line;
         }
-        if (!$closed) {
-            $this->error("unterminated heredoc: missing {$label} ending line");
-            return;
-        }
-        // 先内容（pos = 开标签处），后结束行的 `;`（归还给语句层）
-        $content = implode("\n", $lines);
-        $this->tokens[] = new Token($nowdoc ? TokenKind::NowdocLit : TokenKind::DStrLit, $content, $start);
+        // 空字符串字面量 + 结束行的分号归还语句层
+        $this->tokens[] = new Token(TokenKind::StrLit, '', $start);
         $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
     }
 
@@ -429,7 +399,7 @@ final class Scanner
         if ($c === '<' && $c2 === '<' && $c3 === '<') {
             $this->step(); // 第二个 <
             $this->step(); // 第三个 <
-            $this->scanHeredoc($start);
+            $this->scanHeredoc($start); // 不支持（规范 06 章未定义）：报错 + 跳体恢复
             return;
         }
         if ($c === '#') {

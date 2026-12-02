@@ -869,3 +869,44 @@ runtime 死代码清理（#18）、P3 边缘项顺手处理。
 
 顺带刷新 #13/#15/#16 的过期处理时机标注（阶段 10 已完成，不再挂"阶段 10"）。
 无代码改动，96/5/7 基线不变。
+
+## 2026-12-02（维护批次：#31 嵌套闭包修复 + #33 heredoc 删除）
+
+### 用户裁决
+
+项目十个阶段已全部完成，AskUserQuestion 确认下一步：
+1. **修 #31 嵌套闭包**（修复方向已定：内层 thunk 定义提升到文件作用域）
+2. **#33 heredoc 去留** → **「删实现（严格按规范）」**（沿用匿名类/phpc 等规范外即删先例）
+
+### #31 嵌套闭包 C 编译失败（修复）
+
+- **根因**：闭包字面量出现在另一闭包体内时，内层 thunk/env dtor/box dtor/具名函数适配器
+  定义直接 `sections['closures'] .=`，而外层 thunk 体正流式写入同一缓冲（genClosureExpr
+  设 cur='closures' 后逐语句 w()）→ 内层定义落进外层函数体内 → TCC
+  `function without file scope cannot be static`
+- **修复**（Gen 侧，Checker 门控不变）：
+  - 新增 `pendingClosures` 收集列表 + `flushClosures()`（Gen::generate 在 emitBodies 后统一落位）
+  - genClosureExpr：env dtor 与 thunk 体改为收集——thunk 体先 save/clear `sections['closures']`
+    再流式生成（嵌套内层闭包在同一缓冲内完整生成并收集，互不嵌套），完成后整段文本进
+    `pendingClosures`；box dtor（genBoxDecl）与具名函数适配器（genNamedFnAdapter）同步改收集
+  - 语义不变：原型仍在 protos 节，C 对定义顺序不敏感；捕获门控（仅直接外层、byRef 仅函数层）
+    维持 closure.md §4 既有规则
+- 用例 `03_closure_nested`：三层深度 / 内层按值捕获直接外层 / function 闭包 use 捕获 /
+  循环体内创建 / 嵌套捕获堆值（string）走环境 dtor，leaks=0
+
+### #33 heredoc/nowdoc 删除（用户裁决「删实现」）
+
+- Scanner `scanHeredoc` 重写为拒绝路径：报错
+  `heredoc/nowdoc is not supported (spec 06); use an interpolated string instead`，
+  跳过整个 heredoc 体到顶格 `Label;` 结束行，产出空字符串字面量 + 归还分号
+  （`$s = <<<EOT ... EOT;` 恢复为 `$s = "";` 形态解析——单次报错、无级联）
+- `TokenKind::NowdocLit` 与 Parser 对应分支删除；双引号 DStrLit 通道不受影响
+- 反例 `06_err_heredoc`（插值形式）、`06_err_nowdoc`（原文形式）
+- 文档：not-doing.md 新增 heredoc/nowdoc 小节（理由 + 替代写法 + 重启评估条件）；
+  grammar.md 词法节同步（`<<<` 不支持）
+- refactor-plan.md / analysis.md 中的 heredoc 字样为历史记录，不改
+
+### 测试基线（2026-12-02）
+
+- `tests/run.php` → **99/99**、`cross.php` → 5/5、`dot.php` → 7/7（+3 用例，含 leaks=0）
+- issues.md：#31 → R36、#33 → R37 移已解决区；P3 余 #2/#13/#14/#15/#16/#17/#19/#20/#21/#32

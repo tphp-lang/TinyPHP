@@ -5,14 +5,13 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-12-01（阶段 10 完成 + 未修项入账：README/doc 全量重写对齐 17 章、phpc.md/package.md 删除、
-> runtime 死代码清理（#18）、R34 内联临时取属性泄漏修复——96/5/7 全绿，**十个阶段全部完成**；
-> 新入账 P3：#31 嵌套闭包、#32 立即调用链、#33 heredoc 规范疑点）
+> 更新：2026-12-02（#31 嵌套闭包修复、#33 heredoc 按「严格按规范」裁决删除——99/5/7 全绿；
+> 此前 2026-12-01 阶段 10 完成 + 未修项入账）
 
 ## P1 — 当前阶段内
 
-> 阶段 9 已完成（2026-12-01 续五，95/5/7 全绿）。P1 当前无阻塞项——下次进入阶段 10（文档同步 +
-> runtime 死代码清理），见 P2 #12 与 P3 #18。
+> **十个阶段已全部完成（2026-12-01）**，项目进入维护态。2026-12-02：#31 修复关闭、
+> #33 按「严格按规范」删除关闭。P1 无阻塞项——余量仅 P3 边缘项。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
@@ -45,9 +44,7 @@
 | 20 | `for (; cond; post)` 空初始化段：当前落到通用「意外的 Token」报错（parseFor 初始化段必须是声明） | 规范 09 章未定义该形态，体验问题 | 待规范定稿 |
 | 21 | `INT_MIN / -1` 整数除法溢出：C 下 UB/硬件异常，当前仅有除零检查（规范只要求除零 panic） | 极边缘边界 | 待定（可在阶段 8 一并评估） |
 | 2 | 接口 `?->` 接收者暂报错（itab 胖指针收窄的空安全访问未实现）；struct ?-> 走可空值类型路径不受影响。反例 13_err_iface_nullsafe 固定行为 | 表达力缺口，有明确报错 | 待规范/需求拉动再实现 |
-| 31 | **嵌套闭包 C 编译失败**（阶段 10 写 closure.md 时实测确认）：闭包字面量出现在另一闭包体内前端接受，但内层 thunk 定义生成在外层 thunk 函数体内 → `function without file scope cannot be static`。过渡写法（内层提升为全局函数/静态方法）已文档化 [closure.md](../doc/closure.md) §6 | 已知限制（有报错、有文档） | 修复方向明确：内层 thunk 定义提升到文件作用域；待排期 |
 | 32 | **`(expr)(args)` 立即调用链不支持**（阶段 10 实测确认）：`println((make())())` 报解析错 `expected ')', got '('`——括号表达式结果无法立即再调用，需变量中转（`$f = make(); $f()`）。规范未定义该形态 | 表达力缺口（解析报错清晰） | 待规范定稿 |
-| 33 | **heredoc/nowdoc 规范符合性疑点**：Scanner 完整支持 `<<<EOT`（插值）/`<<<'EOT'`（原文），但规范 06 章已无此节（2026-11-27 时规范有、后修订删除）。「严格按规范」裁决下应删，或规范恢复——待规范定稿/用户裁决 | 规范与实现不一致（能力多出） | 待规范定稿/用户裁决 |
 
 ## 已解决（留痕）
 
@@ -88,3 +85,5 @@
 | R33 | **#6 边界反例固定**：in 对 struct 元素数组 / 可空·接口元素数组、for 遍历可空元素数组（实现已有报错，补反例防回归）；顺带确认元素可空数组须写 `(?int)[]`（`?int[]` 是可空数组，规范 14 章括号消歧） | 反例 16_err_in_struct、16_err_in_nullable、09_err_for_nullable | 2026-12-01（续五） |
 | R34 | **内联临时对象取属性泄漏**（P3 #30）：`(new User())->name` 新鲜接收者不释放——genPropFetch 缺 rcHoist（genMethodCall 有同规则） | genPropFetch 补新鲜堆值接收者 hoist；用例 12_inline_prop | 2026-12-01（阶段 10） |
 | R35 | **#18 runtime 死代码**：cmem 统计（tphp_mem_track_cmem 零调用方，phpc 删除后残留）、tphp_str_c 无调用方 | runtime 两处删除；--mem-stats 输出去掉 cmem 字段（run.php 过滤按 mem: 前缀不受影响） | 2026-12-01（阶段 10） |
+| R36 | **#31 嵌套闭包 C 编译失败**：闭包字面量出现在另一闭包体内时，内层 thunk/env dtor/box dtor/具名函数适配器定义直接追加到 `sections['closures']`，而外层 thunk 体正流式写入同一缓冲 → 内层定义落进外层函数体内 → TCC `function without file scope cannot be static` | 新增 `pendingClosures` 收集列表：thunk 体改为写独立缓冲（save/clear/restore），完成后的全部闭包节文本统一在 `generate()` 尾部 `flushClosures()` 落位；用例 `03_closure_nested`（三层深度/use 捕获/循环内创建/堆值 dtor） | 2026-12-02 |
+| R37 | **#33 heredoc/nowdoc 实现超出规范**：Scanner 完整支持 `<<<EOT`（插值）/`<<<'EOT'`（原文），但规范 06 章修订后已无此节 | **用户裁决「删实现（严格按规范）」**：scanHeredoc 改为报错 `heredoc/nowdoc is not supported (spec 06)` + 跳过整个 heredoc 体恢复（产出空字符串字面量 + 归还分号，单次报错无级联）；TokenKind.NowdocLit 与 Parser 分支删除；反例 `06_err_heredoc`/`06_err_nowdoc`；not-doing.md 与 grammar.md 同步 | 2026-12-02 |

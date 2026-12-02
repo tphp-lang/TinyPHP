@@ -32,7 +32,22 @@ trait GenClosureTrait
     /** 当前闭包的 C 变量名（thunk 的 env 参数名；与用户名隔离用双下划线前缀）。 */
     private const ENV_PARAM = '__env';
 
+    /**
+     * 已完成的闭包节文本（thunk/env dtor/box dtor/具名函数适配器定义）。
+     * 统一在 generate() 尾部冲入 closures 节——嵌套闭包若直接追加到当前缓冲，
+     * 内层定义会落进外层 thunk 函数体内（C 不允许函数内定义 static 函数）。
+     * @var list<string>
+     */
+    private array $pendingClosures = [];
+
     // ------------------------------------------------------------------ 变量重映射
+
+    /** 生成收尾：把收集到的完整闭包节文本冲入 closures 节（Gen::generate 在 emitBodies 后调用）。 */
+    private function flushClosures(): void
+    {
+        $this->sections['closures'] .= implode('', $this->pendingClosures);
+        $this->pendingClosures = [];
+    }
 
     /** 闭包捕获 / 盒子变量的 C 读取文本；null = 普通变量。 */
     private function capLookup(string $phpName): ?string
@@ -85,7 +100,7 @@ trait GenClosureTrait
                 $body .= '    ' . $this->rcUnrefText('e->' . $fname, $c['type']) . ";\n";
             }
             $this->sections['protos'] .= 'static void ' . $dtor . '(void *p);' . "\n";
-            $this->sections['closures'] .= "static void " . $dtor . "(void *p)\n{\n" . $body . "}\n\n";
+            $this->pendingClosures[] = "static void " . $dtor . "(void *p)\n{\n" . $body . "}\n\n";
         }
 
         // 3) thunk 原型 → protos；定义在遍历到闭包体时写入 closures 节
@@ -117,6 +132,10 @@ trait GenClosureTrait
         }
         $this->capCtx[] = ['env' => $envName, 'map' => $map];
 
+        // thunk 体写入独立缓冲：生成过程中嵌套的内层闭包（完整 thunk 定义）收进
+        // pendingClosures，不落进本缓冲——本缓冲完成后也整体进 pendingClosures
+        $savedClosures = $this->sections['closures'];
+        $this->sections['closures'] = '';
         $this->sections['closures'] .= 'static ' . $retC . ' ' . $thunk . '(' . $plist . ")\n{\n";
         $this->cur = 'closures'; // thunk 体写入 closures 节（w() 按当前节落笔）
         $this->curFile = $e->pos?->file ?? '';
@@ -151,6 +170,8 @@ trait GenClosureTrait
         $this->rcCleanupReturn();
         $this->emitFallbackReturn($e->sig['ret']);
         $this->sections['closures'] .= "}\n\n";
+        $this->pendingClosures[] = $this->sections['closures'];
+        $this->sections['closures'] = $savedClosures;
         $this->capCtx = $savedCtx;
         $this->rcScopes = $savedScopes;
         $this->rcStmtReleases = $savedReleases;
@@ -240,7 +261,7 @@ trait GenClosureTrait
                 $this->rcUnrefText('__X__', $type),
             );
             $this->sections['protos'] .= 'static void ' . $dtor . '(void *p);' . "\n";
-            $this->sections['closures'] .= "static void " . $dtor . "(void *p)\n{\n    " . $unref . ";\n}\n\n";
+            $this->pendingClosures[] = "static void " . $dtor . "(void *p)\n{\n    " . $unref . ";\n}\n\n";
         }
         $lines[] = $ct . '* ' . $box . ' = (' . $ct . '*)tphp_env_alloc(sizeof(' . $ct . '), ' . $dtor . ');';
         return $lines;
