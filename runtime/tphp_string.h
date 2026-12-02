@@ -27,7 +27,8 @@ typedef struct {
 
 static void tphp_panic(const char *msg)
 {
-    fprintf(stderr, "TinyPHP runtime error: %s\n", msg);
+    /* 统一 panic 风格（规范 15 章：panic: <msg> + exit(1)，与 tphp_err_uncaught 一致） */
+    fprintf(stderr, "panic: %s\n", msg);
     exit(1);
 }
 

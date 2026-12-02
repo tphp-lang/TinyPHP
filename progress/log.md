@@ -991,3 +991,50 @@ AskUserQuestion 确认走「验收清单打勾收官」。
 - 余 5 项（#4 err 常量、#14 for 遮蔽、#17 分隔符、#19 panic 格式、#32 立即调用链）
   **全部待规范定稿**——按硬约束「实现严格遵循 TinyPHPGrammar」，需规范先定稿再落地
 - 项目进入维护态：有新需求或规范定稿时再推进
+
+## 2026-12-02（续四：余 5 项按用户裁决全部关闭——台账清空）
+
+### 用户裁决（AskUserQuestion + 直接指示）
+
+1. **#4**：`err` 常量改为 **`ERR` 保留**，规范同步更新
+2. **#14**：**维持现状**（循环局部新变量遮蔽外层），规范补语义说明
+3. **#17**：**支持** `1_000` 数字分隔符，规范同步
+4. **#19**：经询问后裁决 **`panic:` 前缀**（推荐方案：与规范 15 章自带示例一致）
+5. **#32**：经澄清后裁决 **规范写明不支持链式**——用户原以为「变量中转」也无规范支持，
+   实测规范 04 章「函数返回值」有 `$double = createMultiplier(2); $double(5)` 示例
+   （变量中转本来就有规范支持），真正未定义的只有 `(make())(5)` 链式形态
+
+### 实现改动（TinyPHP 仓库）
+
+1. **#4 `err`→`ERR` + 顺带修注入条件反转 bug（R43）**：
+   - **发现既有 bug**：Checker 形式一(?T)传 `true` 注入 / 形式二(!T)传 `false` 不注入，
+     而 Gen 只在形式二（genOrExpr）生成 `const String err`——两边正好相反，`err`
+     **从未真正可用**（形式一读→未声明 C 变量；形式二读→undefined name），无用例覆盖过
+   - 修复：checkOr 传参交换（形式一 false / 形式二 true——语义也对：空值不是错误无消息）
+     + 注入 `consts['ERR']` + Gen 生成 `const String ERR`
+   - 规范 15 章形式二补 ERR 说明（仅 `!T` 块内，附示例）；用例 `06_err_const`
+     （含链式转译读 ERR：`failing() or { error("caught: " + ERR) }`）
+2. **#17 `1_000` 支持（R45）**：Scanner 新增 `takeDigits`——`_` 必须夹在两个合法数字
+   字符之间（`prevOk && nextOk` 校验，非法报错 `digit separator _ must sit between two
+   digits` 并吞掉恢复）；十进制/hex/bin/oct/小数/指数六处 takeWhile 替换；emit 前
+   `str_replace('_','')` 剥离再交 Parser。规范 05 章新增「数字字面量」小节（进制前缀 +
+   分隔符规则）。用例 `02_numsep`（7 断言）、`02_err_numsep_end`、`02_err_numsep_double`
+3. **#19 `panic:` 前缀（R46）**：`tphp_panic` 输出 `TinyPHP runtime error: %s` →
+   `panic: %s`（`tphp_err_uncaught` 本就是 `panic:`，两路统一）+ exit(1)；
+   expect-panic 子串匹配消息内容（`integer overflow` 等）不受前缀影响，用例零改动；
+   规范 15 章新增「panic 输出格式」小节定稿，待定事项仅留堆栈样式
+
+### 规范改动（TinyPHPGrammar 仓库，5 处）
+
+| 章 | 改动 |
+| :-- | :-- |
+| 04 函数 | 「函数返回值」示例后补注：不支持对调用/括号表达式结果立即再调用（`(createMultiplier(2))(5)` 编译错误） |
+| 05 基本类型 | 新增「数字字面量」小节：进制前缀 + `_` 分隔符规则（夹在两数字间，`1_`/`1__0` 报错） |
+| 09 控制流 | 「for 条件循环」补推断声明作用域语义（新建变量遮蔽外层、结束后外层不受影响，附示例 `$i = 100 → 100`） |
+| 15 错误处理 | 形式二补 `ERR` 常量说明；新增「panic 输出格式」小节（`panic: <msg>` + exit(1)）；待定事项仅留堆栈样式 |
+
+### 测试基线（2026-12-02 续四）
+
+- `tests/run.php` → **108/108**、`cross.php` → 5/5、`dot.php` → 7/7（+4 用例，含 leaks=0）
+- issues.md：#4/#14/#17/#19/#32 → R43-R47 移已解决区——**P1/P2/P3 全部清空，台账无挂账项**
+- refactor-plan 第六节决策表两条旧记录（panic 格式、数字字面量）更新为定稿结果

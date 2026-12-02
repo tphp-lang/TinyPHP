@@ -1,0 +1,6 @@
+// expect-error: digit separator _ must sit between two digits
+// 规范 05 章：`_` 不能结尾（`1_` 之后必须还有数字）
+function main(): void
+{
+    println(1_);
+}

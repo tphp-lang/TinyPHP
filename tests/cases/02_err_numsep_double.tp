@@ -1,0 +1,6 @@
+// expect-error: digit separator _ must sit between two digits
+// 规范 05 章：`_` 不能连续（`1__0`）
+function main(): void
+{
+    println(1__0);
+}

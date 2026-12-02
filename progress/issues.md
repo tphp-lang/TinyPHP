@@ -25,21 +25,18 @@
 ## P2 — 挂账到明确阶段
 
 > 2026-12-01（续五）：#3/#6/#10/#11 已处置关闭（移已解决区 R29-R33）；#2 反例固定后降级 P3。
-> P2 当前无挂账项——阶段 10 文档债见 #12。
+> 2026-12-02（续四）：#4/#14/#17/#19/#32 五项按用户裁决全部关闭（移已解决区 R43-R47），
+> 规范（TinyPHPGrammar 04/05/09/15 章）同步更新——**台账清空，无挂账项**。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
-| 4 | or{} 内 `err` 常量保留（兼容旧形式），规范 15 章未定义其去留 | 规范符合性疑点 | 待规范定稿 |
 | 12 | ~~`tests/legacy/` 旧用例待按 17 章重建~~ ✅ 2026-12-01（续五）目录已删（git 历史留痕）；~~README/doc 大量旧语法描述、phpc.md/package.md 应删~~ ✅ 阶段 10 完成（README/compiler/grammar/type/closure/function/memory/not-doing 重写，phpc.md/package.md 删除，analysis.md 加历史存档横幅） | ~~文档债~~ 已清偿 | 移已解决区 |
 
 ## P3 — 边缘 / 维护项（顺手处理，不主动排期）
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
-| 14 | for 推断声明初始化 `for ($i = 0; ...)` 在循环作用域新建变量，遮蔽外层同名变量（沿用 MinPHP 行为，规范未定义） | 语义疑点 | 待规范定稿 |
-| 17 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 能力，规范未定稿） | 表达力 | 不做（除非规范定稿） |
-| 19 | panic 输出格式/退出码为规范待定项，当前实现：`panic: msg` + exit(1)（err_uncaught 与 tphp_panic 风格已统一） | 规范符合性 | 待规范定稿 |
-| 32 | **`(expr)(args)` 立即调用链不支持**（阶段 10 实测确认）：`println((make())())` 报解析错 `expected ')', got '('`——括号表达式结果无法立即再调用，需变量中转（`$f = make(); $f()`）。规范未定义该形态 | 表达力缺口（解析报错清晰） | 待规范定稿 |
+| — | **暂无**（2026-12-02 五项关闭后清空） | — | — |
 
 ## 已解决（留痕）
 
@@ -87,3 +84,8 @@
 | R40 | **#16/#20 报错文案**：悬空 `..`（如条件表达式内）与 `for (; cond; post)` 空初始化段均落通用「expected X」文案 | Parser::expect 拦截 DotDot + parsePrimary default 分支 → `range .. may only be used in for range loops and match range patterns (spec 16)`；parseFor 空初始化段专门报错 `for loop initialization must be a declaration (spec 09 ...)` 并按三段恢复；用例 05_err_dangling_range、05_err_for_empty_init | 2026-12-02 |
 | R41 | **#13 collectLabels/rcScopeBegin 人工镜像**：新增块类构造不同步会导致 goto 清理错位，无检测 | genStmt 的 LabelStmt 分支即时断言：预登记深度（curLabelDepths）与实际 RC 作用域深度不符 → internal error；既有 05_goto 及全量用例通过（镜像当前一致） | 2026-12-02 |
 | R42 | **#2 接口 `?->` 未实现**（itab 胖指针收窄的空安全访问）+ **接口值 null 形态潜伏缺陷** | Checker：requireNullSafeReceiver 放行 ?Iface、checkMethodCall 增接口分支（签名查接口 + implsOf 保守集 + 结果 = ?ret）、`?->prop` 专门报错（接口属性是契约）；Gen：genNullSafeMember 接口判空取 `.obj == NULL`、itab 路径尊重 trustedNonNull；**顺带修**：接口是 C 值结构，`return null`（?Iface）/默认值/`$x = null` 三条路径的 `NULL`/裸 `{0}` 统一改为 `(TphpIface){0}`（原生成非法 C，无用例覆盖过）；用例 13_iface_nullsafe、13_err_iface_nullsafe（改为属性反例） | 2026-12-02 |
+| R43 | **#4 or{} 内 `err` 常量去留**（规范未定义）+ **顺带发现注入条件反转 bug**：Checker 形式一(?T)注入/形式二(!T)不注入，而 Gen 只在形式二生成 `const String ERR`——两边正好相反，`err` 从未真正可用（一读即崩，无用例覆盖） | 用户裁决「改为 `ERR` 保留」：checkOr 传参交换（形式一 false/形式二 true）+ 注入 `consts['ERR']` + Gen 生成 `const String ERR`；规范 15 章形式二小节补 ERR 说明（仅 !T 块内，?T 空值无错误消息）；用例 06_err_const（含链式转译读 ERR） | 2026-12-02 |
+| R44 | **#14 for 推断声明作用域语义**（规范未定义） | 用户裁决「维持现状」（循环局部新变量遮蔽外层、与 C `for (int i=0; ...)` 一致）：规范 09 章「for 条件循环」补作用域语义说明 + 示例（`$i = 100; for ($i = 0; ...) → 100`）；实现不动 | 2026-12-02 |
+| R45 | **#17 `1_000` 数字分隔符不支持**（决策表原记「不做」，规范未定稿） | 用户裁决「支持」：Scanner 新增 `takeDigits`（`_` 必须夹在两个合法数字字符之间，非法位置报错吞掉恢复）+ emit 前 `str_replace('_','')` 剥离；十进制/hex/bin/oct/小数/指数全覆盖；规范 05 章新增「数字字面量」小节；用例 02_numsep、02_err_numsep_end、02_err_numsep_double | 2026-12-02 |
+| R46 | **#19 panic 输出格式/退出码**（规范 15 章原列为待定项） | 用户裁决「`panic:` 前缀」（与规范 15 章自带示例 `panic: index out of bounds` 一致）：`tphp_panic` 前缀 `TinyPHP runtime error:` → `panic:`（`tphp_err_uncaught` 本就是 `panic:`，两路统一）+ exit(1)；规范 15 章新增「panic 输出格式」小节定稿，待定事项仅留堆栈样式；expect-panic 子串匹配消息内容不受前缀影响 | 2026-12-02 |
+| R47 | **#32 `(expr)(args)` 立即调用链不支持** | 用户裁决「规范写明不支持」（先核实：规范 04 章「函数返回值」有 `$double = createMultiplier(2); $double(5)` 示例——**变量中转本来就有规范支持**，真正未定义的只有链式形态）：规范 04 章该示例后补注「不支持对调用/括号表达式的结果立即再调用」；实现不动（Parser 在 VarExpr 后识别 `(`） | 2026-12-02 |

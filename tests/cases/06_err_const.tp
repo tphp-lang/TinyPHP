@@ -1,0 +1,31 @@
+// expect:
+// fallback: boom
+// fine
+// outer: caught: boom
+
+// 规范 15 章：形式二（!T 失败兜底）块内提供 ERR 常量（错误消息 string）
+function failing(): !string
+{
+    error("boom");
+}
+
+function ok(): !string
+{
+    return "fine";
+}
+
+// 链式转译：内层捕获读 ERR 换消息再 raise
+function relay(): !string
+{
+    return failing() or { error("caught: " + ERR) };
+}
+
+function main(): void
+{
+    $a = failing() or { "fallback: " + ERR };
+    println($a);
+    $b = ok() or { "unused" };
+    println($b);
+    $c = relay() or { "outer: " + ERR };
+    println($c);
+}

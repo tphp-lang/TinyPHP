@@ -581,7 +581,7 @@ trait GenExprTrait
         $this->rcScopeBegin('orblock');
         $savedReleases = $this->rcStmtReleases;
         $this->rcStmtReleases = [];
-        $this->w('const String err = tphp_err_take();');
+        $this->w('const String ERR = tphp_err_take();');
         $stmts = $e->block;
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
         foreach ($stmts as $stmt) {

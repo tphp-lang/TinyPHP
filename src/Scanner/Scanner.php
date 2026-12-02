@@ -255,27 +255,27 @@ final class Scanner
         if ($this->peek() === '0' && ($this->peek(1) === 'x' || $this->peek(1) === 'X')) {
             $this->step();
             $this->step();
-            if (!$this->takeWhile(fn ($c) => ctype_xdigit($c))) {
+            if (!$this->takeDigits(fn ($c) => ctype_xdigit($c))) {
                 $this->error('invalid hex literal');
             }
         } elseif ($this->peek() === '0' && ($this->peek(1) === 'b' || $this->peek(1) === 'B')) {
             $this->step();
             $this->step();
-            if (!$this->takeWhile(fn ($c) => $c === '0' || $c === '1')) {
+            if (!$this->takeDigits(fn ($c) => $c === '0' || $c === '1')) {
                 $this->error('invalid binary literal');
             }
         } elseif ($this->peek() === '0' && ($this->peek(1) === 'o' || $this->peek(1) === 'O')) {
             $this->step();
             $this->step();
-            if (!$this->takeWhile(fn ($c) => $c >= '0' && $c <= '7')) {
+            if (!$this->takeDigits(fn ($c) => $c >= '0' && $c <= '7')) {
                 $this->error('invalid octal literal');
             }
         } else {
-            $this->takeWhile(fn ($c) => ctype_digit($c));
+            $this->takeDigits(fn ($c) => ctype_digit($c));
             if ($this->peek() === '.' && ctype_digit($this->peek(1))) {
                 $isFloat = true;
                 $this->step();
-                $this->takeWhile(fn ($c) => ctype_digit($c));
+                $this->takeDigits(fn ($c) => ctype_digit($c));
             }
             if ($this->peek() === 'e' || $this->peek() === 'E') {
                 $nxt = $this->peek(1);
@@ -285,7 +285,7 @@ final class Scanner
                     if ($this->peek() === '+' || $this->peek() === '-') {
                         $this->step();
                     }
-                    $this->takeWhile(fn ($c) => ctype_digit($c));
+                    $this->takeDigits(fn ($c) => ctype_digit($c));
                 }
             }
         }
@@ -295,7 +295,37 @@ final class Scanner
             $this->error('letter cannot directly follow a numeric literal');
         }
 
-        $this->emit($isFloat ? TokenKind::FloatLit : TokenKind::IntLit, $start);
+        // 数字分隔符 `_`（规范 05 章）：剥离后再交给 Parser 解析字面量值
+        $lit = str_replace('_', '', substr($this->src, $this->tokStart, $this->i - $this->tokStart));
+        $this->tokens[] = new Token($isFloat ? TokenKind::FloatLit : TokenKind::IntLit, $lit, $start);
+    }
+
+    /**
+     * 数字扫描（支持 `_` 分隔符，规范 05 章 `1_000`）：
+     * `_` 必须夹在两个合法数字字符之间（`1_000` / `0xFF_FF`），位置非法报错并吞掉恢复。
+     * @param callable(string):bool $pred
+     */
+    private function takeDigits(callable $pred): bool
+    {
+        $any = false;
+        while (!$this->eof()) {
+            $c = $this->peek();
+            if ($c === '_') {
+                $prevOk = $this->i > $this->tokStart && $pred($this->src[$this->i - 1]);
+                $nextOk = !$this->eof() && $pred($this->peek(1));
+                if (!$prevOk || !$nextOk) {
+                    $this->error('digit separator _ must sit between two digits');
+                }
+                $this->step(); // 吃掉 _（无论合法与否，避免死循环）
+                continue;
+            }
+            if (!$pred($c)) {
+                break;
+            }
+            $this->step();
+            $any = true;
+        }
+        return $any;
     }
 
     private function scanVar(Pos $start): void

@@ -235,14 +235,14 @@ trait CheckExprTrait
         $ret = $this->checkExpr($e->call);
 
         if ($this->table->isNullable($ret)) {
-            // 形式一：可空值兜底，结果收窄为 T
+            // 形式一：可空值兜底，结果收窄为 T（空值不是错误，块内无 ERR）
             $elem = $this->table->nullableElemOf($ret);
-            $this->checkOrBlock($e, $elem, true);
+            $this->checkOrBlock($e, $elem, false);
             return $elem;
         }
         if ($this->exprMayPanic($e->call)) {
-            // 形式二：!T 失败兜底，结果 = 左侧返回类型
-            $this->checkOrBlock($e, $ret, false);
+            // 形式二：!T 失败兜底，结果 = 左侧返回类型（块内提供 ERR = 错误消息）
+            $this->checkOrBlock($e, $ret, true);
             return $ret;
         }
         $this->error('or left side must be a potentially failing expression (?T value or !T call, spec 15)', $e->pos);
@@ -293,8 +293,8 @@ trait CheckExprTrait
         $this->scope = new Scope($saved, $saved->fn);
         $this->blockDepth++;
         if ($injectErr) {
-            // 兼容保留：err 形式块内可读 err（错误消息 string）——规范 15 章未定义，随规范定稿再定去留
-            $this->scope->consts['err'] = new ConstSymbol('err', Type::I_STRING, null, pos: $e->pos);
+            // 形式二（!T 失败兜底）块内可读 ERR（错误消息 string，规范 15 章）
+            $this->scope->consts['ERR'] = new ConstSymbol('ERR', Type::I_STRING, null, pos: $e->pos);
         }
         $this->checkStmts($e->block);
         $this->blockDepth--;
