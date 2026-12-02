@@ -55,7 +55,7 @@ TinyPHP 的内存安全分两层：**安全核心**（纯 TinyPHP 代码，构�
 ### 可验证性
 
 ```console
-$ php main.php run app.tp --mem-stats
+$ tphp run app.tp --mem-stats
 ...程序输出...
 mem: arrays 17/17 objects 15/15 leaks=0
 ```

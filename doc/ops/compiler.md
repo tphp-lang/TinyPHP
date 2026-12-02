@@ -7,7 +7,7 @@
   |_| |_|_| |_|\__, |_| |_| /_/ \_\_| |_|
                 |___/
 
-用法: php main.php [命令] [file.tp ... | 目录] [选项]
+用法: tphp [命令] [file.tp ... | 目录] [选项]
 
 命令:
   build         编译为可执行文件（默认）
@@ -37,21 +37,21 @@
 ## 命令
 
 ```sh
-php main.php build index.tp             # 单文件（build 为默认，可省略）
-php main.php run index.tp               # 编译并立即运行
+tphp build index.tp             # 单文件（build 为默认，可省略）
+tphp run index.tp               # 编译并立即运行
 
-php main.php build index.tp config.tp ...   # 多文件（其余 *.tp 免 import 直接可见）
-php main.php run .                      # 当前目录递归的全部 *.tp 文件
+tphp build index.tp config.tp ...   # 多文件（其余 *.tp 免 import 直接可见）
+tphp run .                      # 当前目录递归的全部 *.tp 文件
 ```
 
 ## 选项
 
 ```sh
-php main.php build index.tp -o out.exe      # 输出路径（C 源码与产物同目录）
-php main.php build . --emit-c               # 只生成 C 源码（build/ 目录）
-php main.php build index.tp --mem-stats     # 退出打印内存统计（leaks=N）
-php main.php build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl）
-php main.php build main.tp --no-main        # 库模式：不生成 main()，只输出 C 源码
+tphp build index.tp -o out.exe      # 输出路径（C 源码与产物同目录）
+tphp build . --emit-c               # 只生成 C 源码（build/ 目录）
+tphp build index.tp --mem-stats     # 退出打印内存统计（leaks=N）
+tphp build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl）
+tphp build main.tp --no-main        # 库模式：不生成 main()，只输出 C 源码
 ```
 
 ## 多文件与命名空间

@@ -34,7 +34,7 @@ function parse(): !int
 ```
 
 ```console
-$ php main.php run hello.tp
+$ tphp run hello.tp
 生成 C 源码: build/hello.c
 > tcc -o hello.exe -I runtime build/hello.c
 编译完成: hello.exe
@@ -44,12 +44,14 @@ n = 3
 
 ## 快速开始
 
-要求：PHP >= 8.4（运行编译器）、项目自带 TCC（C 后端）。
+下载 CI 打包的 `tphp[.exe]` 即用（内嵌 PHP 运行时 + 随包 TCC，运行期零依赖；
+获取方式见 [doc/ops/release.md](doc/ops/release.md)）。从源码运行编译器才需要
+PHP >= 8.4：
 
 ```bash
-php main.php run examples/01_hello.tp            # 编译并立即运行
-php main.php build examples/04_class.tp --emit-c # 只生成 C 源码（build/）
-php tests/run.php                                # 全量测试（断言 leaks=0）
+tphp run examples/01_hello.tp            # 编译并立即运行
+tphp build examples/04_class.tp --emit-c # 只生成 C 源码（build/）
+php tests/run.php                        # 全量测试（断言 leaks=0）
 ```
 
 更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)。
@@ -64,13 +66,12 @@ php tests/run.php                                # 全量测试（断言 leaks=0
 | [doc/guide/closure.md](doc/guide/closure.md) / [function.md](doc/guide/function.md) | 闭包语义 / 内置函数 |
 | [doc/guide/memory.md](doc/guide/memory.md) | 内存安全模型 |
 | [doc/ops/compiler.md](doc/ops/compiler.md) / [release.md](doc/ops/release.md) | CLI 指令 / 打包分发 |
-| [doc/plan/](doc/plan/) | 重构计划、决策表、项目历史、明确不做清单 |
 
 ## 交叉编译
 
 ```bash
-php main.php build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl 静态，可直接上板）
-php main.php build main.tp -os windows -arch i386  # → 32 位 Windows exe
+tphp build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl 静态，可直接上板）
+tphp build main.tp -os windows -arch i386  # → 32 位 Windows exe
 ```
 
 `--no-main` 库模式（只出 C，宿主直接调用）；`--cc` / `--cflag` 透传编译参数。

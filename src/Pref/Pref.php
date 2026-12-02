@@ -8,7 +8,7 @@ namespace Tphp\Pref;
  * 编译选项。
  *
  * 用法（doc/ops/compiler.md）：
- *   php main.php [build|run] [file.tp ... | .] [指令]
+ *   tphp [build|run] [file.tp ... | .] [指令]
  *
  * 动作命令为位置参数（非 .tp 后缀的 build/run 词）；缺省 = build。
  * `.` 展开为当前目录的全部 *.tp 文件（按名称排序）。
@@ -238,7 +238,7 @@ TXT;
         // logo 用中国红（国旗红 #DE2910）；echoRgb 在非终端/管道输出时自动退化为纯文本
         return echoRgb($logo, 222, 41, 16) . <<<TXT
 
-Usage: php main.php [command] [file.tp ... | .] [options]
+Usage: tphp [command] [file.tp ... | .] [options]
 
 Commands:
     build         compile to an executable (default)

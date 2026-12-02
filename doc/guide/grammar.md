@@ -160,7 +160,7 @@ structdecl  = "struct" , IDENT , [ "implements" ... ] , "{" , { member } , "}" ;
 ## CLI
 
 ```
-php main.php [build|run] <file.tp ... | 目录> [-o path] [--emit-c] [--mem-stats]
+tphp [build|run] <file.tp ... | 目录> [-o path] [--emit-c] [--mem-stats]
                            [--cc tcc|gcc|clang] [-os windows|linux|darwin] [-arch x86_64|i386|arm64]
                            [--no-main] [--cflag <arg>]
 ```
