@@ -1,0 +1,7 @@
+// expect-panic: integer overflow
+// #21：INT32_MIN / -1（与 % -1）在 C 下 UB → panic（与除零检查并列）
+function main(): void
+{
+    $n: int = -2147483647 - 1;
+    println($n / -1);
+}

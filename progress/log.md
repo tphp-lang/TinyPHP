@@ -910,3 +910,60 @@ runtime 死代码清理（#18）、P3 边缘项顺手处理。
 
 - `tests/run.php` → **99/99**、`cross.php` → 5/5、`dot.php` → 7/7（+3 用例，含 leaks=0）
 - issues.md：#31 → R36、#33 → R37 移已解决区；P3 余 #2/#13/#14/#15/#16/#17/#19/#20/#21/#32
+
+## 2026-12-02（续二：稳健性批次 + 接口 ?-> 落地）
+
+### 用户裁决
+
+AskUserQuestion 确认推进方向（可多选）：**稳健性批次（#15/#21/#16/#20）+ #13 断言化 + #2 接口 ?->** 全选。
+
+### #15 范围循环上限溢出 panic（R38）
+
+- genForIterate（for 语句与 for 表达式共用）循环入口检查 `hi == 元素类型 MAX`
+  （intLimits 各型常量，i8~u64 全覆盖）→ `tphp_panic("range overflow: upper bound is the maximum of its type")`
+- 精确性：hi == max 时 `lo <= hi` 恒真（末次迭代必然执行，i++ 必回绕），无条件 panic 不误伤
+- 用例 05_panic_range_max（`0..2147483647`）
+
+### #21 INT_MIN(/)%-1 除法溢出 panic（R39）
+
+- 新增 `intDivGuards`/`emitDivChecks` 助手，三处统一：genBinary（`/ %`）、变量复合赋值
+  （`/= %=`）、数组元素复合赋值（get 落临时避免二次求值）
+- 仅 i32/i64 有 MIN/-1 检查（更窄类型经 C 整型提升在 int 域内相除无 UB）；
+  右值为既非 0 也非 -1 的字面量 → 零开销直出（与既有优化同型）
+- 消息：`integer overflow: INT32_MIN / -1`；用例 07_panic_div_min
+
+### #16/#20 报错文案（R40）
+
+- 悬空 `..`：Parser::expect 拦截 DotDot（任何「期望 X 处遇到 ..」）+ parsePrimary default
+  → 专门提示 `range .. may only be used in for range loops and match range patterns (spec 16)`
+  （此前 `if (1 .. 2)` 落通用 `expected ')'`）
+- `for (; cond; post)` 空初始化段：parseFor 专门报错
+  `for loop initialization must be a declaration (spec 09 defines for ($i = 0; ...))` 并按三段恢复解析
+  （genFor 对 null init 本就支持，恢复路径安全）
+- 用例 05_err_dangling_range、05_err_for_empty_init
+
+### #13 标签深度镜像断言化（R41）
+
+- genStmt 的 LabelStmt 分支即时断言：collectLabels 预登记深度 ≠ 实际 RC 作用域深度
+  → internal error（新增块类构造漏 rcScopeBegin 镜像时编译期即暴露，不再靠 goto 清理错位的
+  运行时表现发现）；既有全量用例通过（当前镜像一致）
+
+### #2 接口 `?->` 落地（R42）
+
+- **语义**（沿用类 `?->`，决策录入 refactor-plan 第六节）：null 接收者整链短路为零值（?T 形态），
+  非空经 itab 分发；**仅方法调用**——接口属性是契约（规范 13 章），`?->prop` 与 `->prop` 一致报错
+- Checker：requireNullSafeReceiver 放行 ?Iface；checkMethodCall 增接口分支
+  （签名查接口 + implsOf 动态分发保守集 + 结果 = ?ret / void 短路）；resolveProp 增属性反例
+- Gen：genNullSafeMember 接口判空取 `$o.obj == NULL`（胖指针值结构）；genMethodCall 的
+  itab 路径尊重 trustedNonNull（合成接收者跳过冗余 null 检查）
+- **顺带修（潜伏缺陷，无用例覆盖过）**：接口在 C 是值结构 `TphpIface{obj, itab}`，null = obj NULL，
+  不能以指针形态生成——`return null` 于 `?Iface` 函数（生成 `__rv = NULL`）、
+  返回类实例到 `?Iface`（指针直赋）、默认值 zeroValue、`$x = null` 赋值回绕四条路径统一改为
+  `(TphpIface){0}`；用例 13_iface_nullsafe 暴露
+- 用例 13_iface_nullsafe（null 短路 / itab 分发 / void 方法 / ?int null 打印）、
+  13_err_iface_nullsafe 改写为属性反例（原「暂不支持」反例随实现过时）
+
+### 测试基线（2026-12-02 续二）
+
+- `tests/run.php` → **104/104**、`cross.php` → 5/5、`dot.php` → 7/7（+5 用例，含 leaks=0）
+- issues.md：#15/#21/#16/#20/#13/#2 → R38~R42 移已解决区；P3 余 #14/#17/#19/#32（全待规范定稿）

@@ -1,22 +1,18 @@
-// expect-error: interface receivers are not supported for ?-> yet
+// expect-error: interface receivers do not support -> properties
+// 接口属性是契约（规范 13 章），不经接口值访问——?-> 与 -> 一致（#2：方法调用已支持）
 
-// 接口 ?-> 暂不支持（挂账 #2：itab 胖指针收窄的空安全访问待实现，规范 14 章）
-
-interface Greeter
+interface Cfg
 {
-    public function greet(): void;
+    public int const SIZE = 8;
 }
 
-class En implements Greeter
+class Impl implements Cfg
 {
-    public function greet(): void
-    {
-        println("hi");
-    }
+    public int $v = 1;
 }
 
 function main(): void
 {
-    $g:?Greeter = null;
-    $g?->greet();
+    $c:?Cfg = new Impl();
+    println($c?->v);
 }

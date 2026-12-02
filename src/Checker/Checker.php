@@ -661,7 +661,8 @@ final class Checker
 
     /**
      * ?-> 接收者校验（规范 14 章）：必须是非空类型上的可空链——接收者本身须可空。
-     * 阶段 6 边界：仅支持可空的具体类接收者（接口走 itab 分发、值类型无成员，均报错挂账）。
+     * 可空具体类与可空接口（?Iface）均允许：接口 ?-> 方法调用经 itab 分发（#2）；
+     * 接口属性不经接口值访问（契约语义），在 resolveProp 内单独报错。
      */
     private function requireNullSafeReceiver(Expr $obj, int $recvType): void
     {
@@ -671,11 +672,6 @@ final class Checker
                 . $this->table->displayName($recvType) . ' is not nullable, just use ->)',
                 $obj->pos,
             );
-            return;
-        }
-        $elem = $this->table->nullableElemOf($recvType);
-        if ($this->table->isInterface($elem)) {
-            $this->error('interface receivers are not supported for ?-> yet', $obj->pos);
         }
     }
 }

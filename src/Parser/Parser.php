@@ -176,6 +176,11 @@ final class Parser
         if ($this->is($kind)) {
             return $this->next();
         }
+        // 悬空的 `..`（表达式后的下一 token）：给出区间运算符的专门提示而非通用「期望 X」
+        if ($this->is(TokenKind::DotDot)) {
+            $this->errHere('range .. may only be used in for range loops and match range patterns (spec 16)');
+            return $this->peek();
+        }
         $found = $this->peek()->lit !== '' ? "'{$this->peek()->lit}'" : $this->peekKind()->name;
         $this->errHere("expected {$what}, got {$found}");
         return $this->peek();

@@ -655,6 +655,12 @@ trait ParserExprTrait
                 $this->expect(TokenKind::Rparen, "')'");
                 return $e;
             default:
+                // 悬空的 `..`（表达式起点）：区间运算符只能在 for 范围与 match 范围模式中显式消费
+                if ($t->kind === TokenKind::DotDot) {
+                    $this->errHere('range .. may only be used in for range loops and match range patterns (spec 16)');
+                    $this->next();
+                    return $this->at(new NullLit(), $t->pos);
+                }
                 $this->errHere('unexpected token, expected expression');
                 $this->next();
                 return $this->at(new NullLit(), $t->pos);

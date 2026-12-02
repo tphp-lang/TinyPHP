@@ -1,0 +1,8 @@
+// expect-error: for loop initialization must be a declaration
+// #20：for 空初始化段（for (; cond; post)）规范 09 章未定义 → 专门报错（此前落通用文案）
+function main(): void
+{
+    for (; 1 < 2; ) {
+        println("x");
+    }
+}

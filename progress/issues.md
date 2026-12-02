@@ -5,13 +5,14 @@
 > [refactor-plan.md](../doc/refactor-plan.md) 第六节管「决策」。问题解决后移入文末「已解决」区留痕。
 >
 > 优先级：P1 = 阻塞当前/下一阶段；P2 = 已挂账到明确阶段；P3 = 边缘/维护项，顺手处理。
-> 更新：2026-12-02（#31 嵌套闭包修复、#33 heredoc 按「严格按规范」裁决删除——99/5/7 全绿；
-> 此前 2026-12-01 阶段 10 完成 + 未修项入账）
+> 更新：2026-12-02（续二：稳健性批次——#15/#21 溢出 panic、#16/#20 报错文案、#13 断言化；
+> #2 接口 `?->` 落地（含接口值 null 形态修复）——104/5/7 全绿）
 
 ## P1 — 当前阶段内
 
-> **十个阶段已全部完成（2026-12-01）**，项目进入维护态。2026-12-02：#31 修复关闭、
-> #33 按「严格按规范」删除关闭。P1 无阻塞项——余量仅 P3 边缘项。
+> **十个阶段已全部完成（2026-12-01）**，项目进入维护态。2026-12-02：#31 修复关闭、#33 删除关闭、
+> 稳健性批次（#15/#21/#16/#20/#13）与 #2 接口 `?->` 全部落地关闭。
+> P1 无阻塞项——P3 余 #14/#17/#19/#32（均待规范定稿）。
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
@@ -35,15 +36,9 @@
 
 | # | 问题 | 影响 | 处理时机 |
 | :---: | :--- | :--- | :--- |
-| 13 | Gen 标签深度预登记（collectLabels）与 rcScopeBegin 位置为人工镜像，新增「块类构造」时若不同步会导致 goto 清理错位 | 维护风险（有 leaks=0 测试兜底） | 长期注意；可考虑断言化 |
 | 14 | for 推断声明初始化 `for ($i = 0; ...)` 在循环作用域新建变量，遮蔽外层同名变量（沿用 MinPHP 行为，规范未定义） | 语义疑点 | 待规范定稿 |
-| 15 | 范围循环 `low..high` 的上限溢出无防护（如 `0..2147483647` 时 C 层 `i++` 溢出 UB） | 极边缘边界 | 待定 |
-| 16 | 悬空 `..` 在少数上下文（如条件表达式内）报错信息不精确（落到通用「期望 X」文案） | 体验问题 | 顺手项（阶段 10 未排入，保留） |
 | 17 | `1_000` 数字分隔符不支持（决策：沿用 MinPHP 能力，规范未定稿） | 表达力 | 不做（除非规范定稿） |
 | 19 | panic 输出格式/退出码为规范待定项，当前实现：`panic: msg` + exit(1)（err_uncaught 与 tphp_panic 风格已统一） | 规范符合性 | 待规范定稿 |
-| 20 | `for (; cond; post)` 空初始化段：当前落到通用「意外的 Token」报错（parseFor 初始化段必须是声明） | 规范 09 章未定义该形态，体验问题 | 待规范定稿 |
-| 21 | `INT_MIN / -1` 整数除法溢出：C 下 UB/硬件异常，当前仅有除零检查（规范只要求除零 panic） | 极边缘边界 | 待定（可在阶段 8 一并评估） |
-| 2 | 接口 `?->` 接收者暂报错（itab 胖指针收窄的空安全访问未实现）；struct ?-> 走可空值类型路径不受影响。反例 13_err_iface_nullsafe 固定行为 | 表达力缺口，有明确报错 | 待规范/需求拉动再实现 |
 | 32 | **`(expr)(args)` 立即调用链不支持**（阶段 10 实测确认）：`println((make())())` 报解析错 `expected ')', got '('`——括号表达式结果无法立即再调用，需变量中转（`$f = make(); $f()`）。规范未定义该形态 | 表达力缺口（解析报错清晰） | 待规范定稿 |
 
 ## 已解决（留痕）
@@ -87,3 +82,8 @@
 | R35 | **#18 runtime 死代码**：cmem 统计（tphp_mem_track_cmem 零调用方，phpc 删除后残留）、tphp_str_c 无调用方 | runtime 两处删除；--mem-stats 输出去掉 cmem 字段（run.php 过滤按 mem: 前缀不受影响） | 2026-12-01（阶段 10） |
 | R36 | **#31 嵌套闭包 C 编译失败**：闭包字面量出现在另一闭包体内时，内层 thunk/env dtor/box dtor/具名函数适配器定义直接追加到 `sections['closures']`，而外层 thunk 体正流式写入同一缓冲 → 内层定义落进外层函数体内 → TCC `function without file scope cannot be static` | 新增 `pendingClosures` 收集列表：thunk 体改为写独立缓冲（save/clear/restore），完成后的全部闭包节文本统一在 `generate()` 尾部 `flushClosures()` 落位；用例 `03_closure_nested`（三层深度/use 捕获/循环内创建/堆值 dtor） | 2026-12-02 |
 | R37 | **#33 heredoc/nowdoc 实现超出规范**：Scanner 完整支持 `<<<EOT`（插值）/`<<<'EOT'`（原文），但规范 06 章修订后已无此节 | **用户裁决「删实现（严格按规范）」**：scanHeredoc 改为报错 `heredoc/nowdoc is not supported (spec 06)` + 跳过整个 heredoc 体恢复（产出空字符串字面量 + 归还分号，单次报错无级联）；TokenKind.NowdocLit 与 Parser 分支删除；反例 `06_err_heredoc`/`06_err_nowdoc`；not-doing.md 与 grammar.md 同步 | 2026-12-02 |
+| R38 | **#15 范围循环上限溢出 UB**：`for (0..2147483647 as $i)` 末次迭代后 C 层 `i++` 回绕 | genForIterate 循环入口检查 `hi == 元素类型 MAX`（intLimits 各型常量）→ panic `range overflow: upper bound is the maximum of its type`；hi==max 时 lo<=hi 恒真，无条件 panic 精确；用例 05_panic_range_max | 2026-12-02 |
+| R39 | **#21 `INT_MIN / -1` 除法溢出 UB**：仅有除零检查 | `intDivGuards` 统一三处检查子句（genBinary / 变量复合赋值 / 数组元素复合赋值）：i32/i64 的 `(/|%` MIN && 除数==-1 → panic（更窄类型经 C 整型提升无 UB 不查；字面量非 0/-1 零开销直出）；用例 07_panic_div_min | 2026-12-02 |
+| R40 | **#16/#20 报错文案**：悬空 `..`（如条件表达式内）与 `for (; cond; post)` 空初始化段均落通用「expected X」文案 | Parser::expect 拦截 DotDot + parsePrimary default 分支 → `range .. may only be used in for range loops and match range patterns (spec 16)`；parseFor 空初始化段专门报错 `for loop initialization must be a declaration (spec 09 ...)` 并按三段恢复；用例 05_err_dangling_range、05_err_for_empty_init | 2026-12-02 |
+| R41 | **#13 collectLabels/rcScopeBegin 人工镜像**：新增块类构造不同步会导致 goto 清理错位，无检测 | genStmt 的 LabelStmt 分支即时断言：预登记深度（curLabelDepths）与实际 RC 作用域深度不符 → internal error；既有 05_goto 及全量用例通过（镜像当前一致） | 2026-12-02 |
+| R42 | **#2 接口 `?->` 未实现**（itab 胖指针收窄的空安全访问）+ **接口值 null 形态潜伏缺陷** | Checker：requireNullSafeReceiver 放行 ?Iface、checkMethodCall 增接口分支（签名查接口 + implsOf 保守集 + 结果 = ?ret）、`?->prop` 专门报错（接口属性是契约）；Gen：genNullSafeMember 接口判空取 `.obj == NULL`、itab 路径尊重 trustedNonNull；**顺带修**：接口是 C 值结构，`return null`（?Iface）/默认值/`$x = null` 三条路径的 `NULL`/裸 `{0}` 统一改为 `(TphpIface){0}`（原生成非法 C，无用例覆盖过）；用例 13_iface_nullsafe、13_err_iface_nullsafe（改为属性反例） | 2026-12-02 |

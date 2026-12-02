@@ -203,6 +203,9 @@ final class Gen
     {
         $elem = $this->table->nullableElemOf($dstNullable);
         if ($this->isRefLike($elem)) {
+            if ($src instanceof NullLit && $this->table->isInterface($elem)) {
+                return '(TphpIface){0}'; // 接口是值结构：null = obj 为 NULL
+            }
             return $value; // 可空指针，null = NULL
         }
         $tag = 'tphp_opt_' . $this->optTag($elem);
@@ -310,6 +313,9 @@ final class Gen
         $kind = $this->table->kindOf($code);
         if ($kind === TypeKind::Nullable) {
             $elem = $this->table->nullableElemOf($code);
+            if ($this->table->isInterface($elem)) {
+                return '(TphpIface){0}'; // 接口是值结构：null = obj 为 NULL
+            }
             if ($this->isRefLike($elem)) {
                 return 'NULL'; // 可空指针
             }
@@ -343,7 +349,7 @@ final class Gen
             return '(Callable){0}';
         }
         if ($this->table->isInterface($code)) {
-            return '{0}';
+            return '(TphpIface){0}'; // 接口是值结构（不能以指针 NULL 初始化）
         }
         if ($code === Type::I_NULL) {
             return 'NULL';

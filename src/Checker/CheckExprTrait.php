@@ -1652,6 +1652,14 @@ trait CheckExprTrait
         // 可空链 $obj?->field（规范 14 章）：接收者须为可空的对象类型；结果 = ?T
         if ($e->nullSafe) {
             $this->requireNullSafeReceiver($e->obj, $ot);
+            // 可空接口接收者：接口属性是契约（规范 13 章），不经接口值访问——与普通 -> 一致
+            if ($this->table->isInterface($this->table->nullableElemOf($ot))) {
+                $this->error(
+                    'interface receivers do not support -> properties (interface properties are contracts only, spec 13)',
+                    $e->pos,
+                );
+                return Type::NONE;
+            }
             $class = $this->table->classByCode($this->table->nullableElemOf($ot));
             if ($class === null) {
                 $this->error('receiver of ?-> must be a nullable object type', $e->pos);
@@ -2018,7 +2026,34 @@ trait CheckExprTrait
         // 可空链 $obj?->method()（规范 14 章）：接收者须为可空的对象类型；结果 = ?ret
         if ($e->nullSafe) {
             $this->requireNullSafeReceiver($e->obj, $ot);
-            $class = $this->table->classByCode($this->table->nullableElemOf($ot));
+            $elem = $this->table->nullableElemOf($ot);
+            // 可空接口接收者（?Iface，#2）：签名查接口、结果 = ?ret（null → 零值短路）
+            $iface = $this->table->interfaceByCode($elem);
+            if ($iface !== null) {
+                $sig = $iface->findMethod($e->name);
+                if ($sig === null) {
+                    $this->error("interface {$iface->name} has no method {$e->name}()", $e->pos);
+                    foreach ($e->args as $arg) {
+                        $this->checkExpr($arg);
+                    }
+                    return Type::NONE;
+                }
+                // 动态分发保守集：边到全部实现类的最近实现（与普通接口调用一致）
+                if ($this->curFn !== null) {
+                    foreach ($this->table->implsOf($iface) as $impl) {
+                        $m = $impl->findMethod($e->name);
+                        if ($m !== null) {
+                            $this->table->addCallEdge($this->table->symbolId($this->curFn), $this->table->symbolId($m));
+                        }
+                    }
+                }
+                $this->checkArgs($sig, $e->args, $e->pos);
+                $e->nullSafeInnerType = $sig->ret;
+                return $sig->ret === Type::NONE || $this->table->isVoid($sig->ret)
+                    ? Type::NONE
+                    : $this->table->nullableOf($sig->ret);
+            }
+            $class = $this->table->classByCode($elem);
             if ($class === null) {
                 $this->error('receiver of ?-> must be a nullable object type', $e->pos);
                 foreach ($e->args as $arg) {

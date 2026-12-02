@@ -1,0 +1,9 @@
+// expect-panic: range overflow
+// #15：范围上限到达元素类型最大值时，末次迭代后的 i++ 回绕是 C UB → 循环入口 panic
+function main(): void
+{
+    for (0..2147483647 as $i) {
+        println($i);
+        break;
+    }
+}

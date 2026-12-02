@@ -1,0 +1,61 @@
+// 规范 14 章（#2）：接口 ?-> 可空链——null 短路为 ?T 零值，非 null 经 itab 分发
+// expect:
+// woof
+// null
+// 4
+// null
+
+interface Animal
+{
+    public function speak(): string;
+    public function legs(): int;
+}
+
+class Dog implements Animal
+{
+    public string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+
+    public function speak(): string
+    {
+        return "woof";
+    }
+
+    public function legs(): int
+    {
+        return 4;
+    }
+}
+
+class Cat implements Animal
+{
+    public function speak(): string
+    {
+        return "meow";
+    }
+
+    public function legs(): int
+    {
+        return 4;
+    }
+}
+
+function pick(bool $yes): ?Animal
+{
+    if ($yes) {
+        return new Dog("旺财");
+    }
+    return null;
+}
+
+function main(): void
+{
+    println(pick(true)?->speak());
+    println(pick(false)?->speak());
+    println(pick(true)?->legs());
+    println(pick(false)?->legs());
+}

@@ -349,14 +349,19 @@ trait GenExprTrait
         switch ($op) {
             case TokenKind::Slash:
             case TokenKind::Percent:
-                // 整数除法/取模：右值为 0 在 C 下是硬件异常/UB，插 panic 检查
-                //（浮点走 IEEE 除零语义，不查）。右值为非零字面量时零开销直出。
-                if ($this->table->isIntLike($lt) && $this->table->isIntLike($rt)
-                    && !($e->right instanceof IntLit && $e->right->value !== 0)) {
-                    $msg = $op === TokenKind::Slash ? 'division by zero' : 'modulo by zero';
-                    $ct = $this->cType($e->type);
-                    return '({ ' . $ct . ' __d = (' . $ct . ')(' . $r . '); if (__d == 0) { tphp_panic("'
-                        . $msg . '"); } (' . $ct . ')(' . $l . ') ' . $this->opText($op) . ' __d; })';
+                // 整数除法/取模：右值为 0（及 MIN / -1 组合）在 C 下是硬件异常/UB，插 panic 检查
+                //（浮点走 IEEE 除零语义，不查）。右值为既非 0 又非 -1 的字面量时零开销直出。
+                if ($this->table->isIntLike($lt) && $this->table->isIntLike($rt)) {
+                    $guards = $this->intDivGuards($e->type, $op, $e->right, '__n', '__d');
+                    if ($guards !== null) {
+                        $ct = $this->cType($e->type);
+                        $checks = $this->emitDivChecks($guards);
+                        $needN = str_contains($checks, '__n');
+                        return '({ ' . ($needN ? $ct . ' __n = (' . $ct . ')(' . $l . '); ' : '')
+                            . $ct . ' __d = (' . $ct . ')(' . $r . '); ' . $checks
+                            . ($needN ? '__n ' : '(' . $l . ') ')
+                            . $this->opText($op) . ' __d; })';
+                    }
                 }
                 return '((' . $l . ') ' . $this->opText($op) . ' (' . $r . '))';
 
@@ -936,6 +941,41 @@ trait GenExprTrait
     }
 
     /**
+     * 整数除法/取模的检查子句（#21）：除零 + MIN(/)% -1（C UB——仅 i32/i64，
+     * 更窄类型经 C 整型提升在 int 域内相除无 UB）。$dividend/$divisor 为检查引用的
+     * C 表达式（调用方保证已落临时/可重复读）。
+     * 右值为既非 0 也非 -1 的字面量 → null（零开销直出）。
+     *
+     * @return list<array{cond: string, msg: string}>|null
+     */
+    private function intDivGuards(int $resultType, TokenKind $op, ?Expr $right, string $dividend, string $divisor): ?array
+    {
+        $lit = $right instanceof IntLit ? $right->value : null;
+        if ($lit !== null && $lit !== 0 && $lit !== -1) {
+            return null;
+        }
+        $isDiv = in_array($op, [TokenKind::Slash, TokenKind::SlashEq], true);
+        $opch = $isDiv ? '/' : '%';
+        $guards = [[$divisor . ' == 0', $isDiv ? 'division by zero' : 'modulo by zero']];
+        if (($resultType === Type::I_I32 || $resultType === Type::I_I64) && ($lit === null || $lit === -1)) {
+            $name = $resultType === Type::I_I32 ? 'INT32' : 'INT64';
+            $guards[] = ['(' . $dividend . ' == ' . $name . '_MIN && ' . $divisor . ' == -1)',
+                'integer overflow: ' . $name . '_MIN ' . $opch . ' -1'];
+        }
+        return $guards;
+    }
+
+    /** 检查子句列表 → C if-panic 串。 @param list<array{cond: string, msg: string}> $guards */
+    private function emitDivChecks(array $guards): string
+    {
+        $out = '';
+        foreach ($guards as [$cond, $msg]) {
+            $out .= 'if (' . $cond . ') { tphp_panic("' . $msg . '"); } ';
+        }
+        return $out;
+    }
+
+    /**
      * 生成 `__r = checked(a <op> b)` 的 C 语句文本（含溢出检查），$rVar 已由调用方声明为
      * int64_t（有符号）/ uint64_t（无符号）。窄于 64 位的类型拓宽计算后做目标类型范围检查；
      * i64/u64 直接走专用检查助手（更窄类型在 64 位域内不可能溢出）。
@@ -1186,13 +1226,14 @@ trait GenExprTrait
         switch ($e->op) {
             case TokenKind::SlashEq:
             case TokenKind::PercentEq:
-                // 复合除/取模与 genBinary 的除零保护对称
-                if ($tt === Type::I_INT && $vt === Type::I_INT
-                    && !($e->value instanceof IntLit && $e->value->value !== 0)) {
-                    $msg = $e->op === TokenKind::SlashEq ? 'division by zero' : 'modulo by zero';
-                    $opch = $e->op === TokenKind::SlashEq ? '/' : '%';
-                    return '({ int32_t __d = (' . $value . '); if (__d == 0) { tphp_panic("' . $msg
-                        . '"); } ' . $lv . ' ' . $opch . '= __d; })';
+                // 复合除/取模与 genBinary 的除零/溢出保护对称（#21）
+                if ($tt === Type::I_INT && $vt === Type::I_INT) {
+                    $guards = $this->intDivGuards($tt, $e->op, $e->value, $lv, '__d');
+                    if ($guards !== null) {
+                        $opch = $e->op === TokenKind::SlashEq ? '/' : '%';
+                        return '({ int32_t __d = (' . $value . '); ' . $this->emitDivChecks($guards)
+                            . $lv . ' ' . $opch . '= __d; })';
+                    }
                 }
                 return $lv . ' ' . $this->opText($e->op) . ' ' . $value;
             default:
@@ -1255,13 +1296,16 @@ trait GenExprTrait
 
         if ($elem === Type::I_INT) {
             $get = 'tphp_arr_get_int(' . $base . ', ' . $idx . ')';
-            if (($op === TokenKind::SlashEq || $op === TokenKind::PercentEq)
-                && !($e->value instanceof IntLit && $e->value->value !== 0)) {
-                // 复合除/取模零检查（下标元素）
-                $msg = $op === TokenKind::SlashEq ? 'division by zero' : 'modulo by zero';
-                $opch = $op === TokenKind::SlashEq ? '/' : '%';
-                $next = '({ int32_t __d = (' . $value . '); if (__d == 0) { tphp_panic("' . $msg
-                    . '"); } (' . $get . ') ' . $opch . ' __d; })';
+            if (($op === TokenKind::SlashEq || $op === TokenKind::PercentEq)) {
+                // 复合除/取模零检查 + MIN/-1 溢出（#21）（下标元素；get 落临时避免二次求值）
+                $guards = $this->intDivGuards($elem, $op, $e->value, '__n', '__d');
+                if ($guards !== null) {
+                    $opch = $op === TokenKind::SlashEq ? '/' : '%';
+                    $next = '({ int32_t __n = ' . $get . '; int32_t __d = (' . $value . '); '
+                        . $this->emitDivChecks($guards) . '__n ' . $opch . ' __d; })';
+                } else {
+                    $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
+                }
             } elseif (in_array($op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
                 $next = '({ int64_t __r = (int64_t)(' . $get . ') ' . $arithOp . ' (int64_t)(' . $value . '); '
                     . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: value out of i32 range"); } '
@@ -1592,7 +1636,10 @@ trait GenExprTrait
         $innerText = $this->genExpr($inner);
 
         $resultT = $e->type;
-        $isNull = '(' . $o . ' == NULL)';
+        // 接口接收者：null = TphpIface.obj 为 NULL（胖指针值结构，不能与 NULL 整体比较）
+        $isNull = $this->table->isInterface($elemT)
+            ? '(' . $o . '.obj == NULL)'
+            : '(' . $o . ' == NULL)';
         $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
 
         if ($resultT === Type::NONE) {
@@ -1675,7 +1722,10 @@ trait GenExprTrait
             $sig = $iface->findMethod($e->name);
             $args = $this->genArgsSuffix($e->args, $sig !== null ? array_map(fn ($p) => $p->type, $sig->params) : null, $this->variadicOf($sig), $this->byRefOf($sig));
             if ($e->obj instanceof VarExpr || $e->obj instanceof ThisExpr) {
-                $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('method call on null interface') . ';');
+                // 合成接收者（?-> 内部节点）：外层已判空，跳过冗余 null 检查
+                if (!($e->obj instanceof VarExpr && $e->obj->trustedNonNull)) {
+                    $this->w('if (!(' . $objText . '.obj)) ' . $this->panicCall('method call on null interface') . ';');
+                }
                 $call = '((const ' . Names::itabType($iface->name) . ' *)(' . $objText . '.itab))->'
                     . $e->name . '((' . $objText . '.obj)' . $args . ')';
             } else {

@@ -1,0 +1,8 @@
+// expect-error: range .. may only be used in for range loops
+// #16：悬空 .. 给区间运算符的专门提示（此前落通用「expected ')'」文案）
+function main(): void
+{
+    if (1 .. 2) {
+        println("x");
+    }
+}

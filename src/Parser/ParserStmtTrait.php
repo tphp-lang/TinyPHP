@@ -122,6 +122,14 @@ trait ParserStmtTrait
             return new ForStmt($init, $cond, $post, $this->parseBracedBlock());
         }
 
+        if ($this->is(TokenKind::Semicolon)) {
+            // 空初始化段（for (; cond; post)）：规范 09 章未定义该形态 → 专门报错，按三段恢复解析
+            $this->errHere('for loop initialization must be a declaration (spec 09 defines for ($i = 0; ...))');
+            $this->next();
+            [$cond, $post] = $this->parseForTail();
+            return new ForStmt(null, $cond, $post, $this->parseBracedBlock());
+        }
+
         $subject = $this->parseExpr();
 
         if ($this->is(TokenKind::KwAs)) {

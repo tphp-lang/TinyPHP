@@ -67,6 +67,17 @@ trait GenStmtTrait
             return;
         }
         if ($s instanceof LabelStmt) {
+            // 断言（#13）：collectLabels 预登记的深度必须与标签处的实际 RC 作用域深度一致——
+            // 新增「块类构造」若只加 collectLabels 的 +1 而漏 rcScopeBegin（或反之），此处即失败
+            $actual = count($this->rcScopes);
+            $registered = $this->curLabelDepths[$s->name] ?? null;
+            if ($registered !== null && $registered !== $actual) {
+                $this->errors->add(
+                    "internal: label '{$s->name}' scope depth mismatch (registered {$registered}, actual {$actual})"
+                    . ' — a block construct is missing its rcScopeBegin mirror in collectLabels',
+                    $s->pos,
+                );
+            }
             // 标签（规范 09 章）：`;` 兜底保证标签后总有语句（C99 标签不能位于块尾）
             $this->w(Names::label($s->name) . ': ;');
             $this->rcStmtEnd();
@@ -248,12 +259,16 @@ trait GenStmtTrait
             return;
         }
         $text = $this->genExpr($s->expr);
-        // 返回接口而表达式是类实例：包 itab 胖指针；null → {0}
-        if ($this->table->isInterface($this->curRet)) {
+        // 返回接口（含 ?Iface）：类实例包 itab 胖指针；null → (TphpIface){0}
+        // 接口在 C 是值结构（null = obj 为 NULL），不能以指针形态返回 NULL/{0}
+        $curElem = $this->table->isNullable($this->curRet)
+            ? $this->table->nullableElemOf($this->curRet)
+            : $this->curRet;
+        if ($this->table->isInterface($curElem)) {
             if ($s->expr instanceof NullLit) {
-                $text = '{0}';
+                $text = '(TphpIface){0}';
             } elseif ($this->table->isClass($s->expr->type)) {
-                $text = $this->genIfaceWrap($s->expr, $text, $this->curRet);
+                $text = $this->genIfaceWrap($s->expr, $text, $curElem);
             }
         }
         // 返回 ?T：值类型 tag 回绕（引用型同指针；引用型 null → NULL 直出）
@@ -379,6 +394,12 @@ trait GenStmtTrait
             $this->rcScopeBegin('block');
             $this->w($ct . ' ' . $lo . ' = (' . $ct . ')(' . $loText . ');');
             $this->w($ct . ' ' . $hi . ' = (' . $ct . ')(' . $hiText . ');');
+            // 上限到达类型最大值时，末次迭代后的 i++ 会回绕（C UB）：入口即 panic（#15）。
+            // hi == max 时 lo <= hi 恒真（循环必执行到末次迭代），无条件 panic 是精确的。
+            $lim = $this->intLimits($t);
+            if ($lim !== null) {
+                $this->w('if (' . $hi . ' == ' . $lim['max'] . ') { tphp_panic("range overflow: upper bound is the maximum of its type"); }');
+            }
             $this->w('for (' . $ct . ' ' . $iv . ' = ' . $lo . '; ' . $iv . ' <= ' . $hi . '; ' . $iv . '++) {');
             $this->indent++;
             $this->rcScopeBegin('loop');
