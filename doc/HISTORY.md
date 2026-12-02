@@ -1141,3 +1141,32 @@ AskUserQuestion 确认走「验收清单打勾收官」。
 - `tests/run.php` → **108/108**、`cross.php` → 5/5、`dot.php` → 7/7（+4 用例，含 leaks=0）
 - issues.md：#4/#14/#17/#19/#32 → R43-R47 移已解决区——**P1/P2/P3 全部清空，台账无挂账项**
 - refactor-plan 第六节决策表两条旧记录（panic 格式、数字字面量）更新为定稿结果
+
+## 2026-12-02（续五：CI 全红修复——git 索引目录大小写与 namespace 不一致）
+
+### 现象
+
+- **Package 全红**：phar 版运行 `Class "Tphp\Ast\expr\StrLit" not found`（Table.php 构造时）
+- **Test linux 全红**：原生编译步骤 `php main.php run hello` 直接 exit 255（真实错误被 `set -e` +
+  `out=$(...)` 吞掉，日志只见步骤头）
+
+### 根因（两处同源）
+
+**git 索引记录的是 `src/AST/`（65 文件，大写），磁盘与 namespace 是 `src/Ast/`（Camel）**：
+- Windows 文件系统大小写不敏感 → 本地 checkout/运行全绿，`git status` 也干净（索引与磁盘视为一致），
+  问题从未暴露
+- **CI Linux checkout 按索引创建 `src/AST/`**，而 main.php 的 PSR-4 兜底按类名拼路径
+  （`Tphp\Ast\expr\StrLit` → `src/Ast/expr/StrLit.php`）→ 大小写敏感下 `is_file` 为 false →
+  类加载失败（test 源码模式 fatal exit 255）
+- **phar 同理**：打包时按磁盘真实路径 `src/AST/` 入包，运行时 autoload 拼 `src/Ast/`——
+  phar 是 zip 格式、内部路径大小写敏感（Windows runner 也红）→ `StrLit not found`
+
+### 修复
+
+- `git rm -r --cached src/AST` + `git add src/Ast`：只改索引（Windows 上 case-only `git mv`
+  报 `Invalid argument`，改走索引操作），磁盘文件不动——62 个纯路径 rename（0 insertions/deletions），
+  索引与 namespace/`Tphp\Ast`、autoload 拼接路径完全一致
+- **test.yml 顺手改进**：原生编译步骤 `out=$(...)` 在 `set -e` 下失败会吞掉错误（本次诊断即被它坑），
+  改为 `if ! out=$(...); then echo "$out"; exit 1; fi`——失败时先打印真实输出再退出
+- 本地验证：`git ls-files` 严格大小写检查无 `src/AST/` 残留；phar 构建 99 文件全进、
+  phar 前端运行正常（编译至 C 生成成功）；全量 108/5/7 全绿

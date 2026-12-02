@@ -155,7 +155,12 @@ jobs:
           }
           EOF
           echo "===== hello (cc=${{ matrix.cc }}) ====="
-          out=$("$PHP_BIN" main.php run build/scratch/hello.tp --cc ${{ matrix.cc }} -o build/scratch/hello 2>&1)
+          # 失败时也要打印输出（set -e 下 out=$(...) 失败会直接退出、吞掉错误信息）
+          if ! out=$("$PHP_BIN" main.php run build/scratch/hello.tp --cc ${{ matrix.cc }} -o build/scratch/hello 2>&1); then
+            echo "$out"
+            echo "FAIL: 编译或运行失败 (cc=${{ matrix.cc }})"
+            exit 1
+          fi
           echo "$out"
           echo "$out" | grep -q "TINY_OK" || { echo "FAIL: hello 输出不含 TINY_OK"; exit 1; }
           echo "OK: 原生编译运行通过 (cc=${{ matrix.cc }})"
