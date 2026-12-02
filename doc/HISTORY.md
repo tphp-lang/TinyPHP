@@ -1170,3 +1170,11 @@ AskUserQuestion 确认走「验收清单打勾收官」。
   改为 `if ! out=$(...); then echo "$out"; exit 1; fi`——失败时先打印真实输出再退出
 - 本地验证：`git ls-files` 严格大小写检查无 `src/AST/` 残留；phar 构建 99 文件全进、
   phar 前端运行正常（编译至 C 生成成功）；全量 108/5/7 全绿
+
+### 后续小修（同日）：linux 安装 C 编译器步骤加固（`dbdde41`）
+
+- **现象**：linux-aarch64 clang 变体在「安装 C 编译器」步骤 exit 100——
+  `apt-get update` 拉 `ports.ubuntu.com` 的 noble-security Packages.xz 时
+  「File has unexpected size（Mirror sync in progress）」哈希不符，纯瞬态镜像故障
+- **修复**：已有目标编译器（`command -v`）则跳过（ubuntu 预装 gcc，无需跑 apt-get）；
+  `apt-get update` 失败重试 3 次（间隔 15s）；只装 `matrix.cc` 所需编译器

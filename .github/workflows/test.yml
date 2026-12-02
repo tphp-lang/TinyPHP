@@ -138,8 +138,23 @@ jobs:
         shell: bash
         run: |
           set -e
-          sudo apt-get update -y
-          sudo apt-get install -y gcc clang
+          # 已有目标编译器则跳过（ubuntu 预装 gcc；也避免为 gcc 白跑 apt-get update）
+          if command -v "${{ matrix.cc }}" >/dev/null 2>&1; then
+            echo "OK: ${{ matrix.cc }} already available"
+            exit 0
+          fi
+          # apt-get update 可能因镜像同步中（"Mirror sync in progress" 哈希不符）失败，重试
+          ok=0
+          for i in 1 2 3; do
+            if sudo apt-get update -y; then ok=1; break; fi
+            echo "apt-get update failed (attempt $i), retrying in 15s..."
+            sleep 15
+          done
+          if [ "$ok" != 1 ]; then
+            echo "FAIL: apt-get update failed 3 times"
+            exit 1
+          fi
+          sudo apt-get install -y ${{ matrix.cc }}
 
       - name: 原生编译 + 运行（tcc / gcc / clang）
         if: ${{ matrix.cross-os == '' }}
