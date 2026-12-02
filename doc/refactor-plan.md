@@ -86,7 +86,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 7. 【阶段2补漏 2026-11-28，抽查问题 5~8】`\'` 双引号转义、heredoc 结束标识强制顶格独占一行、顶层报错文案补 `enum`、`0...5` 报「三个点不是区间」（规范 06/16 措辞）
 - 验证：冒烟用例（.tp + 无标签 + 注释/字符串/插值/数字字面量）编译运行
 
-### 阶段 3：类型系统 ✅（2026-11-28 完成，提交见 progress）
+### 阶段 3：类型系统 ✅（2026-11-28 完成，提交见 [HISTORY.md](HISTORY.md)）
 1. ~~Type/Table 重排：内置索引改为 `i8~u64/f32/f64/int/float(=f32)/bool/string/void/null`；删 `c.*`、`double`、`map`、`callable`；`BUILTIN_NAMES` float 改 32 位~~ ✅（`c.*`/CPointer/Object/`array<T>`/callable 全链路删除；新增 IntType/FloatType/FnType/Nullable 四种 TypeKind）
 2. ~~`?T` 表示设计~~ ✅ 引用 = 同一指针、值类型 = tag 结构（决策已录入第六节）；`??T`/`?void`/`!?int` 报错文案按 14 章
 3. ~~`!T`：FnSymbol 返回类型标记；`fn(T): U` 闭包类型（替代 callable）~~ ✅（`: !`/`: !void`/`: !T` 均可用，mayPanic 已挂 FnSymbol；闭包静态类型 = fnTypeOf(params, ret)，签名侧信道 closureSig/retClosureSig/f(...) 适配器全链路删除）
@@ -109,7 +109,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 11. 【第二轮补录 2026-11-28，需 review】构造器属性提升（12 章）：~~是否纳入 v1 由用户定~~ ✅ 2026-11-30 用户批准纳入，已实现（Parser 脱糖），规范 12 章已转正
 - 验证：冒烟（四类声明 + 新入口跑通、`$age:int` 声明、可变参数、fn 块体隐式返回）
 
-### 阶段 5：语句与控制流 ✅（2026-11-30 完成，提交见 progress）
+### 阶段 5：语句与控制流 ✅（2026-11-30 完成，提交见 [HISTORY.md](HISTORY.md)）
 1. ~~`match`：语句式/表达式式、字面/范围/常量范围/类名/else 模式、分支体可选花括号、**穷尽性编译检查**~~ ✅
 2. ~~if 表达式；`goto`/标签（同函数校验）~~ ✅（语句层 `else if` 空格形式一并补齐）
 3. ~~`in`/`!in`（优先级 7；字符串按子串、数组按元素值、左侧类型须与容器元素一致）~~ ✅
@@ -118,14 +118,14 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 6. ~~match 范围模式的**反引号字符字面量**（09 章）——Scanner 新增 BacktickChar token；`..` 仅限 for 与 match~~ ✅
 - 验证 ✅：run 21 / cross 5 / dot 7 全绿（新增 10 个 05 系列冒烟用例）；grep 旧控制流关键字零残留
 
-### 阶段 6：错误处理 ✅（2026-11-30 完成，提交见 progress）
+### 阶段 6：错误处理 ✅（2026-11-30 完成，提交见 [HISTORY.md](HISTORY.md)）
 1. `?T`：判空收窄（分支内收窄为 T）、`?->`（整链短路、结果 `?T`）
 2. `or{}` 新语义：`?T` 判 null 兜底折回 T；`!T` 失败兜底；块末表达式 = 兜底值；块内 `return/break/continue`；不可达兜底告警；**or 后禁接 `->`/`::`**；表达式中部禁用（括号豁免）
 3. `error()`：panic、永不返回、可作块末、后接不可达提示
 4. `!T` 未处理即 panic（沿用 err 传播机制改名，输出格式换 panic 风格）
 - 验证 ✅：run 35 / cross 5 / dot 7 全绿（06 系列 9 用例，含 ?T 收窄/?->/or{} 两形式/error()/panic）
 
-### 阶段 7：表达式与运算符 ✅（2026-11-30 完成，提交见 progress）
+### 阶段 7：表达式与运算符 ✅（2026-11-30 完成，提交见 [HISTORY.md](HISTORY.md)）
 1. 14 级优先级落地（`|>`=12、`or`=13、赋值=14）——核对既有实现并修正 `!in` 在更紧上下文被抢占的缺陷（minPrec 守卫）
 2. 管道 `##` 脱糖：首参插入/占位符/接收者禁含调用/左结合链式/与 or 组合 ✓（阶段 2/6 已落地，本轮随 07_pipe 验证）
 3. ~~删位运算、`**`、数组 `+`、**字符串 `.` 拼接**、`?:`、`===`（Parser 拒绝并给替代写法提示）~~ ✅（`===` 阶段 2 已由 Scanner 拒绝）
@@ -134,7 +134,7 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 6. 【计划级补录 2026-11-28】字符串拼接方向翻转：落地 `string + string` 拼接、**删除 `.` 拼接运算符** ✅
 - 验证 ✅：run **55** / cross 5 / dot 7 全绿（新增 07 系列 20 用例：运算符全套/管道 ## 重建/引用正反例/溢出 panic）
 
-### 阶段 8：内置方法与函数 ✅（2026-11-30 完成，提交见 progress）
+### 阶段 8：内置方法与函数 ✅（2026-11-30 完成，提交见 [HISTORY.md](HISTORY.md)）
 1. 数组方法 ~40：Checker 方法表特判 + Gen 映射 + tphp_array.h C 实现；初始化形式 `T[]{"length"=>n,"initial"=>v}`/`{"capacity"=>n}`、`$arr[]=v`；可空返回语义按规范（`pop/get/min/max/find → ?T`、`indexOf/findIndex → ?int`，空数组 `sum→0`、`any→false`、`all→true`、`reduce→init`）✅（落地 32 个）
 2. 回调方法（map/filter/sortBy/reduce/any/all/find/findIndex）复用闭包机制（fn 类型）✅
 3. 字符串方法 ~25（06 章）：length/charLength/isEmpty/contains/startsWith/endsWith/indexOf/lastIndexOf（→?int）/substr（字符，切片钳制）/substrBytes/slice(start,?end)/split/chars/lines/trim/trimStart/trimEnd/toUpper/toLower（仅 ASCII）/replace/repeat/padStart/padEnd ✅（UTF-8 字符语义）
