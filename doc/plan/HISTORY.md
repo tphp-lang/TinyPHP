@@ -109,11 +109,11 @@
 - 确定范围：架构用 MinPHP、语法严格按 TinyPHPGrammar 17 章，其余一律不加；
   端到端跑通为验收标准；phpc 归功能语法一并排除。
 - 纠正两处早期误判：**闭包（04 章）与 heredoc（06 章）在规范内 → 保留**；trait/phpc/包管理不在规范 → 删除。
-- `|>` 管道纳入范围，并补写进规范 [16.运算符](../../TinyPHPGrammar/16.运算符operators.md)
+- `|>` 管道纳入范围，并补写进规范 [16.运算符](../grammar/16.运算符operators.md)
   （优先级第 12 级，`or` 顺延 13、赋值 14）；占位符按用户要求定为 **`##`**（非 `...`）。
 - 内置方法范围拍板：数组 ~40 + 字符串 ~27 **一次做完**。
 - 完成 17 章语法清单与 MinPHP 源码盘点两份摸底，写成执行计划
-  `doc/refactor-plan.md`（8 条规范未定义项决策经用户审阅通过）。
+  `doc/plan/refactor-plan.md`（8 条规范未定义项决策经用户审阅通过）。
 
 ### 执行（原计划在 MinPHP 落地，后按用户指示改到 TinyPHP）
 - **阶段 0~1**：曾在 MinPHP 完成（phpc/包管理/trait/throw/map/桥接内置删除，
@@ -1171,10 +1171,31 @@ AskUserQuestion 确认走「验收清单打勾收官」。
 - 本地验证：`git ls-files` 严格大小写检查无 `src/AST/` 残留；phar 构建 99 文件全进、
   phar 前端运行正常（编译至 C 生成成功）；全量 108/5/7 全绿
 
-### 后续小修（同日）：linux 安装 C 编译器步骤加固（`dbdde41`）
+### 后续小修（同日）：linux 安装 C 编译器步骤加固（`4cfce8a`）
 
 - **现象**：linux-aarch64 clang 变体在「安装 C 编译器」步骤 exit 100——
   `apt-get update` 拉 `ports.ubuntu.com` 的 noble-security Packages.xz 时
   「File has unexpected size（Mirror sync in progress）」哈希不符，纯瞬态镜像故障
 - **修复**：已有目标编译器（`command -v`）则跳过（ubuntu 预装 gcc，无需跑 apt-get）；
   `apt-get update` 失败重试 3 次（间隔 15s）；只装 `matrix.cc` 所需编译器
+
+## 2026-12-02（续六：doc 目录整理——规范纳入本仓 + 顶层文档分子目录）
+
+### 变更
+
+- **规范纳入**：`doc/grammar/`（17 章，原 TinyPHPGrammar 仓的字节级副本，逐文件 MD5 一致）
+  正式入 git——**用户后续将删除 TinyPHPGrammar 仓，规范唯一准绳自此为 `doc/grammar/`**；
+  README 与 `guide/grammar.md` 的权威指向已从 TinyPHPGrammar 改为 `doc/grammar/`
+- **顶层 11 份文档分子目录**（`git mv`，历史提交记录随 rename 保留）：
+  - `doc/guide/`（语言实现）：grammar.md（语法速查）、type.md、closure.md、memory.md、function.md
+  - `doc/ops/`（使用与发布）：compiler.md、release.md
+  - `doc/plan/`（计划、决策与历史）：refactor-plan.md、not-doing.md、analysis.md、HISTORY.md
+- **引用同步**：README（5 处 doc 链接 + 3 处 TinyPHPGrammar 指向）、runtime 4 个头文件注释、
+  src 11 处注释/错误消息（含 Checker 泄漏提示 `see doc/guide/memory.md`）、build.php、
+  tests/cases/05_closure.tp 注释、doc 内部相对链接（含 HISTORY 的 `../grammar/16.运算符operators.md`）
+  ——全仓 `doc/旧路径` 模式复验零残留；TinyPHPGrammar 字样仅存 HISTORY/refactor-plan/analysis
+  的历史叙述（非链接，保留）
+
+### 验证
+
+- 全量测试 run 108 / cross 5 / dot 7 全绿（本次改动仅注释与文档路径，无行为变化）

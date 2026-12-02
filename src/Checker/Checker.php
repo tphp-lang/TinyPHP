@@ -328,13 +328,13 @@ final class Checker
         if ($obj instanceof VarExpr && $value instanceof VarExpr && $obj->name === $value->name) {
             $this->errors->warn(
                 "field assignment creates a self-referencing cycle (\${$value->name}->{$target->name} = \${$value->name}): "
-                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/memory.md)',
+                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/guide/memory.md)',
                 $value->pos,
             );
         } elseif ($obj instanceof ThisExpr && $value instanceof ThisExpr) {
             $this->errors->warn(
                 "field assignment creates a self-referencing cycle (\$this->{$target->name} = \$this): "
-                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/memory.md)',
+                . 'reference counting cannot reclaim cyclic references, the object will leak (see doc/guide/memory.md)',
                 $value->pos,
             );
         }

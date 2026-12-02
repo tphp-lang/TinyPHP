@@ -98,7 +98,7 @@ static void *tphp_object_alloc(size_t size, void *vt, void (*dtor)(void *))
 }
 
 /* 枚举 case 等进程期单例：巨量初始引用（借用者无法耗尽）、不进内存统计，
- * 生命周期 = 进程（doc/grammar.md 枚举类一节）。 */
+ * 生命周期 = 进程（doc/guide/grammar.md 枚举类一节）。 */
 static void *tphp_object_alloc_static(size_t size, void *vt, void (*dtor)(void *))
 {
     TphpObjHead *o = (TphpObjHead *)calloc(1, size);

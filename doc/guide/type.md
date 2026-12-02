@@ -1,6 +1,6 @@
 # 类型
 
-> 语法细则以 TinyPHPGrammar 03/05/08/11/14/17 章为准；本文档讲实现视角的 C 层映射。
+> 语法细则以 [grammar/](../grammar/) 03/05/08/11/14/17 章为准；本文档讲实现视角的 C 层映射。
 
 ## 类型总表
 
@@ -17,7 +17,7 @@
 | void | void | 无返回值标记；不是值类型 |
 | null | void* | 空值字面量；只能赋给可空类型 `?T` |
 | T[] | Array* | 泛型数组（引用类型，见下文） |
-| fn(T, U): R | Callable | 函数类型：闭包 / 具名函数适配（双字 {fn, env}，doc/closure.md） |
+| fn(T, U): R | Callable | 函数类型：闭包 / 具名函数适配（双字 {fn, env}，doc/guide/closure.md） |
 | 类类型 | tphp_class_X* | 编译期单态化为 C struct，变量为指针，可为 null |
 | 枚举类型 | tphp_class_X* | case 单例集（对象引用语义，见下文枚举一节） |
 | 接口类型 | TphpIface | Go itab 风格胖指针（对象指针 + 方法表），可为 null |

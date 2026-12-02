@@ -1,6 +1,6 @@
 /*
  * Array：纯列表（0 基连续、整数下标、越界检查），单一泛型结构
- * （voidptr + element_size 方案，见 doc/type.md）。
+ * （voidptr + element_size 方案，见 doc/guide/type.md）。
  *
  * 引用语义（赋值共享指针）；v0.1 不主动回收（refcount 基础设施为后续版本就位）。
  * elem_flags 供运行时释放嵌套引用时使用：

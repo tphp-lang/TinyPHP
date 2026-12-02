@@ -18,7 +18,7 @@ final class VarSymbol
     /** 变量承接的闭包 FnSymbol（Checker 内部记录；Gen 闭包编号用） */
     public ?FnSymbol $closureFn = null;
 
-    /** 被 use (&$var) 引用捕获：存储提升为堆盒子（doc/closure.md §3.5） */
+    /** 被 use (&$var) 引用捕获：存储提升为堆盒子（doc/guide/closure.md §3.5） */
     public bool $boxed = false;
 
     /** 引用参数（规范 16 章）：C 存储是指针，读写文本为 (*name) 解引用 */

@@ -7,7 +7,7 @@ namespace Tphp\Pref;
 /**
  * 编译选项。
  *
- * 用法（doc/compiler.md）：
+ * 用法（doc/ops/compiler.md）：
  *   php main.php [build|run] [file.tp ... | .] [指令]
  *
  * 动作命令为位置参数（非 .tp 后缀的 build/run 词）；缺省 = build。

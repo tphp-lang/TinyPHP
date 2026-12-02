@@ -160,7 +160,7 @@ trait GenStmtTrait
         $target = $e->target;
         if ($e->op === TokenKind::Eq && $target instanceof \Tphp\Ast\expr\VarExpr
             && $e->boxedDecl) {
-            // 引用捕获变量的推断声明：落地为堆盒子，赋值经解引用（doc/closure.md §3.5）
+            // 引用捕获变量的推断声明：落地为堆盒子，赋值经解引用（doc/guide/closure.md §3.5）
             $lv = Names::localVar($target->name);
             foreach ($this->genBoxDecl($target->name, $e->type) as $line) {
                 $this->w($line);
@@ -195,7 +195,7 @@ trait GenStmtTrait
         $type = $s->varType;
         $name = Names::localVar($s->name);
         if ($s->boxed) {
-            // 引用捕获变量：存储提升为堆盒子（doc/closure.md §3.5）
+            // 引用捕获变量：存储提升为堆盒子（doc/guide/closure.md §3.5）
             foreach ($this->genBoxDecl($s->name, $type) as $line) {
                 $this->w($line);
             }

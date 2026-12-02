@@ -8,7 +8,7 @@ use Tphp\Ast\Node;
 use Tphp\Ast\TypeRef;
 
 /**
- * 枚举类声明（doc/grammar.md）：
+ * 枚举类声明（doc/guide/grammar.md）：
  *
  *   enum Suit: string implements HasColor { case Hearts = 'H'; public function ... }
  *

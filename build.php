@@ -16,7 +16,7 @@ declare(strict_types=1);
  *
  * 发布目录内容：tphp[.exe]（micro.sfx + phar 拼接）+ runtime/ + tcc/ + README.md + LICENSE。
  * runtime/tcc 以**真文件**随包分发（运行期零解压 —— TCC 读不了 phar://，
- * 也无法执行 phar 内的二进制，见 doc/release.md）。
+ * 也无法执行 phar 内的二进制，见 doc/ops/release.md）。
  */
 
 $base = __DIR__;

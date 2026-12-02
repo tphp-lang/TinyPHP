@@ -1,4 +1,4 @@
-// 闭包语义（自 legacy 20_closure/66_closure_callable_use 按新语法重建，规范 04 章 + doc/closure.md）：
+// 闭包语义（自 legacy 20_closure/66_closure_callable_use 按新语法重建，规范 04 章 + doc/guide/closure.md）：
 // 箭头闭包自动按值捕获 / function 闭包 use 按值捕获 / 引用捕获 use (&$x) 逃逸共享 /
 // 返回闭包捕获参数 / 捕获 fn 类型变量与 fn 形参体内调用 / 管道传闭包
 // expect:

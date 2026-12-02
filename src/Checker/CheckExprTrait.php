@@ -640,7 +640,7 @@ trait CheckExprTrait
     }
 
     /**
-     * 闭包体变量访问门（doc/closure.md §3.7）：
+     * 闭包体变量访问门（doc/guide/closure.md §3.7）：
      * 箭头闭包自动按值捕获"直接外层函数/闭包"的变量；function 闭包必须显式 use。
      * 跨越闭包边界的传递捕获报错。
      */

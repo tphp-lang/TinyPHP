@@ -10,7 +10,7 @@ use Tphp\Ast\TypeRef;
 use Tphp\Ast\decl\Param;
 
 /**
- * 闭包字面量（doc/closure.md）：
+ * 闭包字面量（doc/guide/closure.md）：
  *
  *   function (T $p): T use ($a, &$b) { ... }
  *   fn (T $p): T => expr        （箭头糖；解析期包装为单 return 块体）

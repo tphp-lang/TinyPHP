@@ -21,7 +21,7 @@
 
 **设计立场清晰**：表面 PHP（`$` 变量 / `->` / `foreach as` / `.` 拼接 / heredoc），
 内核 C（静态类型、int 整除、严格 bool 条件、值/指针二分）。这个立场执行得很彻底，
-`doc/grammar.md` 的 EBNF 与实现一致。
+`doc/guide/grammar.md` 的 EBNF 与实现一致。
 
 ### 已覆盖（有完整语义与测试）
 
@@ -168,7 +168,7 @@ Parser（对应 trait 一段）→ Checker（标注）→ Gen（输出）。
 
 ## 六、现状与唯一未做项
 
-2026-09-09 ~ 09-10 的优化轮次已完成以下内容（详见各节与 `doc/grammar.md`）：
+2026-09-09 ~ 09-10 的优化轮次已完成以下内容（详见各节与 `doc/guide/grammar.md`）：
 
 | 项 | 说明 |
 |---|---|
@@ -185,7 +185,7 @@ Parser（对应 trait 一段）→ Checker（标注）→ Gen（输出）。
 传递依赖自动装配、环依赖检测、C 能力显式声明 + 编译期能力汇总）；设计见 `doc/package.md`。
 
 评估后**明确不做**的项（object 类型 / object 专表纯匿名类 / 匿名类 / 流敏感收窄）
-见 `doc/not-doing.md`，每条附理由与重启条件。
+见 `doc/plan/not-doing.md`，每条附理由与重启条件。
 
 > 复现：基准文件在 `.bench/`（tp_*.php 为 TinyPHP 版，php/php_*.php 为对照），
 > `php main.php .bench/tp_fib.php -o .bench/b_fib.exe` 后运行对比。

@@ -49,7 +49,7 @@
 
 ## 已随语言收敛删除的规范外特性
 
-阶段 1/5/7 一次性删除（均为 TinyPHPGrammar 17 章没有的语法/能力，逐项理由见
+阶段 1/5/7 一次性删除（均为规范 17 章（[grammar/](../grammar/)）没有的语法/能力，逐项理由见
 [refactor-plan.md](refactor-plan.md)）：
 
 - **能力级**：phpc C 互操作（`#include`/`#flag`/`c->`/`c_fn`/`cbuf`）、包管理

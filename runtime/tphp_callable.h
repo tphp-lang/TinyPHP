@@ -1,5 +1,5 @@
 /*
- * Callable：闭包 / C 函数指针（doc/closure.md）。
+ * Callable：闭包 / C 函数指针（doc/guide/closure.md）。
  *
  * 闭包值 = {fn, env}：fn 指向生成的 thunk（末参数为环境指针），
  * env 为捕获环境 / 引用盒子（tphp_env_alloc 登记，进程退出统一回收，

@@ -12,7 +12,7 @@ use Tphp\Table\VarSymbol;
 use Tphp\Type\Type;
 
 /**
- * 闭包生成（doc/closure.md）：
+ * 闭包生成（doc/guide/closure.md）：
  *
  *   捕获环境 struct  → typedefs 节
  *   thunk / env dtor → closures 节（原型进 protos）

@@ -2,7 +2,7 @@
 
 > 仓库：`c:\project\tphp\TinyPHP`，**提交直接落在 `main`**（不建临时分支；旧版 TinyPHP 保存在 p2/p3 分支）
 > 基线：MinPHP 编译器架构 + 阶段 1 删除成果；**MinPHP 仓库保持原样，一切提交只发生在本仓库**
-> 规范：`c:\project\tphp\TinyPHPGrammar` 17 章 + 管道 `|>`（占位符 `##`）
+> 规范：本仓 [doc/grammar](../grammar/) 17 章（原 TinyPHPGrammar 仓，已纳入本仓）+ 管道 `|>`（占位符 `##`）
 
 ## 一、目标与验收
 

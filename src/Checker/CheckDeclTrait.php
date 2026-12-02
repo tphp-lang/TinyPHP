@@ -1119,7 +1119,7 @@ trait CheckDeclTrait
 
     // ------------------------------------------------------------------ 闭包引用捕获预扫描
 
-    /** 预扫描函数体：收集全部 use (&$var) 捕获名（声明落地为堆盒子用，doc/closure.md §3.5）。 */
+    /** 预扫描函数体：收集全部 use (&$var) 捕获名（声明落地为堆盒子用，doc/guide/closure.md §3.5）。 */
     private function scanClosureRefCaptures(array $body): void
     {
         $this->scanStmts($body);

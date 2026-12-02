@@ -1,7 +1,7 @@
 # TinyPHP
 
 > 强类型 PHP 子集 → 人类可读 C 代码 → 原生可执行文件。
-> 语法严格按 [TinyPHPGrammar](../../../TinyPHPGrammar) 17 章（17 章 = 唯一规范准绳）。
+> 语法严格按 [doc/grammar](doc/grammar) 17 章（17 章 = 唯一规范准绳）。
 
 ```php
 interface Greeter
@@ -45,7 +45,7 @@ n = 3
 ## 快速开始
 
 要求：PHP >= 8.4（运行编译器）、项目自带 TCC（作为 C 后端）。
-编译指令详见 [doc/compiler.md](doc/compiler.md)。
+编译指令详见 [doc/ops/compiler.md](doc/ops/compiler.md)。
 
 ```bash
 php main.php run examples/01_hello.tp            # 编译并立即运行
@@ -61,7 +61,7 @@ php tests/dot.php                                # 目录输入测试（子目�
 
 ## 语言概览
 
-强类型 PHP 子集，语义按 C 设计（语法细则以 TinyPHPGrammar 17 章为准）：
+强类型 PHP 子集，语义按 C 设计（语法细则以 [doc/grammar](doc/grammar) 17 章为准）：
 
 - **类型**（规范 03/05 章）：`bool`、不可变 `string`、`int`（= `i32`）、`float`（= `f32`）、
   `f64` 与定宽整数 `i8`~`i64` / `u8`~`u64`；引用类型：`T[]` 数组、`class`、接口
@@ -102,7 +102,7 @@ php tests/dot.php                                # 目录输入测试（子目�
 - **内置函数**：`println` / `print` / `printf`、`strval` / `intval` / `floatval` / `boolval`、
   `sqrt` / `error` / `clone`；`TPHP_VERSION` 常量
 
-**明确不做**（评估结论见 [doc/not-doing.md](doc/not-doing.md)）：动态类型、`eval`、
+**明确不做**（评估结论见 [doc/plan/not-doing.md](doc/plan/not-doing.md)）：动态类型、`eval`、
 运行时 include、`object` 类型、匿名类、`while` / `do-while` / `switch` / `foreach`、
 `echo` / `var_dump`、`.` 拼接、位运算、`**`、`?:`、`===`、`callable`、`map`、
 `abstract` / `final` / `trait`、`throw` / `unset`、PHP 标签（`<?php`）、
@@ -161,8 +161,8 @@ function main(): void
 - 生成 C 的符号内联命名空间：`math\Point` → `tphp_class_math_Point`、
   `math\K` → `TPHP_CONST_MATH_K`
 
-更多示例见 `examples/`，语法规范见 TinyPHPGrammar 17 章，
-类型系统详见 [doc/type.md](doc/type.md) 与 [doc/grammar.md](doc/grammar.md)。
+更多示例见 `examples/`，语法规范见 [doc/grammar](doc/grammar)，
+类型系统详见 [doc/guide/type.md](doc/guide/type.md) 与 [doc/guide/grammar.md](doc/guide/grammar.md)。
 
 ## 交叉编译
 
@@ -199,7 +199,7 @@ php -d phar.readonly=0 build.php --dist build/dist/tphp-win-x86_64 \
   --micro build/micro-win.zip --tcc-zip build/tcc-win.zip
 ```
 
-详见 [doc/release.md](doc/release.md)。
+详见 [doc/ops/release.md](doc/ops/release.md)。
 
 ## 架构
 
@@ -258,7 +258,7 @@ struct tphp_class_Dog {
 
 ## 内存安全
 
-三层模型（详见 [doc/memory.md](doc/memory.md)）：
+三层模型（详见 [doc/guide/memory.md](doc/guide/memory.md)）：
 
 - **安全核心**：无手动 free；引用计数自动回收数组/对象/接口（对象析构递归释放堆字段）；
   字符串池 + 值语义；struct 值语义；越界/空指针 → panic；变量零初始化
