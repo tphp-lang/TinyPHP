@@ -248,9 +248,11 @@ instanceof、引用计数与 GenRcTrait、TCC 后端、交叉编译与 `.` 指�
 
 ## 八、最终验收清单
 
-- [ ] 规范 17 章每章示例可编译运行
-- [ ] README 最小示例与管道 `|>`/`##` 示例跑通
-- [ ] `php tests/run.php` 全绿，含 `leaks=0`
-- [ ] `cross.php` / `dot.php` 回归通过
-- [ ] grep 无残留：`#include|#flag|#import|KwTrait|PackageResolver|ThrowStmt|mapOf|CCallExpr|class Main|foreach|echo`
-- [ ] doc/ 与 README 同步完成，无 phpc/package 文档残留
+> 2026-12-02 全部核对通过，重构收官。
+
+- [x] 规范 17 章每章示例可编译运行（每章内容有专属用例：14/15/17 章由 06_nullable/06_or/03_struct 覆盖，前缀按功能分组）
+- [x] README 最小示例与管道 `|>`/`##` 示例跑通（实测：`hello, world!` / `n = 3`；`3 |> power(2, ##)` = 8、`4 |> apply(##, $add)` = 9）
+- [x] `php tests/run.php` 全绿，含 `leaks=0`（2026-12-02：104/104）
+- [x] `cross.php` / `dot.php` 回归通过（5/5、7/7）
+- [x] grep 无残留：`#include|#flag|#import|KwTrait|PackageResolver|ThrowStmt|mapOf|CCallExpr|class Main|foreach|echo`（.tp 用例与 examples 零命中；README/doc 中的命中均为「说明这些已删除」的清单文字与历史存档横幅）
+- [x] doc/ 与 README 同步完成，无 phpc/package 文档残留（doc/ 10 份，phpc.md/package.md 已删）

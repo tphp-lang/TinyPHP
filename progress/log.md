@@ -967,3 +967,27 @@ AskUserQuestion 确认推进方向（可多选）：**稳健性批次（#15/#21/
 
 - `tests/run.php` → **104/104**、`cross.php` → 5/5、`dot.php` → 7/7（+5 用例，含 leaks=0）
 - issues.md：#15/#21/#16/#20/#13/#2 → R38~R42 移已解决区；P3 余 #14/#17/#19/#32（全待规范定稿）
+
+## 2026-12-02（续三：重构收官——第八节最终验收清单通过）
+
+### 用户裁决
+
+AskUserQuestion 确认走「验收清单打勾收官」。
+
+### 逐项实证（refactor-plan 第八节 6 项）
+
+| 项 | 核对方式 | 结果 |
+| :-- | :-- | :-- |
+| 17 章每章示例可编译运行 | 用例前缀 01-13/16 共 104 个；14/15/17 章内容由 06_nullable / 06_or / 03_struct 覆盖（前缀按功能分组） | ✅ |
+| README 最小示例与管道 `\|>`/`##` 跑通 | 实测 README L6-34 示例 → `hello, world!` / `n = 3`（与 README console 输出逐行一致）；`3 \|> power(2, ##)` = 8、`4 \|> apply(##, $add)` = 9 | ✅ |
+| run.php 全绿含 leaks=0 | 2026-12-02 实测 104/104 | ✅ |
+| cross.php / dot.php 回归 | 5/5、7/7 | ✅ |
+| grep 无残留 | `.tp` 用例与 examples 对 `#include\|#flag\|#import\|KwTrait\|PackageResolver\|ThrowStmt\|mapOf\|CCallExpr\|class Main\|foreach\|echo` 零命中；README/doc 命中均为「说明这些已删除」的清单文字（README 不做清单、not-doing.md 条目）与 analysis.md 历史存档横幅；src 中的 foreach/echo 是编译器 PHP 实现自身 | ✅ |
+| doc/ 与 README 同步、无 phpc/package 残留 | doc/ 10 份，phpc.md/package.md 已删 | ✅ |
+
+### 收官结论
+
+- **十个阶段 + 维护批次全部完成，实现侧无挂账**；refactor-plan 第八节 6 项全部打勾
+- 余 5 项（#4 err 常量、#14 for 遮蔽、#17 分隔符、#19 panic 格式、#32 立即调用链）
+  **全部待规范定稿**——按硬约束「实现严格遵循 TinyPHPGrammar」，需规范先定稿再落地
+- 项目进入维护态：有新需求或规范定稿时再推进
