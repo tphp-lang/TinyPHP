@@ -1,0 +1,13 @@
+// expect-error: functions cannot return pointers
+// 规范 18 章 §6：借用不得作为普通函数返回值
+
+function bad(): &int
+{
+    $x = 1;
+    return &$x;
+}
+
+function main(): void
+{
+    $y = bad();
+}

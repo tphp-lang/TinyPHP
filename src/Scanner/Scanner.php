@@ -353,6 +353,61 @@ final class Scanner
         $this->emit($kind, $start);
     }
 
+    /** 吃掉 `#[...]` 注解（到配对的 ]，字符串内跳过）；lit = 全文。入口已消费 '#'，i 指向 '['。 */
+    private function scanDirAttr(Pos $start): void
+    {
+        $this->step(); // [
+        $depth = 1;
+        while (!$this->eof()) {
+            $c = $this->peek();
+            if ($c === '"' || $c === "'") {
+                $quote = $c;
+                $this->step();
+                while (!$this->eof() && $this->peek() !== $quote && $this->peek() !== "\n") {
+                    if ($this->peek() === '\\') {
+                        $this->step();
+                    }
+                    if (!$this->eof()) {
+                        $this->step();
+                    }
+                }
+                if (!$this->eof()) {
+                    $this->step(); // 闭引号
+                }
+                continue;
+            }
+            if ($c === '[') {
+                $depth++;
+            } elseif ($c === ']') {
+                $depth--;
+                $this->step();
+                if ($depth === 0) {
+                    $this->emit(TokenKind::DirAttr, $start);
+                    return;
+                }
+                continue;
+            }
+            if ($c === "\n") {
+                break;
+            }
+            $this->step();
+        }
+        $this->error('unterminated #[...] annotation');
+        $this->emit(TokenKind::DirAttr, $start);
+    }
+
+    /** 吃掉指令行的剩余部分（到行尾，不含换行）。 */
+    private function takeToLineEnd(): void
+    {
+        while (!$this->eof()) {
+            $c = $this->peek();
+            if ($c === "\n" || $c === "\r") {
+                break;
+            }
+            $this->step();
+        }
+    }
+
     private function scanString(Pos $start, string $quote): void
     {
         $this->step(); // 开引号
@@ -433,13 +488,31 @@ final class Scanner
             return;
         }
         if ($c === '#') {
-            // `##` = 管道占位符；单独的 `#` 不是注释（规范只有 //、/* */、/** */ 三种注释）
+            // `##` = 管道占位符；`#[...]` 注解；`#include/#flag/#if/#elseif/#else/#pkgconfig`
+            // 整行指令（规范 18 章）；其余 `#` 一律报错（不是注释）
             if ($c2 === '#') {
                 $this->step();
                 $this->emit(TokenKind::HashHash, $start);
-            } else {
-                $this->error("unknown character '#'");
+                return;
             }
+            if ($c2 === '[') {
+                $this->scanDirAttr($start);
+                return;
+            }
+            if (ctype_alpha($c2) || $c2 === '_') {
+                // 入口已消费 '#'，i 指向指令词首字符——直接读词，不要再 step
+                $begin = $this->i;
+                $this->takeWhile(fn ($ch) => ctype_alnum($ch) || $ch === '_');
+                $word = substr($this->src, $begin, $this->i - $begin);
+                if (in_array($word, ['include', 'flag', 'if', 'elseif', 'else', 'pkgconfig'], true)) {
+                    $this->takeToLineEnd();
+                    $this->emit(TokenKind::DirLine, $start);
+                    return;
+                }
+                $this->error("unknown directive '#{$word}'");
+                return;
+            }
+            $this->error("unknown character '#'");
             return;
         }
         if ($c === '`') {
@@ -553,6 +626,8 @@ final class Scanner
             'goto' => TokenKind::KwGoto,
             'in' => TokenKind::KwIn,
             'or' => TokenKind::KwOr,
+            'voidptr' => TokenKind::KwVoidptr,
+            'extern' => TokenKind::KwExtern,
             'function' => TokenKind::KwFunction,
             'fn' => TokenKind::KwFn,
             'class' => TokenKind::KwClass,

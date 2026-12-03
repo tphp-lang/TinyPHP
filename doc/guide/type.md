@@ -23,6 +23,8 @@
 | 接口类型 | TphpIface | Go itab 风格胖指针（对象指针 + 方法表），可为 null |
 | struct | tphp_class_X（值） | 值语义复合类型：纯字段 C struct，赋值即拷贝，无对象头 |
 | ?T | 指针（引用型）/ tphp_opt_<T>（值型） | 可空：引用型同指针（null = NULL）；值型 tag 结构 {ok, v} |
+| voidptr | void * | C `void *` 不透明句柄（18 章；`C_` 句柄如 `C_FILE` 同表示、互赋免转换） |
+| &T | T * | 指针（18 章）：`&$var` 取地址（借用）、`*p` 解引用；`?&T` 同引用型可空 |
 
 ## 变量声明与推导
 

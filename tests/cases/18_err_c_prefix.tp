@@ -1,0 +1,10 @@
+// expect-error: names starting with C_ are reserved
+// 规范 18 章：C_ 前缀保留给互操作
+
+function C_bar(): void
+{
+}
+
+function main(): void
+{
+}

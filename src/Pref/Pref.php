@@ -40,6 +40,7 @@ final class Pref
         public readonly string $os,
         public readonly string $arch,
         public readonly bool $noMain,
+        public readonly bool $shared,           // -shared：产出动态库给 C 调用（规范 18 章）
         public readonly array $cflags,
         public readonly bool $memStats,
         public readonly bool $help,
@@ -57,6 +58,7 @@ final class Pref
         $memStats = false;
         $cc = 'tcc';
         $noMain = false;
+        $shared = false;
         $cflags = [];
         $help = false;
         $version = false;
@@ -78,6 +80,8 @@ final class Pref
                 $memStats = true;
             } elseif ($arg === '--no-main') {
                 $noMain = true;
+            } elseif ($arg === '--shared') {
+                $shared = true;
             } elseif ($arg === 'build' || $arg === 'run') {
                 // 动作命令（位置参数；文件必须是 *.tp，非 *.tp 的动作词无歧义）
                 if ($action === '') {
@@ -147,6 +151,10 @@ final class Pref
             $errors[] = "unsupported C compiler: {$cc} (choose tcc / gcc / clang)";
         }
 
+        if ($shared && $runFlag) {
+            $errors[] = '--shared builds a dynamic library and cannot be combined with run';
+        }
+
         // 目标解析：默认本机系统 + 本机架构；只指定 -os 时架构默认 x86_64
         [$os, $arch] = self::resolveTarget($explicitOs, $explicitArch);
 
@@ -156,7 +164,7 @@ final class Pref
             $errors[] = "target {$os} does not support architecture {$arch} (choose " . implode(' / ', self::TARGETS[$os]) . ')';
         }
 
-        return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $cflags, $memStats, $help, $version, $errors);
+        return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $shared, $cflags, $memStats, $help, $version, $errors);
     }
 
     /**
@@ -252,6 +260,7 @@ Options:
     -os <name>    target OS: windows / linux / darwin (default darwin on macOS hosts)
     -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux)
     --no-main     do not generate main() (library mode, for firmware/host programs)
+    --shared      build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18)
     --cflag <arg> pass arguments through to the C compiler (may be repeated)
 
 Help:

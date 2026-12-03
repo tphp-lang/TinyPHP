@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tphp\Builder;
 
+use Tphp\Ast\dir\CondNode;
 use Tphp\Checker\Checker;
 use Tphp\Errors\Errors;
 use Tphp\Gen\Gen;
@@ -85,19 +86,38 @@ final class Builder
         }
 
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
-        (new Checker($table, $errors))->check($files, $entryPath, $this->pref->noMain);
+        (new Checker($table, $errors))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
         $this->printWarnings($errors);
         if ($errors->hasErrors()) {
             return $this->report($errors);
         }
 
-        $cSource = (new Gen($table, $errors, $this->pref->noMain, $this->pref->memStats))->generate($files);
+        // C 互操作指令（规范 18 章）：按目标平台求值 #if/#flag 条件，执行 #pkgconfig
+        $dirs = $this->collectDirectives($files);
+        if ($dirs === null) {
+            return 1;
+        }
+        [$includes, $flags] = $dirs;
+
+        // shared（规范 18 章）：不生成 main，产出动态库
+        $noMain = $this->pref->noMain || $this->pref->shared;
+        $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os === 'windows'))->generate($files);
 
         // 输出路径：可执行文件默认当前目录（根目录）；C 源码默认放 build/ 目录。
         // -o 显式指定输出路径时，C 源码与产物同目录。
         // 命名用入口文件（含全局 function main 的文件；`.` 展开等场景下与参数顺序无关）。
         $base = pathinfo($this->pref->inputs[$entryIndex ?? 0], PATHINFO_FILENAME);
-        $exePath = $this->pref->output ?? $base . ($this->pref->os === 'windows' ? '.exe' : '');
+        if ($this->pref->shared) {
+            // 动态库后缀按目标平台（规范 18 章 §7）
+            $ext = match ($this->pref->os) {
+                'windows' => '.dll',
+                'darwin' => '.dylib',
+                default => '.so',
+            };
+            $exePath = $this->pref->output ?? $base . $ext;
+        } else {
+            $exePath = $this->pref->output ?? $base . ($this->pref->os === 'windows' ? '.exe' : '');
+        }
         $exeDir = dirname($exePath);
         $exeName = pathinfo($exePath, PATHINFO_FILENAME);
         $cDir = $this->pref->output !== null ? $exeDir : ($exeDir === '.' ? 'build' : $exeDir . '/build');
@@ -112,7 +132,7 @@ final class Builder
         echo "Generated C source: {$cPath}\n";
 
         $emitC = $this->pref->emitC;
-        if ($this->pref->noMain && !$emitC) {
+        if ($this->pref->noMain && !$this->pref->shared && !$emitC) {
             // 库模式没有 main，无法链接可执行文件：退回只输出 C
             echo "note: --no-main does not generate main(); emitting C source only\n";
             $emitC = true;
@@ -121,7 +141,7 @@ final class Builder
             return 0;
         }
 
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime');
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags);
         if ($exe === null) {
             return 1;
         }
@@ -152,6 +172,79 @@ final class Builder
         fwrite(STDERR, $errors->report());
         fwrite(STDERR, $errors->count() . " error(s)\n");
         return 1;
+    }
+
+    /**
+     * C 互操作指令收集（规范 18 章 §4）：
+     * 按目标平台求值 #if 条件、#flag 平台限定首词，执行 #pkgconfig。
+     * @param list<\Tphp\Ast\File> $files
+     * @return array{list<string>, list<string>}|null [includes 原文, flags 参数]；失败返回 null
+     */
+    private function collectDirectives(array $files): ?array
+    {
+        $os = $this->pref->os;
+        $arch = $this->pref->arch;
+        $eval = function (CondNode $c) use (&$eval, $os, $arch): bool {
+            return match ($c->op) {
+                'name' => in_array($c->name, [$os, $arch], true),
+                'not' => !$eval($c->l),
+                'and' => $eval($c->l) && $eval($c->r),
+                'or' => $eval($c->l) || $eval($c->r),
+                default => false,
+            };
+        };
+
+        $includes = [];
+        $flags = [];
+        foreach ($files as $file) {
+            foreach ($file->directives as $d) {
+                if ($d->cond !== null && !$eval($d->cond)) {
+                    continue; // 假分支整块跳过（规范 18 章）
+                }
+                if ($d->kind === 'include') {
+                    $includes[] = $d->text;
+                    continue;
+                }
+                $words = preg_split('/\s+/', $d->text) ?: [];
+                if ($words === []) {
+                    continue;
+                }
+                if ($d->kind === 'flag') {
+                    // 平台限定首词（规范 18 章 #flag <os> ...）：不匹配则整行跳过
+                    if (in_array($words[0], ['windows', 'linux', 'darwin'], true)) {
+                        if ($words[0] !== $os) {
+                            continue;
+                        }
+                        array_shift($words);
+                        if ($words === []) {
+                            continue;
+                        }
+                    }
+                    foreach ($words as $w) {
+                        $flags[] = $w;
+                    }
+                    continue;
+                }
+                if ($d->kind === 'pkgconfig') {
+                    $args = array_map('escapeshellarg', $words);
+                    $cmd = 'pkg-config --cflags --libs ' . implode(' ', $args);
+                    $out = [];
+                    $code = 0;
+                    @exec($cmd . ' 2>&1', $out, $code);
+                    if ($code !== 0) {
+                        fwrite(STDERR, 'TinyPHP: pkg-config failed (' . $cmd . '): ' . implode("\n", $out) . "\n");
+                        fwrite(STDERR, "TinyPHP: install pkg-config or use #flag / --cflag instead\n");
+                        return null;
+                    }
+                    foreach (preg_split('/\s+/', trim(implode(' ', $out))) ?: [] as $w) {
+                        if ($w !== '') {
+                            $flags[] = $w;
+                        }
+                    }
+                }
+            }
+        }
+        return [$includes, $flags];
     }
 
     /**

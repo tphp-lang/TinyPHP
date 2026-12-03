@@ -1,0 +1,13 @@
+// expect-error: cannot take the address of this expression
+// 规范 18 章 §3：只允许对局部变量与数组元素取地址
+
+class Box
+{
+    public int $v = 0;
+}
+
+function main(): void
+{
+    $b = new Box();
+    $p = &$b->v;
+}

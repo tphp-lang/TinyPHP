@@ -35,13 +35,15 @@ final class Type
     public const I_F32 = 13;      // 语言名 float
     public const I_F64 = 14;
     public const I_ARRAY = 15;    // 裸数组（空数组字面量的过渡类型；T[] 实例码由 Table 分配）
+    public const I_VOIDPTR = 16;  // voidptr：C void * 不透明句柄（规范 18 章）
+    public const I_CHANDLE = 17;  // C_ 前缀结构体句柄（与 voidptr 同表示；规范 18 章）
 
     /** int / float 别名 = 同一类型码（规范 05 章） */
     public const I_INT = self::I_I32;
     public const I_FLOAT = self::I_F32;
 
-    /** 类/接口类型索引从这里开始分配 */
-    public const I_CLASS_BASE = 16;
+    /** 类/接口类型索引从这里开始分配（16-31 留给新增内置类型） */
+    public const I_CLASS_BASE = 32;
 
     /** 派生类型实例（T[] / fn(...): R / ?T）索引从这里开始分配 */
     public const I_DERIVED_BASE = 256;
@@ -77,6 +79,8 @@ final class Type
         self::I_STRING => 'string',
         self::I_NULL => 'null',
         self::I_ARRAY => 'array',
+        self::I_VOIDPTR => 'voidptr',
+        self::I_CHANDLE => 'C_*',   // C_ 结构体句柄族（C_FILE 等，与 voidptr 同表示）
     ] + self::INT_TYPES + self::FLOAT_TYPES;
 
     /** 命名空间分隔符内联进 C 符号：Lib\Calc → Lib_Calc。 */

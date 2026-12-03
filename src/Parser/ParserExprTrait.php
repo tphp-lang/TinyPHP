@@ -110,7 +110,8 @@ trait ParserExprTrait
     private function checkAssignTarget(Expr $e): void
     {
         if (!$e instanceof VarExpr && !$e instanceof IndexExpr
-            && !$e instanceof PropFetch && !$e instanceof StaticProp) {
+            && !$e instanceof PropFetch && !$e instanceof StaticProp
+            && !($e instanceof UnaryExpr && $e->op === TokenKind::Star)) {
             $this->errHere('assignment target must be a variable, array element, or property');
         }
     }
@@ -332,10 +333,27 @@ trait ParserExprTrait
     {
         $kind = $this->peekKind();
         if ($kind === TokenKind::Amp) {
-            // & 取引用只在参数声明处标注（规范 16 章：调用处不写 &、无引用变量）
-            $this->next();
-            $this->errHere('references are written in parameter declarations (int &$x); do not write & at call sites or in expressions (spec 16)');
-            return $this->parseUnary();
+            // & 取地址（规范 18 章）：只许局部变量与数组元素（$var / $var[...]）
+            $t = $this->next();
+            $operand = $this->parseUnary();
+            if (!($operand instanceof VarExpr) && !($operand instanceof IndexExpr)) {
+                $this->errors->add('cannot take the address of this expression; only local variables and array elements are addressable (spec 18)', $t->pos);
+            } elseif ($operand instanceof IndexExpr) {
+                $base = $operand->base;
+                while ($base instanceof IndexExpr) {
+                    $base = $base->base;
+                }
+                if (!($base instanceof VarExpr)) {
+                    $this->errors->add('cannot take the address of this expression; only local variables and array elements are addressable (spec 18)', $t->pos);
+                }
+            }
+            return $this->at(new UnaryExpr(TokenKind::Amp, $operand), $t->pos);
+        }
+        if ($kind === TokenKind::Star) {
+            // * 解引用（规范 18 章，表达式起始位；二元位仍是乘法）
+            $t = $this->next();
+            $operand = $this->parseUnary();
+            return $this->at(new UnaryExpr(TokenKind::Star, $operand), $t->pos);
         }
         if (in_array($kind, [TokenKind::Minus, TokenKind::Plus, TokenKind::Not,
             TokenKind::Tilde, TokenKind::Inc, TokenKind::Dec], true)) {

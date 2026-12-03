@@ -1,0 +1,20 @@
+// expect-error: a borrowed pointer cannot be stored here
+// 规范 18 章 §6：借出的指针不得存入对象属性
+
+extern fn C_fopen(voidptr $path, voidptr $mode): ?voidptr;
+
+class Conn
+{
+    public ?voidptr $handle = null;
+
+    function open(): void
+    {
+        $this->handle = C_fopen(cStr("a"), cStr("r"));
+    }
+}
+
+function main(): void
+{
+    $c = new Conn();
+    $c->open();
+}

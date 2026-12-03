@@ -1,0 +1,28 @@
+// 规范 18 章：C_ 结构体句柄 + ?判空收窄 + strFromC 拷贝
+// expect:
+// PATH_OK
+// FOPEN_OK
+
+#include <stdio.h>
+#include <stdlib.h>
+
+extern fn C_getenv(voidptr $name): ?voidptr;
+extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
+extern fn C_fclose(?C_FILE $f): int;
+extern fn C_remove(voidptr $path): int;
+
+function main(): void
+{
+    $p = C_getenv(cStr("PATH"));
+    if ($p != null) {
+        $s = strFromC($p);
+        println("PATH_OK");
+    }
+
+    $f = C_fopen(cStr("interop_tmp.txt"), cStr("w"));
+    if ($f != null) {
+        C_fclose($f);
+        C_remove(cStr("interop_tmp.txt"));
+        println("FOPEN_OK");
+    }
+}

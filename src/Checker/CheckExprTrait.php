@@ -666,6 +666,11 @@ trait CheckExprTrait
             return;
         }
         $sym = $owner->vars[$name];
+        // 借用禁捕获（规范 18 章 §6）：指针进闭包 env = 存入堆
+        if ($this->table->isBarePtr($sym->type)
+            || ($this->table->isNullable($sym->type) && $this->table->isBarePtr($this->table->nullableElemOf($sym->type)))) {
+            $this->error("a borrowed pointer \${$name} cannot be captured by a closure (spec 18)", $pos);
+        }
         $ctx['node']->resolvedCaptures[] = ['name' => $name, 'byRef' => false, 'type' => $sym->type, 'boxed' => $sym->boxed];
         $vs = new VarSymbol($name, $sym->type, $pos);
         $vs->isCapture = true;
@@ -720,6 +725,11 @@ trait CheckExprTrait
             if ($sym === null) {
                 $this->error("captured variable \${$c['name']} does not exist", $e->pos);
                 continue;
+            }
+            // 借用禁捕获（规范 18 章 §6）：指针进闭包 env = 存入堆
+            if ($this->table->isBarePtr($sym->type)
+                || ($this->table->isNullable($sym->type) && $this->table->isBarePtr($this->table->nullableElemOf($sym->type)))) {
+                $this->error("a borrowed pointer \${$c['name']} cannot be captured by a closure (spec 18)", $e->pos);
             }
             if ($c['byRef']) {
                 if ($this->closureDepth > 0 || $sym->isCapture) {
@@ -1418,6 +1428,27 @@ trait CheckExprTrait
     private function checkUnary(UnaryExpr $e): int
     {
         switch ($e->op) {
+            case TokenKind::Amp:
+                // & 取地址（规范 18 章）：局部变量/数组元素 → &T（借用）
+                $t = $this->checkExpr($e->expr);
+                if ($t === Type::NONE) {
+                    return Type::NONE;
+                }
+                return $this->table->ptrTo($t);
+            case TokenKind::Star:
+                // * 解引用（规范 18 章）：仅 &T（voidptr/C_ 句柄无底类型；?&T 须先判空收窄）
+                $t = $this->checkExpr($e->expr);
+                if ($t === Type::NONE) {
+                    return Type::NONE;
+                }
+                if (!$this->table->isPtr($t)) {
+                    $hint = $this->table->isBarePtr($t) || $this->table->isNullable($t)
+                        ? ' (dereference only a non-null &T; voidptr/C_ handles are opaque, ?&T must be narrowed first)'
+                        : '';
+                    $this->error('cannot dereference a value of type ' . $this->table->displayName($t) . $hint, $e->pos);
+                    return Type::NONE;
+                }
+                return $this->table->ptrElemOf($t);
             case TokenKind::Minus:
             case TokenKind::Plus:
                 $t = $this->checkExpr($e->expr);
@@ -1511,6 +1542,15 @@ trait CheckExprTrait
             } else {
                 $vt = $this->checkExpr($e->value);
                 $this->warnSelfCycle($target, $e->value);
+                // 借用生命周期（规范 18 章 §6）：指针/句柄不得存入对象属性、struct 字段、数组元素
+                if ($this->table->isBarePtr($vt) || ($this->table->isNullable($vt) && $this->table->isBarePtr($this->table->nullableElemOf($vt)))) {
+                    if ($target instanceof PropFetch || $target instanceof IndexExpr) {
+                        $this->error(
+                            'a borrowed pointer cannot be stored here (pointers live only as local variables, spec 18)',
+                            $e->value->pos,
+                        );
+                    }
+                }
                 if ($targetType !== Type::NONE && !$this->assignableExpr($targetType, $e->value)) {
                     $this->error(
                         'assignment type mismatch: expected ' . $this->table->displayName($targetType)
@@ -1639,6 +1679,25 @@ trait CheckExprTrait
 
         if ($t instanceof StaticProp) {
             return $this->resolveStaticProp($t);
+        }
+
+        // *p 解引用写入（规范 18 章）：elem 为裸值/string/指针可直写；
+        // 引用类型（数组/类/接口/struct）经指针写入暂不支持（RC 语义未定义）
+        if ($t instanceof UnaryExpr && $t->op === TokenKind::Star) {
+            $pt = $this->checkExpr($t->expr);
+            if ($pt === Type::NONE) {
+                return Type::NONE;
+            }
+            if (!$this->table->isPtr($pt)) {
+                $this->error('cannot dereference a value of type ' . $this->table->displayName($pt) . ' for assignment', $t->pos);
+                return Type::NONE;
+            }
+            $elem = $this->table->ptrElemOf($pt);
+            if ($this->table->isRefType($elem)) {
+                $this->error('assigning a reference type (' . $this->table->displayName($elem) . ') through a pointer is not supported (spec 18)', $t->pos);
+                return Type::NONE;
+            }
+            return $elem;
         }
 
         $this->error('invalid assignment target', $t->pos);
@@ -1836,10 +1895,66 @@ trait CheckExprTrait
         if ($fn->isBuiltin) {
             return $this->checkBuiltinCall($fn, $e);
         }
+        if ($fn->isExtern) {
+            // extern C 调用（规范 18 章）：固定参数按声明校验，... 后的额外实参限标量
+            return $this->checkExternCall($fn, $e);
+        }
         if ($this->curFn !== null) {
             $this->table->addCallEdge($this->table->symbolId($this->curFn), $this->table->symbolId($fn));
         }
         $this->checkArgs($fn, $e->args, $e->pos);
+        return $fn->ret;
+    }
+
+    /** extern 调用的参数检查（... = C varargs 直通，额外实参限标量，规范 18 章）。 */
+    private function checkExternCall(FnSymbol $fn, CallExpr $e): int
+    {
+        $n = count($e->args);
+        $fixed = [];
+        $variadic = false;
+        foreach ($fn->params as $p) {
+            if ($p->isVariadic) {
+                $variadic = true;
+                break;
+            }
+            $fixed[] = $p;
+        }
+        $m = count($fixed);
+        if ($n < $m || (!$variadic && $n > $m)) {
+            $this->error(
+                "'{$fn->cName}()' expects {$m} argument(s)" . ($variadic ? ' or more (variadic)' : '') . ", got {$n}",
+                $e->pos,
+            );
+        }
+        foreach ($fixed as $i => $p) {
+            if ($i < $n) {
+                $at = $this->checkExpr($e->args[$i]);
+                if (!$this->assignable($p->type, $at)) {
+                    $this->error(
+                        "'{$fn->cName}()' argument " . ($i + 1) . ' type mismatch: expected '
+                        . $this->table->displayName($p->type) . ', got ' . $this->table->displayName($at)
+                        . $this->narrowHint($p->type, $at),
+                        $e->args[$i]->pos,
+                    );
+                }
+            }
+        }
+        for ($j = $m; $j < $n; $j++) {
+            $at = $this->checkExpr($e->args[$j]);
+            if ($variadic && !$this->table->isNumeric($at) && !$this->table->isBool($at)
+                && !$this->table->isBarePtr($at)
+                && !($this->table->isNullable($at) && $this->table->isBarePtr($this->table->nullableElemOf($at)))) {
+                $this->error(
+                    "'{$fn->cName}()' variadic argument " . ($j + 1) . ' must be a scalar or pointer (got '
+                    . $this->table->displayName($at) . ', spec 18)',
+                    $e->args[$j]->pos,
+                );
+            }
+        }
+        // 固定参数数量不足时补检查（错误已报）
+        for ($k = $n; $k < $m; $k++) {
+            // 无需检查（缺参已报）
+        }
         return $fn->ret;
     }
 
@@ -1850,6 +1965,47 @@ trait CheckExprTrait
         }
         if (in_array($fn->name, ['strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)) {
             return $this->checkConvertCall($e, $fn->name);
+        }
+        if ($fn->name === 'cStr') {
+            // string → voidptr 借用（规范 18 章 §5）：实参须为字面量或可取址 lvalue
+            if (count($e->args) !== 1) {
+                $this->error('cStr() takes exactly 1 string argument', $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::I_VOIDPTR;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            if ($t !== Type::I_STRING) {
+                $this->error('cStr() expects a string (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            $a = $e->args[0];
+            if (!($a instanceof \Tphp\Ast\expr\StrLit)
+                && !($a instanceof VarExpr) && !($a instanceof IndexExpr) && !($a instanceof PropFetch)) {
+                $this->error(
+                    'cStr() only takes a string literal or a variable; assign intermediate expressions to a variable first (spec 18)',
+                    $a->pos,
+                );
+            }
+            return Type::I_VOIDPTR;
+        }
+        if ($fn->name === 'strFromC') {
+            // voidptr/句柄 → string 拷贝（null 时运行时 panic，规范 18 章 §5）
+            if (count($e->args) !== 1) {
+                $this->error('strFromC() takes exactly 1 pointer argument', $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::I_STRING;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            $ok = $t === Type::I_VOIDPTR || $t === Type::I_CHANDLE
+                || ($this->table->isNullable($t)
+                    && in_array($this->table->nullableElemOf($t), [Type::I_VOIDPTR, Type::I_CHANDLE], true));
+            if (!$ok) {
+                $this->error('strFromC() expects a pointer (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            return Type::I_STRING;
         }
 
         if ($fn->name === 'println' || $fn->name === 'print') {
@@ -1907,20 +2063,25 @@ trait CheckExprTrait
                 if ($param->byRef) {
                     // 引用实参必须是可写存储位置（规范 16 章：只能传变量）
                     $a = $args[$i];
-                    if ($a instanceof NameExpr) {
-                        $this->error('constants cannot be passed by reference (spec 16)', $a->pos);
-                    } elseif (!($a instanceof VarExpr || $a instanceof PropFetch
-                        || $a instanceof IndexExpr || $a instanceof StaticProp)) {
-                        $this->error('argument of a by-reference parameter must be a variable, array element, or property - expressions have no storage location (spec 16)', $a->pos);
-                    }
-                    // 引用不支持隐式转换：取址要求实参类型与形参完全一致（否则 C 指针类型不匹配）
-                    if ($at !== $param->type && $at !== Type::NONE) {
-                        $this->error(
-                            'by-reference parameter requires argument and parameter types to match exactly (references do not support implicit conversion): expected '
-                            . $this->table->displayName($param->type) . ', got '
-                            . $this->table->displayName($at),
-                            $a->pos,
-                        );
+                    if ($a instanceof UnaryExpr && $a->op === TokenKind::Amp) {
+                        // 调用处写 & 是指针参数的取地址形式（规范 18 章），引用参数调用处不写 &
+                        $this->error('reference parameters are written only in the declaration; pass the variable directly at the call site (spec 16)', $a->pos);
+                    } else {
+                        if ($a instanceof NameExpr) {
+                            $this->error('constants cannot be passed by reference (spec 16)', $a->pos);
+                        } elseif (!($a instanceof VarExpr || $a instanceof PropFetch
+                            || $a instanceof IndexExpr || $a instanceof StaticProp)) {
+                            $this->error('argument of a by-reference parameter must be a variable, array element, or property - expressions have no storage location (spec 16)', $a->pos);
+                        }
+                        // 引用不支持隐式转换：取址要求实参类型与形参完全一致（否则 C 指针类型不匹配）
+                        if ($at !== $param->type && $at !== Type::NONE) {
+                            $this->error(
+                                'by-reference parameter requires argument and parameter types to match exactly (references do not support implicit conversion): expected '
+                                . $this->table->displayName($param->type) . ', got '
+                                . $this->table->displayName($at),
+                                $a->pos,
+                            );
+                        }
                     }
                 }
                 if (!$this->assignableExpr($param->type, $args[$i])) {

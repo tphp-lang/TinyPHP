@@ -1,0 +1,9 @@
+// expect-error: cannot be captured by a closure
+// 规范 18 章 §6：借出的指针不得被闭包捕获
+
+function main(): void
+{
+    $x = 1;
+    $p = &$x;
+    $fn = fn (): int => *$p;
+}

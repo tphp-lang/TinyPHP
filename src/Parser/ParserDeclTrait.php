@@ -15,9 +15,13 @@ use Tphp\Ast\decl\FunctionDecl;
 use Tphp\Ast\decl\InterfaceDecl;
 use Tphp\Ast\decl\InterfaceMethod;
 use Tphp\Ast\decl\Param;
+use Tphp\Ast\dir\CondNode;
+use Tphp\Ast\dir\Directive;
 use Tphp\Ast\expr\AssignExpr;
+use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\NewExpr;
 use Tphp\Ast\expr\PropFetch;
+use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\expr\ThisExpr;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\stmt\ExprStmt;
@@ -44,6 +48,21 @@ trait ParserDeclTrait
             if ($this->match(TokenKind::KwFunction)) {
                 $declared = true;
                 $decls[] = $this->parseFunctionRest();
+                continue;
+            }
+            // C 互操作（规范 18 章）：预处理指令 / #[export] 注解 / extern fn
+            if ($this->is(TokenKind::DirLine)) {
+                $this->parseDirective();
+                continue;
+            }
+            if ($this->is(TokenKind::DirAttr)) {
+                $declared = true;
+                $decls[] = $this->parseDirAttr();
+                continue;
+            }
+            if ($this->is(TokenKind::KwExtern)) {
+                $declared = true;
+                $decls[] = $this->parseExternFn();
                 continue;
             }
             if ($this->match(TokenKind::KwEnum)) {
@@ -363,26 +382,328 @@ trait ParserDeclTrait
         return $decl;
     }
 
-    private function parseFunctionRest(): object
+    private function parseFunctionRest(bool $export = false, bool $extern = false, ?string $exportSym = null): object
     {
         $nameTok = $this->expect(TokenKind::Ident, 'function name');
-        $params = $this->parseParamList();
-        $this->rejectPromotedParams($params, 'global function');
+        if ($extern && !str_starts_with($nameTok->lit, 'C_')) {
+            $this->errHere('extern function name must start with C_ (spec 18)');
+        }
+        $params = $this->parseParamList($extern);
+        if (!$extern) {
+            $this->rejectPromotedParams($params, 'global function');
+        }
         $ret = $this->match(TokenKind::Colon) ? $this->parseReturnType() : null;
-        $body = $this->parseBracedBlock();
-        $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body);
+        if ($extern) {
+            // extern fn 无函数体，以分号结束（规范 18 章）
+            $this->expect(TokenKind::Semicolon, "';' (extern fn takes no body)");
+            $body = [];
+        } else {
+            $body = $this->parseBracedBlock();
+        }
+        // 导出符号名 = #[export("sym")] 参数（缺省 = 函数名，规范 18 章 §7）
+        $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body, $extern,
+            $export ? ($exportSym ?? $nameTok->lit) : null);
         $decl->pos = $nameTok->pos;
         return $decl;
     }
 
+    /** extern fn C_name(...): T;（'extern' 由 parseTopLevel 消费，此处接 'fn'）。 */
+    private function parseExternFn(): FunctionDecl
+    {
+        $this->next(); // extern
+        $this->expect(TokenKind::KwFn, "'fn' after 'extern'");
+        return $this->parseFunctionRest(export: false, extern: true);
+    }
+
+    /** #[export("sym")] 注解 + 紧随的函数声明（规范 18 章）。 */
+    private function parseDirAttr(): FunctionDecl
+    {
+        $tok = $this->next(); // #[export...]
+        $text = $tok->lit;
+        $sym = null;
+        if (preg_match('/^#\[export(?:\((?:"([^"]*)"|\'([^\']*)\')\))?\]$/', $text, $m) === 1) {
+            $sym = ($m[1] ?? '') !== '' ? $m[1] : (($m[2] ?? '') !== '' ? $m[2] : null);
+        } else {
+            $this->errors->add("unknown annotation '{$text}' (only #[export] is supported, spec 18)", $tok->pos);
+        }
+        if (!$this->is(TokenKind::KwFunction)) {
+            $this->errHere('#[export] must be directly above a function declaration');
+            return $this->parseFunctionRest();
+        }
+        $this->next(); // function
+        return $this->parseFunctionRest(export: true, exportSym: $sym);
+    }
+
+    // ---------------------------------------------------------- C 互操作指令（规范 18 章）
+
+    /** @var list<Directive> 当前文件收集的指令 */
+    private array $dirs = [];
+
+    /** @var list<CondNode|null> #if 分支条件栈（指令的所属分支条件） */
+    private array $dirStack = [];
+
+    /** 解析一条 # 指令行（include/flag/pkgconfig/if/elseif/else）。 */
+    private function parseDirective(): void
+    {
+        $tok = $this->next(); // DirLine（lit 含 #）
+        $body = trim(substr($tok->lit, 1));
+        $sp = strpos($body, ' ');
+        $word = $sp === false ? $body : substr($body, 0, $sp);
+        $rest = $sp === false ? '' : trim(substr($body, $sp + 1));
+
+        switch ($word) {
+            case 'include':
+                if ($rest === '') {
+                    $this->errors->add('#include expects <header.h> or "header.h"', $tok->pos);
+                    return;
+                }
+                $this->dirs[] = new Directive('include', $rest, $this->dirCond());
+                return;
+            case 'flag':
+                if ($rest === '') {
+                    $this->errors->add('#flag expects compiler flags', $tok->pos);
+                    return;
+                }
+                $this->dirs[] = new Directive('flag', $rest, $this->dirCond());
+                return;
+            case 'pkgconfig':
+                if ($rest === '') {
+                    $this->errors->add('#pkgconfig expects a package name', $tok->pos);
+                    return;
+                }
+                $this->dirs[] = new Directive('pkgconfig', $rest, $this->dirCond());
+                return;
+            case 'if':
+                $this->parseIfBlock($tok, $rest);
+                return;
+            case 'elseif':
+            case 'else':
+                $this->errors->add("#{$word} without a matching #if", $tok->pos);
+                return;
+            default:
+                $this->errors->add("unknown directive '#{$word}'", $tok->pos);
+        }
+    }
+
+    /** 当前所属分支条件（#if 嵌套栈顶；null = 无条件）。 */
+    private function dirCond(): ?CondNode
+    {
+        return $this->dirStack === [] ? null : $this->dirStack[array_key_last($this->dirStack)];
+    }
+
+    /**
+     * #if <cond> { ... } [#elseif <cond> { ... }] [#else { ... }]（规范 18 章）。
+     * 每分支指令带「外层条件 ∧ 本分支精确条件」；else = ¬(此前全部分支)。
+     */
+    private function parseIfBlock(Token $ifTok, string $rest): void
+    {
+        $base = $this->dirCond();
+        $prior = []; // 已处理分支的条件（算 elseif/else 的补）
+        $first = true;
+        $bWord = 'if';
+        while (true) {
+            $branchTok = $ifTok;
+            $condText = $rest;
+            if (!$first) {
+                $branchTok = $this->next(); // elseif/else 行
+                $bBody = trim(substr($branchTok->lit, 1));
+                $sp = strpos($bBody, ' ');
+                $bWord = $sp === false ? $bBody : substr($bBody, 0, $sp);
+                $condText = $sp === false ? '' : trim(substr($bBody, $sp + 1));
+            }
+            $first = false;
+
+            if ($bWord === 'else') {
+                $branch = $this->negateAll($prior);
+            } else {
+                $branch = $this->parseCond($condText, $branchTok->pos);
+                $neg = $this->negateAll($prior);
+                if ($neg !== null && $branch !== null) {
+                    $branch = new CondNode('and', '', $neg, $branch);
+                }
+            }
+            if ($branch === null) {
+                $branch = new CondNode('name', 'linux'); // else 且无前分支：容错占位
+            }
+            $prior[] = $branch;
+
+            $this->dirStack[] = $base === null ? $branch : new CondNode('and', '', $base, $branch);
+            $closed = $this->collectDirBlock();
+            array_pop($this->dirStack);
+
+            if ($closed === 'end') {
+                return;
+            }
+            if (!$this->is(TokenKind::DirLine)) {
+                $this->errHere('expected #elseif, #else or the closing } of #if');
+                return;
+            }
+        }
+    }
+
+    /** ¬c1 ∧ ¬c2 ∧ …（无 prior 时 null）。 */
+    private function negateAll(array $prior): ?CondNode
+    {
+        $acc = null;
+        foreach ($prior as $p) {
+            $n = new CondNode('not', '', $p);
+            $acc = $acc === null ? $n : new CondNode('and', '', $acc, $n);
+        }
+        return $acc;
+    }
+
+    /**
+     * 收集 #if 块内的指令直到闭合。
+     * @return 'end'|'branch'：} 结束 / 遇到 elseif|else 行
+     */
+    private function collectDirBlock(): string
+    {
+        while (!$this->is(TokenKind::Eof)) {
+            if ($this->is(TokenKind::DirLine)) {
+                $lit = trim(substr($this->peek()->lit, 1));
+                $sp = strpos($lit, ' ');
+                $w = $sp === false ? $lit : substr($lit, 0, $sp);
+                if ($w === 'elseif' || $w === 'else') {
+                    return 'branch';
+                }
+                $this->parseDirective();
+                continue;
+            }
+            if ($this->is(TokenKind::Rbrace)) {
+                $this->next();
+                // `} #elseif ...` / `} #else ...`：} 只闭合当前分支，不是 #if 整体结束
+                if ($this->is(TokenKind::DirLine)) {
+                    $lit = trim(substr($this->peek()->lit, 1));
+                    $sp = strpos($lit, ' ');
+                    $w = $sp === false ? $lit : substr($lit, 0, $sp);
+                    if ($w === 'elseif' || $w === 'else') {
+                        return 'branch';
+                    }
+                }
+                return 'end';
+            }
+            $this->errHere('only #include / #flag / #pkgconfig / #if are allowed inside an #if block');
+            $this->next();
+        }
+        return 'end';
+    }
+
+    /**
+     * 条件表达式解析：NAME | !c | (c) | c && c | c || c（编译期求值，规范 18 章）。
+     * 行尾的 { 已剥。
+     */
+    private function parseCond(string $text, Pos $pos): CondNode
+    {
+        $text = rtrim($text);
+        if (str_ends_with($text, '{')) {
+            $text = rtrim(substr($text, 0, -1));
+        }
+        $tokens = [];
+        $i = 0;
+        $len = strlen($text);
+        while ($i < $len) {
+            $c = $text[$i];
+            if ($c === ' ' || $c === "\t") {
+                $i++;
+                continue;
+            }
+            if (substr($text, $i, 2) === '&&') {
+                $tokens[] = '&&';
+                $i += 2;
+                continue;
+            }
+            if (substr($text, $i, 2) === '||') {
+                $tokens[] = '||';
+                $i += 2;
+                continue;
+            }
+            if ($c === '!' || $c === '(' || $c === ')') {
+                $tokens[] = $c;
+                $i++;
+                continue;
+            }
+            if (ctype_alpha($c) || $c === '_') {
+                $j = $i;
+                while ($j < $len && (ctype_alnum($text[$j]) || $text[$j] === '_')) {
+                    $j++;
+                }
+                $tokens[] = substr($text, $i, $j - $i);
+                $i = $j;
+                continue;
+            }
+            $this->errors->add("unexpected character '{$c}' in #if condition", $pos);
+            $i++;
+        }
+
+        $names = ['windows', 'linux', 'darwin', 'x86_64', 'i386', 'arm64'];
+        $k = 0;
+        $parseOr = null;
+        $parseAnd = null;
+        $parseUnary = null;
+        $parseOr = function () use (&$parseOr, &$parseAnd, &$parseUnary, &$k, $tokens): CondNode {
+            $left = $parseAnd();
+            while (($tokens[$k] ?? null) === '||') {
+                $k++;
+                $left = new CondNode('or', '', $left, $parseAnd());
+            }
+            return $left;
+        };
+        $parseAnd = function () use (&$parseAnd, &$parseUnary, &$k, $tokens): CondNode {
+            $left = $parseUnary();
+            while (($tokens[$k] ?? null) === '&&') {
+                $k++;
+                $left = new CondNode('and', '', $left, $parseUnary());
+            }
+            return $left;
+        };
+        $parseUnary = function () use (&$parseUnary, &$parseOr, &$k, $tokens, $names, $pos): CondNode {
+            $t = $tokens[$k] ?? null;
+            if ($t === '!') {
+                $k++;
+                return new CondNode('not', '', $parseUnary());
+            }
+            if ($t === '(') {
+                $k++;
+                $node = $parseOr();
+                if (($tokens[$k] ?? null) === ')') {
+                    $k++;
+                } else {
+                    $this->errors->add('missing ) in #if condition', $pos);
+                }
+                return $node;
+            }
+            if (in_array($t, $names, true)) {
+                $k++;
+                return new CondNode('name', $t);
+            }
+            $this->errors->add(($t ?? 'end of line') . ' is not a valid #if condition (use windows/linux/darwin/x86_64/i386/arm64, !, &&, ||, parentheses)', $pos);
+            if ($t !== null) {
+                $k++;
+            }
+            return new CondNode('name', 'linux'); // 容错占位
+        };
+
+        $cond = $parseOr();
+        if ($k < count($tokens)) {
+            $this->errors->add("unexpected '{$tokens[$k]}' after #if condition", $pos);
+        }
+        return $cond;
+    }
+
     /** @return list<Param> */
-    private function parseParamList(): array
+    private function parseParamList(bool $extern = false): array
     {
         $this->expect(TokenKind::Lparen, "'('");
         $params = [];
         $seenVariadic = false;
         if (!$this->is(TokenKind::Rparen)) {
             while (true) {
+                // extern 裸可变参数（规范 18 章 §1）：`...` 无类型无名，对应 C 的 varargs
+                if ($extern && $this->is(TokenKind::Ellipsis) && $this->peekKindAt(1) === TokenKind::Rparen) {
+                    $this->next();
+                    $params[] = new Param(new TypeRef('int'), '', false, null, true, null, false);
+                    break;
+                }
                 // 构造器属性提升（规范 12 章）：参数带可见性修饰符 → 提升为属性
                 // （是否合法由调用方按「__construct 参数」判定，这里只捕获）
                 $vis = null;
@@ -407,6 +728,9 @@ trait ParserDeclTrait
                     }
                     if ($typeRef->name === 'string') {
                         $this->errHere('string cannot be taken by reference; it is immutable (spec 16)');
+                    }
+                    if ($typeRef->name === '&' || $typeRef->name === 'voidptr') {
+                        $this->errHere('a pointer cannot be taken by reference; pointers are passed by value (spec 18)');
                     }
                 }
                 if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
@@ -763,12 +1087,20 @@ trait ParserDeclTrait
             TokenKind::KwBool => 'bool',
             TokenKind::KwString => 'string',
             TokenKind::KwVoid => 'void',
+            TokenKind::KwVoidptr => 'voidptr',
             TokenKind::KwSelf => 'self', // : self 链式返回（Checker 解析为声明类）
             default => null,
         };
         if ($simple !== null) {
             $this->next();
             return new TypeRef($simple)->withPos($t->pos);
+        }
+
+        // &T 指针类型（规范 18 章）：&int / &Point / &C_FILE / &(int)...
+        if ($kind === TokenKind::Amp) {
+            $this->next();
+            $elem = $this->parseTypePrimary($afterBang);
+            return new TypeRef('&', $elem)->withPos($t->pos);
         }
 
         if ($kind === TokenKind::KwFn) {
@@ -801,6 +1133,10 @@ trait ParserDeclTrait
             // self 返回类型：保留原名，Checker 解析为当前类（: self 链式返回）
             if ($name === 'self') {
                 return new TypeRef('self')->withPos($t->pos);
+            }
+            // C_ 前缀句柄类型（规范 18 章）：保留原名，不加命名空间前缀
+            if (str_starts_with($name, 'C_')) {
+                return new TypeRef($name)->withPos($t->pos);
             }
             while ($this->is(TokenKind::Backslash)) {
                 $this->next();

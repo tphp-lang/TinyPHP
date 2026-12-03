@@ -129,6 +129,18 @@ static const char *tphp_str_cref(const String *s)
     return s->is_local ? s->u.local : s->u.data;
 }
 
+/*
+ * 从 C 的 NUL 结尾字符串拷贝构造（strFromC，规范 18 章 §5）：
+ * NULL 时 panic；拷贝结果与源指针生命周期无关。
+ */
+static String tphp_str_from_c(const char *p)
+{
+    if (p == NULL) {
+        tphp_panic("strFromC: null pointer");
+    }
+    return tphp_str_copy(p, (int32_t)strlen(p));
+}
+
 static String tphp_str_concat(String a, String b)
 {
     String s = tphp_str_alloc(a.length + b.length);

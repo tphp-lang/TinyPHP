@@ -59,6 +59,7 @@ enum TokenKind
     case KwPrivate;
     case KwProtected;
     case KwStatic;
+    case KwExtern;    // extern fn C_name(...); C 互操作声明（规范 18 章）
 
     // 关键字 — 字面量 / 语句
     case KwTrue;
@@ -84,6 +85,11 @@ enum TokenKind
     case KwString;
     case KwInstanceof;
     case KwVoid;
+    case KwVoidptr;   // voidptr 类型关键字（规范 18 章 C 互操作）
+
+    // C 互操作指令（规范 18 章）：整行 token（#include/#flag/#if/#elseif/#else/#pkgconfig）
+    case DirLine;
+    case DirAttr;     // #[export("sym")] 注解（从 #[ 到配对 ]）
 
     // 标点
     case Lparen;
@@ -151,7 +157,9 @@ enum TokenKind
         return match ($this) {
             self::KwInt, self::KwFloat, self::KwI8, self::KwI16, self::KwI32, self::KwI64,
             self::KwU8, self::KwU16, self::KwU32, self::KwU64, self::KwF32, self::KwF64,
-            self::KwBool, self::KwString, self::KwVoid, self::KwNull, self::Ident => true,
+            self::KwBool, self::KwString, self::KwVoid, self::KwVoidptr, self::KwNull,
+            self::Ident,
+            self::Amp => true,   // &T 指针类型起始（规范 18 章）
             default => false,
         };
     }

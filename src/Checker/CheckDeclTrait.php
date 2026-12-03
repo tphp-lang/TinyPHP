@@ -91,6 +91,10 @@ trait CheckDeclTrait
                     $this->error("class '{$fq}' is defined more than once", $decl->pos);
                     continue;
                 }
+                if (str_starts_with($decl->name, 'C_')) {
+                    $this->error('names starting with C_ are reserved for C interop (spec 18)', $decl->pos);
+                    continue;
+                }
                 $sym = new ClassSymbol($fq, $this->table->allocClassCode(), null, $decl->pos);
                 if ($decl->isStruct) {
                     $sym->isStruct = true;
@@ -114,6 +118,10 @@ trait CheckDeclTrait
                 $fq = $prefix . $decl->name;
                 if (isset($this->table->ifaces[$fq]) || isset($this->table->classes[$fq])) {
                     $this->error("interface '{$fq}' is defined more than once or conflicts with a class name", $decl->pos);
+                    continue;
+                }
+                if (str_starts_with($decl->name, 'C_')) {
+                    $this->error('names starting with C_ are reserved for C interop (spec 18)', $decl->pos);
                     continue;
                 }
                 $sym = new InterfaceSymbol($fq, $this->table->allocClassCode(), $decl->pos);
@@ -817,6 +825,10 @@ trait CheckDeclTrait
                     $this->error("class/enum '{$decl->name}' is defined more than once", $decl->pos);
                     continue;
                 }
+                if (str_starts_with($decl->name, 'C_')) {
+                    $this->error('names starting with C_ are reserved for C interop (spec 18)', $decl->pos);
+                    continue;
+                }
                 $sym = new ClassSymbol($fq, $this->table->allocClassCode(), pos: $decl->pos);
                 $sym->isEnum = true;
                 if ($decl->backing !== null) {
@@ -972,14 +984,108 @@ trait CheckDeclTrait
                     $this->error("function '{$decl->name}' is defined more than once (or conflicts with a built-in function)", $decl->pos);
                     continue;
                 }
+                // C_ 保留前缀（规范 18 章）：普通函数不得以 C_ 开头（extern fn 例外，它就是互操作声明）
+                if (!$decl->extern && str_starts_with($decl->name, 'C_')) {
+                    $this->error('names starting with C_ are reserved for C interop extern declarations (spec 18)', $decl->pos);
+                    continue;
+                }
                 $fn = new FnSymbol($fq, $decl->pos);
                 $fn->ret = $decl->ret !== null ? $this->resolveTypeRef($decl->ret) : Type::I_VOID;
                 $fn->mayPanic = $decl->ret?->mayPanic ?? false;
                 $this->registerParams($fn, $decl->params);
                 $this->table->fns[$fq] = $fn;
-                $this->registerCSymbol('tphp_' . Type::mangleName($fq), $fq, $decl->pos);
+
+                if ($decl->extern) {
+                    // extern fn：C 符号 = 去掉 C_ 前缀；签名白名单（规范 18 章）
+                    $fn->isExtern = true;
+                    $fn->cName = substr($decl->name, 2);
+                    $this->checkExternSignature($decl, $fn);
+                    $this->registerCSymbol($fn->cName, $fq, $decl->pos);
+                    continue;
+                }
+
+                // 普通函数不得返回指针（借用不得离开作用域，规范 18 章 §6）
+                if ($this->returnsBarePtr($fn->ret)) {
+                    $this->error('functions cannot return pointers (borrowed pointers must not escape their scope, spec 18)', $decl->pos);
+                }
+
+                // #[export]（规范 18 章）：导出符号名 = 注解参数（缺省 = 函数名）
+                if ($decl->export !== null) {
+                    $fn->exportAs = $decl->export;
+                    $this->registerCSymbol($decl->export, $fq, $decl->pos);
+                } else {
+                    $this->registerCSymbol('tphp_' . Type::mangleName($fq), $fq, $decl->pos);
+                }
             }
         }
+    }
+
+    /** 返回类型是否为裸指针（&T / voidptr / C_ 句柄，含可空形态）。 */
+    private function returnsBarePtr(int $t): bool
+    {
+        if ($this->table->isNullable($t)) {
+            $t = $this->table->nullableElemOf($t);
+        }
+        return $this->table->isBarePtr($t);
+    }
+
+    /**
+     * extern fn 签名白名单（规范 18 章 §1）：
+     * 允许标量/bool/voidptr/C_ 句柄/&T/?指针/struct 按值/void；
+     * 禁 string/数组/类/接口/枚举/fn/!T/引用参数/默认参数。
+     */
+    private function checkExternSignature(FunctionDecl $decl, FnSymbol $fn): void
+    {
+        foreach ($decl->params as $i => $p) {
+            if ($p->hasDefault) {
+                $this->error('default parameter values are not allowed in extern functions (spec 18)', $p->typeRef->pos);
+            }
+            if ($p->byRef) {
+                $this->error('reference parameters are not allowed in extern functions; pass pointers instead (spec 18)', $p->typeRef->pos);
+            }
+            $sym = $fn->params[$i] ?? null;
+            if ($sym !== null && !$this->isExternType($sym->isVariadic ? $sym->variadicElem : $sym->type)) {
+                $this->error(
+                    'type ' . $this->table->displayName($sym->isVariadic ? $sym->variadicElem : $sym->type)
+                    . ' is not allowed in an extern signature (allowed: scalars, bool, voidptr, C_ handles, &T, ?pointer, struct by value, spec 18)',
+                    $p->typeRef->pos,
+                );
+            }
+        }
+        if ($decl->ret?->mayPanic) {
+            $this->error('!T is not allowed in an extern signature (C has no such convention, spec 18)', $decl->pos);
+        }
+        if ($fn->ret !== Type::NONE && $fn->ret !== Type::I_VOID && !$this->isExternType($fn->ret)) {
+            $this->error(
+                'return type ' . $this->table->displayName($fn->ret) . ' is not allowed in an extern signature (spec 18)',
+                $decl->pos,
+            );
+        }
+    }
+
+    /** extern 白名单类型判定（含 &T 目标与 ?指针递归）。 */
+    private function isExternType(int $t): bool
+    {
+        $tb = $this->table;
+        if ($t === Type::NONE) {
+            return false;
+        }
+        if ($tb->isNullable($t)) {
+            return $this->isExternType($tb->nullableElemOf($t));
+        }
+        if ($tb->isNumeric($t) || $tb->isBool($t) || $t === Type::I_VOID) {
+            return true;
+        }
+        if ($t === Type::I_VOIDPTR || $t === Type::I_CHANDLE) {
+            return true;
+        }
+        if ($tb->isPtr($t)) {
+            return $this->isExternType($tb->ptrElemOf($t));
+        }
+        if ($tb->isClass($t) && $tb->classByCode($t)?->isStruct) {
+            return true; // struct 按值（布局兼容性由用户保证，规范 18 章 §5）
+        }
+        return false;
     }
 
     private function validateEntry(string $entryPath): void
@@ -1021,6 +1127,9 @@ trait CheckDeclTrait
                     $fn = $this->table->fns[$this->fqPrefix($file) . $decl->name] ?? null;
                     if ($fn === null) {
                         continue; // 注册阶段报过错
+                    }
+                    if ($fn->isExtern) {
+                        continue; // extern fn 无函数体（签名已在注册时校验）
                     }
                     $this->checkFnBody($fn, $decl->body);
                     continue;

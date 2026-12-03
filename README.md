@@ -1,7 +1,7 @@
 # TinyPHP
 
 > 强类型 → 人类可读 C 代码 → 原生可执行文件。
-> 语法严格按 [doc/grammar](doc/grammar) 17 章（唯一规范准绳）。
+> 语法严格按 [doc/grammar](doc/grammar) 18 章（唯一规范准绳）。
 
 ```php
 interface Greeter
@@ -60,7 +60,7 @@ php tests/run.php                        # 全量测试（断言 leaks=0）
 
 | 位置 | 内容 |
 | ---- | ---- |
-| [doc/grammar/](doc/grammar/) | **语法规范 17 章**（唯一准绳） |
+| [doc/grammar/](doc/grammar/) | **语法规范 18 章**（唯一准绳） |
 | [doc/guide/grammar.md](doc/guide/grammar.md) | 语法速查（EBNF 概览） |
 | [doc/guide/type.md](doc/guide/type.md) | 类型系统与 C 层映射 |
 | [doc/guide/closure.md](doc/guide/closure.md) / [function.md](doc/guide/function.md) | 闭包语义 / 内置函数 |

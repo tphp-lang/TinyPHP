@@ -13,6 +13,7 @@ enum TypeKind
     case ArrayOf;     // T[] 实例
     case FnType;      // fn(T, U): R 函数类型（替代旧 callable）
     case Nullable;    // ?T 可空类型（引用类型 = 可空指针；值类型 = tag 结构）
+    case PtrType;     // &T 指针（规范 18 章，C T*）
     case ClassType;
     case InterfaceType;
 }

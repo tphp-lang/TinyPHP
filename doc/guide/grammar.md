@@ -1,6 +1,6 @@
 # 语法速查（doc 内 EBNF 概览）
 
-> **权威规范 = [grammar/](../grammar/) 17 章**（原 TinyPHPGrammar 仓，已纳入本仓；除非规范写得有问题，实现严格按规范）。
+> **权威规范 = [grammar/](../grammar/) 18 章**（原 TinyPHPGrammar 仓，已纳入本仓；除非规范写得有问题，实现严格按规范）。
 > 本文是便于快速导航的语法速查，与规范冲突时以规范为准。
 
 ## 词法
@@ -171,7 +171,7 @@ structdecl  = "struct" , IDENT , [ "implements" ... ] , "{" , { member } , "}" ;
 ```
 tphp [build|run] <file.tp ... | 目录> [-o path] [--emit-c] [--mem-stats]
                            [--cc tcc|gcc|clang] [-os windows|linux|darwin] [-arch x86_64|i386|arm64]
-                           [--no-main] [--cflag <arg>]
+                           [--no-main] [--shared] [--cflag <arg>]
 ```
 
 入口 = 含 `function main` 的文件；目录 = 递归收集 `.tp`（跳过 vendor/build/隐藏目录）。

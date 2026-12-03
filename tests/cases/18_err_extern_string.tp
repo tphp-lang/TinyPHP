@@ -1,0 +1,9 @@
+// expect-error: is not allowed in an extern signature
+// 规范 18 章 §1：extern 签名禁 string（须经 cStr/strFromC 桥接）
+
+extern fn C_f(string $s): int;
+
+function main(): void
+{
+    C_f(cStr("hi"));
+}

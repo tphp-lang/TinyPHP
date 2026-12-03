@@ -1015,6 +1015,17 @@ trait GenExprTrait
         if ($e->op === TokenKind::Inc || $e->op === TokenKind::Dec) {
             return '(' . $this->genIncDec($e->expr, $e->op, true) . ')';
         }
+        // & 取地址（规范 18 章）：变量直接取址；数组元素取 data 基址（带越界检查）
+        if ($e->op === TokenKind::Amp) {
+            if ($e->expr instanceof IndexExpr) {
+                return $this->genElemAddr($e->expr);
+            }
+            return '(&(' . $this->genExpr($e->expr) . '))';
+        }
+        // * 解引用（规范 18 章）
+        if ($e->op === TokenKind::Star) {
+            return '(*(' . $this->genExpr($e->expr) . '))';
+        }
         $inner = $this->genExpr($e->expr);
         return match ($e->op) {
             TokenKind::Minus => '(-(' . $inner . '))',
@@ -1023,6 +1034,19 @@ trait GenExprTrait
             TokenKind::Tilde => '(~(' . $inner . '))',
             default => '(' . $inner . ')',
         };
+    }
+
+    /** &$arr[i]：连续内存首地址语义（越界 panic，规范 18 章 §5）。 */
+    private function genElemAddr(IndexExpr $e): string
+    {
+        $base = $this->genExpr($e->base);
+        $idx = $this->genExpr($e->index);
+        $elem = $this->table->arrayElemOf($e->base->type);
+        $ct = $this->elemCType($elem);
+        return '({ Array *__a = (' . $base . '); '
+            . 'int32_t __i = (int32_t)(' . $idx . '); '
+            . 'if (__i < 0 || __i >= __a->length) { tphp_panic("array index out of bounds"); } '
+            . '((' . $ct . ' *)__a->data + __i); })';
     }
 
     /** 自增自减：变量直接生成，数组元素走 get/set 对（带越界检查）；整型溢出 panic（规范 16 章）。 */
@@ -1138,6 +1162,10 @@ trait GenExprTrait
         if ($e instanceof IndexExpr) {
             return $this->genIndex($e);
         }
+        // *p 解引用左值（规范 18 章）
+        if ($e instanceof UnaryExpr && $e->op === TokenKind::Star) {
+            return '(*(' . $this->genExpr($e->expr) . '))';
+        }
         return $this->genExpr($e);
     }
 
@@ -1163,6 +1191,12 @@ trait GenExprTrait
         // $a[i] = v：普通下标写入（带越界检查；hoist 临时由语句尾统一释放）
         if ($target instanceof IndexExpr) {
             return $this->setElemCall($target, $value, $e->value) . ';';
+        }
+
+        // *p = v（规范 18 章）：Checker 已限 elem 为非引用类型 → 裸写
+        // （标量/指针直写；string 无 RC、缓冲在 bump 池不回收）
+        if ($target instanceof UnaryExpr && $target->op === TokenKind::Star && $e->op === TokenKind::Eq) {
+            return '(*(' . $this->genExpr($target->expr) . ')) = ' . $value;
         }
 
         if ($e->op === TokenKind::Eq) {
@@ -1384,8 +1418,24 @@ trait GenExprTrait
         if ($e->name === 'sqrt') {
             return 'sqrt((double)(' . $this->genExpr($e->args[0]) . '))';
         }
+        if ($e->name === 'cStr') {
+            // string → char* 借用（规范 18 章 §5）：字面量直出 .rodata；lvalue 取址
+            $a = $e->args[0];
+            if ($a instanceof \Tphp\Ast\expr\StrLit) {
+                return '((const char *)' . $this->cLiteral($a->value) . ')';
+            }
+            return 'tphp_str_cref(&(' . $this->genExpr($a) . '))';
+        }
+        if ($e->name === 'strFromC') {
+            return 'tphp_str_from_c(' . $this->genExpr($e->args[0]) . ')';
+        }
 
         $fn = $this->table->fns[$e->name] ?? null;
+        if ($fn !== null && $fn->isExtern) {
+            // extern C 调用（规范 18 章）：C 符号 = 去 C_ 前缀，原型由 #include 头文件提供
+            $args = $this->genArgs($e->args);
+            return $fn->cName . '(' . $args . ')';
+        }
         $paramTypes = $fn !== null && !$fn->isBuiltin
             ? array_map(fn ($p) => $p->type, $fn->params)
             : null;

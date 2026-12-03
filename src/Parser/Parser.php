@@ -55,6 +55,8 @@ final class Parser
         $this->classImports = [];
         $this->functionImports = [];
         $this->constImports = [];
+        $this->dirs = [];
+        $this->dirStack = [];
 
         // namespace 必须是文件第一条声明（语句式，每文件最多一个）
         $namespace = '';
@@ -66,7 +68,7 @@ final class Parser
         }
 
         $decls = $this->parseTopLevel();
-        $file = new File($path, $decls, $namespace);
+        $file = new File($path, $decls, $namespace, $this->dirs);
         return $file;
     }
 
@@ -84,10 +86,11 @@ final class Parser
         return $this->fileNs !== '' ? $this->fileNs . '\\' . $name : $name;
     }
 
-    /** 函数名：内置豁免 → use function 表 → use 类表（裸构造 Point(...) ≡ new，规范 17）→ 当前 ns 前缀。 */
+    /** 函数名：内置豁免 → C_ 互操作前缀豁免（规范 18 章，不加 ns 前缀）→ use function 表 → use 类表（裸构造 Point(...) ≡ new，规范 17）→ 当前 ns 前缀。 */
     public function resolveFunctionName(string $name): string
     {
-        if (in_array($name, ['println', 'print', 'printf', 'error', 'strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)
+        if (in_array($name, ['println', 'print', 'printf', 'error', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC'], true)
+            || str_starts_with($name, 'C_')
             || str_contains($name, '\\')) {
             return $name;
         }

@@ -63,10 +63,18 @@ final class Gen
         private readonly Errors $errors,
         private readonly bool $noMain = false,
         private readonly bool $memStats = false,
+        private readonly array $includes = [], // 生效的 #include 原文（Builder 按目标平台求值后传入，规范 18 章）
+        private readonly bool $winTarget = false, // Windows 目标：#[export] 需 __declspec(dllexport)（规范 18 章 §7）
     ) {
         foreach (self::SECTION_ORDER as $section) {
             $this->sections[$section] = '';
         }
+    }
+
+    /** #[export] 函数的 C 声明前缀（Windows 目标 dllexport，ELF/Mach-O 默认导出）。 */
+    private function exportPrefix(FnSymbol $fn): string
+    {
+        return ($fn->exportAs !== '' && $this->winTarget) ? '__declspec(dllexport) ' : '';
     }
 
     /** @param list<File> $files */
@@ -125,9 +133,13 @@ final class Gen
         $this->sections[$this->cur] .= '#line ' . $pos->line . ' "' . $this->curFile . "\"\n";
     }
 
-    /** 全局函数的 C 符号名：默认 tphp_<name>。 */
+    /** 全局函数的 C 符号名：默认 tphp_<name>；#[export("sym")] 导出为原样符号（规范 18 章）。 */
     private function fnName(string $phpName): string
     {
+        $fn = $this->table->fns[$phpName] ?? null;
+        if ($fn !== null && $fn->exportAs !== '') {
+            return $fn->exportAs;
+        }
         return Names::fn($phpName);
     }
 
@@ -156,9 +168,12 @@ final class Gen
         return $name;
     }
 
-    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型。 */
+    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型 / 指针族（voidptr、C_ 句柄、&T）。 */
     private function isRefLike(int $code): bool
     {
+        if ($this->table->isBarePtr($code)) {
+            return true; // 裸指针族：?T = 同一指针（NULL 判别），无 tag 结构（规范 18 章）
+        }
         $kind = $this->table->kindOf($code);
         return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
             || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;

@@ -1,0 +1,9 @@
+// expect-error: cannot perform arithmetic
+// 规范 18 章：禁止指针算术
+
+function main(): void
+{
+    $x = 1;
+    $p = &$x;
+    $q = $p + 1;
+}

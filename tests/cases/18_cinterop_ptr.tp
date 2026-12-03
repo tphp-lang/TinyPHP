@@ -1,0 +1,38 @@
+// 规范 18 章：取地址 / 解引用 / struct 指针字段写 / 数组首元素地址桥接
+// expect:
+// 100
+// 1.5
+// MEMCMP_OK
+
+#include <string.h>
+
+struct V2
+{
+    public f64 $x;
+    public f64 $y;
+}
+
+extern fn C_memcmp(voidptr $a, voidptr $b, int $n): int;
+
+function shift(&V2 $pt, f64 $dx): void
+{
+    (*$pt)->x = (*$pt)->x + $dx;
+}
+
+function main(): void
+{
+    $x = 42;
+    $p = &$x;
+    *$p = 100;
+    println($x); // 100
+
+    $v = V2{x: 1.0, y: 0.0};
+    shift(&$v, 0.5);
+    println($v->x); // 1.5
+
+    $a = [1, 2, 3];
+    $b = [1, 2, 3];
+    if (C_memcmp(&$a[0], &$b[0], 12) == 0) {
+        println("MEMCMP_OK");
+    }
+}

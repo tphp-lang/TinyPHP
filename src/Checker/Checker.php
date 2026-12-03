@@ -84,6 +84,14 @@ final class Checker
     /** @param list<File> $files */
     public function check(array $files, string $entryPath, bool $noMain = false): void
     {
+        // C_ 前缀保留给互操作（规范 18 章）：命名空间各段不得以 C_ 开头
+        foreach ($files as $file) {
+            foreach (explode('\\', $file->namespace) as $seg) {
+                if ($seg !== '' && str_starts_with($seg, 'C_')) {
+                    $this->error("namespace segments starting with C_ are reserved for C interop (spec 18)", new Pos($file->path, 1, 1));
+                }
+            }
+        }
         $this->collectClasses($files);
         $this->collectInterfaces($files);
         $this->collectEnums($files);
@@ -149,6 +157,28 @@ final class Checker
             $code = $this->table->arrayOf($elem);
             return $ref->nullable ? $this->table->nullableOf($code) : $code;
         }
+        // &T 指针类型（规范 18 章）
+        if ($ref->name === '&') {
+            if ($ref->elem === null) {
+                return Type::NONE;
+            }
+            $elem = $this->resolveTypeRef($ref->elem);
+            if ($elem === Type::NONE || $elem === Type::I_VOID) {
+                $this->error('pointer target type is invalid', $ref->pos);
+                return Type::NONE;
+            }
+            if ($this->table->isNullable($elem)) {
+                $this->error('pointer target cannot be a nullable type (?T is the nullable form: ?&T, spec 18)', $ref->pos);
+                return Type::NONE;
+            }
+            $code = $this->table->ptrTo($elem);
+            return $ref->nullable ? $this->table->nullableOf($code) : $code;
+        }
+        // C_ 前缀句柄类型（规范 18 章）：不透明，与 voidptr 同表示
+        if (str_starts_with($ref->name, 'C_')) {
+            $code = Type::I_CHANDLE;
+            return $ref->nullable ? $this->table->nullableOf($code) : $code;
+        }
         $code = $this->table->findNamed($ref->name);
         if ($code === null) {
             $class = $this->table->classes[$ref->name] ?? null;
@@ -187,6 +217,15 @@ final class Checker
         // null 字面量 → ?T
         if ($src === Type::I_NULL) {
             return $t->isNullable($dst);
+        }
+        // 指针族（voidptr / C_ 句柄 / &T）表示相同，互赋免转换（规范 18 章：
+        // C 侧 void* 参数与 T* 实参本就隐式互通）
+        $dn = $t->nullableElemOf($dst);
+        $sn = $t->nullableElemOf($src);
+        $db = $dn !== Type::NONE ? $dn : $dst;
+        $sb = $sn !== Type::NONE ? $sn : $src;
+        if ($t->isBarePtr($db) && $t->isBarePtr($sb)) {
+            return true;
         }
         $dstN = $t->nullableElemOf($dst);
         $srcN = $t->nullableElemOf($src);

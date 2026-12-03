@@ -37,8 +37,8 @@ final class Cc
         // Windows 可执行文件必须带 .exe：原生 tcc 即使 -o 无扩展也会自动产出 .exe，
         // 且 cmd 不会为带引号的路径补扩展名、也不会执行无扩展名文件。这里把输出路径
         // 显式归一化，保证传给 tcc 的 -o 与返回的产物路径同磁盘真实文件一致（--run 才能找到）。
-        // 非 Windows 目标可执行文件无扩展名，保持原样。
-        if ($pref->os === 'windows') {
+        // 非 Windows 目标可执行文件无扩展名，保持原样；shared 产物按 -o 指定（.so/.dll/.dylib）。
+        if ($pref->os === 'windows' && !$pref->shared) {
             if (!str_ends_with(strtolower($exeFile), '.exe')) {
                 $exeFile .= '.exe';
             }
@@ -82,6 +82,9 @@ final class Cc
     private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null): array
     {
         $cmd = [$pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc];
+        if ($pref->shared) {
+            $cmd[] = '-shared'; // 动态库（规范 18 章 §7：tcc/gcc/clang 通吃）
+        }
         $cmd[] = '-o';
         $cmd[] = $exeFile;
         $cmd[] = '-I';

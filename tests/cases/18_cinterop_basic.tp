@@ -1,0 +1,22 @@
+// 规范 18 章：extern fn + C:: 调用 + #include + cStr + C 可变参数
+// expect:
+// TINY_OK
+// 42
+// hello
+// SQRT_OK
+
+#include <stdio.h>
+#include <math.h>
+
+extern fn C_puts(voidptr $s): int;
+extern fn C_printf(voidptr $fmt, ...): int;
+extern fn C_sqrt(f64 $x): f64;
+
+function main(): void
+{
+    println("TINY_OK");
+    C_printf(cStr("%d\n"), 42);
+    C_puts(cStr("hello"));
+    $r = C_sqrt(16.0);
+    println($r == 4.0 ? "SQRT_OK" : "SQRT_BAD");
+}

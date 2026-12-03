@@ -1,0 +1,7 @@
+// expect-error: undefined function 'C_nope()'
+// 规范 18 章：C_ 调用必须先有 extern 声明
+
+function main(): void
+{
+    C_nope();
+}

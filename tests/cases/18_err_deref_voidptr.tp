@@ -1,0 +1,10 @@
+// expect-error: cannot dereference a value of type voidptr
+// 规范 18 章：voidptr 不透明，不能解引用
+
+extern fn C_x(): voidptr;
+
+function main(): void
+{
+    $v = C_x();
+    $x = *$v;
+}

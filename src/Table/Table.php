@@ -27,6 +27,9 @@ final class Table
     /** @var array<int, int> T[] 码 → 元素类型码 */
     public array $arrayElems = [];
 
+    /** @var array<int, int> &T 码 → 目标类型码（规范 18 章指针） */
+    public array $ptrElems = [];
+
     /** @var array<int, int> ?T 码 → 元素类型码 */
     public array $nullableElems = [];
 
@@ -68,6 +71,9 @@ final class Table
     private array $arrCache = [];
     private array $nullableCache = [];
 
+    /** @var array<int, int> &T 实例缓存：目标码 → 实例码 */
+    private array $ptrCache = [];
+
     /** @var array<string, int> fn 类型实例缓存：签名键 → 实例码 */
     private array $fnCache = [];
 
@@ -86,7 +92,7 @@ final class Table
 
         // 内置极小函数集（规范 04 章：不可重定义、不可作值传递、无需导入；
         // error 由 checkCall 单独处理为永不返回）
-        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt'] as $b) {
+        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC'] as $b) {
             $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
         }
         // 预定义常量（规范 07 章）
@@ -116,6 +122,8 @@ final class Table
             Type::I_F64 => 'double',
             Type::I_BOOL => 'bool',
             Type::I_VOID => 'void',
+            Type::I_VOIDPTR => 'void*',
+            Type::I_CHANDLE => 'void*',
             default => $name,
         };
     }
@@ -148,6 +156,39 @@ final class Table
     public function arrayElemOf(int $code): int
     {
         return $this->arrayElems[$code] ?? Type::NONE;
+    }
+
+    /** 取出（或注册）&T 指针类型码（规范 18 章：C 的 T *）。 */
+    public function ptrTo(int $target): int
+    {
+        if ($target === Type::NONE) {
+            return Type::NONE;
+        }
+        if (isset($this->ptrCache[$target])) {
+            return $this->ptrCache[$target];
+        }
+        $code = $this->nextDerived++;
+        $this->kinds[$code] = TypeKind::PtrType;
+        $this->cnames[$code] = ($this->cnames[$target] ?? 'void') . '*';
+        $this->ptrElems[$code] = $target;
+        $this->ptrCache[$target] = $code;
+        return $code;
+    }
+
+    public function ptrElemOf(int $code): int
+    {
+        return $this->ptrElems[$code] ?? Type::NONE;
+    }
+
+    public function isPtr(int $code): bool
+    {
+        return $this->kindOf($code) === TypeKind::PtrType;
+    }
+
+    /** 指针/句柄（不参与引用计数的裸指针族）：voidptr、C_ 句柄、&T。 */
+    public function isBarePtr(int $code): bool
+    {
+        return $code === Type::I_VOIDPTR || $code === Type::I_CHANDLE || $this->isPtr($code);
     }
 
     /** 取出（或注册）?T 类型码。引用类型 = 可空指针；值类型 = tag 结构。 */
@@ -401,6 +442,9 @@ final class Table
         }
         if ($this->isArray($code)) {
             return $this->displayName($this->arrayElemOf($code)) . '[]';
+        }
+        if ($this->isPtr($code)) {
+            return '&' . $this->displayName($this->ptrElemOf($code));
         }
         if ($this->isNullable($code)) {
             return '?' . $this->displayName($this->nullableElemOf($code));
