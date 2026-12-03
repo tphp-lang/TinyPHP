@@ -1,0 +1,5 @@
+namespace Mylib;
+
+#include <stdio.h>
+
+extern fn C_printf(voidptr $fmt, ...): int;

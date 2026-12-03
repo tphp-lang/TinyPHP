@@ -68,7 +68,12 @@ final class Parser
         }
 
         $decls = $this->parseTopLevel();
-        $file = new File($path, $decls, $namespace, $this->dirs);
+        $useFq = array_values(array_merge(
+            $this->classImports,
+            $this->functionImports,
+            $this->constImports,
+        ));
+        $file = new File($path, $decls, $namespace, $this->dirs, $useFq);
         return $file;
     }
 

@@ -980,6 +980,15 @@ trait CheckDeclTrait
                     continue;
                 }
                 $fq = $prefix . $decl->name;
+                // extern 的 C_ 符号全局保留（不挂 ns 前缀——与调用侧 resolveFunctionName 豁免一致）；
+                // 同一 C 函数的重复 extern 声明幂等（多文件各声明一次是常态）
+                if ($decl->extern) {
+                    $fq = $decl->name;
+                    $exist = $this->table->fns[$fq] ?? null;
+                    if ($exist !== null && $exist->isExtern) {
+                        continue;
+                    }
+                }
                 if (isset($this->table->fns[$fq])) {
                     $this->error("function '{$decl->name}' is defined more than once (or conflicts with a built-in function)", $decl->pos);
                     continue;

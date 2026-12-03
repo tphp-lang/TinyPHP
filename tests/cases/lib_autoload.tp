@@ -1,0 +1,11 @@
+// 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
+// use 触发 <安装根>/lib/Mylib/*.tp 并入（跨文件 extern C_ 裸名登记 + 同 ns 免 import）
+// expect:
+// Hello World!
+
+use function Mylib\hello;
+
+function main(): void
+{
+    hello();
+}

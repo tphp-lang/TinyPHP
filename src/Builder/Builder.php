@@ -79,9 +79,22 @@ final class Builder
             return $this->report($errors);
         }
 
-        // namespace 目录映射校验（规范 10 章）：子目录文件必须声明与路径一致的 namespace，
-        // 根目录文件不声明。根 = 全部输入文件的公共目录（单文件即其所在目录）。
+        // namespace 目录映射校验（规范 10 章）：先校验用户文件——公共根只算用户文件
+        // （库文件随后并入，安装根不在用户文件的公共路径上，混算会把根拉爆）。
         if (!$this->validateNamespaceMapping($files)) {
+            return 1;
+        }
+
+        // 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
+        // use 指向的 ns 前缀在 <安装根>/lib/ 下有目录 → 并入该目录全部顶层 .tp，
+        // 库文件自身的 use 继续入队，迭代至不动点。
+        $libRoot = Paths::root() . '/lib';
+        $libFiles = $this->loadInstallLibs($files, $libRoot, $parser);
+        if ($errors->hasErrors()) {
+            return $this->report($errors);
+        }
+        // 库文件按 lib/ 根独立校验 namespace 映射
+        if ($libFiles !== [] && !$this->validateNamespaceMapping($libFiles, $libRoot)) {
             return 1;
         }
 
@@ -248,13 +261,91 @@ final class Builder
     }
 
     /**
+     * 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
+     * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在 <安装根>/lib/ 下找目录，
+     * 并入其全部顶层 .tp；新文件的 use 继续入队——迭代至不动点。
+     * 非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
+     *
+     * @param list<\Tphp\Ast\File> $files 就地追加库文件（进入后续校验/检查/生成）
+     * @return list<\Tphp\Ast\File> 追加的库文件（ns 映射校验用）
+     */
+    private function loadInstallLibs(array &$files, string $libRoot, Parser $parser): array
+    {
+        if (!is_dir($libRoot)) {
+            return [];
+        }
+        $queue = [];
+        foreach ($files as $f) {
+            foreach ($f->useFq as $fq) {
+                $queue[] = $fq;
+            }
+        }
+        $loaded = [];   // 已加载的 ns 目录（相对 lib/ 的路径，Mylib/Sub 形态）
+        $libFiles = [];
+        while ($queue !== []) {
+            $fq = array_shift($queue);
+            // 从短到长尝试 ns 前缀目录（use Mylib\hello → lib/Mylib；use Mylib\Sub\f → + lib/Mylib/Sub）
+            $prefix = [];
+            foreach (explode('\\', $fq) as $seg) {
+                $prefix[] = $seg;
+                $nsPath = implode('/', $prefix);
+                if (isset($loaded[$nsPath])) {
+                    continue;
+                }
+                $dir = $libRoot . '/' . $nsPath;
+                if (!is_dir($dir)) {
+                    continue;
+                }
+                $loaded[$nsPath] = true;
+                foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
+                    $src = file_get_contents($libPath);
+                    if ($src === false) {
+                        fwrite(STDERR, "TinyPHP: cannot read library file: {$libPath}\n");
+                        return $libFiles;
+                    }
+                    $libFile = $parser->parseFile(str_replace('\\', '/', $libPath), $src);
+                    $libFiles[] = $libFile;
+                    $files[] = $libFile;
+                    foreach ($libFile->useFq as $next) {
+                        $queue[] = $next;
+                    }
+                }
+            }
+        }
+        return $libFiles;
+    }
+
+    /**
      * namespace 目录映射校验（规范 10 章，目录映射是强制的）：
      * 子目录文件必须声明与路径一致的 namespace（Lib/Calc.tp → namespace Lib;），
      * 根目录文件不声明 namespace；缺失或不一致均为编译错误。
      * 根 = 全部输入文件的公共目录（单文件编译即其所在目录，根内文件相对路径为 basename）。
+     * 给定 $root（安装库校验）时以该目录为基准逐文件校验，不算公共根。
      */
-    private function validateNamespaceMapping(array $files): bool
+    private function validateNamespaceMapping(array $files, ?string $root = null): bool
     {
+        if ($root !== null) {
+            // 安装库：每个文件相对 lib/ 的目录段即期望 namespace
+            $base = rtrim(str_replace('\\', '/', $root), '/');
+            $rootLen = strlen($base) + 1;
+            foreach ($files as $file) {
+                $p = str_replace('\\', '/', $file->path);
+                if (!str_starts_with($p, $base . '/')) {
+                    continue;
+                }
+                $segs = explode('/', substr($p, $rootLen));
+                array_pop($segs); // 去文件名 → 目录段
+                $expected = implode('\\', $segs);
+                if ($file->namespace !== $expected) {
+                    $msg = "namespace mapping mismatch: {$file->path} directory requires namespace "
+                        . ($expected === '' ? '(root, none)' : $expected)
+                        . ', but declares' . ($file->namespace === '' ? ' (missing)' : " {$file->namespace}");
+                    fwrite(STDERR, "TinyPHP: {$msg}\n");
+                    return false;
+                }
+            }
+            return true;
+        }
         if (count($files) <= 1) {
             return true; // 单文件编译不做映射校验（无目录结构语义）
         }

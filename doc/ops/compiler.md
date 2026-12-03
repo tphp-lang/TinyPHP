@@ -65,3 +65,28 @@ tphp build main.tp --no-main        # 库模式：不生成 main()，只输出 C
 - 入口文件用 `use` 导入其他命名空间的类/函数/常量（支持 `as` 别名、
   `function` / `const` 前缀与 `use A\{B, C as D, function f, const K}` 分组语法），
   也可直接写全限定名
+
+## 安装库自动加载
+
+`use` 指向的命名空间若在**安装根 `lib/` 目录**下存在对应目录，编译器自动并入
+该目录的全部顶层 `.tp` 文件——用户只列自己的文件，无需手动携带库：
+
+```sh
+$ tphp main.tp                       # main.tp 里 use function Mylib\hello;
+$ tree lib/
+lib/
+  Mylib/
+    say.tp      # namespace Mylib;  function hello()...
+    c.tp        # namespace Mylib;  extern fn C_printf...（同 ns 跨文件免 import）
+```
+
+- **触发**：`use` / `use function` / `use const` 的全限定名按 ns 前缀逐段匹配
+  `lib/`（`use Mylib\hello` → `lib/Mylib/`；`use Mylib\Sub\f` → 再试 `lib/Mylib/Sub/`）；
+  库文件自身的 `use` 继续触发，**迭代至不动点**（支持库依赖库）
+- **库文件校验**：namespace 映射以 **`lib/` 为根**独立校验（与用户文件的公共根
+  分开计算——安装根不在用户文件的路径上）
+- **分发**：`lib/` 以真文件随发布包分发（同 `runtime/`、`tcc/`，不进 phar），
+  定位走 `Paths::root()`（源码运行 = 仓库根，打包运行 = 可执行文件目录）
+- 非 `lib/` 下的 `use`（项目内多文件）仍由**显式列文件**覆盖；`use` 未命中且
+  未列文件时按既有规则报 undefined
+- 机制属**编译器/工具链行为**（类比 C 的 `-I` 搜索路径），不改变 `use` 语法本身

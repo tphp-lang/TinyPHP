@@ -243,8 +243,12 @@ if ($dist === null) {
     exit(0);
 }
 
-// runtime/（tcc -I 必需的真文件）
+// runtime/（tcc -I 必需的真文件）与 lib/（安装库，自动加载按 <根>/lib 定位，见 doc/ops/compiler.md）
 copyDir($base . '/runtime', $dist . '/runtime');
+if (is_dir($base . '/lib')) {
+    copyDir($base . '/lib', $dist . '/lib');
+    echo "[*] 已拷贝 lib/（安装库）\n";
+}
 
 // README / LICENSE（发布包必须携带）
 foreach (['README.md', 'LICENSE'] as $doc) {
