@@ -6,7 +6,9 @@
 ## 词法
 
 - 文件后缀 `.tp`；**无 PHP 标签**（`<?php` 报编译错）
-- 注释：`//` 行注释、`/* */` 块注释；单 `#` 报错（`##` 是管道占位符 token）
+- 注释：`//` 行注释、`/* */` 块注释；单 `#` 除预处理指令（`#include` `#flag` `#if`
+  `#elseif` `#else` `#pkgconfig` 与 `#[export]` 注解，18 章）外一律报错
+  （`##` 是管道占位符 token）
 - 字符串：单引号（无插值）、双引号（`$var` / `{$expr}` 插值，`\{` 转义字面量）；
   heredoc/nowdoc（`<<<`）不支持——规范 06 章未定义，遇 `<<<` 报编译错
 - 关键字小写敏感；常量名首字母必须大写（07 章：小写开头标识符按变量处理）
@@ -19,7 +21,14 @@ namespace   = "namespace" , qualifiedName ;              (* 每文件最多一�
 use         = "use" , [ "function" | "const" ] , import , ";" ;
 import      = qualifiedName , [ "as" IDENT ]             (* 普通导入 *)
             | qualifiedName , "\{" , importItem , { "," , importItem } , "\}" ;  (* 分组 *)
-toplevel    = funcdecl | classdecl | structdecl | interdecl | enumdecl | constdecl ;
+toplevel    = funcdecl | classdecl | structdecl | interdecl | enumdecl | constdecl
+            | externfn | directive | attribute ;            (* 互操作三项见 18 章 *)
+externfn    = "extern" , "fn" , "C_" , IDENT , "(" , [ params ] , ")" , [ ":" , rettype ] , ";" ;
+directive   = ("#include" , ("<" , IDENT , ">" | '"' , ... , '"'))
+            | "#flag" , [ IDENT ] , { arg }
+            | "#if" , cond , "{" , { directive } , "}" , [ "#elseif" ... | "#else" ... ]
+            | "#pkgconfig" , { arg } ;                      (* 仅文件顶层 *)
+attribute   = "#[export" , [ "(" , STRING , ")" ] , "]" , funcdecl ;
 constdecl   = [ "const" ] , UIDENT , [ ":" type ] , "=" , literal , ";" ;  (* const 关键字可省 *)
 ```
 
