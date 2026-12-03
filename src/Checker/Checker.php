@@ -128,13 +128,13 @@ final class Checker
             }
             return $this->curClass->code;
         }
-        if ($ref->name === 'fn') {
-            // fn(T, U): R 函数类型
+        if ($ref->name === 'fn' || $ref->name === 'cfun') {
+            // fn(T, U): R / cfun(T, U): R 函数类型（cfun = 单字 C 函数指针，规范 18 章）
             $params = [];
             foreach ($ref->fnParams ?? [] as $p) {
                 $pc = $this->resolveTypeRef($p);
                 if ($pc === Type::NONE || $pc === Type::I_VOID) {
-                    $this->error('parameter type of an fn type is invalid (must not be void)', $p->pos);
+                    $this->error('parameter type of a function type is invalid (must not be void)', $p->pos);
                     return Type::NONE;
                 }
                 $params[] = $pc;
@@ -143,7 +143,10 @@ final class Checker
             if ($ret === Type::NONE) {
                 return Type::NONE;
             }
-            return $this->table->fnTypeOf($params, $ret);
+            $code = $ref->name === 'cfun'
+                ? $this->table->cfunTypeOf($params, $ret)
+                : $this->table->fnTypeOf($params, $ret);
+            return $ref->nullable ? $this->table->nullableOf($code) : $code;
         }
         if ($ref->name === 'array') {
             if ($ref->elem === null) {
@@ -249,8 +252,9 @@ final class Checker
         if ($t->isNumeric($dst) && $t->isNumeric($src)) {
             return $this->narrowableNumeric($dst, $src);
         }
-        // fn 类型：签名完全一致（不变型）
-        if ($t->isFnType($dst) && $t->isFnType($src)) {
+        // fn / cfun 类型：签名完全一致（不变型）
+        if (($t->isFnType($dst) && $t->isFnType($src))
+            || ($t->isCfunType($dst) && $t->isCfunType($src))) {
             return $t->fnSigEqual($dst, $src);
         }
         if ($t->isClass($dst) && $t->isClass($src)) {
@@ -666,13 +670,17 @@ final class Checker
         return Type::NONE;
     }
 
-    /** 显式强转允许矩阵（规范 16 章支持的目标类型）。 */
+    /** 显式强转允许矩阵（规范 16 章支持的目标类型 + 18 章指针族互转）。 */
     private function allowedCast(int $dst, int $src): bool
     {
         if ($dst === $src) {
             return true;
         }
         $t = $this->table;
+        // 数据指针族互转（规范 18 章：(int *)p 习惯用法；? 源须先判空收窄）
+        if ($t->isBarePtr($dst) && $t->isBarePtr($src)) {
+            return true;
+        }
         if ($t->isIntLike($dst)) {
             return $t->isNumeric($src) || $src === Type::I_BOOL || $src === Type::I_STRING;
         }

@@ -1,0 +1,21 @@
+// 规范 18 章 §3 方向 A：qsort 回调（具名函数取址 + 指针强转解引用）
+// expect:
+// 1 2 3
+
+#include <stdlib.h>
+
+extern fn C_qsort(voidptr $base, int $n, int $sz, cfun(voidptr, voidptr): int $cmp): void;
+
+function cmpInt(voidptr $a, voidptr $b): int
+{
+    $x = *(&i32)$a;
+    $y = *(&i32)$b;
+    return $x - $y;
+}
+
+function main(): void
+{
+    $arr = [3, 1, 2];
+    C_qsort(&$arr[0], 3, 4, cmpInt);
+    printf("%d %d %d\n", $arr[0], $arr[1], $arr[2]);
+}

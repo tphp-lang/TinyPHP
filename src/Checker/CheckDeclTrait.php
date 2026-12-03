@@ -1079,6 +1079,9 @@ trait CheckDeclTrait
         if ($t === Type::I_VOIDPTR || $t === Type::I_CHANDLE) {
             return true;
         }
+        if ($tb->isCfunType($t)) {
+            return true; // 单字 C 函数指针（规范 18 章 §1 白名单）
+        }
         if ($tb->isPtr($t)) {
             return $this->isExternType($tb->ptrElemOf($t));
         }

@@ -689,10 +689,15 @@ trait ParserExprTrait
     private function peekIsCast(): bool
     {
         $nxt = $this->peekKindAt(1);
+        // (&T) 指针强转（规范 18 章）：& + 单 token 类型 + )
+        if ($nxt === TokenKind::Amp) {
+            return $this->peekKindAt(2)->isTypeStart() && $this->peekKindAt(3) === TokenKind::Rparen;
+        }
         return in_array($nxt, [TokenKind::KwInt, TokenKind::KwFloat, TokenKind::KwI8,
             TokenKind::KwI16, TokenKind::KwI32, TokenKind::KwI64, TokenKind::KwU8,
             TokenKind::KwU16, TokenKind::KwU32, TokenKind::KwU64, TokenKind::KwF32,
-            TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString], true);
+            TokenKind::KwF64, TokenKind::KwBool, TokenKind::KwString,
+            TokenKind::KwVoidptr], true); // (voidptr)$p 同为指针强转（规范 18 章）
     }
 
     // ------------------------------------------------------- match / if 表达式

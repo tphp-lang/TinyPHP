@@ -39,6 +39,9 @@ final class Table
     /** @var array<int, int> fn 类型码 → 返回类型码 */
     public array $fnRets = [];
 
+    /** @var list<int> cfun 类型码列表（Gen 输出 typedef：R (*name)(args)，规范 18 章） */
+    public array $cfunTypes = [];
+
     /** @var array<string, ClassSymbol> 类名 → 符号 */
     public array $classes = [];
 
@@ -229,6 +232,24 @@ final class Table
         return $code;
     }
 
+    /** 取出（或注册）cfun(T): R 单字 C 函数指针类型码（规范 18 章）。
+     *  参数/返回存储与 fn 类型同构（fnSigEqual 复用）；cnames = Gen 侧 typedef 名。 */
+    public function cfunTypeOf(array $params, int $ret): int
+    {
+        $key = 'cfun(' . implode(',', $params) . '):' . $ret;
+        if (isset($this->fnCache[$key])) {
+            return $this->fnCache[$key];
+        }
+        $code = $this->nextDerived++;
+        $this->kinds[$code] = TypeKind::CfunType;
+        $this->cnames[$code] = 'tphp_cfn_' . $code;
+        $this->fnParams[$code] = $params;
+        $this->fnRets[$code] = $ret;
+        $this->fnCache[$key] = $code;
+        $this->cfunTypes[] = $code;
+        return $code;
+    }
+
     public function fnParamsOf(int $code): array
     {
         return $this->fnParams[$code] ?? [];
@@ -319,6 +340,11 @@ final class Table
     public function isFnType(int $code): bool
     {
         return $this->kindOf($code) === TypeKind::FnType;
+    }
+
+    public function isCfunType(int $code): bool
+    {
+        return $this->kindOf($code) === TypeKind::CfunType;
     }
 
     /** 引用类型：堆引用语义（赋值共享）。可空性由 ?T 包装表达，与本判定无关。 */
@@ -449,9 +475,10 @@ final class Table
         if ($this->isNullable($code)) {
             return '?' . $this->displayName($this->nullableElemOf($code));
         }
-        if ($this->isFnType($code)) {
+        if ($this->isFnType($code) || $this->isCfunType($code)) {
             $ps = array_map(fn ($p) => $this->displayName($p), $this->fnParamsOf($code));
-            return 'fn(' . implode(', ', $ps) . '): ' . $this->displayName($this->fnRetOf($code));
+            $kw = $this->isCfunType($code) ? 'cfun' : 'fn';
+            return $kw . '(' . implode(', ', $ps) . '): ' . $this->displayName($this->fnRetOf($code));
         }
         if ($this->isClass($code)) {
             return $this->className($code);

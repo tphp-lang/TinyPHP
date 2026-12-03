@@ -1,0 +1,19 @@
+// 规范 18 章 §3：atexit 注册无参回调（cfun(): void）
+// expect:
+// MAIN
+// BYE
+
+#include <stdlib.h>
+
+extern fn C_atexit(cfun(): void $handler): int;
+
+function bye(): void
+{
+    println("BYE");
+}
+
+function main(): void
+{
+    C_atexit(bye);
+    println("MAIN");
+}

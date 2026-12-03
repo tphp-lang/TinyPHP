@@ -1,0 +1,12 @@
+// 规范 18 章：?cfun 可空判空（14 章规则）；零值 NULL、分支不进入
+// expect:
+// NULL_OK
+
+function main(): void
+{
+    $f: ?cfun(int): void = null;
+    if ($f != null) {
+        $f(1); // 运行期不进入（$f 恒 null）
+    }
+    println("NULL_OK");
+}

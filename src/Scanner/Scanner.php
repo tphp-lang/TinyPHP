@@ -627,6 +627,7 @@ final class Scanner
             'in' => TokenKind::KwIn,
             'or' => TokenKind::KwOr,
             'voidptr' => TokenKind::KwVoidptr,
+            'cfun' => TokenKind::KwCfun,
             'extern' => TokenKind::KwExtern,
             'function' => TokenKind::KwFunction,
             'fn' => TokenKind::KwFn,

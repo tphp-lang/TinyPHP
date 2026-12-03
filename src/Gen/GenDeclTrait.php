@@ -290,6 +290,16 @@ trait GenDeclTrait
         $classes = $this->classesTopo();
 
         $this->begin('typedefs');
+        // cfun 单字 C 函数指针 typedef（规范 18 章：变量声明须用 typedef 名，C 无 T (*)(args) 声明形）
+        foreach ($this->table->cfunTypes as $code) {
+            $ret = $this->cType($this->table->fnRetOf($code));
+            $ps = array_map(fn (int $p) => $this->cType($p), $this->table->fnParamsOf($code));
+            $this->w('typedef ' . $ret . ' (*' . ($this->table->cnames[$code] ?? 'tphp_cfn_' . $code) . ')('
+                . ($ps === [] ? 'void' : implode(', ', $ps)) . ');');
+        }
+        if ($this->table->cfunTypes !== []) {
+            $this->w('');
+        }
         if ($classes !== []) {
             foreach ($classes as $class) {
                 $struct = Names::classStruct($class->name);

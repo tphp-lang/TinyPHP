@@ -216,6 +216,10 @@ trait GenClosureTrait
             ? $this->varReadText($e->callee)
             : $this->genExpr($e->callee);
         $args = $this->genArgs($e->args, $sig['params']);
+        // cfun 单字 C 函数指针（规范 18 章）：裸指针直调，无 env
+        if ($e->isCfn) {
+            return $callee . '(' . $args . ')';
+        }
         $retC = $this->cType($sig['ret']);
         $fptr = $retC . ' (*)(' . implode(', ', array_map(fn (int $t) => $this->cType($t), $sig['params']))
             . (count($sig['params']) > 0 ? ', ' : '') . 'void*)';

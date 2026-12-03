@@ -159,8 +159,10 @@ trait CheckExprTrait
         }
         if ($e instanceof NameExpr) {
             if ($e->fnAdapter !== null) {
-                // 具名函数适配 fn 类型形参：静态类型即目标 fn 类型
-                return $this->table->fnTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret']);
+                // 具名函数适配 fn/cfun 类型形参：静态类型即目标类型（规范 04/18 章）
+                return $e->cfunTarget
+                    ? $this->table->cfunTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret'])
+                    : $this->table->fnTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret']);
             }
             if ($e->fnAdapterFailed) {
                 return Type::NONE; // 错误已报（adaptNamedFn）
@@ -850,11 +852,11 @@ trait CheckExprTrait
         }
         $name = $e->callee instanceof VarExpr ? $e->callee->name : '';
         $sym = $name !== '' ? $this->scope->find($name) : null;
-        if ($sym === null || !$this->table->isFnType($sym->type)) {
+        if ($sym === null || (!$this->table->isFnType($sym->type) && !$this->table->isCfunType($sym->type))) {
             $this->error(
                 $sym === null
                     ? "undefined variable \${$name}"
-                    : "variable \${$name} is not callable (type {$this->table->displayName($sym->type)} is not an fn type)",
+                    : "variable \${$name} is not callable (type {$this->table->displayName($sym->type)} is not an fn/cfun type)",
                 $e->pos,
             );
             foreach ($e->args as $arg) {
@@ -863,15 +865,16 @@ trait CheckExprTrait
             return Type::NONE;
         }
         $this->gateClosureVar($name, $e->pos);
-        // fn 类型变量的静态签名直接来自类型系统（无需运行期推导）
+        // fn/cfun 类型变量的静态签名直接来自类型系统（无需运行期推导）
         $ft = $sym->type;
         $sig = ['ret' => $this->table->fnRetOf($ft), 'params' => $this->table->fnParamsOf($ft)];
         $e->sig = $sig;
-        // 闭包调用经 thunk 间接执行，静态不可分析 → 调用方强制深度保护
+        $e->isCfn = $this->table->isCfunType($ft);
+        // 间接调用（经 thunk 或 C 函数指针）静态不可分析 → 调用方强制深度保护
         if ($this->curFn !== null) {
             $this->curFn->forceDepthGuard = true;
         }
-        return $this->checkClosureCallArgs($sig, $e->args, $e->pos, 'closure');
+        return $this->checkClosureCallArgs($sig, $e->args, $e->pos, $e->isCfn ? 'callback' : 'closure');
     }
 
     /** 闭包/fn 调用的实参检查（含具名函数适配 fn 类型形参）。 */
@@ -889,6 +892,13 @@ trait CheckExprTrait
             if ($this->table->isFnType($pt) && $args[$i] instanceof NameExpr) {
                 $this->adaptNamedFn($args[$i], $pt);
             }
+            if ($this->table->isCfunType($pt)) {
+                if ($args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
+                    $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $args[$i]->pos);
+                } elseif ($args[$i] instanceof NameExpr) {
+                    $this->adaptNamedFn($args[$i], $pt, cfun: true);
+                }
+            }
             $at = $this->checkExpr($args[$i]);
             if (!$this->assignableExpr($pt, $args[$i])) {
                 $this->error($what . ' call argument ' . ($i + 1) . ' type mismatch: expected '
@@ -900,11 +910,11 @@ trait CheckExprTrait
     }
 
     /**
-     * 具名函数 → fn 类型实参适配（规范 04 章：apply(1, 2, sub)）。
-     * 校验签名一致后在 NameExpr 上打 fnAdapter 标记（Gen 生成适配 thunk）；
+     * 具名函数 → fn/cfun 类型实参适配（规范 04 章 apply(1, 2, sub)；规范 18 章 qsort 回调）。
+     * 校验签名一致后打标记（fnAdapter + cfunTarget），Gen 生成适配 thunk 或直接取址；
      * 名字不是用户函数（内置不可作值传递 / 未定义）时静默交回 checkName 报错。
      */
-    private function adaptNamedFn(NameExpr $arg, int $fnType): void
+    private function adaptNamedFn(NameExpr $arg, int $fnType, bool $cfun = false): void
     {
         $fn = $this->table->fns[$arg->name] ?? null;
         if ($fn === null || $fn->isBuiltin) {
@@ -954,6 +964,7 @@ trait CheckExprTrait
             return;
         }
         $arg->fnAdapter = ['ret' => $ret, 'params' => $params];
+        $arg->cfunTarget = $cfun;
     }
 
     private function checkInterpStr(InterpStr $e): int
@@ -1928,6 +1939,14 @@ trait CheckExprTrait
         }
         foreach ($fixed as $i => $p) {
             if ($i < $n) {
+                // cfun 形参（规范 18 章 §3 方向 A）：qsort 类回调在此适配
+                if ($this->table->isCfunType($p->type)) {
+                    if ($e->args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
+                        $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $e->args[$i]->pos);
+                    } elseif ($e->args[$i] instanceof NameExpr) {
+                        $this->adaptNamedFn($e->args[$i], $p->type, cfun: true);
+                    }
+                }
                 $at = $this->checkExpr($e->args[$i]);
                 if (!$this->assignable($p->type, $at)) {
                     $this->error(
@@ -2058,6 +2077,14 @@ trait CheckExprTrait
                 // fn 类型形参 + 具名函数实参 → 校验签名并打适配标记（规范 04 章 apply(1, 2, sub)）
                 if ($this->table->isFnType($param->type) && $args[$i] instanceof NameExpr) {
                     $this->adaptNamedFn($args[$i], $param->type);
+                }
+                // cfun 形参（规范 18 章）：具名函数取址直通；闭包 ABI 不一致报错
+                if ($this->table->isCfunType($param->type)) {
+                    if ($args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
+                        $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $args[$i]->pos);
+                    } elseif ($args[$i] instanceof NameExpr) {
+                        $this->adaptNamedFn($args[$i], $param->type, cfun: true);
+                    }
                 }
                 $at = $this->checkExpr($args[$i]);
                 if ($param->byRef) {
@@ -2387,6 +2414,16 @@ trait CheckExprTrait
             return Type::NONE;
         }
         if (!$this->allowedCast($target, $src)) {
+            // ?指针 → 指针族：规范 18 章要求先判空收窄（强转不消可空）
+            if ($this->table->isNullable($src) && $this->table->isBarePtr($this->table->nullableElemOf($src))
+                && $this->table->isBarePtr($target)) {
+                $this->error(
+                    'cannot cast ' . $this->table->displayName($src) . ' to ' . $this->table->displayName($target)
+                    . ' directly; check for null first (the cast does not unwrap nullability, spec 18)',
+                    $e->pos,
+                );
+                return Type::NONE;
+            }
             $this->error(
                 'cannot cast ' . $this->table->displayName($src)
                 . ' to ' . $this->table->displayName($target),

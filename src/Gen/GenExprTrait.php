@@ -95,6 +95,10 @@ trait GenExprTrait
             return $this->genStructLit($e);
         }
         if ($e instanceof NameExpr && $e->fnAdapter !== null) {
+            // cfun 实参（规范 18 章）：直接取函数 C 符号地址（零开销，无 thunk）
+            if ($e->cfunTarget) {
+                return '(&' . $this->fnName($e->name) . ')';
+            }
             return $this->genNamedFnAdapter($e);
         }
         if ($e instanceof VarExpr) {
@@ -2215,6 +2219,10 @@ trait GenExprTrait
     {
         if ($tt === $st) {
             return '(' . $src . ')';
+        }
+        // 数据指针族互转（规范 18 章）：(int *)p 直接 C 指针强转
+        if ($this->table->isBarePtr($tt) && $this->table->isBarePtr($st)) {
+            return '(' . $this->cType($tt) . ')(' . $src . ')';
         }
         if ($tt === Type::I_STRING) {
             return $this->toStrExpr('(' . $src . ')', $st);

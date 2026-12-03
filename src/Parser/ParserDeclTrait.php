@@ -1103,8 +1103,8 @@ trait ParserDeclTrait
             return new TypeRef('&', $elem)->withPos($t->pos);
         }
 
-        if ($kind === TokenKind::KwFn) {
-            return $this->parseFnTypeRef();
+        if ($kind === TokenKind::KwFn || $kind === TokenKind::KwCfun) {
+            return $this->parseFnTypeRef($kind);
         }
 
         if ($kind === TokenKind::Question) {
@@ -1150,10 +1150,10 @@ trait ParserDeclTrait
         return new TypeRef('<error>')->withPos($t->pos);
     }
 
-    /** fn(T, U): R 函数类型；参数只写类型（不带 $ 变量名）。 */
-    private function parseFnTypeRef(): TypeRef
+    /** fn(T, U): R / cfun(T, U): R 函数类型；参数只写类型（不带 $ 变量名）。 */
+    private function parseFnTypeRef(TokenKind $kw = TokenKind::KwFn): TypeRef
     {
-        $t = $this->expect(TokenKind::KwFn, "'fn'");
+        $t = $this->expect($kw, $kw === TokenKind::KwCfun ? "'cfun'" : "'fn'");
         $this->expect(TokenKind::Lparen, "'('");
         $params = [];
         if (!$this->is(TokenKind::Rparen)) {
@@ -1168,8 +1168,9 @@ trait ParserDeclTrait
             }
         }
         $this->expect(TokenKind::Rparen, "')'");
-        $this->expect(TokenKind::Colon, "':' (fn type must specify a return type)");
+        $this->expect(TokenKind::Colon, "':' (function type must specify a return type)");
         $ret = $this->parseTypeRef();
-        return new TypeRef('fn', null, false, false, $params, $ret)->withPos($t->pos);
+        $name = $kw === TokenKind::KwCfun ? 'cfun' : 'fn';
+        return new TypeRef($name, null, false, false, $params, $ret)->withPos($t->pos);
     }
 }

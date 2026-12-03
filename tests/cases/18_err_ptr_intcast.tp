@@ -1,0 +1,9 @@
+// expect-error: cannot cast &int to int
+// 规范 18 章 §3：指针 ↔ 整数转换禁止
+
+function main(): void
+{
+    $x = 1;
+    $p = &$x;
+    $n = (int)$p;
+}

@@ -14,6 +14,7 @@ enum TypeKind
     case FnType;      // fn(T, U): R 函数类型（替代旧 callable）
     case Nullable;    // ?T 可空类型（引用类型 = 可空指针；值类型 = tag 结构）
     case PtrType;     // &T 指针（规范 18 章，C T*）
+    case CfunType;    // cfun(T): R 单字 C 函数指针（规范 18 章；区别于 FnType 双字 Callable）
     case ClassType;
     case InterfaceType;
 }

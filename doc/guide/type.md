@@ -25,6 +25,7 @@
 | ?T | 指针（引用型）/ tphp_opt_<T>（值型） | 可空：引用型同指针（null = NULL）；值型 tag 结构 {ok, v} |
 | voidptr | void * | C `void *` 不透明句柄（18 章；`C_` 句柄如 `C_FILE` 同表示、互赋免转换） |
 | &T | T * | 指针（18 章）：`&$var` 取地址（借用）、`*p` 解引用；`?&T` 同引用型可空 |
+| cfun(T): R | typedef tphp_cfn_N | 单字 C 函数指针（18 章；区别于 `fn` 双字 Callable{env}），`?cfun` 同引用型可空 |
 
 ## 变量声明与推导
 
