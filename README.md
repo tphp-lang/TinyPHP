@@ -98,4 +98,4 @@ php tests/dot.php    # 目录输入
 ```
 
 用例在 `tests/cases/`，文件头 `// expect:` / `// expect-error:` / `// expect-panic:`
-声明预期；明确不做清单见 [doc/plan/not-doing.md](doc/plan/not-doing.md)。
+声明预期。
