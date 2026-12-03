@@ -23,6 +23,8 @@ on:
     paths:
       - 'src/**'
       - 'runtime/**'
+      - 'lib/**'
+      - 'tests/**'
       - 'main.php'
       - 'build.php'
       - '.github/workflows/test.yml'
