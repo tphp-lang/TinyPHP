@@ -89,4 +89,8 @@ lib/
   定位走 `Paths::root()`（源码运行 = 仓库根，打包运行 = 可执行文件目录）
 - 非 `lib/` 下的 `use`（项目内多文件）仍由**显式列文件**覆盖；`use` 未命中且
   未列文件时按既有规则报 undefined
+- **冲突规则：安装库优先**——用户公共根下出现与 `lib/` 同名的含 `.tp` 目录
+  即**编译错误**（`namespace conflict: ... the install library takes priority`），
+  不做静默合并或遮蔽：同 ns 双源下 `use` 永远解析到安装库，用户目录将不可达，
+  早失败好过命名遮蔽（类比 Rust crate 名冲突、Python 包遮蔽）
 - 机制属**编译器/工具链行为**（类比 C 的 `-I` 搜索路径），不改变 `use` 语法本身

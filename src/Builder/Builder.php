@@ -79,6 +79,14 @@ final class Builder
             return $this->report($errors);
         }
 
+        $libRoot = Paths::root() . '/lib';
+
+        // 安装库 ns 冲突检测（架构行为，见 doc/ops/compiler.md）：
+        // 安装库优先——用户公共根下出现与 lib/ 同名的含 .tp 目录即报错（防静默遮蔽）。
+        if (!$this->detectLibNsConflict($files, $libRoot)) {
+            return 1;
+        }
+
         // namespace 目录映射校验（规范 10 章）：先校验用户文件——公共根只算用户文件
         // （库文件随后并入，安装根不在用户文件的公共路径上，混算会把根拉爆）。
         if (!$this->validateNamespaceMapping($files)) {
@@ -88,7 +96,6 @@ final class Builder
         // 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
         // use 指向的 ns 前缀在 <安装根>/lib/ 下有目录 → 并入该目录全部顶层 .tp，
         // 库文件自身的 use 继续入队，迭代至不动点。
-        $libRoot = Paths::root() . '/lib';
         $libFiles = $this->loadInstallLibs($files, $libRoot, $parser);
         if ($errors->hasErrors()) {
             return $this->report($errors);
@@ -258,6 +265,72 @@ final class Builder
             }
         }
         return [$includes, $flags];
+    }
+
+    /**
+     * 安装库 ns 冲突检测（架构行为，见 doc/ops/compiler.md）：
+     * 安装库优先——用户公共根下存在与 lib/ 同名的含 .tp 目录即报错，
+     * 防止同 ns 双源被静默合并或遮蔽（use 永远解析到安装库，用户目录将不可达）。
+     *
+     * @param list<\Tphp\Ast\File> $files
+     */
+    private function detectLibNsConflict(array $files, string $libRoot): bool
+    {
+        if (!is_dir($libRoot)) {
+            return true;
+        }
+        // lib/ 下全部含 .tp 的目录（相对路径集合，Mylib/Sub 形态）
+        $libDirs = [];
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($libRoot, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST,
+        );
+        foreach ($it as $f) {
+            if ($f->isFile() && str_ends_with($f->getFilename(), '.tp')) {
+                $rel = str_replace('\\', '/', substr($f->getPathname(), strlen($libRoot) + 1));
+                $segs = explode('/', $rel);
+                array_pop($segs);
+                if ($segs !== []) {
+                    $libDirs[implode('/', $segs)] = true;
+                }
+            }
+        }
+        if ($libDirs === []) {
+            return true;
+        }
+        $root = $this->commonRootDir($files);
+        foreach (array_keys($libDirs) as $rel) {
+            $cand = $root . '/' . $rel;
+            if (is_dir($cand) && glob($cand . '/*.tp') !== [] && glob($cand . '/*.tp') !== false) {
+                $ns = str_replace('/', '\\', $rel);
+                fwrite(STDERR, "TinyPHP: namespace conflict: project directory {$rel}/ contains .tp files "
+                    . "and collides with the install library (lib/{$rel}); the install library takes priority - "
+                    . "rename your directory or remove it\n");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 用户输入的公共根目录（单文件 = 其所在目录；多文件 = 路径公共前缀）。 */
+    private function commonRootDir(array $files): string
+    {
+        $paths = array_map(
+            static fn ($f) => str_replace('\\', '/', $f->path),
+            $files,
+        );
+        $rootSegs = explode('/', $paths[0]);
+        array_pop($rootSegs);
+        foreach (array_slice($paths, 1) as $p) {
+            $segs = explode('/', $p);
+            array_pop($segs);
+            $k = 0;
+            while ($k < count($rootSegs) && $k < count($segs) && $rootSegs[$k] === $segs[$k]) {
+                $k++;
+            }
+            $rootSegs = array_slice($rootSegs, 0, $k);
+        }
+        return $rootSegs === [] ? '.' : implode('/', $rootSegs);
     }
 
     /**

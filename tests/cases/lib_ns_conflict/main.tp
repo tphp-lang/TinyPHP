@@ -1,0 +1,8 @@
+// expect-error: namespace conflict
+// 安装库 ns 冲突检测（架构行为，doc/ops/compiler.md）：
+// 用户公共根下出现与 lib/ 同名的含 .tp 目录 → 报错（安装库优先，防静默遮蔽）
+
+function main(): void
+{
+    println("X");
+}

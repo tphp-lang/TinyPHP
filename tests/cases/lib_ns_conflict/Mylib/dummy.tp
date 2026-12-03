@@ -1,0 +1,6 @@
+namespace Mylib;
+
+// 与安装库 lib/Mylib 同名的用户目录（冲突检测素材，不被使用）
+function dummy(): void
+{
+}
