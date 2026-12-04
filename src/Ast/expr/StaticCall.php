@@ -12,6 +12,12 @@ use Tphp\Ast\Expr;
  */
 final class StaticCall extends Expr
 {
+    /**
+     * Json 内建库单态目标（Checker 回填）：decode 的目标类型 / encode 的实参类型。
+     * 非 Json 调用恒为 null；Gen 据此发射 tphp_json_* 单态助手（架构行为，见 doc/ops/compiler.md）。
+     */
+    public ?int $jsonTarget = null;
+
     /** @param list<Expr> $args */
     public function __construct(
         public readonly string $class,

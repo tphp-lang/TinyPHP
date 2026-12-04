@@ -1,0 +1,39 @@
+// Json 内建库：encode 按实参静态类型分发（struct/class）+ pretty（架构行为，见 doc/ops/compiler.md）
+// expect:
+// {"name":"Tiny","ver":[1,0,3],"ok":true}
+// {
+//     "name": "Tiny",
+//     "ver": [
+//         1,
+//         0,
+//         3
+//     ],
+//     "ok": true
+// }
+// {"name":"","age":30}
+
+use Json;
+
+struct User
+{
+    public string $name;
+    public int[] $ver;
+    public bool $ok;
+}
+
+class Person
+{
+    public string $name = "";
+    public int $age = 0;
+}
+
+function main(): void
+{
+    $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";
+    $doc:User = Json::decode($str) or { error(ERR); };
+    println(Json::encode($doc));
+    println(Json::encode($doc, true));
+    // class 目标：缺字段走属性默认值
+    $p:Person = Json::decode("{\"age\":30}") or { error(ERR); };
+    println(Json::encode($p));
+}

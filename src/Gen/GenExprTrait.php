@@ -2015,6 +2015,13 @@ trait GenExprTrait
 
     private function genStaticCall(StaticCall $e): string
     {
+        // Json 内建库（jsonTarget 由 Checker 标注）：无类符号，先于 resolveClass 拦截
+        if ($e->jsonTarget !== null) {
+            if ($e->method === 'decode') {
+                return $this->wrapFailable($this->jsonDecodeCall($e), $e->type);
+            }
+            return $this->jsonEncodeCall($e);
+        }
         $class = $this->resolveClass($e->class);
         if ($class === null) {
             return '0 /* unreachable */';

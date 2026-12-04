@@ -1,0 +1,16 @@
+// expect-panic: field ver: expected int[]
+
+use Json;
+
+struct User
+{
+    public string $name;
+    public int[] $ver;
+}
+
+function main(): void
+{
+    $s = "{\"name\":\"x\",\"ver\":\"oops\"}";
+    $doc:User = Json::decode($s) or { error(ERR); };
+    println($doc->name);
+}

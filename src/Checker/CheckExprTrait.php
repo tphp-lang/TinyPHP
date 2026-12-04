@@ -58,10 +58,29 @@ use Tphp\Token\TokenKind;
 /** 表达式检查：自底向上推导类型，回填到节点。 */
 trait CheckExprTrait
 {
+    /**
+     * Json 内建库的赋值位期望类型（架构行为，见 doc/ops/compiler.md）。
+     * 由带类型的局部声明/赋值目标设置，仅向内传递到 Json::decode（或表达式的调用侧），
+     * 其余表达式入口即清空——裸调用（推不出目标）在 checkJsonStaticCall 报错。
+     */
+    private ?int $jsonExpected = null;
+
+    /** use Json; 是否已激活安装库 lib/Json（Builder 经构造注入）。 */
+    private function jsonLibLoaded(): bool
+    {
+        return isset($this->loadedLibNs['Json']);
+    }
+
     private function checkExpr(Expr $e): int
     {
+        $prev = $this->jsonExpected;
+        // 仅 or 表达式与 Json 静态调用向内传递期望类型；其余入口清空（实参/闭包体/运算式天然隔离）
+        if (!($e instanceof OrExpr) && !($e instanceof StaticCall && $e->class === 'Json')) {
+            $this->jsonExpected = null;
+        }
         $t = $this->doCheckExpr($e);
         $e->type = $t;
+        $this->jsonExpected = $prev;
         return $t;
     }
 
@@ -268,6 +287,10 @@ trait CheckExprTrait
             return false;
         }
         if ($e instanceof StaticCall) {
+            // Json 内建库无对应类符号：decode 恒可失败（!T），避免 resolveStaticClass 重复报错
+            if ($e->class === 'Json' && !isset($this->table->classes['Json'])) {
+                return $e->method === 'decode';
+            }
             $class = $this->resolveStaticClass($e->class);
             if ($class !== null) {
                 $fn = $class->findMethod($e->method);
@@ -298,7 +321,11 @@ trait CheckExprTrait
             // 形式二（!T 失败兜底）块内可读 ERR（错误消息 string，规范 15 章）
             $this->scope->consts['ERR'] = new ConstSymbol('ERR', Type::I_STRING, null, pos: $e->pos);
         }
+        // or 块是语句上下文：清空赋值位期望类型（块内裸 decode 不得借用外层目标类型）
+        $prevExpected = $this->jsonExpected;
+        $this->jsonExpected = null;
         $this->checkStmts($e->block);
+        $this->jsonExpected = $prevExpected;
         $this->blockDepth--;
         $this->scope = $saved;
 
@@ -1551,7 +1578,11 @@ trait CheckExprTrait
                     $e->value->type = $targetType;
                 }
             } else {
+                $prevExpected = $this->jsonExpected;
+                // 赋值位期望类型（Json::decode 单态推导用；非赋值/无类型目标为 null）
+                $this->jsonExpected = $targetType !== Type::NONE ? $targetType : null;
                 $vt = $this->checkExpr($e->value);
+                $this->jsonExpected = $prevExpected;
                 $this->warnSelfCycle($target, $e->value);
                 // 借用生命周期（规范 18 章 §6）：指针/句柄不得存入对象属性、struct 字段、数组元素
                 if ($this->table->isBarePtr($vt) || ($this->table->isNullable($vt) && $this->table->isBarePtr($this->table->nullableElemOf($vt)))) {
@@ -2367,6 +2398,10 @@ trait CheckExprTrait
 
     private function checkStaticCall(StaticCall $e): int
     {
+        // Json 内建库（lib/Json C payload）：无类符号，须先于 resolveStaticClass 拦截
+        if ($e->class === 'Json' && !isset($this->table->classes['Json'])) {
+            return $this->checkJsonStaticCall($e);
+        }
         $class = $this->resolveStaticClass($e->class);
         if ($class === null) {
             foreach ($e->args as $arg) {
@@ -2400,6 +2435,154 @@ trait CheckExprTrait
         }
         $this->checkArgs($fn, $e->args, $e->pos);
         return $fn->ret;
+    }
+
+    // ------------------------------------------------------------------ Json 内建库（架构行为，见 doc/ops/compiler.md）
+
+    private function checkJsonStaticCall(StaticCall $e): int
+    {
+        if (!$this->jsonLibLoaded()) {
+            $this->error("Json library is not loaded; ensure 'use Json;' is present and the installation lib/Json directory exists", $e->pos);
+            foreach ($e->args as $arg) {
+                $this->checkExpr($arg);
+            }
+            return Type::NONE;
+        }
+        if ($e->method === 'decode') {
+            return $this->checkJsonDecode($e);
+        }
+        if ($e->method === 'encode') {
+            return $this->checkJsonEncode($e);
+        }
+        $this->error("class Json has no method {$e->method}()", $e->pos);
+        foreach ($e->args as $arg) {
+            $this->checkExpr($arg);
+        }
+        return Type::NONE;
+    }
+
+    /**
+     * Json::decode：从赋值位的期望类型推导目标（单态直取，无中间树，spec 见 doc/ops/compiler.md）。
+     * 返回目标类型；失败返回 NONE（错误已报）。mayPanic 语义由 exprMayPanic 特判提供（15 章 or 形式二）。
+     */
+    private function checkJsonDecode(StaticCall $e): int
+    {
+        $expected = $this->jsonExpected;
+        $this->jsonExpected = null; // 消费：期望类型只作用于本次 decode
+
+        if (count($e->args) !== 1) {
+            $this->error('Json::decode takes exactly 1 argument (the JSON string)', $e->pos);
+            foreach ($e->args as $arg) {
+                $this->checkExpr($arg);
+            }
+            return Type::NONE;
+        }
+        $at = $this->checkExpr($e->args[0]);
+        if (!$this->table->isString($at)) {
+            $this->error('Json::decode expects a string argument, got ' . $this->table->displayName($at), $e->args[0]->pos);
+        } elseif (!($e->args[0] instanceof StrLit || $e->args[0] instanceof VarExpr)) {
+            // Gen 侧需取 cStr 与长度：仅字面量/变量可直取（规范 18 章借用规则同款限制）
+            $this->error('Json::decode takes a string literal or a variable; assign intermediate expressions to a variable first (spec 18)', $e->args[0]->pos);
+        }
+        if ($expected === null) {
+            $this->error("Json::decode must appear in a typed assignment like '\$x:T = Json::decode(\$s) or { ... }'", $e->pos);
+            return Type::NONE;
+        }
+        $cls = $this->table->isClass($expected) ? $this->table->classByCode($expected) : null;
+        if ($cls === null || $cls->isEnum) {
+            $this->error('unsupported decode target type ' . $this->table->displayName($expected) . '; expected a struct or class', $e->pos);
+            return Type::NONE;
+        }
+        $visited = [];
+        if (!$this->jsonFieldsOk($cls, $visited)) {
+            return Type::NONE; // 字段白名单错误已报
+        }
+        $e->jsonTarget = $expected;
+        return $expected;
+    }
+
+    /** Json::encode：按实参静态类型分发（struct/class 单态字段遍历）。返回 string。 */
+    private function checkJsonEncode(StaticCall $e): int
+    {
+        if (count($e->args) < 1 || count($e->args) > 2) {
+            $this->error('Json::encode takes 1 or 2 arguments (value, optional pretty)', $e->pos);
+            foreach ($e->args as $arg) {
+                $this->checkExpr($arg);
+            }
+            return Type::I_STRING;
+        }
+        $arg0 = $e->args[0];
+        $at = $this->checkExpr($arg0);
+        $cls = $this->table->isClass($at) ? $this->table->classByCode($at) : null;
+        if ($cls === null || $cls->isEnum) {
+            $this->error('Json::encode expects a struct or class argument, got ' . $this->table->displayName($at), $arg0->pos);
+        } elseif (!($arg0 instanceof VarExpr || $arg0 instanceof PropFetch || $arg0 instanceof IndexExpr)) {
+            // 取址借用实参：临时值（调用返回/字面量）不持有，先落变量（与 decode 同款限制）
+            $this->error('Json::encode takes a variable, property or array element; assign intermediate expressions to a variable first', $arg0->pos);
+        } else {
+            $visited = [];
+            if ($this->jsonFieldsOk($cls, $visited)) {
+                $e->jsonTarget = $at;
+            }
+        }
+        if (count($e->args) === 2) {
+            $pt = $this->checkExpr($e->args[1]);
+            if (!$this->table->isBool($pt)) {
+                $this->error("Json::encode's second argument must be bool (pretty), got " . $this->table->displayName($pt), $e->args[1]->pos);
+            }
+        }
+        return Type::I_STRING;
+    }
+
+    /** 目标类/struct 的字段类型白名单（decode 与 encode 共用，递归 + visited 防环）。 */
+    private function jsonFieldsOk(ClassSymbol $cls, array &$visited): bool
+    {
+        if (isset($visited[$cls->name])) {
+            return true;
+        }
+        $visited[$cls->name] = true;
+        $ok = true;
+        for ($c = $cls; $c !== null; $c = $c->parent) {
+            foreach ($c->props as $prop) {
+                if ($prop->isStatic) {
+                    continue; // 静态属性不属于实例数据
+                }
+                if (!$this->jsonTypeOk($prop->type, $visited)) {
+                    $this->error(
+                        "Json does not support field \${$prop->name} of type " . $this->table->displayName($prop->type),
+                        $prop->pos ?? null,
+                    );
+                    $ok = false;
+                }
+            }
+        }
+        return $ok;
+    }
+
+    /** 单个字段类型是否可与 JSON 互转（标量/字符串/struct/class/数组/?T；enum、接口、指针、fn、uint64 拒）。 */
+    private function jsonTypeOk(int $t, array &$visited): bool
+    {
+        if ($this->table->isNullable($t)) {
+            return $this->jsonTypeOk($this->table->nullableElemOf($t), $visited);
+        }
+        if ($this->table->isArray($t)) {
+            return $this->jsonTypeOk($this->table->arrayElemOf($t), $visited);
+        }
+        if ($this->table->isString($t) || $this->table->isBool($t) || $this->table->isFloatLike($t)) {
+            return true;
+        }
+        if ($this->table->isIntLike($t)) {
+            // uint64 与 JSON 整数范围/负值编码冲突，v1 不支持
+            return ($this->table->cnames[$t] ?? '') !== 'uint64_t';
+        }
+        if ($this->table->isClass($t)) {
+            $cls = $this->table->classByCode($t);
+            if ($cls === null || $cls->isEnum) {
+                return false;
+            }
+            return $this->jsonFieldsOk($cls, $visited);
+        }
+        return false; // 接口 / fn / cfun / 指针族 / void …
     }
 
     private function checkCast(CastExpr $e): int

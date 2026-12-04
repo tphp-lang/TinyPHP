@@ -76,6 +76,8 @@ final class Checker
     public function __construct(
         private readonly Table $table,
         private readonly Errors $errors,
+        /** 已加载的安装库 ns 目录（lib/ 相对路径，如 Json/Mylib）——内建库激活判定用（如 use Json;）。 */
+        private readonly array $loadedLibNs = [],
     ) {
         $this->scope = new Scope();
         $this->closureFns = new \SplObjectStorage();

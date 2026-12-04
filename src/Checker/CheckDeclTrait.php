@@ -91,6 +91,10 @@ trait CheckDeclTrait
                     $this->error("class '{$fq}' is defined more than once", $decl->pos);
                     continue;
                 }
+                // Json 内建库优先（架构行为，见 doc/ops/compiler.md）：use Json; 激活后用户类不得占用 Json 名
+                if ($fq === 'Json' && $this->jsonLibLoaded()) {
+                    $this->error("class 'Json' conflicts with the installed Json base library; please rename your class", $decl->pos);
+                }
                 if (str_starts_with($decl->name, 'C_')) {
                     $this->error('names starting with C_ are reserved for C interop (spec 18)', $decl->pos);
                     continue;

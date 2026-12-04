@@ -28,6 +28,7 @@ final class Gen
     use GenRcTrait;
     use GenClosureTrait;
     use GenBuiltinMethodTrait;
+    use GenJsonTrait;
 
     private const SECTION_ORDER = ['head', 'consts', 'typedefs', 'globals', 'protos', 'helpers', 'funcs', 'closures', 'main'];
 

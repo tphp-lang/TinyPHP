@@ -307,7 +307,11 @@ trait CheckStmtTrait
                         $s->init->type = $type;
                     }
                 } else {
+                    $prevExpected = $this->jsonExpected;
+                    // 带类型的声明即赋值位：期望类型供 Json::decode 单态推导（架构行为）
+                    $this->jsonExpected = $type;
                     $t = $this->checkExpr($s->init);
+                    $this->jsonExpected = $prevExpected;
                     if (!$this->assignableExpr($type, $s->init)) {
                         $this->error(
                             'initialization type mismatch: expected ' . $this->table->displayName($type)

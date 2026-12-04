@@ -94,3 +94,39 @@ lib/
   不做静默合并或遮蔽：同 ns 双源下 `use` 永远解析到安装库，用户目录将不可达，
   早失败好过命名遮蔽（类比 Rust crate 名冲突、Python 包遮蔽）
 - 机制属**编译器/工具链行为**（类比 C 的 `-I` 搜索路径），不改变 `use` 语法本身
+
+## Json 基础库
+
+`use Json;` 激活安装库 `lib/Json/`（仅 `yyjson.h/.c`，无 `.tp`）：`.c` 自动参与
+C 编译、含 `.h` 的目录自动 `-I`（同上节机制）。API 只有两个，由**编译器内建特判**
+实现（无对应类符号，Checker/Gen 直接识别 `Json::` 静态调用）：
+
+```php
+use Json;
+
+struct User { public string $name; public int[] $ver; public bool $ok; }
+
+function main(): void {
+    $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";
+    $doc:User = Json::decode($str) or { error(ERR); };  // 目标类型从赋值位推导
+    println($doc->name);
+    println(Json::encode($doc));         // 按实参静态类型分发（struct/class 单态）
+    println(Json::encode($doc, true));   // pretty
+}
+```
+
+- **decode 必须出现在带后置类型的赋值位**（`$x:T = Json::decode(...) [or {...}]`）：
+  目标类型无法推导（裸调用、无类型变量、非赋值位）即编译错误；失败语义即 15 章
+  `!T`——or 上下文走兜底块（`ERR` 为错误消息），不写 or 运行时 panic
+- **目标类型**：struct 或 class（单态直取零中间树；class 走 alloc+属性默认值，
+  不调用构造器）。字段类型白名单：bool / 整型（除 uint64）/ f32 / f64 / string /
+  struct / class / 数组 / `?T`（递归）；enum、接口、指针族、fn 等编译期拒绝
+- **映射规则**（运行时错误消息英文）：类型不符 → `field ver: expected int[], got string`；
+  缺字段且无默认值 → `missing required field ver`（有默认值用默认）；JSON 多余字段忽略；
+  嵌套 struct/class 递归；整型做 32 位范围检查，f64/f32 接受 JSON 整数与小数，
+  int 拒绝小数（`expected int, got number`）
+- **encode** 实参须为 struct/class 的**变量/属性/数组元素**（取址借用，临时值先落
+  变量）；第二个可选参数为 `bool` pretty；`Json\Value` 动态树不在首版范围
+- **实现**：按目标类型码发射 `tphp_json_chk/fill/decode/val/enc` 单态助手
+  （chk 零分配校验 + fill 不可失败填充，一次 parse 两遍树，错误路径零分配），
+  直接调 yyjson（`#include <yyjson.h>` 自动注入生成 C；`yyjson.c` 经自动加载链接）

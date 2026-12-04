@@ -24,6 +24,15 @@ final class Builder
 {
     public function __construct(private readonly Pref $pref) {}
 
+    /** @var list<string> 安装库携带的 .c 源（如 lib/Json/yyjson.c，参与 TCC 编译） */
+    private array $libSources = [];
+
+    /** @var list<string> 安装库含 .h 的目录（自动 -I，如 lib/Json——#include <yyjson.h> 依赖） */
+    private array $libIncludes = [];
+
+    /** @var array<string, true> 已加载的安装库 ns 目录（lib/ 相对路径，如 Json）——内建库激活判定用 */
+    private array $loadedLibNs = [];
+
     public function run(): int
     {
         foreach ($this->pref->inputs as $input) {
@@ -106,7 +115,7 @@ final class Builder
         }
 
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
-        (new Checker($table, $errors))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
+        (new Checker($table, $errors, $this->loadedLibNs))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
         $this->printWarnings($errors);
         if ($errors->hasErrors()) {
             return $this->report($errors);
@@ -161,7 +170,11 @@ final class Builder
             return 0;
         }
 
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags);
+        // 安装库的 -I（含 .h 的目录）与附带 .c 源（如 lib/Json/yyjson.c）
+        foreach ($this->libIncludes as $inc) {
+            $flags[] = '-I' . $inc;
+        }
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $this->libSources);
         if ($exe === null) {
             return 1;
         }
@@ -370,6 +383,15 @@ final class Builder
                     continue;
                 }
                 $loaded[$nsPath] = true;
+                $this->loadedLibNs[$nsPath] = true;
+                // 库携带的 C 源/头文件：.c 追加进编译源、含 .h 的目录自动 -I
+                // （#flag 静态文本写不了动态安装根路径，-I 必须由这里按已加载库目录生成）
+                foreach (glob($dir . '/*.c') ?: [] as $c) {
+                    $this->libSources[] = str_replace('\\', '/', $c);
+                }
+                if (array_filter((array) glob($dir . '/*.h') ?: [], 'is_file') !== []) {
+                    $this->libIncludes[] = str_replace('\\', '/', $dir);
+                }
                 foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
                     $src = file_get_contents($libPath);
                     if ($src === false) {

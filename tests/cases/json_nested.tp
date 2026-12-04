@@ -1,0 +1,42 @@
+// Json 内建库：嵌套 struct、f64、可空、缺字段默认值（架构行为，见 doc/ops/compiler.md）
+// expect:
+// o1
+// 3.5
+// 7
+// BJ
+// 0
+
+use Json;
+
+struct Inner
+{
+    public f64 $score;
+    public ?int $mid;
+}
+
+struct Addr
+{
+    public string $city;
+    public int $zip = 0;
+}
+
+struct Outer
+{
+    public string $id;
+    public Inner $sub;
+    public Addr $addr;
+}
+
+function main(): void
+{
+    $s = "{\"id\":\"o1\",\"sub\":{\"score\":3.5,\"mid\":7},\"addr\":{\"city\":\"BJ\"}}";
+    $o:Outer = Json::decode($s) or { error(ERR); };
+    println($o->id);
+    println($o->sub->score);
+    $m = $o->sub->mid;
+    if ($m != null) {
+        println($m);
+    }
+    println($o->addr->city);
+    println($o->addr->zip); // 缺字段 → 属性默认值 0
+}

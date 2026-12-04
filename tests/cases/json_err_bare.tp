@@ -1,0 +1,15 @@
+// expect-error: must appear in a typed assignment
+
+use Json;
+
+struct User
+{
+    public int $a;
+}
+
+function main(): void
+{
+    $s = "{\"a\":1}";
+    $x = Json::decode($s);
+    println($x);
+}

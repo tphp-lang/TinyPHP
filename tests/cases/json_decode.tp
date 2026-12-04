@@ -1,0 +1,23 @@
+// Json 内建库：struct 单态 decode（架构行为，见 doc/ops/compiler.md）
+// expect:
+// Tiny
+// 1
+// true
+
+use Json;
+
+struct User
+{
+    public string $name;
+    public int[] $ver;
+    public bool $ok;
+}
+
+function main(): void
+{
+    $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";
+    $doc:User = Json::decode($str) or { error(ERR); };
+    println($doc->name);
+    println($doc->ver[0]);
+    println($doc->ok);
+}
