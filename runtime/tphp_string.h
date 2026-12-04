@@ -1,10 +1,13 @@
 /*
  * String：不可变值类型（doc/guide/type.md）。
  *
- * SSO：≤23 字节内联在结构体内，零分配；超长走 bump 字符串池。
- * 字符串内容永不修改，赋值即结构体拷贝（共享池内存是安全的）。
- * 字面量 is_lit 标记指向 .rodata，永不释放。
- * v0.1 池内存随进程回收；v0.1 不做逐串 free（见 README 内存模型一节）。
+ * SSO：≤23 字节内联在结构体内，零分配零计数；超长走堆 slot（malloc 逐串分配）。
+ * 堆串引用计数在 slot 头（data 前 8 字节）：结构体位拷贝共享 slot → 计数天然共享，
+ * 与 PHP zval / 对象模型同构。is_lit 指向 .rodata 永不释放；SSO 内联随栈帧消亡。
+ * unref 归零回收 slot（mem report strings 行可见 A/F 平衡）。
+ *
+ * 计数 API 一律**按值**（String 位拷贝携带 data 指针，堆头操作与左值等价），
+ * 右值表达式（函数返回值/数组元素拷贝）可直接参与插桩。
  *
  * 注：联合使用具名成员 u——匿名联合是 C11 特性，TCC 0.9.x 不支持。
  */
@@ -12,6 +15,9 @@
 #define TPHP_STRING_H
 
 #define STR_SSO_MAX 23
+
+/* 堆 slot 头大小：rc(int32) + 对齐填充，data 从头后开始（保持 16 对齐） */
+#define TPHP_STR_HDR 8
 
 typedef struct {
     union {
@@ -32,40 +38,67 @@ static void tphp_panic(const char *msg)
     exit(1);
 }
 
-/* ------------------------------------------------- 字符串池（bump 分配器） */
+/* ------------------------------------------------- 内存统计（--mem-stats） */
 
-typedef struct TphpStrChunk {
-    struct TphpStrChunk *next;
-    size_t used;
-    size_t cap;
-    char bytes[];
-} TphpStrChunk;
+static int64_t tphp_mem_str_allocs = 0;
+static int64_t tphp_mem_str_frees = 0;
 
-static TphpStrChunk *tphp_str_chunk = NULL;
+/* ------------------------------------------------------- 堆 slot（堆头计数） */
 
-static char *tphp_str_pool_alloc(size_t n)
+/* 堆串是否成立（SSO 内联与 .rodata 字面量免计数；calloc 零值字段 data=NULL 不算堆串） */
+static bool tphp_str_is_heap(const String *s)
 {
-    n = (n + 15u) & ~(size_t)15u;
-    if (!tphp_str_chunk || tphp_str_chunk->used + n > tphp_str_chunk->cap) {
-        size_t cap = 65536;
-        if (cap < n) {
-            cap = n;
-        }
-        TphpStrChunk *c = (TphpStrChunk *)malloc(sizeof(TphpStrChunk) + cap);
-        if (!c) {
-            tphp_panic("out of memory");
-        }
-        c->next = tphp_str_chunk;
-        c->used = 0;
-        c->cap = cap;
-        tphp_str_chunk = c;
-    }
-    char *p = tphp_str_chunk->bytes + tphp_str_chunk->used;
-    tphp_str_chunk->used += n;
-    return p;
+    return !s->is_local && !s->is_lit && s->u.data != NULL;
 }
 
-/* ---------------------------------------------------------------- 构造 */
+/* 堆串的 rc 槽地址（data 前 TPHP_STR_HDR 字节） */
+static int32_t *tphp_str_rcslot(const String *s)
+{
+    return (int32_t *)(s->u.data - TPHP_STR_HDR);
+}
+
+static void tphp_str_ref(String s)
+{
+    if (tphp_str_is_heap(&s)) {
+        (*tphp_str_rcslot(&s))++;
+    }
+}
+
+static void tphp_str_unref(String s)
+{
+    if (!tphp_str_is_heap(&s)) {
+        return;
+    }
+    int32_t *rc = tphp_str_rcslot(&s);
+    if (--*rc > 0) {
+        return;
+    }
+    free((char *)rc);
+    tphp_mem_str_frees++;
+}
+
+/* 左值覆盖赋值：先放旧串再位拷贝（runtime 内部 / dump 助手的 s = concat(s,x) 形态） */
+static void tphp_str_reassign(String *dst, String v)
+{
+    tphp_str_unref(*dst);
+    *dst = v;
+}
+
+/*
+ * dst 尾部追加 part：part 的所有权**移交**给本函数放掉（owned 表达式直接作实参，
+ * 免去临时变量）；dst 旧值放掉、新串 move 进 dst。lit/SSO part 的 unref 为 no-op，
+ * 借用与 owned 两种实参形态统一安全（dump/encode 等拼接助手的统一形态）。
+ */
+static String tphp_str_concat(String a, String b); /* 前置声明：TCC 单遍解析，append 先于定义使用 */
+
+static void tphp_str_append(String *dst, String part)
+{
+    String r = tphp_str_concat(*dst, part);
+    tphp_str_unref(part);
+    tphp_str_reassign(dst, r);
+}
+
+/* ------------------------------------------------------- 构造 */
 
 static String tphp_str_lit(const char *lit, int32_t length)
 {
@@ -77,7 +110,7 @@ static String tphp_str_lit(const char *lit, int32_t length)
     return s;
 }
 
-/* 零值字符串（未初始化变量的默认值） */
+/* 零值字符串（未初始化变量的默认值；SSO 内联免计数） */
 static String tphp_str_empty(void)
 {
     String s;
@@ -87,7 +120,7 @@ static String tphp_str_empty(void)
     return s;
 }
 
-/* 分配 length 字节并保证 NUL 结尾 */
+/* 分配 length 字节并保证 NUL 结尾；堆串走 slot（头 8 字节 rc，计数从 1 起步） */
 static String tphp_str_alloc(int32_t length)
 {
     String s;
@@ -98,12 +131,19 @@ static String tphp_str_alloc(int32_t length)
         s.u.local[length] = '\0';
         return s;
     }
-    char *p = tphp_str_pool_alloc((size_t)length + 1u);
+    char *p = (char *)malloc((size_t)TPHP_STR_HDR + (size_t)length + 1u);
+    if (!p) {
+        tphp_panic("out of memory");
+    }
+    *(int32_t *)p = 1; /* rc 起步 */
+    memset(p + 4, 0, 4); /* 头对齐填充 */
+    p += TPHP_STR_HDR;
     p[length] = '\0';
     s.u.data = p;
     s.length = length;
     s.is_local = false;
     s.is_lit = false;
+    tphp_mem_str_allocs++;
     return s;
 }
 
@@ -417,6 +457,7 @@ static String tphp_str_case(String s, bool upper)
 static String tphp_str_replace(String s, String from, String to)
 {
     if (from.length == 0 || from.length > s.length) {
+        tphp_str_ref(s); /* 借用返回 → 持有（R6：调用方按 owned 处理） */
         return s;
     }
     const char *p = tphp_str_cref(&s);
@@ -431,6 +472,7 @@ static String tphp_str_replace(String s, String from, String to)
         }
     }
     if (count == 0) {
+        tphp_str_ref(s); /* 借用返回 → 持有 */
         return s;
     }
     int32_t total = s.length + count * (to.length - from.length);
@@ -479,6 +521,7 @@ static String tphp_str_pad(String s, int32_t len, String pad, bool start)
 {
     int32_t cl = tphp_str_charlength(s);
     if (pad.length == 0 || cl >= len) {
+        tphp_str_ref(s); /* 借用返回 → 持有 */
         return s;
     }
     int32_t need = len - cl;
@@ -487,11 +530,18 @@ static String tphp_str_pad(String s, int32_t len, String pad, bool start)
     int32_t filled = 0;
     while (filled < need) {
         String part = tphp_str_copy(pp, pad.length);
-        fix = tphp_str_concat(fix, part);
-        filled += tphp_str_charlength(part);
+        filled += tphp_str_charlength(part); /* 先算长度：append 会放掉 part */
+        tphp_str_append(&fix, part);
     }
     String padPart = tphp_str_substr_chars(fix, 0, need);
-    return start ? tphp_str_concat(padPart, s) : tphp_str_concat(s, padPart);
+    if (start) {
+        String r = tphp_str_concat(padPart, s);
+        tphp_str_unref(padPart); /* padPart 所有权放掉（concat 只借用） */
+        return r;
+    }
+    String r = tphp_str_concat(s, padPart);
+    tphp_str_unref(padPart);
+    return r;
 }
 
 /* C 字符串 → String（运行时类名等，规范 04 章 println 接口值） */

@@ -159,6 +159,10 @@ final class Checker
                 $this->error('element type of T[] is invalid', $ref->pos);
                 return Type::NONE;
             }
+            if ($this->table->isWeak($elem)) {
+                $this->error('weak<T> cannot be an array element (store the weak observer in a class field or local variable)', $ref->pos);
+                return Type::NONE;
+            }
             $code = $this->table->arrayOf($elem);
             return $ref->nullable ? $this->table->nullableOf($code) : $code;
         }
@@ -177,6 +181,23 @@ final class Checker
                 return Type::NONE;
             }
             $code = $this->table->ptrTo($elem);
+            return $ref->nullable ? $this->table->nullableOf($code) : $code;
+        }
+        // weak<T> 弱引用：目标必须是具体类（第一期边界：接口/数组/内置不支持）
+        if ($ref->name === 'weak') {
+            if ($ref->elem === null) {
+                return Type::NONE;
+            }
+            $elem = $this->resolveTypeRef($ref->elem);
+            if ($elem === Type::NONE || $elem === Type::I_VOID) {
+                $this->error('weak<T> target type is invalid', $ref->pos);
+                return Type::NONE;
+            }
+            if (!$this->table->isClass($elem) || $this->table->classByCode($elem)?->isStruct) {
+                $this->error('weak<T> target must be a class (struct/interface/array are not supported)', $ref->pos);
+                return Type::NONE;
+            }
+            $code = $this->table->weakOf($elem);
             return $ref->nullable ? $this->table->nullableOf($code) : $code;
         }
         // C_ 前缀句柄类型（规范 18 章）：不透明，与 voidptr 同表示
@@ -207,6 +228,10 @@ final class Checker
             if ($code === Type::I_VOID) {
                 return Type::NONE;
             }
+            if ($this->table->isWeak($code)) {
+                $this->error('?weak<T> is invalid (weak observers are already null-on-death, just declare weak<T>)', $ref->pos);
+                return Type::NONE;
+            }
             return $this->table->nullableOf($code);
         }
         return $code;
@@ -222,6 +247,24 @@ final class Checker
         // null 字面量 → ?T
         if ($src === Type::I_NULL) {
             return $t->isNullable($dst);
+        }
+        // weak<T>：weak←weak（同元素）、weak←T（提升为弱观察）、weak←null（空观察者）；
+        // T←weak 禁止（须 upgrade）
+        if ($t->isWeak($dst)) {
+            if ($src === Type::I_NULL) {
+                return true;
+            }
+            if ($t->isWeak($src)) {
+                return $t->weakElemOf($dst) === $t->weakElemOf($src)
+                    || $this->isSubclassElem($t, $t->weakElemOf($src), $t->weakElemOf($dst));
+            }
+            if ($t->isClass($src)) {
+                return $t->weakElemOf($dst) === $src || $this->isSubclassElem($t, $src, $t->weakElemOf($dst));
+            }
+            return false;
+        }
+        if ($t->isWeak($src)) {
+            return false; // T ← weak<T>：必须显式 upgrade() 判活取强引用（规范 14 章）
         }
         // 指针族（voidptr / C_ 句柄 / &T）表示相同，互赋免转换（规范 18 章：
         // C 侧 void* 参数与 T* 实参本就隐式互通）
@@ -708,14 +751,23 @@ final class Checker
         };
     }
 
+    /** weak 目标是否为子类兼容（子类实例可赋给基类 weak 观察者）。 */
+    private function isSubclassElem(Table $t, int $src, int $dst): bool
+    {
+        $sc = $t->classByCode($src);
+        $dc = $t->classByCode($dst);
+        return $sc !== null && $dc !== null && $sc->isSubclassOf($dc);
+    }
+
     /**
      * ?-> 接收者校验（规范 14 章）：必须是非空类型上的可空链——接收者本身须可空。
      * 可空具体类与可空接口（?Iface）均允许：接口 ?-> 方法调用经 itab 分发（#2）；
-     * 接口属性不经接口值访问（契约语义），在 resolveProp 内单独报错。
+     * weak<T> 视同可空（死观察者 = null 语义）；接口属性不经接口值访问
+     * （契约语义），在 resolveProp 内单独报错。
      */
     private function requireNullSafeReceiver(Expr $obj, int $recvType): void
     {
-        if (!$this->table->isNullable($recvType)) {
+        if (!$this->table->isNullable($recvType) && !$this->table->isWeak($recvType)) {
             $this->error(
                 'receiver of ?-> must be a nullable type ('
                 . $this->table->displayName($recvType) . ' is not nullable, just use ->)',

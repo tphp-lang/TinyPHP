@@ -196,14 +196,30 @@ trait GenExprTrait
 
     private function genInterp(InterpStr $e): string
     {
-        $expr = null;
+        // 累加器形态：首个 part 初始化 __acc（lit 免计 / 借用先 incref / owned 直入），
+        // 其余 part 经 tphp_str_append 追加（append 放掉 part 所有权——借用 part 用
+        // 序列表达式先 incref 提升，owned 产生式直入，lit 的 unref 为 no-op）
+        $acc = $this->tmp('acc');
+        $lines = ['({', $this->indentText() . '    String ' . $acc . ';'];
+        $first = true;
         foreach ($e->parts as $part) {
             $text = is_string($part)
                 ? $this->strLitExpr($part)
                 : $this->toStrExpr($this->genExpr($part), $part->type);
-            $expr = $expr === null ? $text : 'tphp_str_concat(' . $expr . ', ' . $text . ')';
+            // part 语义：lit 免计直入；string 类型 part 是借用（先 incref 提升）；
+            // 非 string part 经 toStrExpr 产生 owned 新串（直入）
+            $isBorrow = !is_string($part) && $this->table->isString($part->type);
+            $arg = $isBorrow ? '(tphp_str_ref(' . $text . '), ' . $text . ')' : $text;
+            if ($first) {
+                $lines[] = $this->indentText() . '    ' . $acc . ' = ' . $arg . ';';
+                $first = false;
+                continue;
+            }
+            $lines[] = $this->indentText() . '    tphp_str_append(&' . $acc . ', ' . $arg . ');';
         }
-        return $expr ?? 'tphp_str_empty()';
+        $lines[] = $this->indentText() . '    ' . $acc . ';';
+        $lines[] = $this->indentText() . '})';
+        return implode("\n", $lines);
     }
 
     // ------------------------------------------------------------------ 数组
@@ -694,7 +710,8 @@ trait GenExprTrait
 
         $lines = ['({'];
         if ($rv !== null) {
-            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ';';
+            // 结果变量零值初始化：分支可能不走（unref/读取安全），与 for 表达式的约定一致
+            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ' = ' . $this->zeroValue($ret) . ';';
         }
         $lines[] = $chainText;
         if ($rv !== null) {
@@ -788,7 +805,8 @@ trait GenExprTrait
 
         $lines = ['({'];
         if ($rv !== null) {
-            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ';';
+            // 结果变量零值初始化：分支可能不走（unref/读取安全），与 for 表达式的约定一致
+            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ' = ' . $this->zeroValue($ret) . ';';
         }
         $lines[] = $text;
         $lines[] = $this->indentText() . '})';
@@ -1231,6 +1249,10 @@ trait GenExprTrait
                 return $lv . ' = ' . $value;
             }
             $fresh = $ifaceWrapped || $this->isFreshProducer($e->value);
+            // weak<T> 目标：委托 rcAssignText（hold/drop 定制形态——fresh 源 hold 后立即放强引用）
+            if ($this->table->isWeak($e->type)) {
+                return $this->rcAssignText($lv, $e->type, $value, $fresh) . ';';
+            }
             $borrowed = !$fresh && ($e->value instanceof VarExpr || $e->value instanceof PropFetch
                 || $e->value instanceof IndexExpr);
             // 简单变量 + 尚未声明（推断声明的降级路径）：语句表达式内声明
@@ -1674,7 +1696,11 @@ trait GenExprTrait
             ? $this->rcHoist($recv)
             : $this->genExpr($recv);
 
-        $elemT = $this->table->nullableElemOf($recv->type);
+        // weak<T> 接收者：解 weak 元素；存活判定走 rc 检查（僵尸壳 != NULL 但已死）
+        $isWeakRecv = $this->table->isWeak($recv->type);
+        $elemT = $isWeakRecv
+            ? $this->table->weakElemOf($recv->type)
+            : $this->table->nullableElemOf($recv->type);
         $o = $this->tmp('o');
 
         // 合成「非空接收者」的内部访问节点（Gen 消费 Checker 回填的 nullSafeInnerType）
@@ -1691,9 +1717,12 @@ trait GenExprTrait
 
         $resultT = $e->type;
         // 接口接收者：null = TphpIface.obj 为 NULL（胖指针值结构，不能与 NULL 整体比较）
+        // weak 接收者：存活 = rc > 0（僵尸壳指针非 NULL 但已死）
         $isNull = $this->table->isInterface($elemT)
             ? '(' . $o . '.obj == NULL)'
-            : '(' . $o . ' == NULL)';
+            : ($isWeakRecv
+                ? '(!tphp_weak_live(' . $o . '))'
+                : '(' . $o . ' == NULL)');
         $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
 
         if ($resultT === Type::NONE) {
@@ -1718,7 +1747,8 @@ trait GenExprTrait
             $lines[] = $this->indentText() . '    else {';
             if ($needWrap) {
                 $ct = $this->cType($inner->type);
-                $fieldText = ($refPart !== '' ? $refPart . '; ' : '') . $innerText;
+                // refPart 是 void 调用：以逗号序列表达式衔接（值取末项），不能带分号混入表达式位
+                $fieldText = ($refPart !== '' ? '(' . $refPart . ', ' . $innerText . ')' : $innerText);
                 $lines[] = $this->indentText() . '        ' . $v . ' = ({ ' . $ct . ' __m = ' . $fieldText . '; ('
                     . $this->cType($resultT) . '){true, __m}; });';
             } elseif ($refPart !== '') {
@@ -1761,6 +1791,11 @@ trait GenExprTrait
             ? $this->rcHoist($e->obj)
             : $this->genExpr($e->obj);
         $ot = $e->obj->type;
+
+        // weak<T> 接收者唯一方法：upgrade()（判活取强引用，返回 ?T 同指针表示）
+        if ($this->table->isWeak($ot)) {
+            return 'tphp_weak_upgrade(' . $objText . ')';
+        }
 
         // 内置方法（规范 08 数组 / 06 字符串章）
         if ($ot === Type::I_STRING) {

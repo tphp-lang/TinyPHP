@@ -1753,15 +1753,17 @@ trait CheckExprTrait
         // 可空链 $obj?->field（规范 14 章）：接收者须为可空的对象类型；结果 = ?T
         if ($e->nullSafe) {
             $this->requireNullSafeReceiver($e->obj, $ot);
+            // weak<T> 接收者：解 weak 元素（死观察者 = null 语义，与可空同构）
+            $base = $this->table->isWeak($ot) ? $this->table->weakElemOf($ot) : $this->table->nullableElemOf($ot);
             // 可空接口接收者：接口属性是契约（规范 13 章），不经接口值访问——与普通 -> 一致
-            if ($this->table->isInterface($this->table->nullableElemOf($ot))) {
+            if ($this->table->isInterface($base)) {
                 $this->error(
                     'interface receivers do not support -> properties (interface properties are contracts only, spec 13)',
                     $e->pos,
                 );
                 return Type::NONE;
             }
-            $class = $this->table->classByCode($this->table->nullableElemOf($ot));
+            $class = $this->table->classByCode($base);
             if ($class === null) {
                 $this->error('receiver of ?-> must be a nullable object type', $e->pos);
                 return Type::NONE;
@@ -1780,6 +1782,14 @@ trait CheckExprTrait
         }
 
         if (!$this->table->isClass($ot)) {
+            if ($this->table->isWeak($ot)) {
+                $this->error(
+                    'weak observers only support ?-> access (use ?->' . $e->name
+                    . ' or ->upgrade() to obtain ?T first)',
+                    $e->pos,
+                );
+                return Type::NONE;
+            }
             if ($this->table->isNullable($ot)) {
                 $this->error(
                     'nullable value may be null, null-check it before accessing properties ('
@@ -2245,7 +2255,8 @@ trait CheckExprTrait
         // 可空链 $obj?->method()（规范 14 章）：接收者须为可空的对象类型；结果 = ?ret
         if ($e->nullSafe) {
             $this->requireNullSafeReceiver($e->obj, $ot);
-            $elem = $this->table->nullableElemOf($ot);
+            // weak<T> 接收者：解 weak 元素（死观察者 = null 语义，与可空同构）
+            $elem = $this->table->isWeak($ot) ? $this->table->weakElemOf($ot) : $this->table->nullableElemOf($ot);
             // 可空接口接收者（?Iface，#2）：签名查接口、结果 = ?ret（null → 零值短路）
             $iface = $this->table->interfaceByCode($elem);
             if ($iface !== null) {
@@ -2343,6 +2354,26 @@ trait CheckExprTrait
             if ($r !== null) {
                 return $r;
             }
+        }
+
+        // weak<T> 接收者的唯一方法：upgrade() —— 判活取强引用（返回 ?T）
+        if ($this->table->isWeak($ot)) {
+            if ($e->name === 'upgrade') {
+                if ($e->args !== []) {
+                    $this->error('upgrade() takes no arguments', $e->pos);
+                }
+                $elem = $this->table->weakElemOf($ot);
+                return $this->table->nullableOf($elem);
+            }
+            $this->error(
+                'weak<' . $this->table->displayName($this->table->weakElemOf($ot))
+                . '> only supports ?-> access and upgrade() (call ->upgrade() to obtain ?T first)',
+                $e->pos,
+            );
+            foreach ($e->args as $arg) {
+                $this->checkExpr($arg);
+            }
+            return Type::NONE;
         }
 
         if (!$this->table->isClass($ot)) {

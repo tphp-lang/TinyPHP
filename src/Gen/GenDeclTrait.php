@@ -1082,6 +1082,8 @@ trait GenDeclTrait
         $userDtor = $class->methods['__destruct'] ?? null;
         if ($heapFields !== [] || $userDtor !== null) {
             $dtorName = Names::method($class->name, '__dtor');
+            // dtor 定义落在 funcs 节，但 helpers 节（JSON fillc 等）会先行引用——原型前置
+            $this->sections['protos'] .= 'static void ' . $dtorName . '(void *p);' . "\n";
             $this->w('static void ' . $dtorName . '(void *p)');
             $this->w('{');
             $this->indent = 1;
@@ -1143,6 +1145,15 @@ trait GenDeclTrait
     /** 字段释放语句（数组/对象/接口/含堆字段的 struct）。 */
     private function fieldUnrefStmt(string $path, int $type): string
     {
+        if ($this->table->isWeak($type)) {
+            return 'tphp_weak_drop(' . $path . ');'; // weak 字段：放弃观察（壳管理）
+        }
+        if ($type === \Tphp\Type\Type::I_STRING) {
+            return 'tphp_str_unref(' . $path . ');'; // 按值 API：堆串 slot 计数，SSO/lit 免计
+        }
+        if ($this->table->isNullable($type) && $this->table->nullableElemOf($type) === \Tphp\Type\Type::I_STRING) {
+            return 'tphp_opt_str_unref(' . $path . ');';
+        }
         if ($this->table->isArray($type)) {
             return 'if (' . $path . ') tphp_arr_unref(' . $path . ');';
         }
@@ -1161,6 +1172,15 @@ trait GenDeclTrait
     /** 字段 incref 语句（与 fieldUnrefStmt 成对）。 */
     private function fieldRefStmt(string $path, int $type): string
     {
+        if ($this->table->isWeak($type)) {
+            return 'tphp_weak_hold(' . $path . ');';
+        }
+        if ($type === \Tphp\Type\Type::I_STRING) {
+            return 'tphp_str_ref(' . $path . ');';
+        }
+        if ($this->table->isNullable($type) && $this->table->nullableElemOf($type) === \Tphp\Type\Type::I_STRING) {
+            return 'tphp_opt_str_ref(' . $path . ');';
+        }
         if ($this->table->isArray($type)) {
             return 'if (' . $path . ') tphp_arr_ref(' . $path . ');';
         }

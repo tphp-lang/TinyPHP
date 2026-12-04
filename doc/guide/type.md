@@ -7,7 +7,7 @@
 | tphp 类型 | C 类型 | 说明 |
 | ---- | ---- | ---- |
 | bool | bool | true/false |
-| string | String | 不可变；SSO ≤23 字节内联，超限走 bump 池 |
+| string | String | 不可变；SSO ≤23 字节内联，超限走堆 slot（slot 头引用计数） |
 | i8 / i16 / i32 / i64 | int8_t / int16_t / int32_t / int64_t | 定宽有符号整数（一等类型） |
 | u8 / u16 / u32 / u64 | uint8_t / uint16_t / uint32_t / uint64_t | 定宽无符号整数 |
 | int | int32_t | `i32` 别名 |
@@ -23,6 +23,7 @@
 | 接口类型 | TphpIface | Go itab 风格胖指针（对象指针 + 方法表），可为 null |
 | struct | tphp_class_X（值） | 值语义复合类型：纯字段 C struct，赋值即拷贝，无对象头 |
 | ?T | 指针（引用型）/ tphp_opt_<T>（值型） | 可空：引用型同指针（null = NULL）；值型 tag 结构 {ok, v} |
+| weak<T> | tphp_class_X*（同 T 指针） | 弱引用观察者：weak_count 钉壳不持强引用；?-> 判死短路、->upgrade() 取 ?T |
 | voidptr | void * | C `void *` 不透明句柄（18 章；`C_` 句柄如 `C_FILE` 同表示、互赋免转换） |
 | &T | T * | 指针（18 章）：`&$var` 取地址（借用）、`*p` 解引用；`?&T` 同引用型可空 |
 | cfun(T): R | typedef tphp_cfn_N | 单字 C 函数指针（18 章；区别于 `fn` 双字 Callable{env}），`?cfun` 同引用型可空 |
@@ -106,7 +107,8 @@ typedef struct {
 
 ## 内存模型
 
-- 字符串堆内存来自 bump 池，随进程回收；
+- 字符串堆内存为逐串 malloc 的 slot（头 8 字节引用计数），归零即回收；
+
 - 数组 / 对象按引用计数自动回收（见 [memory.md](memory.md)）；
 - 全局常量（含数组常量）与枚举 case 为进程期 immortal。
 

@@ -1130,6 +1130,13 @@ trait ParserDeclTrait
         if ($kind === TokenKind::Ident) {
             $this->next();
             $name = $t->lit;
+            // weak<T> 弱引用（name='weak' + elem；Checker 解析为 Weak 类型码）
+            if ($name === 'weak' && $this->is(TokenKind::Lt)) {
+                $this->next();
+                $elem = $this->parseTypeRef();
+                $this->expect(TokenKind::Gt, "'>' (weak<T> suffix)");
+                return new TypeRef('weak', $elem)->withPos($t->pos);
+            }
             // self 返回类型：保留原名，Checker 解析为当前类（: self 链式返回）
             if ($name === 'self') {
                 return new TypeRef('self')->withPos($t->pos);

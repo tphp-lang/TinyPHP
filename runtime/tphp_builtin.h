@@ -224,12 +224,17 @@ static int32_t tphp_int_pow(int32_t base, int32_t exp)
 /* ---------------------------------------------------------------- 错误通道 */
 
 /* throw 设置；调用点自动传播（生成代码在每个调用后检查）；
- * 最近的 `f() or { ... }` 用 tphp_err_take() 取走并处理。v0.1 单线程。 */
+ * 最近的 `f() or { ... }` 用 tphp_err_take() 取走并处理。v0.1 单线程。
+ * 全局持有语义：set 时引用计数归全局，覆盖时放掉旧值；take 所有权转移给调用方。 */
 static bool tphp_err_flag = false;
 static String tphp_err_msg;
 
 static void tphp_err_set(String msg)
 {
+    if (tphp_err_flag) {
+        tphp_str_unref(tphp_err_msg); /* 覆盖：旧错误无人 take，放掉全局持有 */
+    }
+    tphp_str_ref(msg); /* 全局持有 +1 */
     tphp_err_flag = true;
     tphp_err_msg = msg;
 }
@@ -239,7 +244,7 @@ static bool tphp_err_has(void)
     return tphp_err_flag;
 }
 
-/* 取走错误（清除标志）。 */
+/* 取走错误（清除标志）；所有权随之转移给调用方。 */
 static String tphp_err_take(void)
 {
     tphp_err_flag = false;

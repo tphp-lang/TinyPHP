@@ -18,7 +18,8 @@ TinyPHP 的内存安全分两层：**安全核心**（纯 TinyPHP 代码，构�
 | 类型精确 | 无 mixed、无运行期类型混淆；每个值编译期已知堆布局 |
 
 已知例外：**引用循环**（A→B→A）不会回收，计数永不归零。
-纯 TinyPHP 代码中常见循环是 双向引用/观察者模式——文档化限制，
+纯 TinyPHP 代码中常见循环是 双向引用/观察者模式——用 **`weak<T>` 弱引用**打破
+（语法与规则见规范 14 章 weak<T> 一节；弱观察者不持强引用，对象死后自动判死）。
 `--mem-stats` 可在退出时打印 `leaks=N` 量化。树/DAG 结构无此问题。
 编译器对最常见的直接自引用（`$o->f = $o`、`$this->f = $this`）给出编译警告，提示潜在泄漏。
 
@@ -27,13 +28,14 @@ TinyPHP 的内存安全分两层：**安全核心**（纯 TinyPHP 代码，构�
 核心思想：**堆值表达式求值即持有（owned），语句结束释放未转移的持有，
 作用域退出释放堆局部变量，容器写经 runtime 钩子转移所有权。**
 
-类型编译期精确已知，插桩无歧义。堆类型：`T[]` 数组 / 类实例 / 接口胖指针（`TphpIface`）/ fn 类型（`Callable`）。
-不插桩：`string`（不可变值 + bump 池，进程回收）、`struct`（值语义；
-堆字段拷贝经字段级 incref 助手插桩）。
+类型编译期精确已知，插桩无歧义。堆类型：`T[]` 数组 / 类实例 / 接口胖指针（`TphpIface`）/ fn 类型（`Callable`）/
+`string` 的堆串部分。`string` 分层：≤23 字节走 SSO 内联（零分配零计数），超长走堆 slot
+（**引用计数在 slot 头**，结构体位拷贝共享 slot，与对象同模型）；`.rodata` 字面量（`is_lit`）永不释放免计。
+不插桩：`struct`（值语义；堆字段拷贝经字段级 incref 助手插桩）。
 
 | # | 位置 | 规则 |
 | - | ---- | ---- |
-| R1 | 堆值产生式（new / 函数调用 / 数组字面量） | 求值即持有 refcount≥1 |
+| R1 | 堆值产生式（new / 函数调用 / 数组字面量 / 串并接与插值） | 求值即持有 refcount≥1 |
 | R2 | 赋值 `a = expr` | 求值入临时 → 递减旧 a → 赋值（借用源先递增） |
 | R3 | 字段写 `o->f = expr` | 同 R2（self-assign 安全） |
 | R4 | 容器写 push/set | runtime 钩子：递增新元素、递减被覆盖/删除元素（按 elem_flags 递归） |
@@ -57,16 +59,17 @@ TinyPHP 的内存安全分两层：**安全核心**（纯 TinyPHP 代码，构�
 ```console
 $ tphp run app.tp --mem-stats
 ...程序输出...
-mem: arrays 17/17 objects 15/15 leaks=0
+mem: arrays 17/17 objects 15/15 strings 6/6 leaks=0
 ```
 
-`arrays A/F` = 分配/释放次数；`leaks=0` 表示引用计数正确。
-测试架 `tests/run.php` 对**所有用例**编译时开启统计并断言 `leaks=0`——
-内存正确性是回归测试的一部分。
+`arrays A/F` / `objects A/F` / `strings A/F` = 分配/释放次数；`leaks=0` 表示引用计数正确
+（leaks = 数组 + 对象 + 堆串的未回收数）。测试架 `tests/run.php` 对**所有用例**编译时
+开启统计并断言 `leaks=0`——内存正确性是回归测试的一部分。
 
 ### 性能说明
 
-- string 拼接/传参零计数（池语义，与 PHP interned 字符串同思路）
+- string 短串（≤23 字节）SSO 内联零分配零计数；堆串计数挂在 slot 头（位拷贝共享，
+  与 PHP zval / 对象同模型），拼接/传参/return 的 move 与借用路径零额外分配
 - 整数/bool/浮点/struct 值体零计数
 - last-use move 优化（`$a = $b` 后 b 不再用则免递增）留后续版本；
   当前为正确性优先的 uniform 计数

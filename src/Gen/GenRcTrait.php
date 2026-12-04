@@ -6,7 +6,9 @@ namespace Tphp\Gen;
 
 use Tphp\Ast\Expr;
 use Tphp\Ast\expr\ArrayLit;
+use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\CallExpr;
+use Tphp\Ast\expr\InterpStr;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NewExpr;
 use Tphp\Ast\expr\StaticCall;
@@ -35,7 +37,19 @@ trait GenRcTrait
 
     public function isHeapType(int $code): bool
     {
+        // ?string 是值型 tag（{ok, v}）：堆串计数挂在 v 的 slot 头
+        if ($this->table->isNullable($code) && $this->table->nullableElemOf($code) === Type::I_STRING) {
+            return true;
+        }
         $code = $this->derefNullable($code);
+        // string：堆串 slot 头计数（SSO/字面量运行时免计，插桩无害）
+        if ($code === Type::I_STRING) {
+            return true;
+        }
+        // weak<T>：weak_count 观察计数（hold/drop），复用堆插桩骨架
+        if ($this->table->isWeak($code)) {
+            return true;
+        }
         if ($this->table->isArray($code) || $this->table->isInterface($code)) {
             return true;
         }
@@ -51,11 +65,17 @@ trait GenRcTrait
         // fn 类型（Callable）是值结构，按值拷贝，不走引用计数
     }
 
-    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 可空链访问）。 */
+    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 可空链访问 / 串并接与插值）。 */
     private function isFreshProducer(Expr $e): bool
     {
         if ($e instanceof NewExpr || $e instanceof ArrayLit) {
             return $this->isHeapType($e->type);
+        }
+        if ($e instanceof BinaryExpr) {
+            return $e->type === Type::I_STRING; // concat 产生新堆串（比较/算术结果非堆串）
+        }
+        if ($e instanceof InterpStr) {
+            return true; // 插值产生新串（SSO 结果运行时免计，插桩无害）
         }
         if (($e instanceof PropFetch || $e instanceof MethodCall) && $e->nullSafe) {
             // ?-> 结果：值路径为自有堆值 / 值副本，null 路径为 RC 中性的空值
@@ -88,7 +108,18 @@ trait GenRcTrait
 
     private function rcUnrefText(string $c, int $t): string
     {
+        // weak<T>：放弃弱观察（壳管理，不涉强引用）
+        if ($this->table->isWeak($t)) {
+            return 'tphp_weak_drop(' . $c . ')';
+        }
+        // ?string 值型 tag：堆串计数挂在 v 字段的 slot 头
+        if ($this->table->isNullable($t) && $this->table->nullableElemOf($t) === Type::I_STRING) {
+            return 'tphp_opt_str_unref(' . $c . ')';
+        }
         $t = $this->derefNullable($t);
+        if ($t === Type::I_STRING) {
+            return 'tphp_str_unref(' . $c . ')'; // 按值 API：左值/右值通吃（slot 头计数）
+        }
         if ($this->table->isArray($t)) {
             return 'tphp_arr_unref(' . $c . ')';
         }
@@ -238,6 +269,18 @@ trait GenRcTrait
      */
     private function rcAssignText(string $lhs, int $lhsType, string $rhs, bool $rhsFresh): string
     {
+        // weak<T> 赋值：hold 建立观察 + drop 旧观察。
+        // fresh 源（new/调用结果）强引用无人接收——hold 后立即 unref（对象立即进入
+        // 僵尸判定，weak 观察者读 null）；borrow 源（变量/字段）强引用归源所有。
+        if ($this->table->isWeak($lhsType)) {
+            $elem = $this->cType($this->table->weakElemOf($lhsType));
+            if ($rhsFresh) {
+                return '({ ' . $elem . ' __r = ' . $rhs . '; tphp_weak_hold(__r); tphp_object_unref(__r); '
+                    . 'tphp_weak_drop(' . $lhs . '); ' . $lhs . ' = __r; })';
+            }
+            return '({ ' . $elem . ' __r = (tphp_weak_hold(' . $rhs . '), ' . $rhs . '); '
+                . 'tphp_weak_drop(' . $lhs . '); ' . $lhs . ' = __r; })';
+        }
         if (!$this->isHeapType($lhsType)) {
             return $lhs . ' = ' . $rhs;
         }
@@ -251,6 +294,17 @@ trait GenRcTrait
 
     private function rcRefText(string $c, int $t): string
     {
+        // weak<T>：建立弱观察（weak_count +1，不持强引用）
+        if ($this->table->isWeak($t)) {
+            return 'tphp_weak_hold(' . $c . ')';
+        }
+        // ?string 值型 tag：堆串计数挂在 v 字段的 slot 头
+        if ($this->table->isNullable($t) && $this->table->nullableElemOf($t) === Type::I_STRING) {
+            return 'tphp_opt_str_ref(' . $c . ')';
+        }
+        if ($t === Type::I_STRING) {
+            return 'tphp_str_ref(' . $c . ')'; // 按值 API：左值/右值通吃
+        }
         if ($this->table->isArray($t)) {
             return 'tphp_arr_ref(' . $c . ')';
         }
@@ -267,7 +321,11 @@ trait GenRcTrait
     /** foreach 元素绑定后的 incref（get 返回借用，值变量需要持有）。 */
     private function rcElemRefStmt(string $c, int $elem): void
     {
-        if ($this->table->isArray($elem)) {
+        if ($elem === Type::I_STRING) {
+            $this->w('tphp_str_ref(' . $c . ');');
+        } elseif ($this->table->isNullable($elem) && $this->table->nullableElemOf($elem) === Type::I_STRING) {
+            $this->w('tphp_opt_str_ref(' . $c . ');');
+        } elseif ($this->table->isArray($elem)) {
             $this->w('tphp_arr_ref(' . $c . ');');
         } elseif ($this->table->isClass($elem) || $this->table->isInterface($elem)) {
             $this->w('tphp_object_ref(' . $this->rcHeapPath($c, $elem) . ');');

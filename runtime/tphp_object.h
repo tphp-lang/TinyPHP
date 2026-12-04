@@ -1,11 +1,15 @@
 /*
  * 对象：编译期单态化的 C struct。头三字段为引用计数、vtable、析构指针。
  * 引用计数归零时先调用 dtor 释放堆字段，再释放对象本身。
+ * weak_count：弱引用观察数（weak<T> 赋值/形参/捕获持有）；refcount 归零但
+ * weak_count > 0 时保留僵尸壳（dtor 已清堆字段，rc=0 标记），最后一个
+ * weak 持有 drop 归零后才 free——weak<T> 读壳安全（upgrade/live 判 rc）。
+ * weak_count 恰好填满原头部的对齐 padding，头大小不变（24 字节）。
  */
 #ifndef TPHP_OBJECT_H
 #define TPHP_OBJECT_H
 
-#define TPHP_OBJECT_HEAD int32_t refcount; void *vt; void (*dtor)(void *);
+#define TPHP_OBJECT_HEAD int32_t refcount; int32_t weak_count; void *vt; void (*dtor)(void *);
 
 /* ------------------------------------------------- 内存统计（--mem-stats） */
 
@@ -20,6 +24,7 @@ static void tphp_mem_track_object(int delta) { tphp_mem_obj_allocs += delta > 0;
 
 typedef struct {
     int32_t refcount;
+    int32_t weak_count;
     void *vt;
     void (*dtor)(void *);
 } TphpObjHead;
@@ -121,13 +126,62 @@ static void tphp_object_ref(void *obj)
 static void tphp_object_unref(void *obj)
 {
     if (obj && --((TphpObjHead *)obj)->refcount == 0) {
-        void (*dtor)(void *) = ((TphpObjHead *)obj)->dtor;
+        TphpObjHead *h = (TphpObjHead *)obj;
+        void (*dtor)(void *) = h->dtor;
+        h->refcount = -1; /* dtoring 标记：dtor 递归链中子孙的 weak_drop 不得 free 本壳 */
         if (dtor) {
-            dtor(obj); /* 先释放字段，再释放对象本身 */
+            dtor(obj); /* 先释放字段（可能递归触发子孙 dtor 与对 self 的 weak_drop） */
+        }
+        if (h->weak_count > 0) {
+            h->refcount = 0; /* 僵尸态（rc=0）：堆字段已清，等最后一个观察者 drop 时 free */
+            return;
         }
         free(obj);
         tphp_mem_track_object(-1);
     }
+}
+
+/* ------------------------------------------------- weak<T> 弱引用 */
+
+/* 弱持有：weak<T> 赋值/形参/捕获 +1（不持有强引用，仅钉住壳） */
+static void tphp_weak_hold(void *obj)
+{
+    if (obj) {
+        ((TphpObjHead *)obj)->weak_count++;
+    }
+}
+
+/*
+ * 放弃弱持有：壳的最后一个观察者离开且对象处于僵尸态（rc=0）→ free。
+ * 活对象（rc>0）不 free；dtor 执行中（rc=-1，释放中标记）绝不 free——
+ * 此刻子孙 dtor 可能正沿引用链 drop 对 self 的观察，self 栈帧仍在使用。
+ */
+static void tphp_weak_drop(void *obj)
+{
+    if (!obj) {
+        return;
+    }
+    TphpObjHead *h = (TphpObjHead *)obj;
+    if (--h->weak_count == 0 && h->refcount == 0) {
+        free(obj);
+        tphp_mem_track_object(-1);
+    }
+}
+
+/* weak 指向的对象是否存活（rc > 0；僵尸壳 rc=0 视为死） */
+static bool tphp_weak_live(const void *obj)
+{
+    return obj != NULL && ((const TphpObjHead *)obj)->refcount > 0;
+}
+
+/* upgrade：活对象强引用 +1 返回（?T），死/null 返回 NULL */
+static void *tphp_weak_upgrade(void *obj)
+{
+    if (!tphp_weak_live(obj)) {
+        return NULL;
+    }
+    ((TphpObjHead *)obj)->refcount++;
+    return obj;
 }
 
 /* 经 vtable 分发方法调用：TPHP_VT(obj, tphp_vt_Animal)->speak(obj) */
@@ -149,10 +203,12 @@ static void tphp_mem_report(void)
         return;
     }
     int64_t leaks = (tphp_mem_arr_allocs - tphp_mem_arr_frees)
-        + (tphp_mem_obj_allocs - tphp_mem_obj_frees);
-    printf("mem: arrays %lld/%lld objects %lld/%lld leaks=%lld\n",
+        + (tphp_mem_obj_allocs - tphp_mem_obj_frees)
+        + (tphp_mem_str_allocs - tphp_mem_str_frees);
+    printf("mem: arrays %lld/%lld objects %lld/%lld strings %lld/%lld leaks=%lld\n",
            (long long)tphp_mem_arr_allocs, (long long)tphp_mem_arr_frees,
            (long long)tphp_mem_obj_allocs, (long long)tphp_mem_obj_frees,
+           (long long)tphp_mem_str_allocs, (long long)tphp_mem_str_frees,
            (long long)leaks);
     fflush(stdout);
 }

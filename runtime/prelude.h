@@ -52,6 +52,21 @@ static tphp_opt_int32_t tphp_opt_i32(int32_t v)
     return r;
 }
 
+/* ?String tag 的堆串计数（值型可空：计数挂 v 的 slot 头；ok=false 无串免计） */
+static void tphp_opt_str_ref(tphp_opt_String v)
+{
+    if (v.ok) {
+        tphp_str_ref(v.v);
+    }
+}
+
+static void tphp_opt_str_unref(tphp_opt_String v)
+{
+    if (v.ok) {
+        tphp_str_unref(v.v);
+    }
+}
+
 /* (T) 整型转换的溢出检查（规范 16 章：超范围 panic，不静默截断）。 */
 static int8_t tphp_cast_i8(int64_t v)
 {

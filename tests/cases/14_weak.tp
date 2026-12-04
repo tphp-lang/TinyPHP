@@ -1,0 +1,59 @@
+// expect:
+// started
+// live: 3
+// pair: 9
+// after scope: dead
+// upgraded: 3
+// end
+// live: 3
+
+// weak<T> 弱引用：不持有强引用的观察者，打破引用循环（规范 14 章补节）。
+class Node
+{
+    public function __construct(public int $val, public weak<Node> $other = null)
+    {
+    }
+}
+
+// 函数内创建的对象死后，返回的 weak 观察者自动判死
+function deadObserver(): weak<Node>
+{
+    $tmp:Node = new Node(100);
+    return $tmp; // tmp 强引用随作用域退出释放 → 对象死 → weak 判死
+}
+
+function main(): void
+{
+    println("started");
+    $a:Node = new Node(3);
+    $w:weak<Node> = $a; // 弱观察：不延长 a 的寿命
+    $v:?int = $w?->val;
+    if ($v != null) {
+        println("live: " + strval($v));
+    }
+
+    // 双向引用之一为 weak → 计数可归零
+    $b:Node = new Node(7);
+    $c:Node = new Node(9);
+    $b->other = $c;
+    $c->other = $b;
+    $pv:?int = $b->other?->val;
+    if ($pv != null) {
+        println("pair: " + strval($pv));
+    }
+
+    $dw:weak<Node> = deadObserver();
+    $dv:?int = $dw?->val;
+    println("after scope: " + strval($dv == null ? "dead" : "alive"));
+
+    // upgrade：判活取强引用（?T）
+    $up:?Node = $w->upgrade();
+    if ($up != null) {
+        println("upgraded: " + strval($up->val));
+    }
+    println("end");
+    $wv:?int = $w?->val;
+    if ($wv != null) {
+        println("live: " + strval($wv));
+    }
+}

@@ -15,6 +15,7 @@ enum TypeKind
     case Nullable;    // ?T 可空类型（引用类型 = 可空指针；值类型 = tag 结构）
     case PtrType;     // &T 指针（规范 18 章，C T*）
     case CfunType;    // cfun(T): R 单字 C 函数指针（规范 18 章；区别于 FnType 双字 Callable）
+    case WeakType;    // weak<T> 弱引用（C 同 T 指针；weak_count 钉壳，不持强引用）
     case ClassType;
     case InterfaceType;
 }

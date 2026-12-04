@@ -172,11 +172,11 @@ trait GenBuiltinMethodTrait
             '    int32_t __f = 1;',
         ];
         foreach ($this->instanceProps($cls) as $p) {
-            $lines[] = '    if (!__f) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); } __f = 0;';
-            $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
-            $lines[] = '    s = tphp_str_concat(s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
+            $lines[] = '    if (!__f) { tphp_str_append(&s, tphp_str_lit(", ", 2)); } __f = 0;';
+            $lines[] = '    tphp_str_append(&s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
+            $lines[] = '    tphp_str_append(&s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
         }
-        $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("}", 1));';
+        $lines[] = '    tphp_str_append(&s, tphp_str_lit("}", 1));';
         $lines[] = '    return s;';
         $lines[] = '}';
         $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
@@ -200,11 +200,11 @@ trait GenBuiltinMethodTrait
             '    int32_t __f = 1;',
         ];
         foreach ($this->instanceProps($cls) as $p) {
-            $lines[] = '    if (!__f) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); } __f = 0;';
-            $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
-            $lines[] = '    s = tphp_str_concat(s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
+            $lines[] = '    if (!__f) { tphp_str_append(&s, tphp_str_lit(", ", 2)); } __f = 0;';
+            $lines[] = '    tphp_str_append(&s, tphp_str_lit("' . $p->name . ': ", ' . (strlen($p->name) + 2) . '));';
+            $lines[] = '    tphp_str_append(&s, ' . $this->dumpVal('o->' . Names::localVar($p->name), $p->type, 'depth') . ');';
         }
-        $lines[] = '    s = tphp_str_concat(s, tphp_str_lit("}", 1));';
+        $lines[] = '    tphp_str_append(&s, tphp_str_lit("}", 1));';
         $lines[] = '    return s;';
         $lines[] = '}';
         $this->sections['helpers'] .= implode("\n", $lines) . "\n\n";
@@ -227,10 +227,10 @@ trait GenBuiltinMethodTrait
             '    if (!a) { return tphp_str_lit("null", 4); }',
             '    String s = tphp_str_lit("[", 1);',
             '    for (int32_t i = 0; i < a->length; i++) {',
-            '        if (i > 0) { s = tphp_str_concat(s, tphp_str_lit(", ", 2)); }',
-            '        s = tphp_str_concat(s, ' . $this->dumpVal($this->bmGet('a', 'i', $elem), $elem, 'depth') . ');',
+            '        if (i > 0) { tphp_str_append(&s, tphp_str_lit(", ", 2)); }',
+            '        tphp_str_append(&s, ' . $this->dumpVal($this->bmGet('a', 'i', $elem), $elem, 'depth') . ');',
             '    }',
-            '    s = tphp_str_concat(s, tphp_str_lit("]", 1));',
+            '    tphp_str_append(&s, tphp_str_lit("]", 1));',
             '    return s;',
             '}',
         ];
@@ -290,6 +290,11 @@ trait GenBuiltinMethodTrait
                 $lines[] = $nullable
                     ? '    __c.' . $f . ' = o->' . $f . ' ? tphp_arr_clone(o->' . $f . ') : NULL;'
                     : '    __c.' . $f . ' = tphp_arr_clone(o->' . $f . ');';
+            } elseif ($et === Type::I_STRING) {
+                // string 堆串共享 + incref（__c = *o 位拷贝已共享 slot，补副本持有）
+                $lines[] = $nullable
+                    ? '    tphp_opt_str_ref(__c.' . $f . ');'
+                    : '    tphp_str_ref(__c.' . $f . ');';
             } elseif ($this->table->isClass($et)) {
                 $sub = $this->table->classByCode($et);
                 if ($sub !== null && $sub->isStruct && !$nullable) {
@@ -313,6 +318,12 @@ trait GenBuiltinMethodTrait
     {
         $et = $this->table->isNullable($t) ? $this->table->nullableElemOf($t) : $t;
         $nullable = $this->table->isNullable($t);
+        if ($et === Type::I_STRING) {
+            // string 堆串共享 + incref（位拷贝共享 slot，副本需要自己的持有）
+            return $nullable
+                ? $dst . '->' . $f . ' = ' . $src . '->' . $f . '; tphp_opt_str_ref(' . $dst . '->' . $f . ');'
+                : $dst . '->' . $f . ' = ' . $src . '->' . $f . '; tphp_str_ref(' . $dst . '->' . $f . ');';
+        }
         if ($this->table->isArray($et)) {
             if ($nullable) {
                 return $dst . '->' . $f . ' = ' . $src . '->' . $f
@@ -843,14 +854,19 @@ trait GenBuiltinMethodTrait
                 return $this->genArraySort($e, $a, $arrT, $elem, $len);
 
             case 'join':
+                // 累加器经 append（放掉 part 所有权）：sep 与 string 元素是借用，
+                // 用序列表达式先 incref 提升；标量转换结果（str_of_*）是 owned 直入
                 $sep = $this->tmp('jp');
                 $this->w('String ' . $sep . ' = ' . $arg(0) . ';');
                 $j = $this->tmp('j');
                 $this->w('String ' . $j . ' = tphp_str_empty();');
+                $elemText = $this->bmGet($a, 'i', $elem);
+                $elemArg = $elem === Type::I_STRING
+                    ? '(tphp_str_ref(' . $elemText . '), ' . $elemText . ')'
+                    : $this->toStrExpr($elemText, $elem);
                 $this->w('for (int32_t i = 0; i < ' . $len . '; i++) { '
-                    . 'if (i > 0) { ' . $j . ' = tphp_str_concat(' . $j . ', ' . $sep . '); } '
-                    . $j . ' = tphp_str_concat(' . $j . ', '
-                    . $this->toStrExpr($this->bmGet($a, 'i', $elem), $elem) . '); }');
+                    . 'if (i > 0) { tphp_str_append(&' . $j . ', (tphp_str_ref(' . $sep . '), ' . $sep . ')); } '
+                    . 'tphp_str_append(&' . $j . ', ' . $elemArg . '); }');
                 return $j;
 
             case 'sum':

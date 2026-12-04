@@ -205,6 +205,13 @@ trait GenStmtTrait
             }
             return;
         }
+        // weak<T> 声明：先零值再走 rcAssignText（weak 赋值形态——fresh 源 hold 后立即放强引用）
+        if ($this->table->isWeak($type) && $s->init !== null) {
+            $this->w($this->cType($type) . ' ' . $name . ' = ' . $this->zeroValue($type) . ';');
+            $this->rcDeclareLocal($name, $type);
+            $this->w($this->rcAssignText($name, $type, $this->genExpr($s->init), $this->isFreshProducer($s->init)) . ';');
+            return;
+        }
         $init = $s->init !== null ? $this->genExpr($s->init) : $this->zeroValue($type);
         // 类类型的向上转型：显式 C 指针转型
         if ($s->init !== null && $this->table->isClass($type)

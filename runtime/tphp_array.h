@@ -13,6 +13,7 @@
 #define TPHP_ELEM_ARRAY 1
 #define TPHP_ELEM_OBJECT 2
 #define TPHP_ELEM_IFACE 3 /* 元素是 TphpIface 胖指针（16 字节），按 obj 字段释放 */
+#define TPHP_ELEM_STR 4   /* 元素是 String 值结构（32 字节），堆串按 slot 头计数 */
 
 typedef struct {
     int32_t length;
@@ -109,7 +110,11 @@ static Array *tphp_arr_push_int(Array *a, int32_t v) { return tphp_arr_push(a, &
 static Array *tphp_arr_push_double(Array *a, double v) { return tphp_arr_push(a, &v); }
 static Array *tphp_arr_push_float(Array *a, float v) { return tphp_arr_push(a, &v); }
 static Array *tphp_arr_push_bool(Array *a, bool v) { return tphp_arr_push(a, &v); }
-static Array *tphp_arr_push_str(Array *a, String v) { return tphp_arr_push(a, &v); }
+static Array *tphp_arr_push_str(Array *a, String v)
+{
+    tphp_str_ref(v); /* 新元素的堆串引用归数组所有（R4） */
+    return tphp_arr_push(a, &v);
+}
 static Array *tphp_arr_push_raw(Array *a, const void *v) { return tphp_arr_push(a, v); }
 
 static Array *tphp_arr_push_arr(Array *a, Array *v)
@@ -209,7 +214,10 @@ static void tphp_arr_set_str(Array *a, int32_t i, String v)
 {
     tphp_arr_write_check(a);
     tphp_arr_bounds(a, i);
-    ((String *)a->data)[i] = v;
+    tphp_str_ref(v); /* 新元素引用归数组（R4） */
+    String *slot = (String *)a->data + i;
+    tphp_str_unref(*slot); /* 释放被覆盖的旧元素 */
+    *slot = v;
 }
 
 static void tphp_arr_set_raw(Array *a, int32_t i, const void *v)
@@ -336,6 +344,11 @@ static void tphp_arr_unref(Array *a)
             for (int32_t i = 0; i < a->length; i++) {
                 tphp_object_unref(items[i * stride]);
             }
+        } else if (a->elem_flags == TPHP_ELEM_STR) {
+            String *items = (String *)a->data;
+            for (int32_t i = 0; i < a->length; i++) {
+                tphp_str_unref(items[i]);
+            }
         }
         free(a->data);
         free(a);
@@ -348,7 +361,7 @@ static void tphp_arr_unref(Array *a)
 /* 按分隔符拆分；sep 为空时不拆（返回单元素数组）。拆分点是字节偏移，天然不切碎 UTF-8。 */
 static Array *tphp_str_split(String s, String sep)
 {
-    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_STR);
     if (sep.length == 0 || sep.length > s.length) {
         r = tphp_arr_push_str(r, s);
         return r;
@@ -372,7 +385,7 @@ static Array *tphp_str_split(String s, String sep)
 /* 拆成单字符数组（按 UTF-8 字符边界） */
 static Array *tphp_str_chars(String s)
 {
-    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_STR);
     const char *p = tphp_str_cref(&s);
     int32_t i = 0;
     while (i < s.length) {
@@ -390,7 +403,7 @@ static Array *tphp_str_chars(String s)
 /* 按 \n 拆行，保留原有换行符（规范 06 章：["a\n", "b\n", "c"]） */
 static Array *tphp_str_lines(String s)
 {
-    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_RAW);
+    Array *r = tphp_arr_new((int32_t)sizeof(String), 8, TPHP_ELEM_STR);
     const char *p = tphp_str_cref(&s);
     int32_t start = 0;
     for (int32_t i = 0; i < s.length; i++) {
@@ -439,6 +452,11 @@ static Array *tphp_arr_clone(Array *a)
         for (int32_t i = 0; i < r->length; i++) {
             tphp_object_ref(items[i * stride]);
         }
+    } else if (a->elem_flags == TPHP_ELEM_STR) {
+        String *items = (String *)r->data;
+        for (int32_t i = 0; i < r->length; i++) {
+            tphp_str_ref(items[i]);
+        }
     }
     return r;
 }
@@ -465,6 +483,8 @@ static void tphp_arr_ref_elem(Array *src, int32_t i)
         tphp_arr_ref(*(Array **)p);
     } else if (src->elem_flags == TPHP_ELEM_OBJECT) {
         tphp_object_ref(*(void **)p);
+    } else if (src->elem_flags == TPHP_ELEM_STR) {
+        tphp_str_ref(*(String *)p);
     } else if (src->elem_flags == TPHP_ELEM_IFACE) {
         int32_t stride = src->element_size / (int32_t)sizeof(void *);
         tphp_object_ref(*(void **)((char *)p + (size_t)(stride - 1) * sizeof(void *)));
@@ -514,6 +534,8 @@ static void tphp_arr_insert(Array *a, int32_t i, const void *v)
         tphp_arr_ref(*(Array **)v);
     } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
         tphp_object_ref(*(void *const *)v);
+    } else if (a->elem_flags == TPHP_ELEM_STR) {
+        tphp_str_ref(*(const String *)v);
     }
     a->length++;
 }
@@ -551,6 +573,11 @@ static void tphp_arr_clear(Array *a)
         void **items = (void **)a->data;
         for (int32_t i = 0; i < a->length; i++) {
             tphp_object_unref(items[i * stride]);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_STR) {
+        String *items = (String *)a->data;
+        for (int32_t i = 0; i < a->length; i++) {
+            tphp_str_unref(items[i]);
         }
     }
     a->length = 0;

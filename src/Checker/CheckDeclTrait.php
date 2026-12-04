@@ -1456,7 +1456,7 @@ trait CheckDeclTrait
             return $type === Type::I_BOOL;
         }
         if ($inner instanceof NullLit) {
-            return $this->table->isNullable($type); // null 只能赋给 ?T
+            return $this->table->isNullable($type) || $this->table->isWeak($type); // null → ?T / weak<T>（空观察者）
         }
         return false;
     }

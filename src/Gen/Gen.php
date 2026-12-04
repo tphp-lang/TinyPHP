@@ -161,19 +161,20 @@ final class Gen
             return 'tphp_opt_' . $this->optTag($elem);
         }
         $name = $this->table->cnames[$code] ?? 'void';
-        // 引用类型（数组/类）在 C 中以指针表示；struct 是值类型（纯字段结构体）
+        // 引用类型（数组/类/weak）在 C 中以指针表示；struct 是值类型（纯字段结构体）
         if ($kind === TypeKind::ArrayOf
+            || $kind === TypeKind::WeakType
             || ($kind === TypeKind::ClassType && !$this->table->classByCode($code)?->isStruct)) {
             return $name . '*';
         }
         return $name;
     }
 
-    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型 / 指针族（voidptr、C_ 句柄、&T、cfun）。 */
+    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型 / 指针族（voidptr、C_ 句柄、&T、cfun）/ weak。 */
     private function isRefLike(int $code): bool
     {
-        if ($this->table->isBarePtr($code) || $this->table->isCfunType($code)) {
-            return true; // 裸指针/函数指针族：?T = 同一指针（NULL 判别），无 tag 结构（规范 18 章）
+        if ($this->table->isBarePtr($code) || $this->table->isCfunType($code) || $this->table->isWeak($code)) {
+            return true; // 裸指针/函数指针/弱引用族：?T = 同一指针（NULL 判别），无 tag 结构
         }
         $kind = $this->table->kindOf($code);
         return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
@@ -366,6 +367,9 @@ final class Gen
         }
         if ($kind === TypeKind::CfunType) {
             return 'NULL'; // 单字 C 函数指针零值（规范 18 章）
+        }
+        if ($kind === TypeKind::WeakType) {
+            return 'NULL'; // weak 零值 = 空观察者（引用型指针）
         }
         if ($this->table->isInterface($code)) {
             return '(TphpIface){0}'; // 接口是值结构（不能以指针 NULL 初始化）

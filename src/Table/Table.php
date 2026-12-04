@@ -30,6 +30,9 @@ final class Table
     /** @var array<int, int> &T 码 → 目标类型码（规范 18 章指针） */
     public array $ptrElems = [];
 
+    /** @var array<int, int> weak<T> 码 → 元素（类）类型码 */
+    public array $weakElems = [];
+
     /** @var array<int, int> ?T 码 → 元素类型码 */
     public array $nullableElems = [];
 
@@ -47,6 +50,12 @@ final class Table
 
     /** @var array<string, InterfaceSymbol> 接口名 → 符号 */
     public array $ifaces = [];
+
+    /** @var array<int, ClassSymbol> 类类型码 → 符号（O(1) 反查，addClass 唯一写入点） */
+    private array $classesByCode = [];
+
+    /** @var array<int, InterfaceSymbol> 接口类型码 → 符号（O(1) 反查，addInterface 唯一写入点） */
+    private array $ifacesByCode = [];
 
     /** @var array<string, FnSymbol> 函数名 → 符号（含内置 len/dump） */
     public array $fns = [];
@@ -76,6 +85,9 @@ final class Table
 
     /** @var array<int, int> &T 实例缓存：目标码 → 实例码 */
     private array $ptrCache = [];
+
+    /** @var array<int, int> weak<T> 实例缓存：元素码 → 实例码 */
+    private array $weakCache = [];
 
     /** @var array<string, int> fn 类型实例缓存：签名键 → 实例码 */
     private array $fnCache = [];
@@ -181,6 +193,31 @@ final class Table
     public function ptrElemOf(int $code): int
     {
         return $this->ptrElems[$code] ?? Type::NONE;
+    }
+
+    /** 取出（或注册）weak<T> 弱引用类型码（C 表示 = T 指针，weak_count 钉壳）。 */
+    public function weakOf(int $elem): int
+    {
+        if (isset($this->weakCache[$elem])) {
+            return $this->weakCache[$elem];
+        }
+        $code = $this->nextDerived++;
+        $this->kinds[$code] = TypeKind::WeakType;
+        // cnames 存裸类名（与 ClassType 一致）：cType() 统一加 '*'，避免双指针
+        $this->cnames[$code] = $this->cnames[$elem];
+        $this->weakElems[$code] = $elem;
+        $this->weakCache[$elem] = $code;
+        return $code;
+    }
+
+    public function weakElemOf(int $code): int
+    {
+        return $this->weakElems[$code] ?? Type::NONE;
+    }
+
+    public function isWeak(int $code): bool
+    {
+        return $this->kindOf($code) === TypeKind::WeakType;
     }
 
     public function isPtr(int $code): bool
@@ -358,15 +395,7 @@ final class Table
 
     public function className(int $code): string
     {
-        if (!$this->isClass($code)) {
-            return '';
-        }
-        foreach ($this->classes as $class) {
-            if ($class->code === $code) {
-                return $class->name;
-            }
-        }
-        return '';
+        return $this->classesByCode[$code]?->name ?? '';
     }
 
     /** 分配一个类类型码。 */
@@ -379,6 +408,7 @@ final class Table
     public function addClass(ClassSymbol $class): void
     {
         $this->classes[$class->name] = $class;
+        $this->classesByCode[$class->code] = $class;
         $this->kinds[$class->code] = TypeKind::ClassType;
         $this->cnames[$class->code] = 'tphp_class_' . Type::mangleName($class->name);
         $this->byName[$class->name] = $class->code;
@@ -388,6 +418,7 @@ final class Table
     public function addInterface(InterfaceSymbol $iface): void
     {
         $this->ifaces[$iface->name] = $iface;
+        $this->ifacesByCode[$iface->code] = $iface;
         $this->kinds[$iface->code] = TypeKind::InterfaceType;
         $this->cnames[$iface->code] = 'TphpIface';
         $this->byName[$iface->name] = $iface->code;
@@ -400,22 +431,21 @@ final class Table
 
     public function interfaceByCode(int $code): ?InterfaceSymbol
     {
-        return $this->isInterface($code)
-            ? array_find($this->ifaces, fn ($i) => $i->code === $code)
-            : null;
+        return $this->ifacesByCode[$code] ?? null;
     }
 
     public function classByCode(int $code): ?ClassSymbol
     {
-        return $this->isClass($code)
-            ? array_find($this->classes, fn ($c) => $c->code === $code)
-            : null;
+        return $this->classesByCode[$code] ?? null;
     }
 
-    /** 数组元素种类：0=裸值 1=嵌套数组 2=对象 3=接口胖指针（供运行时释放逻辑用）。 */
+    /** 数组元素种类：0=裸值 1=嵌套数组 2=对象 3=接口胖指针 4=String 值结构（供运行时释放逻辑用）。 */
     public function arrayElemFlags(int $code): int
     {
         $elem = $this->arrayElemOf($code);
+        if ($elem === Type::I_STRING) {
+            return 4; // TPHP_ELEM_STR：堆串按 slot 头计数
+        }
         if ($this->isArray($elem)) {
             return 1;
         }
@@ -453,24 +483,23 @@ final class Table
             return '<unknown>';
         }
         if ($this->isClass($code)) {
-            foreach ($this->classes as $class) {
-                if ($class->code === $code && $class->displayName !== null) {
-                    return $class->displayName;
-                }
+            $c = $this->classesByCode[$code] ?? null;
+            if ($c !== null && $c->displayName !== null) {
+                return $c->displayName;
             }
         }
         if ($this->isInterface($code)) {
-            foreach ($this->ifaces as $iface) {
-                if ($iface->code === $code) {
-                    return $iface->name;
-                }
-            }
+            return $this->ifacesByCode[$code]?->name
+                ?? (Type::BUILTIN_NAMES[$code] ?? '<unknown>');
         }
         if ($this->isArray($code)) {
             return $this->displayName($this->arrayElemOf($code)) . '[]';
         }
         if ($this->isPtr($code)) {
             return '&' . $this->displayName($this->ptrElemOf($code));
+        }
+        if ($this->isWeak($code)) {
+            return 'weak<' . $this->displayName($this->weakElemOf($code)) . '>';
         }
         if ($this->isNullable($code)) {
             return '?' . $this->displayName($this->nullableElemOf($code));
