@@ -2,11 +2,14 @@
 //
 // Json::decode / Json::encode 由编译器内建特判实现（单态助手直发 yyjson 调用），
 // 本文件按规范 18 章声明与 C 链接的部分：
-//   #include <yyjson.h>  透传进生成 C（-I lib/Json 由安装库自动加载提供）
-//   extern fn C_yyjson_*  yyjson 符号的 .tp 侧声明（C 符号 = 去 C_ 前缀；
+//   #include "Json\yyjson.h"  头文件相对 lib/ 根引用（激活时 -I <安装根>/lib 自动加入，
+//     安装根动态无法静态写进指令；\ 与 / 均可，编译器归一为 /）
+//   #flag "Json\yyjson.c"     C 源相对本文件所在目录解析为绝对路径，参与编译链接
+//   extern fn C_yyjson_*       yyjson 符号的 .tp 侧声明（C 符号 = 去 C_ 前缀；
 //     真实原型仍由 yyjson.h 提供，调用按头文件原型做 C 侧类型检查）。
-// use Json; 激活本文件与 lib/Json/ 的 C payload（yyjson.c 参与编译）。
-#include <yyjson.h>
+// use Json; 激活本文件与 lib/Json/ 的 C payload。
+#include "Json\yyjson.h"
+#flag "Json\yyjson.c"
 
 // ---- 读侧：parse / 文档访问 ----
 extern fn C_yyjson_read_opts(voidptr $dat, int $len, int $flg, voidptr $alc, voidptr $err): voidptr;

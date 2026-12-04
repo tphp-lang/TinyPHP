@@ -83,6 +83,11 @@ lib/
 - **触发**：`use` / `use function` / `use const` 的全限定名按 ns 前缀逐段匹配
   `lib/`（`use Mylib\hello` → `lib/Mylib/`；`use Mylib\Sub\f` → 再试 `lib/Mylib/Sub/`）；
   库文件自身的 `use` 继续触发，**迭代至不动点**（支持库依赖库）
+- **根级单文件库**：前缀命中 `lib/<ns>.tp`（与目录同名的根级文件、不声明
+  namespace 的声明面）时一并载入，可与目录并存（如 `lib/Json/` + `lib/Json.tp`）
+- **C 源/头显式声明**：安装库携带的 `.c`/`.h` 不做目录隐式收集，由库 `.tp` 用
+  `#flag "path.c"` / `#include "path.h"` 声明（路径解析见规范 18 章；激活时
+  `lib/` 根自动进入 include 搜索路径）
 - **库文件校验**：namespace 映射以 **`lib/` 为根**独立校验（与用户文件的公共根
   分开计算——安装根不在用户文件的路径上）
 - **分发**：`lib/` 以真文件随发布包分发（同 `runtime/`、`tcc/`，不进 phar），
@@ -99,10 +104,15 @@ lib/
 
 `use Json;` 激活两部分（同上节自动加载机制）：
 
-- `lib/Json/` —— C payload（`yyjson.h/.c`）：`.c` 自动参与 C 编译、含 `.h` 的目录自动 `-I`
-- `lib/Json.tp` —— 根级单文件声明面（无 namespace）：`#include <yyjson.h>` 经指令透传进
-  生成 C，`extern fn C_yyjson_*` 按规范 18 章声明 yyjson 符号（C 符号 = 去 `C_` 前缀，
-  真实原型由头文件提供，`use Json;` 后用户代码亦可直接调用这些 extern）
+- `lib/Json/` —— C payload（`yyjson.h/.c`），参与方式由 `lib/Json.tp` 显式声明
+- `lib/Json.tp` —— 根级单文件声明面（无 namespace），与 C 链接的代码全在这里：
+  - `#include "Json\yyjson.h"` —— 指令透传进生成 C；头文件**相对 `lib/` 根**引用
+    （激活时编译器自动加 `-I <安装根>/lib`——安装根动态、无法静态写进指令；
+    `\` 与 `/` 均可，编译器归一为 `/`）
+  - `#flag "Json\yyjson.c"` —— 相对**声明文件所在目录**解析为绝对路径，收集为
+    附加编译源参与编译链接；这是安装库携带 C 实现的**统一方式**（任何库同款写法）
+  - `extern fn C_yyjson_*` —— 按规范 18 章声明 yyjson 符号（C 符号 = 去 `C_` 前缀，
+    真实原型由头文件提供，`use Json;` 后用户代码亦可直接调用这些 extern）
 
 API 只有两个，由**编译器内建特判**实现（无对应类符号，Checker/Gen 直接识别
 `Json::` 静态调用）：

@@ -24,13 +24,7 @@ final class Builder
 {
     public function __construct(private readonly Pref $pref) {}
 
-    /** @var list<string> 安装库携带的 .c 源（如 lib/Json/yyjson.c，参与 TCC 编译） */
-    private array $libSources = [];
-
-    /** @var list<string> 安装库含 .h 的目录（自动 -I，如 lib/Json——#include <yyjson.h> 依赖） */
-    private array $libIncludes = [];
-
-    /** @var array<string, true> 已加载的安装库 ns 目录（lib/ 相对路径，如 Json）——内建库激活判定用 */
+    /** @var array<string, true> 已加载的安装库 ns（lib/ 相对路径，如 Json）——内建库激活判定与 lib/ 根 -I 用 */
     private array $loadedLibNs = [];
 
     public function run(): int
@@ -126,7 +120,7 @@ final class Builder
         if ($dirs === null) {
             return 1;
         }
-        [$includes, $flags] = $dirs;
+        [$includes, $flags, $sources] = $dirs;
 
         // shared（规范 18 章）：不生成 main，产出动态库
         $noMain = $this->pref->noMain || $this->pref->shared;
@@ -170,11 +164,12 @@ final class Builder
             return 0;
         }
 
-        // 安装库的 -I（含 .h 的目录）与附带 .c 源（如 lib/Json/yyjson.c）
-        foreach ($this->libIncludes as $inc) {
-            $flags[] = '-I' . $inc;
+        // 安装库激活时 lib/ 根自动进入头文件搜索路径（安装根动态、静态文本写不了 -I；
+        // 库内头文件一律相对 lib/ 根引用，如 #include "Json\yyjson.h"，见 doc/ops/compiler.md）
+        if ($this->loadedLibNs !== []) {
+            $flags[] = '-I' . Paths::root() . '/lib';
         }
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $this->libSources);
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources);
         if ($exe === null) {
             return 1;
         }
@@ -209,9 +204,10 @@ final class Builder
 
     /**
      * C 互操作指令收集（规范 18 章 §4）：
-     * 按目标平台求值 #if 条件、#flag 平台限定首词，执行 #pkgconfig。
+     * 按目标平台求值 #if 条件、#flag 平台限定首词，执行 #pkgconfig；
+     * 带引号的 #flag 路径词与 `.c` 词按声明文件所在目录解析为绝对附加编译源。
      * @param list<\Tphp\Ast\File> $files
-     * @return array{list<string>, list<string>}|null [includes 原文, flags 参数]；失败返回 null
+     * @return array{list<string>, list<string>, list<string>}|null [includes 原文, flags 参数, 附加 .c 源]；失败返回 null
      */
     private function collectDirectives(array $files): ?array
     {
@@ -229,13 +225,17 @@ final class Builder
 
         $includes = [];
         $flags = [];
+        $sources = []; // #flag 携带的 .c 附加编译源（去重）
         foreach ($files as $file) {
+            // #flag 路径词以声明文件所在目录为基准（安装根动态，静态文本写不了绝对路径）
+            $fileDir = dirname(str_replace('\\', '/', $file->path));
             foreach ($file->directives as $d) {
                 if ($d->cond !== null && !$eval($d->cond)) {
                     continue; // 假分支整块跳过（规范 18 章）
                 }
                 if ($d->kind === 'include') {
-                    $includes[] = $d->text;
+                    // 分隔符归一：Windows 习惯的 \ 在 POSIX 目标上不是路径分隔符（规范 18 章）
+                    $includes[] = str_replace('\\', '/', $d->text);
                     continue;
                 }
                 $words = preg_split('/\s+/', $d->text) ?: [];
@@ -254,7 +254,7 @@ final class Builder
                         }
                     }
                     foreach ($words as $w) {
-                        $flags[] = $w;
+                        $this->pushFlagWord($w, $fileDir, $flags, $sources);
                     }
                     continue;
                 }
@@ -277,7 +277,44 @@ final class Builder
                 }
             }
         }
-        return [$includes, $flags];
+        return [$includes, $flags, array_keys($sources)];
+    }
+
+    /**
+     * #flag 单词归置（规范 18 章）：带引号的词按路径处理，`.c` 词一律视为附加编译源；
+     * 相对路径以**声明文件所在目录**解析为绝对路径、分隔符归一为 `/`，
+     * 其余词原样透传给 C 编译器。
+     *
+     * @param list<string> $flags @param array<string, true> $sources
+     */
+    private function pushFlagWord(string $w, string $fileDir, array &$flags, array &$sources): void
+    {
+        $quoted = false;
+        if (strlen($w) >= 2 && ($w[0] === '"' || $w[0] === "'") && str_ends_with($w, $w[0])) {
+            $w = substr($w, 1, -1);
+            $quoted = true;
+        }
+        $isSource = str_ends_with(strtolower($w), '.c');
+        if (!$quoted && !$isSource) {
+            $flags[] = $w;
+            return;
+        }
+        $w = str_replace('\\', '/', $w);
+        if (!$this->isAbsPath($w)) {
+            $w = $fileDir . '/' . $w;
+        }
+        if ($isSource) {
+            $sources[$w] = true;
+            return;
+        }
+        $flags[] = $w;
+    }
+
+    /** 绝对路径判定（POSIX 根 / Windows 盘符）。 */
+    private function isAbsPath(string $p): bool
+    {
+        return str_starts_with($p, '/')
+            || (strlen($p) >= 3 && ctype_alpha($p[0]) && $p[1] === ':' && $p[2] === '/');
     }
 
     /**
@@ -349,9 +386,10 @@ final class Builder
     /**
      * 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
      * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在 <安装根>/lib/ 下找目录
-     * （并入其全部顶层 .tp + 收集 C payload），同前缀的根级单文件 lib/<ns>.tp
-     * （无 namespace 的声明面，如 lib/Json.tp）一并载入；新文件的 use 继续入队
-     * ——迭代至不动点。非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
+     * （并入其全部顶层 .tp），同前缀的根级单文件 lib/<ns>.tp（无 namespace 的
+     * 声明面，如 lib/Json.tp）一并载入；新文件的 use 继续入队——迭代至不动点。
+     * 库携带的 C 源/头由库 .tp 的 #flag/#include 显式声明，此处不做隐式收集。
+     * 非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
      *
      * @param list<\Tphp\Ast\File> $files 就地追加库文件（进入后续校验/检查/生成）
      * @return list<\Tphp\Ast\File> 追加的库文件（ns 映射校验用）
@@ -406,14 +444,8 @@ final class Builder
                 $this->loadedLibNs[$nsPath] = true;
                 if ($dirHit && !isset($loaded[$nsPath])) {
                     $loaded[$nsPath] = true;
-                    // 库携带的 C 源/头文件：.c 追加进编译源、含 .h 的目录自动 -I
-                    // （#flag 静态文本写不了动态安装根路径，-I 必须由这里按已加载库目录生成）
-                    foreach (glob($dir . '/*.c') ?: [] as $c) {
-                        $this->libSources[] = str_replace('\\', '/', $c);
-                    }
-                    if (array_filter((array) glob($dir . '/*.h') ?: [], 'is_file') !== []) {
-                        $this->libIncludes[] = str_replace('\\', '/', $dir);
-                    }
+                    // C 源/头不再隐式收集：由库 .tp 用 #flag "path.c" / #include 显式声明
+                    // （相对路径按声明文件所在目录解析，安装根动态也无需静态写绝对路径）
                     foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
                         if (!$loadTp(str_replace('\\', '/', $libPath))) {
                             return $libFiles;
