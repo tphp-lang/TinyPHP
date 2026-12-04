@@ -4,6 +4,9 @@ TinyPHP 编译器的发布形态：**单文件 `tphp[.exe]`**（`micro.sfx` + `t
 `runtime/`、`tcc/`。CI 由 `.github/workflows/package.yml` 完成，产物只上传 **Actions Artifacts**
 （不发 GitHub Release）。
 
+> **版本号**：唯一来源是 `main.php` 顶部的 `const TPHP_VERSION`——CLI `-v/--version`、
+> 生成 C 头注释、`TPHP_VERSION` 预定义常量均取此值，发版只需改这一处。
+
 ## 一、发布包布局（解压即用，运行期零解压）
 
 ```

@@ -16,7 +16,7 @@
 | `sqrt` | `(float $v): float` | 平方根 |
 | `error` | `(string $msg)` | `!T` 函数体内 = 软 raise（调用方 `or {}` 捕获）；其余上下文 = 硬 panic（规范 15 章） |
 | `clone` | `(T $v): T` | 数组深拷贝 / 对象共享（incref）；枚举不提供 clone |
-| `TPHP_VERSION` | 常量 | `"0.3"` |
+| `TPHP_VERSION` | 常量 | `"0.3.0"` |
 
 `println` / `print` / `printf` 为内置保留名，不可重定义、不可作值传递。
 内置函数不可被用户同名函数遮蔽。

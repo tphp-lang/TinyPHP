@@ -18,6 +18,12 @@ if (PHP_OS_FAMILY === 'Windows') {
 }
 
 /*
+ * 版本号唯一来源（统一在此设置）：
+ * CLI `-v/--version` 输出、生成 C 头注释、TPHP_VERSION 预定义常量均取此值。
+ */
+const TPHP_VERSION = '0.3.0';
+
+/*
  * TinyPHP — 强类型 PHP 子集 → C 转译器。
  *
  * CLI 入口：解析参数后交给 Builder 串联完整流水线。
@@ -87,7 +93,7 @@ if ($pref->help) {
 }
 
 if ($pref->version) {
-    echo "TinyPHP 0.3.0\n";
+    echo 'TinyPHP ' . TPHP_VERSION . "\n";
     exit(0);
 }
 

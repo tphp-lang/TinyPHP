@@ -98,11 +98,11 @@ final class Table
         foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC'] as $b) {
             $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
         }
-        // 预定义常量（规范 07 章）
+        // 预定义常量（规范 07 章）；版本号唯一来源见 main.php 的 TPHP_VERSION
         $this->consts['TPHP_VERSION'] = new ConstSymbol(
             'TPHP_VERSION',
             Type::I_STRING,
-            new \Tphp\Ast\expr\StrLit('0.3'),
+            new \Tphp\Ast\expr\StrLit(\TPHP_VERSION),
         );
     }
 
