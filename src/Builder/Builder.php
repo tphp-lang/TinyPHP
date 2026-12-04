@@ -348,9 +348,10 @@ final class Builder
 
     /**
      * 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
-     * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在 <安装根>/lib/ 下找目录，
-     * 并入其全部顶层 .tp；新文件的 use 继续入队——迭代至不动点。
-     * 非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
+     * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在 <安装根>/lib/ 下找目录
+     * （并入其全部顶层 .tp + 收集 C payload），同前缀的根级单文件 lib/<ns>.tp
+     * （无 namespace 的声明面，如 lib/Json.tp）一并载入；新文件的 use 继续入队
+     * ——迭代至不动点。非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
      *
      * @param list<\Tphp\Ast\File> $files 就地追加库文件（进入后续校验/检查/生成）
      * @return list<\Tphp\Ast\File> 追加的库文件（ns 映射校验用）
@@ -366,44 +367,62 @@ final class Builder
                 $queue[] = $fq;
             }
         }
-        $loaded = [];   // 已加载的 ns 目录（相对 lib/ 的路径，Mylib/Sub 形态）
+        $loaded = [];      // 已加载的 ns 目录（相对 lib/ 的路径，Mylib/Sub 形态）
+        $loadedFiles = []; // 已加载的 .tp 文件（目录内顶层文件与根级单文件 lib/<ns>.tp 共用去重）
         $libFiles = [];
+        // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）
+        $loadTp = function (string $libPath) use (&$queue, &$libFiles, &$files, &$loadedFiles, $parser): bool {
+            if (isset($loadedFiles[$libPath])) {
+                return true;
+            }
+            $loadedFiles[$libPath] = true;
+            $src = file_get_contents($libPath);
+            if ($src === false) {
+                fwrite(STDERR, "TinyPHP: cannot read library file: {$libPath}\n");
+                return false;
+            }
+            $libFile = $parser->parseFile(str_replace('\\', '/', $libPath), $src);
+            $libFiles[] = $libFile;
+            $files[] = $libFile;
+            foreach ($libFile->useFq as $next) {
+                $queue[] = $next;
+            }
+            return true;
+        };
         while ($queue !== []) {
             $fq = array_shift($queue);
-            // 从短到长尝试 ns 前缀目录（use Mylib\hello → lib/Mylib；use Mylib\Sub\f → + lib/Mylib/Sub）
+            // 从短到长尝试 ns 前缀（use Mylib\hello → lib/Mylib；use Mylib\Sub\f → + lib/Mylib/Sub）
             $prefix = [];
             foreach (explode('\\', $fq) as $seg) {
                 $prefix[] = $seg;
                 $nsPath = implode('/', $prefix);
-                if (isset($loaded[$nsPath])) {
-                    continue;
-                }
                 $dir = $libRoot . '/' . $nsPath;
-                if (!is_dir($dir)) {
+                $rootFile = $libRoot . '/' . $nsPath . '.tp';
+                $dirHit = is_dir($dir);
+                $fileHit = is_file($rootFile);
+                if (!$dirHit && !$fileHit) {
                     continue;
                 }
-                $loaded[$nsPath] = true;
                 $this->loadedLibNs[$nsPath] = true;
-                // 库携带的 C 源/头文件：.c 追加进编译源、含 .h 的目录自动 -I
-                // （#flag 静态文本写不了动态安装根路径，-I 必须由这里按已加载库目录生成）
-                foreach (glob($dir . '/*.c') ?: [] as $c) {
-                    $this->libSources[] = str_replace('\\', '/', $c);
-                }
-                if (array_filter((array) glob($dir . '/*.h') ?: [], 'is_file') !== []) {
-                    $this->libIncludes[] = str_replace('\\', '/', $dir);
-                }
-                foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
-                    $src = file_get_contents($libPath);
-                    if ($src === false) {
-                        fwrite(STDERR, "TinyPHP: cannot read library file: {$libPath}\n");
-                        return $libFiles;
+                if ($dirHit && !isset($loaded[$nsPath])) {
+                    $loaded[$nsPath] = true;
+                    // 库携带的 C 源/头文件：.c 追加进编译源、含 .h 的目录自动 -I
+                    // （#flag 静态文本写不了动态安装根路径，-I 必须由这里按已加载库目录生成）
+                    foreach (glob($dir . '/*.c') ?: [] as $c) {
+                        $this->libSources[] = str_replace('\\', '/', $c);
                     }
-                    $libFile = $parser->parseFile(str_replace('\\', '/', $libPath), $src);
-                    $libFiles[] = $libFile;
-                    $files[] = $libFile;
-                    foreach ($libFile->useFq as $next) {
-                        $queue[] = $next;
+                    if (array_filter((array) glob($dir . '/*.h') ?: [], 'is_file') !== []) {
+                        $this->libIncludes[] = str_replace('\\', '/', $dir);
                     }
+                    foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
+                        if (!$loadTp(str_replace('\\', '/', $libPath))) {
+                            return $libFiles;
+                        }
+                    }
+                }
+                // 根级单文件库（lib/<ns>.tp，无 namespace 的声明面，如 lib/Json.tp）
+                if ($fileHit && !$loadTp($rootFile)) {
+                    return $libFiles;
                 }
             }
         }

@@ -1,0 +1,46 @@
+// Json 内建库的 C 互操作声明面（架构行为，见 doc/ops/compiler.md）。
+//
+// Json::decode / Json::encode 由编译器内建特判实现（单态助手直发 yyjson 调用），
+// 本文件按规范 18 章声明与 C 链接的部分：
+//   #include <yyjson.h>  透传进生成 C（-I lib/Json 由安装库自动加载提供）
+//   extern fn C_yyjson_*  yyjson 符号的 .tp 侧声明（C 符号 = 去 C_ 前缀；
+//     真实原型仍由 yyjson.h 提供，调用按头文件原型做 C 侧类型检查）。
+// use Json; 激活本文件与 lib/Json/ 的 C payload（yyjson.c 参与编译）。
+#include <yyjson.h>
+
+// ---- 读侧：parse / 文档访问 ----
+extern fn C_yyjson_read_opts(voidptr $dat, int $len, int $flg, voidptr $alc, voidptr $err): voidptr;
+extern fn C_yyjson_doc_get_root(voidptr $doc): voidptr;
+extern fn C_yyjson_doc_free(voidptr $doc): void;
+extern fn C_yyjson_obj_get(voidptr $obj, voidptr $key): voidptr;
+extern fn C_yyjson_arr_size(voidptr $arr): u64;
+extern fn C_yyjson_arr_get(voidptr $arr, u64 $idx): voidptr;
+
+// ---- 读侧：类型判定 / 取值 ----
+extern fn C_yyjson_is_obj(voidptr $v): bool;
+extern fn C_yyjson_is_arr(voidptr $v): bool;
+extern fn C_yyjson_is_str(voidptr $v): bool;
+extern fn C_yyjson_is_bool(voidptr $v): bool;
+extern fn C_yyjson_is_null(voidptr $v): bool;
+extern fn C_yyjson_is_int(voidptr $v): bool;
+extern fn C_yyjson_is_num(voidptr $v): bool;
+extern fn C_yyjson_get_str(voidptr $v): voidptr;
+extern fn C_yyjson_get_len(voidptr $v): u64;
+extern fn C_yyjson_get_sint(voidptr $v): i64;
+extern fn C_yyjson_get_bool(voidptr $v): bool;
+extern fn C_yyjson_get_num(voidptr $v): f64;
+
+// ---- 写侧：mut 文档构建 / 输出 ----
+extern fn C_yyjson_mut_doc_new(voidptr $alc): voidptr;
+extern fn C_yyjson_mut_doc_free(voidptr $doc): void;
+extern fn C_yyjson_mut_doc_set_root(voidptr $doc, voidptr $val): void;
+extern fn C_yyjson_mut_obj(voidptr $doc): voidptr;
+extern fn C_yyjson_mut_arr(voidptr $doc): voidptr;
+extern fn C_yyjson_mut_obj_add_val(voidptr $doc, voidptr $obj, voidptr $key, voidptr $val): bool;
+extern fn C_yyjson_mut_arr_add_val(voidptr $arr, voidptr $val): bool;
+extern fn C_yyjson_mut_null(voidptr $doc): voidptr;
+extern fn C_yyjson_mut_bool(voidptr $doc, bool $val): voidptr;
+extern fn C_yyjson_mut_int(voidptr $doc, i64 $val): voidptr;
+extern fn C_yyjson_mut_real(voidptr $doc, f64 $val): voidptr;
+extern fn C_yyjson_mut_strncpy(voidptr $doc, voidptr $str, u64 $len): voidptr;
+extern fn C_yyjson_mut_write(voidptr $doc, int $flg, voidptr $len): voidptr;

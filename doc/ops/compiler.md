@@ -97,9 +97,15 @@ lib/
 
 ## Json 基础库
 
-`use Json;` 激活安装库 `lib/Json/`（仅 `yyjson.h/.c`，无 `.tp`）：`.c` 自动参与
-C 编译、含 `.h` 的目录自动 `-I`（同上节机制）。API 只有两个，由**编译器内建特判**
-实现（无对应类符号，Checker/Gen 直接识别 `Json::` 静态调用）：
+`use Json;` 激活两部分（同上节自动加载机制）：
+
+- `lib/Json/` —— C payload（`yyjson.h/.c`）：`.c` 自动参与 C 编译、含 `.h` 的目录自动 `-I`
+- `lib/Json.tp` —— 根级单文件声明面（无 namespace）：`#include <yyjson.h>` 经指令透传进
+  生成 C，`extern fn C_yyjson_*` 按规范 18 章声明 yyjson 符号（C 符号 = 去 `C_` 前缀，
+  真实原型由头文件提供，`use Json;` 后用户代码亦可直接调用这些 extern）
+
+API 只有两个，由**编译器内建特判**实现（无对应类符号，Checker/Gen 直接识别
+`Json::` 静态调用）：
 
 ```php
 use Json;
@@ -129,4 +135,4 @@ function main(): void {
   变量）；第二个可选参数为 `bool` pretty；`Json\Value` 动态树不在首版范围
 - **实现**：按目标类型码发射 `tphp_json_chk/fill/decode/val/enc` 单态助手
   （chk 零分配校验 + fill 不可失败填充，一次 parse 两遍树，错误路径零分配），
-  直接调 yyjson（`#include <yyjson.h>` 自动注入生成 C；`yyjson.c` 经自动加载链接）
+  直接调 yyjson（头与 extern 声明面在 `lib/Json.tp`；`yyjson.c` 经自动加载链接）

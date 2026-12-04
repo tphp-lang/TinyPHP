@@ -16,21 +16,19 @@ use Tphp\Type\Type;
  * Checker 把 Json::decode / Json::encode 的 StaticCall.jsonTarget 标为目标/实参类型后，
  * 此处按类型码发射 chk/fill/fillc/decode/val/enc 助手（protos/helpers 节延迟发射、
  * 按类型码去重；嵌套类型先于本体发射，避免函数体互相嵌套）。直接调用 yyjson：
- * head 注入 #include <yyjson.h>，yyjson.c 由安装库自动加载（use Json;）参与编译。
+ * 头与 extern 声明面在 lib/Json.tp（#include 经指令透传进生成 C，-I lib/Json 与
+ * yyjson.c 由安装库自动加载提供）。
  */
 trait GenJsonTrait
 {
     /** @var array<int, true> 已发射助手（按类型码去重；先置位防递归环） */
     private array $jsonEmitted = [];
 
-    private bool $jsonIncludeDone = false;
-
     // ------------------------------------------------------------------ 调用点
 
     private function jsonDecodeCall(StaticCall $e): string
     {
         $t = $e->jsonTarget;
-        $this->ensureJsonInclude();
         $this->ensureJsonHelpers($t);
         $arg = $e->args[0];
         if ($arg instanceof StrLit) {
@@ -48,21 +46,10 @@ trait GenJsonTrait
     private function jsonEncodeCall(StaticCall $e): string
     {
         $t = $e->jsonTarget;
-        $this->ensureJsonInclude();
         $this->ensureJsonHelpers($t);
         $v = $this->genExpr($e->args[0]);
         $pretty = count($e->args) === 2 ? $this->genExpr($e->args[1]) : 'false';
         return 'tphp_json_enc_' . $t . '(' . $v . ', ' . $pretty . ')';
-    }
-
-    /** head 注入 yyjson 头（-I lib/Json 由安装库自动加载提供）。 */
-    private function ensureJsonInclude(): void
-    {
-        if ($this->jsonIncludeDone) {
-            return;
-        }
-        $this->jsonIncludeDone = true;
-        $this->sections['head'] .= "#include <yyjson.h>\n";
     }
 
     // ------------------------------------------------------------------ 助手发射
