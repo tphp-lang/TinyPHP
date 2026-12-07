@@ -156,7 +156,7 @@ trait GenJsonTrait
         $this->w('if (!yyjson_is_obj(root)) {');
         $this->indent++;
         $this->w('snprintf(__jb, sizeof(__jb), "expected object, got %s", ' . $this->jsonGotName('root') . ');');
-        $this->w('tphp_err_set(tphp_str_from_c(__jb));');
+        $this->w('String __em = tphp_str_from_c(__jb); tphp_err_set(__em); tphp_str_unref(__em);');
         $this->w('return false;');
         $this->indent--;
         $this->w('}');
@@ -165,8 +165,8 @@ trait GenJsonTrait
             $this->w('yyjson_val *' . $fv . ' = yyjson_obj_get(root, ' . $this->cLiteral($f->name) . ');');
             if (!$f->hasDefault) {
                 // 缺失且无默认值 → 编译期已知的运行时映射错误（规范映射规则）
-                $this->w('if (!' . $fv . ') { tphp_err_set(tphp_str_from_c('
-                    . $this->cLiteral('missing required field ' . $f->name) . ')); return false; }');
+                $this->w('if (!' . $fv . ') { String __em = tphp_str_from_c('
+                    . $this->cLiteral('missing required field ' . $f->name) . '); tphp_err_set(__em); tphp_str_unref(__em); return false; }');
             }
             $this->w('if (' . $fv . ') {');
             $this->indent++;
@@ -239,8 +239,8 @@ trait GenJsonTrait
                 $this->w('int64_t ' . $s . ' = yyjson_get_sint(' . $v . ');');
                 $this->w('if (' . $s . ' < (int64_t)(' . $lim['min'] . ') || ' . $s . ' > (int64_t)(' . $lim['max'] . ')) {');
                 $this->indent++;
-                $this->w('tphp_err_set(tphp_str_from_c('
-                    . $this->cLiteral($prefix . 'value out of range for ' . $lim['name']) . '));');
+                $this->w('String __em = tphp_str_from_c('
+                    . $this->cLiteral($prefix . 'value out of range for ' . $lim['name']) . '); tphp_err_set(__em); tphp_str_unref(__em);');
                 $this->w('return false;');
                 $this->indent--;
                 $this->w('}');
@@ -263,11 +263,11 @@ trait GenJsonTrait
         $this->w('}');
     }
 
-    /** snprintf 组「…got <类型名>」消息并置 err。 */
+    /** snprintf 组「…got <类型名>」消息并置 err（fresh 消息置完随即放掉——err_set 持有自己的引用）。 */
     private function jsonErrSnprintf(string $fmt, string $v): void
     {
         $this->w('snprintf(__jb, sizeof(__jb), ' . $this->cLiteral($fmt) . ', ' . $this->jsonGotName($v) . ');');
-        $this->w('tphp_err_set(tphp_str_from_c(__jb));');
+        $this->w('String __em = tphp_str_from_c(__jb); tphp_err_set(__em); tphp_str_unref(__em);');
     }
 
     /** JSON 值的类型名（错误消息 got 用）。 */
@@ -524,7 +524,7 @@ trait GenJsonTrait
         $this->indent++;
         $this->w('char __jb[256];');
         $this->w('snprintf(__jb, sizeof(__jb), "Json::decode failed: %s", __je.msg ? __je.msg : "unknown error");');
-        $this->w('tphp_err_set(tphp_str_from_c(__jb));');
+        $this->w('String __em = tphp_str_from_c(__jb); tphp_err_set(__em); tphp_str_unref(__em);');
         $this->w('return out;');
         $this->indent--;
         $this->w('}');

@@ -7,6 +7,7 @@
 // got 3
 // 3
 // -9
+// -7
 
 // 形式一：可空值兜底（?T → 折回 T）
 function maybe(int $v): ?int
@@ -32,6 +33,14 @@ function ok(): !int
 function relay(): !int
 {
     return failing() or { error("caught deep") };
+}
+
+// 软 raise 的清理：堆串局部/数组与新鲜拼接消息在内联 return 前释放（leaks=0）
+function failingHeap(): !int
+{
+    $msg = "pad-pad-pad-pad-pad-pad-pad-pad" + "!";
+    $arr = [$msg];
+    error($msg + "...");
 }
 
 function withReturn(int $id): string
@@ -79,4 +88,8 @@ function main(): void
     // 失败转译：内层 error 换消息 → 外层 or 捕获
     $d = relay() or { -9 };
     println($d);
+
+    // 软 raise 清理覆盖：堆局部 + 新鲜消息（leaks=0）
+    $e = failingHeap() or { -7 };
+    println($e);
 }

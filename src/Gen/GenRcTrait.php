@@ -198,6 +198,18 @@ trait GenRcTrait
         }
     }
 
+    /** 与 rcCleanupScope 同序的释放文本——软 raise 内联 return 用（语句表达式内不能 w()）。 */
+    private function rcCleanupScopeText(array $scope): string
+    {
+        $parts = [];
+        foreach (array_reverse($scope['vars'], true) as $name => $v) {
+            if (!$v['keep'] && $this->isHeapType($v['t'])) {
+                $parts[] = $this->rcUnrefText($name, $v['t']) . ';';
+            }
+        }
+        return implode(' ', $parts);
+    }
+
     /** break：清理到最近的 loop / switch / foreach 作用域（含——foreach 连同遍历数组一起清理）。 */
     private function rcCleanupBreak(): void
     {

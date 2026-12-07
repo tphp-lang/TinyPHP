@@ -42,6 +42,7 @@
 // hell
 // world
 // [a, b, c]
+// 01234567890123456789012345
 // 2
 // hi
 // ABC
@@ -125,6 +126,8 @@ function main(): void
     println($s->slice(0, 4));            // hell
     println($s->slice(6));               // world
     println("a,b,c"->split(","));        // ["a", "b", "c"]
+    $ps = "01234567890123456789012345|tail"->split("|");
+    println($ps[0]);                   // 01234567890123456789012345（>23B 堆串拆分：slot RC 平衡）
     println("a\nb"->lines()->length());  // 2（保留换行符的行数）
     println("  hi  "->trim());           // hi
     println("abc"->toUpper());           // ABC

@@ -504,9 +504,20 @@ trait GenExprTrait
     /** 传播错误：从当前函数返回（void 函数 return;，其余返回零值）。 */
     private function propagateReturn(): string
     {
+        // 软 raise 即函数退出：语句级 hoist 与本帧作用域在此一并释放——
+        // 内联 return 走不到语句尾/函数尾的释放行，用文本嵌进语句表达式
+        $cleanup = [];
+        foreach (array_reverse($this->rcStmtReleases) as [$rName, $rType]) {
+            $cleanup[] = $this->rcUnrefText($rName, $rType) . ';';
+        }
+        $this->rcStmtReleases = []; // 已内联释放，语句尾不得重复
+        for ($i = count($this->rcScopes) - 1; $i >= 0; $i--) {
+            $cleanup[] = $this->rcCleanupScopeText($this->rcScopes[$i]);
+        }
+        $cleanupText = $cleanup === [] ? '' : implode(' ', $cleanup) . ' ';
         $ret = $this->table->isVoid($this->curRet) ? 'return;' : 'return ' . $this->zeroValue($this->curRet) . ';';
         $leave = $this->curDepthGuard ? 'tphp_depth_leave(); ' : '';
-        return $leave . $ret;
+        return $cleanupText . $leave . $ret;
     }
 
     /**
@@ -526,10 +537,10 @@ trait GenExprTrait
         }
         if ($this->table->isVoid($retType)) {
             return '({ ' . $callText . '; if (tphp_err_has()) { String __em = tphp_err_take(); '
-                . "tphp_panic(tphp_str_cref(&__em)); } })";
+                . "tphp_panic_str(__em); } })";
         }
         return '({ ' . $this->cType($retType) . ' __r = ' . $callText
-            . '; if (tphp_err_has()) { String __em = tphp_err_take(); tphp_panic(tphp_str_cref(&__em)); } __r; })';
+            . '; if (tphp_err_has()) { String __em = tphp_err_take(); tphp_panic_str(__em); } __r; })';
     }
 
     /**
@@ -611,6 +622,8 @@ trait GenExprTrait
         $savedReleases = $this->rcStmtReleases;
         $this->rcStmtReleases = [];
         $this->w('const String ERR = tphp_err_take();');
+        // take 把全局持有的消息转到 ERR：登记作用域释放（堆串消息在块尾放掉）
+        $this->rcDeclareLocal('ERR', Type::I_STRING);
         $stmts = $e->block;
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
         foreach ($stmts as $stmt) {
@@ -1417,11 +1430,15 @@ trait GenExprTrait
         // error(msg)（规范 15 章）：!T 函数体内 = 软 raise（err_set + 返回零值，可被
         // 调用点 or{} 捕获或就地 panic）；其余上下文 = 硬 panic 终止程序。
         if ($e->never) {
-            $msg = $this->genExpr($e->args[0]);
             if ($this->curFnMayPanic) {
+                // 软 raise：err_set 持有自己的引用——新鲜消息入临时、语句尾放掉临时（否则堆串 rc2 泄漏）
+                $msg = $this->isFreshProducer($e->args[0]) && $this->isHeapType($e->args[0]->type)
+                    ? $this->rcHoist($e->args[0])
+                    : $this->genExpr($e->args[0]);
                 return '({ tphp_err_set(' . $msg . '); ' . $this->propagateReturn() . ' })';
             }
-            return '({ String __em = ' . $msg . "; tphp_panic(tphp_str_cref(&__em)); })";
+            $msg = $this->genExpr($e->args[0]);
+            return '({ String __em = ' . $msg . '; tphp_panic_str(__em); })';
         }
         if ($e->isCtorCall) {
             // Point(...) ≡ new Point(...)（规范 17 章）

@@ -299,6 +299,9 @@ trait GenStmtTrait
         // 若先 rcCleanupReturn() 会释放它 → 读到已释放内存（段错误）。
         // 顺带：递归调用发生在求值处，本帧深度必须仍在计数，故 leave 也放在求值之后。
         $this->w($this->cType($this->curRet) . ' __rv = ' . $text . ';');
+        // 注意：不在此刷新 rcStmtReleases——struct 字面量字段的 hoist 是 move 进返回值的
+        //（genStructLit `.field = __h` 无 ref），统一释放会把返回值字段提前 free（03_struct 崩溃实证）；
+        // 消费型临时（concat 操作数等）在返回路径的残留泄漏属既有 hoist 所有权歧义，另行处理。
         $this->rcCleanupReturn();
         $this->condDepthLeave();
         $this->w('return __rv;');

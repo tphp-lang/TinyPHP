@@ -356,7 +356,8 @@ static void tphp_arr_unref(Array *a)
     }
 }
 
-/* ------------------------------------------------- 字符串 → 数组（规范 06 章） */
+/* ------------------------------------------------- 字符串 → 数组（规范 06 章）
+ * fresh 片段经 push_str 入容器（数组按 R4 持自己的引用）后随即放掉原持有——堆串 RC 平衡。 */
 
 /* 按分隔符拆分；sep 为空时不拆（返回单元素数组）。拆分点是字节偏移，天然不切碎 UTF-8。 */
 static Array *tphp_str_split(String s, String sep)
@@ -371,14 +372,18 @@ static Array *tphp_str_split(String s, String sep)
     int32_t start = 0;
     for (int32_t i = 0; i <= s.length - sep.length;) {
         if (memcmp(p + i, ps, (size_t)sep.length) == 0) {
-            r = tphp_arr_push_str(r, tphp_str_copy(p + start, i - start));
+            String part = tphp_str_copy(p + start, i - start);
+            r = tphp_arr_push_str(r, part);
+            tphp_str_unref(part);
             i += sep.length;
             start = i;
         } else {
             i++;
         }
     }
-    r = tphp_arr_push_str(r, tphp_str_copy(p + start, s.length - start));
+    String tail = tphp_str_copy(p + start, s.length - start);
+    r = tphp_arr_push_str(r, tail);
+    tphp_str_unref(tail);
     return r;
 }
 
@@ -394,7 +399,9 @@ static Array *tphp_str_chars(String s)
         if (i + n > s.length) {
             n = 1;
         }
-        r = tphp_arr_push_str(r, tphp_str_copy(p + i, n));
+        String ch = tphp_str_copy(p + i, n);
+        r = tphp_arr_push_str(r, ch);
+        tphp_str_unref(ch);
         i += n;
     }
     return r;
@@ -408,12 +415,16 @@ static Array *tphp_str_lines(String s)
     int32_t start = 0;
     for (int32_t i = 0; i < s.length; i++) {
         if (p[i] == '\n') {
-            r = tphp_arr_push_str(r, tphp_str_copy(p + start, i - start + 1));
+            String ln = tphp_str_copy(p + start, i - start + 1);
+            r = tphp_arr_push_str(r, ln);
+            tphp_str_unref(ln);
             start = i + 1;
         }
     }
     if (start < s.length) {
-        r = tphp_arr_push_str(r, tphp_str_copy(p + start, s.length - start));
+        String rest = tphp_str_copy(p + start, s.length - start);
+        r = tphp_arr_push_str(r, rest);
+        tphp_str_unref(rest);
     } else if (s.length == 0) {
         r = tphp_arr_push_str(r, tphp_str_empty());
     }

@@ -251,12 +251,19 @@ static String tphp_err_take(void)
     return tphp_err_msg;
 }
 
-/* 顶层未处理的错误（panic 风格输出，规范 15 章待定项：格式暂定）。 */
-static void tphp_err_uncaught(String msg)
+/* 带 String 的 panic（消息可能是堆串）：打印 → 放掉持有 → 退出，垂死进程不留统计尾巴。 */
+static void tphp_panic_str(String msg)
 {
     fflush(stdout); /* 保证 stdout 先于 stderr 落盘，输出顺序确定 */
     fprintf(stderr, "panic: %.*s\n", (int)msg.length, tphp_str_cref(&msg));
+    tphp_str_unref(msg);
     exit(1);
+}
+
+/* 顶层未处理的错误（panic 风格输出，规范 15 章待定项：格式暂定）。 */
+static void tphp_err_uncaught(String msg)
+{
+    tphp_panic_str(msg); /* take 来的全局持有随退出放掉 */
 }
 
 #endif /* TPHP_BUILTIN_H */
