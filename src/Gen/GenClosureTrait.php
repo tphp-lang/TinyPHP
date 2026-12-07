@@ -68,7 +68,7 @@ trait GenClosureTrait
 
     // ------------------------------------------------------------------ 创建点
 
-    private function genClosureExpr(ClosureExpr $e): string
+    private function genClosureExpr(ClosureExpr $e, bool $cfunArg = false): string
     {
         $id = $e->closureId ??= $this->closureSeq++;
         $envName = '_env_' . $id;
@@ -106,9 +106,12 @@ trait GenClosureTrait
         // 3) thunk 原型 → protos；定义在遍历到闭包体时写入 closures 节
         // 约定：环境指针是最后一个参数（与 invoke 的函数指针强转类型一致）
         $plist = '';
+        $argNames = '';
         foreach ($e->sig['params'] as $i => $pt) {
+            $argNames .= ($i > 0 ? ', ' : '') . Names::localVar($e->params[$i]->name);
             $plist .= ($i > 0 ? ', ' : '') . $this->cType($pt) . ' ' . Names::localVar($e->params[$i]->name);
         }
+        $argPlist = $plist; // 无 env 的参数列表（cfun 零 env 转发 thunk 用）
         $plist .= ($plist !== '' ? ', ' : '') . $envName . '* ' . self::ENV_PARAM;
         $this->sections['protos'] .= 'static ' . $retC . ' ' . $thunk . '(' . $plist . ");\n";
 
@@ -182,6 +185,16 @@ trait GenClosureTrait
         $this->cur = $savedCur;
         $this->curFile = $savedFile;
         $this->curDepthGuard = $savedDepthGuard;
+
+        if ($cfunArg) {
+            // cfun 实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 直接取址。
+            // Checker 已保证零捕获（thunk 体不读 __env，转发传 NULL）；不生成 env 创建表达式。
+            $fwd = $thunk . '_cfun';
+            $this->sections['protos'] .= 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ");\n";
+            $this->pendingClosures[] = 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ")\n{\n    return "
+                . $thunk . '(' . ($argNames !== '' ? $argNames . ', ' : '') . "NULL);\n}\n\n";
+            return '&' . $fwd;
+        }
 
         // 5) 创建表达式
         $init = '';

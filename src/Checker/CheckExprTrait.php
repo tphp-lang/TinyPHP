@@ -178,10 +178,8 @@ trait CheckExprTrait
         }
         if ($e instanceof NameExpr) {
             if ($e->fnAdapter !== null) {
-                // 具名函数适配 fn/cfun 类型形参：静态类型即目标类型（规范 04/18 章）
-                return $e->cfunTarget
-                    ? $this->table->cfunTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret'])
-                    : $this->table->fnTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret']);
+                // 具名函数适配 fn 类型形参（规范 04 章 apply(1, 2, sub)）：静态类型即目标类型
+                return $this->table->fnTypeOf($e->fnAdapter['params'], $e->fnAdapter['ret']);
             }
             if ($e->fnAdapterFailed) {
                 return Type::NONE; // 错误已报（adaptNamedFn）
@@ -919,14 +917,22 @@ trait CheckExprTrait
             if ($this->table->isFnType($pt) && $args[$i] instanceof NameExpr) {
                 $this->adaptNamedFn($args[$i], $pt);
             }
-            if ($this->table->isCfunType($pt)) {
-                if ($args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
-                    $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $args[$i]->pos);
-                } elseif ($args[$i] instanceof NameExpr) {
-                    $this->adaptNamedFn($args[$i], $pt, cfun: true);
-                }
+            // cfun 只收回调闭包，不收裸具名函数（规范 18 章 §3：TPHP 侧函数值 = 闭包）
+            if ($this->table->isCfunType($pt) && $args[$i] instanceof NameExpr) {
+                $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $args[$i]->pos);
             }
             $at = $this->checkExpr($args[$i]);
+            if ($this->table->isCfunType($pt)) {
+                if ($args[$i] instanceof ClosureExpr) {
+                    // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk
+                    $this->checkCfunClosure($args[$i], $pt);
+                } elseif (!($args[$i] instanceof NameExpr) && !$this->assignableExpr($pt, $args[$i])) {
+                    $this->error($what . ' call argument ' . ($i + 1) . ' type mismatch: expected '
+                        . $this->table->displayName($pt) . ', got '
+                        . $this->table->displayName($at), $args[$i]->pos);
+                }
+                continue;
+            }
             if (!$this->assignableExpr($pt, $args[$i])) {
                 $this->error($what . ' call argument ' . ($i + 1) . ' type mismatch: expected '
                     . $this->table->displayName($pt) . ', got '
@@ -937,11 +943,59 @@ trait CheckExprTrait
     }
 
     /**
-     * 具名函数 → fn/cfun 类型实参适配（规范 04 章 apply(1, 2, sub)；规范 18 章 qsort 回调）。
-     * 校验签名一致后打标记（fnAdapter + cfunTarget），Gen 生成适配 thunk 或直接取址；
-     * 名字不是用户函数（内置不可作值传递 / 未定义）时静默交回 checkName 报错。
+     * cfun 形参的闭包实参校验（规范 18 章 §3）：
+     * 零捕获（C 单字函数指针没有 env 位置，带捕获走 user_data 模式）+ 签名逐一同型。
      */
-    private function adaptNamedFn(NameExpr $arg, int $fnType, bool $cfun = false): void
+    private function checkCfunClosure(ClosureExpr $e, int $cfunType): void
+    {
+        if ($e->resolvedCaptures !== []) {
+            $this->error(
+                'a capturing closure cannot be a C callback (C function pointers carry no environment; use the user_data pattern: a cfun parameter plus a voidptr ctx, spec 18)',
+                $e->pos,
+            );
+            return;
+        }
+        $sig = $e->sig;
+        if ($sig === null || $sig['ret'] === Type::NONE) {
+            return; // 闭包自身已报错
+        }
+        $params = $this->table->fnParamsOf($cfunType);
+        $ret = $this->table->fnRetOf($cfunType);
+        if (count($sig['params']) !== count($params)) {
+            $this->error(
+                'closure parameter count (' . count($sig['params']) . ') does not match cfun type (' . count($params) . ')',
+                $e->pos,
+            );
+            return;
+        }
+        foreach ($params as $i => $pt) {
+            if (!$this->assignable($sig['params'][$i], $pt)) {
+                $this->error(
+                    'closure parameter ' . ($i + 1) . ' type does not match cfun: cfun requires '
+                    . $this->table->displayName($pt) . ', closure declares '
+                    . $this->table->displayName($sig['params'][$i]),
+                    $e->pos,
+                );
+                return;
+            }
+        }
+        if ($ret !== Type::I_VOID && !$this->assignable($ret, $sig['ret'])) {
+            $this->error(
+                'closure return type does not match cfun: cfun requires '
+                . $this->table->displayName($ret) . ', closure declares '
+                . $this->table->displayName($sig['ret']),
+                $e->pos,
+            );
+        }
+    }
+
+    /**
+     * 具名函数 → fn 类型实参适配（规范 04 章 apply(1, 2, sub)）。
+     * 校验签名一致后打标记（fnAdapter），Gen 生成适配 thunk；
+     * 名字不是用户函数（内置不可作值传递 / 未定义）时静默交回 checkName 报错。
+     * cfun（C 函数指针）不收具名函数——只收回调闭包（规范 18 章 §3）。
+     */
+    private function adaptNamedFn(NameExpr $arg, int $fnType): void
     {
         $fn = $this->table->fns[$arg->name] ?? null;
         if ($fn === null || $fn->isBuiltin) {
@@ -991,7 +1045,6 @@ trait CheckExprTrait
             return;
         }
         $arg->fnAdapter = ['ret' => $ret, 'params' => $params];
-        $arg->cfunTarget = $cfun;
     }
 
     private function checkInterpStr(InterpStr $e): int
@@ -1980,15 +2033,25 @@ trait CheckExprTrait
         }
         foreach ($fixed as $i => $p) {
             if ($i < $n) {
-                // cfun 形参（规范 18 章 §3 方向 A）：qsort 类回调在此适配
-                if ($this->table->isCfunType($p->type)) {
-                    if ($e->args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
-                        $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $e->args[$i]->pos);
-                    } elseif ($e->args[$i] instanceof NameExpr) {
-                        $this->adaptNamedFn($e->args[$i], $p->type, cfun: true);
-                    }
+                // cfun 形参（规范 18 章 §3 方向 A）：只收回调闭包，不收裸具名函数
+                if ($this->table->isCfunType($p->type) && $e->args[$i] instanceof NameExpr) {
+                    $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $e->args[$i]->pos);
                 }
                 $at = $this->checkExpr($e->args[$i]);
+                if ($this->table->isCfunType($p->type)) {
+                    if ($e->args[$i] instanceof ClosureExpr) {
+                        // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk
+                        $this->checkCfunClosure($e->args[$i], $p->type);
+                    } elseif (!($e->args[$i] instanceof NameExpr) && !$this->assignable($p->type, $at)) {
+                        $this->error(
+                            "'{$fn->cName}()' argument " . ($i + 1) . ' type mismatch: expected '
+                            . $this->table->displayName($p->type) . ', got ' . $this->table->displayName($at)
+                            . $this->narrowHint($p->type, $at),
+                            $e->args[$i]->pos,
+                        );
+                    }
+                    continue;
+                }
                 if (!$this->assignable($p->type, $at)) {
                     $this->error(
                         "'{$fn->cName}()' argument " . ($i + 1) . ' type mismatch: expected '

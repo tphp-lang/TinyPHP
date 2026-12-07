@@ -23,9 +23,6 @@ final class NameExpr extends Expr
 
     public bool $fnAdapterFailed = false;
 
-    /** 具名函数作 cfun 实参（规范 18 章）：Gen 直接取址 &tphp_name（不走 thunk）。 */
-    public bool $cfunTarget = false;
-
     public function __construct(public string $name)
     {
         parent::__construct();

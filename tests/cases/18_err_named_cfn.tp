@@ -1,0 +1,16 @@
+// expect-error: a named function cannot be passed as a C callback
+// 规范 18 章 §3：cfun 只收回调闭包——TPHP 侧函数值 = 闭包，裸具名函数须包装
+
+#include <stdlib.h>
+
+extern fn C_atexit(cfun(): void $handler): int;
+
+function bye(): void
+{
+    println("BYE");
+}
+
+function main(): void
+{
+    C_atexit(bye);
+}

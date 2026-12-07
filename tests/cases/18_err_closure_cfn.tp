@@ -1,5 +1,6 @@
-// expect-error: a closure cannot be passed as a C callback
-// 规范 18 章 §3：闭包（含无捕获）不能作 C 回调，cfun 只收具名函数
+// expect-error: a capturing closure cannot be a C callback
+// 规范 18 章 §3：带捕获闭包不能作 C 回调——C 单字函数指针没有 env 位置，
+// 带捕获回调走 user_data 模式（cfun 形参 + voidptr ctx）
 
 #include <stdlib.h>
 
@@ -7,5 +8,8 @@ extern fn C_atexit(cfun(): void $handler): int;
 
 function main(): void
 {
-    C_atexit(fn (): void => println("x"));
+    $x = 42;
+    C_atexit(function () use ($x): void {
+        println($x);
+    });
 }

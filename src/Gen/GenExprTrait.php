@@ -95,10 +95,7 @@ trait GenExprTrait
             return $this->genStructLit($e);
         }
         if ($e instanceof NameExpr && $e->fnAdapter !== null) {
-            // cfun 实参（规范 18 章）：直接取函数 C 符号地址（零开销，无 thunk）
-            if ($e->cfunTarget) {
-                return '(&' . $this->fnName($e->name) . ')';
-            }
+            // 具名函数适配 fn 类型实参（规范 04 章）：生成签名适配 thunk
             return $this->genNamedFnAdapter($e);
         }
         if ($e instanceof VarExpr) {
@@ -1484,8 +1481,10 @@ trait GenExprTrait
 
         $fn = $this->table->fns[$e->name] ?? null;
         if ($fn !== null && $fn->isExtern) {
-            // extern C 调用（规范 18 章）：C 符号 = 去 C_ 前缀，原型由 #include 头文件提供
-            $args = $this->genArgs($e->args);
+            // extern C 调用（规范 18 章）：C 符号 = 去 C_ 前缀，原型由 #include 头文件提供；
+            // 形参类型照传（cfun 形参的闭包实参需按签名发零 env 转发 thunk）
+            $externTypes = array_map(fn ($p) => $p->type, $fn->params);
+            $args = $this->genArgs($e->args, $externTypes);
             return $fn->cName . '(' . $args . ')';
         }
         $paramTypes = $fn !== null && !$fn->isBuiltin
@@ -1516,6 +1515,13 @@ trait GenExprTrait
             // 引用实参（规范 16 章）：取可写存储地址，不做 hoist / 包装
             if ($byRef !== null && ($byRef[$i] ?? false)) {
                 $texts[] = $this->refArgText($arg);
+                continue;
+            }
+            // cfun 形参 + 闭包实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 取址
+            if ($paramTypes !== null && isset($paramTypes[$i])
+                && $this->table->isCfunType($paramTypes[$i])
+                && $arg instanceof \Tphp\Ast\expr\ClosureExpr) {
+                $texts[] = $this->genClosureExpr($arg, cfunArg: true);
                 continue;
             }
             // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）

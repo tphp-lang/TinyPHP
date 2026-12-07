@@ -1,4 +1,4 @@
-// 规范 18 章 §3：atexit 注册无参回调（cfun(): void）
+// 规范 18 章 §3：atexit 注册无参回调（cfun(): void，零捕获闭包）
 // expect:
 // MAIN
 // BYE
@@ -7,13 +7,10 @@
 
 extern fn C_atexit(cfun(): void $handler): int;
 
-function bye(): void
-{
-    println("BYE");
-}
-
 function main(): void
 {
-    C_atexit(bye);
+    C_atexit(function (): void {
+        println("BYE");
+    });
     println("MAIN");
 }
