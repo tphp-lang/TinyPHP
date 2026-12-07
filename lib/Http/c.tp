@@ -1,0 +1,18 @@
+namespace Http;
+
+#flag -I./civetweb/include;
+#flag "Http/civetweb/src/civetweb.c";
+
+#include "civetweb.h";
+
+#if windows {
+    #flag -lws2_32;
+} #elseif linux {
+    #flag -pthread -lm -lrt -ldl;
+} #else {
+    -pthread -lm;
+}
+
+#if clang {
+    #flag -lwinpthread;
+}

@@ -1,0 +1,6 @@
+namespace Http;
+
+
+class Web {
+    
+}
