@@ -116,6 +116,25 @@ final class Table
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit(\TPHP_VERSION),
         );
+        // 路径常量：按编译平台解析（Windows 盘符即平台差异），分隔符统一为 /——
+        // 与 Install\Paths::root() 既有约定一致，避免盘符路径与 / 拼接时分隔符混用
+        $root = \Tphp\Install\Paths::root();
+        $use = str_replace('\\', '/', getcwd() ?: '.'); // TPHP_USE = 编译时工作目录
+        $this->consts['TPHP_ROOT'] = new ConstSymbol(
+            'TPHP_ROOT',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit($root),
+        );
+        $this->consts['TPHP_LIB'] = new ConstSymbol(
+            'TPHP_LIB',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit($root . '/lib'),
+        );
+        $this->consts['TPHP_USE'] = new ConstSymbol(
+            'TPHP_USE',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit($use),
+        );
     }
 
     private function registerBuiltin(int $code, string $name): void
