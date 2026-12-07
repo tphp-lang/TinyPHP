@@ -1,0 +1,23 @@
+// 规范 06 章：单双引号字面量——单引号不插值、只认 \' 与 \\；双引号插值
+// expect:
+// hello
+// hi hello
+// hi $a
+// it's
+// a\nb
+// 4
+
+function main(): void
+{
+    $a = 'hello';
+    println($a);            // 单引号字面量
+    $b = "hi $a";
+    println($b);            // 双引号插值 → hi hello
+    $c = 'hi $a';
+    println($c);            // 单引号不插值 → hi $a
+    $d = 'it\'s';
+    println($d);            // 单引号串内嵌单引号转义 → it's
+    $e = 'a\nb';
+    println($e);            // \n 不解释 → a\nb
+    println($e->length());  // 4（a、\、n、b 四个字符）
+}
