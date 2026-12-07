@@ -1,0 +1,25 @@
+// 规范 18 章 §5：cAlloc/cFree —— C 侧堆分配（零初始化、进 --mem-stats 泄漏统计、
+// 野指针/双重 free 运行时 panic）；结果为 voidptr，§6 借用规则照常适用
+// expect:
+// 0
+// 42
+// 65
+
+function main(): void
+{
+    $p = cAlloc(16);          // 零初始化 16 字节
+    $v = (&i64)$p;            // 指针强转后读写（§3）
+    println(*$v);             // 0 —— 零初始化可见
+    *$v = 42;
+    println(*$v);
+    cFree($p);
+
+    $q = cAlloc(1);
+    $b = (&u8)$q;
+    *$b = 65;
+    println(*$b);
+    cFree($q);
+
+    $n: ?voidptr = null;
+    cFree($n);                // null 归还 = no-op（C free(NULL) 惯例）
+}

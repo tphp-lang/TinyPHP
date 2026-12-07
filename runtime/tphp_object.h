@@ -17,10 +17,13 @@ static int64_t tphp_mem_arr_allocs = 0;
 static int64_t tphp_mem_arr_frees = 0;
 static int64_t tphp_mem_obj_allocs = 0;
 static int64_t tphp_mem_obj_frees = 0;
+static int64_t tphp_mem_c_allocs = 0;
+static int64_t tphp_mem_c_frees = 0;
 static bool tphp_mem_stats_on = false;
 
 static void tphp_mem_track_array(int delta) { tphp_mem_arr_allocs += delta > 0; tphp_mem_arr_frees += delta < 0; }
 static void tphp_mem_track_object(int delta) { tphp_mem_obj_allocs += delta > 0; tphp_mem_obj_frees += delta < 0; }
+static void tphp_mem_track_c(int delta) { tphp_mem_c_allocs += delta > 0; tphp_mem_c_frees += delta < 0; }
 
 typedef struct {
     int32_t refcount;
@@ -204,13 +207,53 @@ static void tphp_mem_report(void)
     }
     int64_t leaks = (tphp_mem_arr_allocs - tphp_mem_arr_frees)
         + (tphp_mem_obj_allocs - tphp_mem_obj_frees)
-        + (tphp_mem_str_allocs - tphp_mem_str_frees);
-    printf("mem: arrays %lld/%lld objects %lld/%lld strings %lld/%lld leaks=%lld\n",
+        + (tphp_mem_str_allocs - tphp_mem_str_frees)
+        + (tphp_mem_c_allocs - tphp_mem_c_frees);
+    printf("mem: arrays %lld/%lld objects %lld/%lld strings %lld/%lld c %lld/%lld leaks=%lld\n",
            (long long)tphp_mem_arr_allocs, (long long)tphp_mem_arr_frees,
            (long long)tphp_mem_obj_allocs, (long long)tphp_mem_obj_frees,
            (long long)tphp_mem_str_allocs, (long long)tphp_mem_str_frees,
+           (long long)tphp_mem_c_allocs, (long long)tphp_mem_c_frees,
            (long long)leaks);
     fflush(stdout);
+}
+
+/* ------------------------------------------------- C 侧内存分配（cAlloc/cFree，规范 18 章 §5）
+ * 进 --mem-stats 泄漏统计（忘 cFree → leaks>0，测试基线直接失败）；
+ * 头部魔数拦截野指针 free 与双重 free（显式 panic，不做静默 UB）。 */
+
+#define TPHP_CALLOC_MAGIC ((int64_t)0x54504850434C4F43) /* "TPHPCLOC" */
+
+typedef struct {
+    int64_t magic;
+} TphpCAllocHead;
+
+static void *tphp_c_alloc(int64_t n)
+{
+    if (n <= 0) {
+        tphp_panic("cAlloc(): size must be > 0");
+    }
+    TphpCAllocHead *h = (TphpCAllocHead *)calloc(1, sizeof(TphpCAllocHead) + (size_t)n);
+    if (!h) {
+        tphp_panic("out of memory");
+    }
+    h->magic = TPHP_CALLOC_MAGIC;
+    tphp_mem_track_c(1);
+    return (void *)(h + 1);
+}
+
+static void tphp_c_free(void *p)
+{
+    if (!p) {
+        return; /* C free(NULL) 惯例：no-op */
+    }
+    TphpCAllocHead *h = (TphpCAllocHead *)p - 1;
+    if (h->magic != TPHP_CALLOC_MAGIC) {
+        tphp_panic("cFree(): pointer is not a live cAlloc() allocation (double free or foreign pointer)");
+    }
+    h->magic = 0; /* 双重 free 在此被拦截 */
+    tphp_mem_track_c(-1);
+    free(h);
 }
 
 #endif /* TPHP_OBJECT_H */

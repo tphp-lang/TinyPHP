@@ -118,8 +118,8 @@ final class Builder
             return $this->report($errors);
         }
 
-        // C 互操作指令（规范 18 章）：按目标平台求值 #if/#flag 条件，执行 #pkgconfig
-        $dirs = $this->collectDirectives($files);
+        // C 互操作指令（规范 18 章）：按目标平台/架构/C 编译器求值 #if/#flag 条件，执行 #pkgconfig
+        $dirs = $this->collectDirectives($files, str_replace('\\', '/', dirname($entryReal)));
         if ($dirs === null) {
             return 1;
         }
@@ -207,24 +207,33 @@ final class Builder
 
     /**
      * C 互操作指令收集（规范 18 章 §4）：
-     * 按目标平台求值 #if 条件、#flag 平台限定首词，执行 #pkgconfig；
-     * 带引号的 #flag 路径词与 `.c` 词按声明文件所在目录解析为绝对附加编译源。
+     * 按目标平台/架构/C 编译器（--cc）求值 #if 条件、#flag 平台与编译器限定首词，执行 #pkgconfig；
+     * 带引号的 #flag 路径词与 `.c` 词按声明文件所在目录解析为绝对附加编译源；
+     * flag 词支持 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE} 路径占位符（安装根编译期动态，静态文本写不了）。
      * @param list<\Tphp\Ast\File> $files
      * @return array{list<string>, list<string>, list<string>}|null [includes 原文, flags 参数, 附加 .c 源]；失败返回 null
      */
-    private function collectDirectives(array $files): ?array
+    private function collectDirectives(array $files, string $useDir): ?array
     {
         $os = $this->pref->os;
         $arch = $this->pref->arch;
-        $eval = function (CondNode $c) use (&$eval, $os, $arch): bool {
+        $cc = $this->pref->cc;
+        $eval = function (CondNode $c) use (&$eval, $os, $arch, $cc): bool {
             return match ($c->op) {
-                'name' => in_array($c->name, [$os, $arch], true),
+                'name' => in_array($c->name, [$os, $arch, $cc], true),
                 'not' => !$eval($c->l),
                 'and' => $eval($c->l) && $eval($c->r),
                 'or' => $eval($c->l) || $eval($c->r),
                 default => false,
             };
         };
+
+        $installRoot = str_replace('\\', '/', Paths::root());
+        $paths = [
+            '{TPHP_ROOT}' => $installRoot,
+            '{TPHP_LIB}' => $installRoot . '/lib',
+            '{TPHP_USE}' => $useDir,
+        ];
 
         $includes = [];
         $flags = [];
@@ -246,18 +255,25 @@ final class Builder
                     continue;
                 }
                 if ($d->kind === 'flag') {
-                    // 平台限定首词（规范 18 章 #flag <os> ...）：不匹配则整行跳过
+                    // 限定首词（规范 18 章 #flag <os|cc> ...）：平台名或编译器名，不匹配则整行跳过
                     if (in_array($words[0], ['windows', 'linux', 'darwin'], true)) {
                         if ($words[0] !== $os) {
                             continue;
                         }
                         array_shift($words);
-                        if ($words === []) {
+                    } elseif (in_array($words[0], ['tcc', 'gcc', 'clang'], true)) {
+                        if ($words[0] !== $cc) {
                             continue;
                         }
+                        array_shift($words);
+                    }
+                    if ($words === []) {
+                        continue;
                     }
                     foreach ($words as $w) {
-                        $this->pushFlagWord($w, $fileDir, $flags, $sources);
+                        if (!$this->pushFlagWord($w, $fileDir, $paths, $flags, $sources)) {
+                            return null;
+                        }
                     }
                     continue;
                 }
@@ -284,14 +300,23 @@ final class Builder
     }
 
     /**
-     * #flag 单词归置（规范 18 章）：带引号的词按路径处理，`.c` 词一律视为附加编译源；
-     * 相对路径以**声明文件所在目录**解析为绝对路径、分隔符归一为 `/`，
-     * 其余词原样透传给 C 编译器。
+     * #flag 单词归置（规范 18 章）：先做 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE} 路径占位符替换
+     * （未知 {TPHP_*} 占位符显式报错，不静默透传）；带引号的词按路径处理，
+     * `.c` 词一律视为附加编译源；相对路径以**声明文件所在目录**解析为绝对路径、
+     * 分隔符归一为 `/`，其余词原样透传给 C 编译器。
      *
+     * @param array<string, string> $paths 占位符 → 绝对路径（/ 归一）
      * @param list<string> $flags @param array<string, true> $sources
+     * @return bool false = 遇到未知占位符（调用方终止并返回失败）
      */
-    private function pushFlagWord(string $w, string $fileDir, array &$flags, array &$sources): void
+    private function pushFlagWord(string $w, string $fileDir, array $paths, array &$flags, array &$sources): bool
     {
+        $w = strtr($w, $paths);
+        if (preg_match('/\{TPHP_[A-Z0-9_]*\}/', $w, $m) === 1) {
+            fwrite(STDERR, "TinyPHP: unknown path placeholder {$m[0]} in #flag"
+                . " (supported: {TPHP_ROOT} {TPHP_LIB} {TPHP_USE})\n");
+            return false;
+        }
         $quoted = false;
         if (strlen($w) >= 2 && ($w[0] === '"' || $w[0] === "'") && str_ends_with($w, $w[0])) {
             $w = substr($w, 1, -1);
@@ -300,7 +325,7 @@ final class Builder
         $isSource = str_ends_with(strtolower($w), '.c');
         if (!$quoted && !$isSource) {
             $flags[] = $w;
-            return;
+            return true;
         }
         $w = str_replace('\\', '/', $w);
         if (!$this->isAbsPath($w)) {
@@ -308,9 +333,10 @@ final class Builder
         }
         if ($isSource) {
             $sources[$w] = true;
-            return;
+            return true;
         }
         $flags[] = $w;
+        return true;
     }
 
     /** 绝对路径判定（POSIX 根 / Windows 盘符）。 */

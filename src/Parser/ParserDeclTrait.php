@@ -457,21 +457,21 @@ trait ParserDeclTrait
                     $this->errors->add('#include expects <header.h> or "header.h"', $tok->pos);
                     return;
                 }
-                $this->dirs[] = new Directive('include', $rest, $this->dirCond());
+                $this->dirs[] = new Directive('include', $this->stripTrailSemi($rest), $this->dirCond());
                 return;
             case 'flag':
                 if ($rest === '') {
                     $this->errors->add('#flag expects compiler flags', $tok->pos);
                     return;
                 }
-                $this->dirs[] = new Directive('flag', $rest, $this->dirCond());
+                $this->dirs[] = new Directive('flag', $this->stripTrailSemi($rest), $this->dirCond());
                 return;
             case 'pkgconfig':
                 if ($rest === '') {
                     $this->errors->add('#pkgconfig expects a package name', $tok->pos);
                     return;
                 }
-                $this->dirs[] = new Directive('pkgconfig', $rest, $this->dirCond());
+                $this->dirs[] = new Directive('pkgconfig', $this->stripTrailSemi($rest), $this->dirCond());
                 return;
             case 'if':
                 $this->parseIfBlock($tok, $rest);
@@ -489,6 +489,12 @@ trait ParserDeclTrait
     private function dirCond(): ?CondNode
     {
         return $this->dirStack === [] ? null : $this->dirStack[array_key_last($this->dirStack)];
+    }
+
+    /** 指令行行尾 `;` 可选（规范 18 章）：剥离行尾分号与空白，PHP 习惯写法不污染 flag 词。 */
+    private function stripTrailSemi(string $s): string
+    {
+        return rtrim(rtrim(rtrim($s), ';'));
     }
 
     /**
@@ -635,7 +641,7 @@ trait ParserDeclTrait
             $i++;
         }
 
-        $names = ['windows', 'linux', 'darwin', 'x86_64', 'i386', 'arm64'];
+        $names = ['windows', 'linux', 'darwin', 'x86_64', 'i386', 'arm64', 'tcc', 'gcc', 'clang'];
         $k = 0;
         $parseOr = null;
         $parseAnd = null;
@@ -676,7 +682,7 @@ trait ParserDeclTrait
                 $k++;
                 return new CondNode('name', $t);
             }
-            $this->errors->add(($t ?? 'end of line') . ' is not a valid #if condition (use windows/linux/darwin/x86_64/i386/arm64, !, &&, ||, parentheses)', $pos);
+            $this->errors->add(($t ?? 'end of line') . ' is not a valid #if condition (use windows/linux/darwin/x86_64/i386/arm64/tcc/gcc/clang, !, &&, ||, parentheses)', $pos);
             if ($t !== null) {
                 $k++;
             }

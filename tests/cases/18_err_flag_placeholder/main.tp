@@ -1,0 +1,9 @@
+// expect-error: unknown path placeholder {TPHP_NOPE}
+// 规范 18 章 §4：未知 {TPHP_*} 占位符显式报错，不静默透传给 C 编译器
+
+#flag -I{TPHP_NOPE}/inc;
+
+function main(): void
+{
+    println("never");
+}

@@ -1010,6 +1010,19 @@ trait CheckDeclTrait
 
                 if ($decl->extern) {
                     // extern fn：C 符号 = 去掉 C_ 前缀；签名白名单（规范 18 章）
+                    // 原型必须来自头文件：声明文件必须含 #include 指令（规范 18 章 §1）——
+                    // gcc 14+ 隐式声明即硬错，tcc 仅警告，此处统一为编译错
+                    $hasInclude = false;
+                    foreach ($file->directives as $d) {
+                        if ($d->kind === 'include') {
+                            $hasInclude = true;
+                            break;
+                        }
+                    }
+                    if (!$hasInclude) {
+                        $this->error("extern declaration '{$decl->name}' requires a #include in the same file"
+                            . ' (C prototype must come from a header, spec 18)', $decl->pos);
+                    }
                     $fn->isExtern = true;
                     $fn->cName = substr($decl->name, 2);
                     $this->checkExternSignature($decl, $fn);

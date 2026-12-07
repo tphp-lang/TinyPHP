@@ -1,6 +1,5 @@
 namespace Http;
 
-
-class Web {
-    
+function initLibary(u32 $f): u32 {
+    return C_mg_init_library($f);
 }

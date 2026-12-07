@@ -1,0 +1,10 @@
+// expect-error: requires a #include in the same file
+// 规范 18 章 §1：extern 声明的文件必须含 #include 指令（C 原型必须来自头文件；
+// gcc 14+ 隐式声明即硬错，tcc 仅警告，编译器统一拦截）
+
+extern fn C_foo(voidptr $p): int;
+
+function main(): void
+{
+    println("never");
+}

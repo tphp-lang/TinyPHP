@@ -1,0 +1,37 @@
+// 规范 18 章 §4：#if 编译器名条件（tcc/gcc/clang 经 #elseif 链互斥门控附加 .c 源）、
+// 指令行行尾 ; 可选（不污染 flag 词）、{TPHP_USE} 占位符替换为入口文件所在目录
+// expect:
+// MODE=TCC
+// AUX=7
+
+#if tcc {
+    #flag "cc_tcc.c";
+}
+#elseif gcc {
+    #flag "cc_gcc.c";
+}
+#elseif clang {
+    #flag "cc_clang.c";
+}
+
+// usehdr.h 只在入口目录可寻得（生成的 C 源在 build/，runtime/-I 不含它）
+#flag -I{TPHP_USE};
+#include "usehdr.h";
+#include "interop.h";
+#flag "aux.c";
+
+extern fn C_cc_mode(): int;
+extern fn C_aux_val(): int;
+
+function main(): void
+{
+    $m = C_cc_mode();
+    if ($m == 1) {
+        println("MODE=TCC");
+    } elseif ($m == 2) {
+        println("MODE=GCC");
+    } else {
+        println("MODE=CLANG");
+    }
+    println("AUX=" + strval(C_aux_val()));
+}

@@ -2131,6 +2131,39 @@ trait CheckExprTrait
             return Type::I_STRING;
         }
 
+        if ($fn->name === 'cAlloc') {
+            // C 侧堆分配（规范 18 章 §5）：单 int 字节数，零初始化；进 --mem-stats 泄漏统计
+            if (count($e->args) !== 1) {
+                $this->error('cAlloc() takes exactly 1 int argument', $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::I_VOIDPTR;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            if (!isset(Type::INT_TYPES[$t])) {
+                $this->error('cAlloc() expects an int byte count (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            return Type::I_VOIDPTR;
+        }
+        if ($fn->name === 'cFree') {
+            // 归还 cAlloc 分配（规范 18 章 §5）：null 为 no-op；野指针/双重 free 运行时 panic
+            if (count($e->args) !== 1) {
+                $this->error('cFree() takes exactly 1 pointer argument', $e->pos);
+                foreach ($e->args as $arg) {
+                    $this->checkExpr($arg);
+                }
+                return Type::I_VOID;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            $ok = $this->table->isBarePtr($t)
+                || ($this->table->isNullable($t) && $this->table->isBarePtr($this->table->nullableElemOf($t)));
+            if (!$ok) {
+                $this->error('cFree() expects a cAlloc() pointer (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            return Type::I_VOID;
+        }
+
         if ($fn->name === 'println' || $fn->name === 'print') {
             // 规范 04 章：单参数任意类型（数组/对象的递归打印语义属阶段 8，暂限标量）
             if (count($e->args) !== 1) {

@@ -1478,6 +1478,13 @@ trait GenExprTrait
         if ($e->name === 'strFromC') {
             return 'tphp_str_from_c(' . $this->genExpr($e->args[0]) . ')';
         }
+        if ($e->name === 'cAlloc') {
+            // C 侧堆分配（规范 18 章 §5）：零初始化，进 mem-stats 泄漏统计
+            return 'tphp_c_alloc((int64_t)(' . $this->genExpr($e->args[0]) . '))';
+        }
+        if ($e->name === 'cFree') {
+            return 'tphp_c_free(' . $this->genExpr($e->args[0]) . ')';
+        }
 
         $fn = $this->table->fns[$e->name] ?? null;
         if ($fn !== null && $fn->isExtern) {

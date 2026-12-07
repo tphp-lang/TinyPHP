@@ -1,18 +1,23 @@
 namespace Http;
 
-#flag -I./civetweb/include;
-#flag "Http/civetweb/src/civetweb.c";
+// civetweb payload：#include 相对 lib/ 根；#flag 引号路径相对本文件目录；
+// {TPHP_LIB} 占位符在编译期替换为安装 lib 根绝对路径（规范 18 章 §4）
+#flag -I{TPHP_LIB}/Http/civetweb/include;
+#flag "civetweb/src/civetweb.c";
 
 #include "civetweb.h";
 
+// civetweb 编译期裁剪：不接 TLS 后端（OpenSSL/MbedTLS/GnuTLS 均不引入）
+#flag -DNO_SSL;
+
 #if windows {
     #flag -lws2_32;
-} #elseif linux {
+}
+#elseif linux {
     #flag -pthread -lm -lrt -ldl;
-} #else {
-    -pthread -lm;
+}
+#else {
+    #flag -pthread -lm;
 }
 
-#if clang {
-    #flag -lwinpthread;
-}
+extern fn C_mg_init_library(u32 $features): u32;

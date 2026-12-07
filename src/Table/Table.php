@@ -111,7 +111,7 @@ final class Table
 
         // 内置极小函数集（规范 04 章：不可重定义、不可作值传递、无需导入；
         // error 由 checkCall 单独处理为永不返回）
-        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC'] as $b) {
+        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC', 'cAlloc', 'cFree'] as $b) {
             $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
         }
         // 预定义常量（规范 07 章）；版本号唯一来源见 main.php 的 TPHP_VERSION
