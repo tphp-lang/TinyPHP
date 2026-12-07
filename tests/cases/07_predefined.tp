@@ -3,10 +3,12 @@
 // true
 // true
 // true
+// true
 
 function main(): void
 {
     println(TPHP_ROOT->length() > 0);                                   // 根目录非空
     println(TPHP_LIB->substr(TPHP_LIB->length() - 3, 3) == "lib");      // LIB 以 lib 结尾（ROOT + /lib）
     println(TPHP_USE->substr(TPHP_USE->length() - 5, 5) == "cases");    // 入口文件所在目录（tests/cases）
+    println(PATH_SEP == "/");                                           // 分隔符恒为 /（与路径常量同风格）
 }

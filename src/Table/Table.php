@@ -139,6 +139,13 @@ final class Table
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit($use),
         );
+        // 路径分隔符恒为 /：与上方路径常量同风格（PHP 生态约定），
+        // 不用平台原生 \——否则与 C:/... 风格的路径拼接会分隔符混用
+        $this->consts['PATH_SEP'] = new ConstSymbol(
+            'PATH_SEP',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit('/'),
+        );
     }
 
     private function registerBuiltin(int $code, string $name): void
