@@ -1,4 +1,4 @@
-// 规范 07 章：预定义路径常量（值随编译平台/入口位置变化，做平台无关断言）
+// 规范 07 章：预定义路径常量（平台原生分隔符；值随编译平台/入口位置变化，做平台无关断言）
 // expect:
 // true
 // true
@@ -7,8 +7,8 @@
 
 function main(): void
 {
-    println(TPHP_ROOT->length() > 0);                                   // 根目录非空
-    println(TPHP_LIB->substr(TPHP_LIB->length() - 3, 3) == "lib");      // LIB 以 lib 结尾（ROOT + /lib）
-    println(TPHP_USE->substr(TPHP_USE->length() - 5, 5) == "cases");    // 入口文件所在目录（tests/cases）
-    println(PATH_SEP == "/");                                           // 分隔符恒为 /（与路径常量同风格）
+    println(TPHP_ROOT->length() > 0);                          // 根目录非空
+    println(TPHP_LIB == TPHP_ROOT + PATH_SEP + "lib");         // LIB = ROOT + 平台分隔符 + lib（风格一致）
+    println(TPHP_USE->substr(TPHP_USE->length() - 5, 5) == "cases"); // 入口文件所在目录（tests/cases）
+    println(PATH_SEP->length() == 1);                          // 平台原生分隔符：POSIX / 或 Windows \
 }

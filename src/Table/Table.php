@@ -120,10 +120,11 @@ final class Table
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit(\TPHP_VERSION),
         );
-        // 路径常量：按编译平台解析（Windows 盘符即平台差异），分隔符统一为 /——
-        // 与 Install\Paths::root() 既有约定一致，避免盘符路径与 / 拼接时分隔符混用
-        $root = \Tphp\Install\Paths::root();
-        $use = str_replace('\\', '/', $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));
+        // 路径常量：按编译平台原生写法显示——POSIX 为 /、Windows 为 \ 与盘符
+        // （Paths::root() 内部为 / 风格，仅显示值转原生；编译器内部路径处理不受影响）
+        $sep = DIRECTORY_SEPARATOR;
+        $root = str_replace('/', $sep, \Tphp\Install\Paths::root());
+        $use = str_replace('/', $sep, $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));
         $this->consts['TPHP_ROOT'] = new ConstSymbol(
             'TPHP_ROOT',
             Type::I_STRING,
@@ -132,19 +133,18 @@ final class Table
         $this->consts['TPHP_LIB'] = new ConstSymbol(
             'TPHP_LIB',
             Type::I_STRING,
-            new \Tphp\Ast\expr\StrLit($root . '/lib'),
+            new \Tphp\Ast\expr\StrLit($root . $sep . 'lib'),
         );
         $this->consts['TPHP_USE'] = new ConstSymbol(
             'TPHP_USE',
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit($use),
         );
-        // 路径分隔符恒为 /：与上方路径常量同风格（PHP 生态约定），
-        // 不用平台原生 \——否则与 C:/... 风格的路径拼接会分隔符混用
+        // 路径分隔符：平台特定——POSIX 上为 /，Windows 上为 \
         $this->consts['PATH_SEP'] = new ConstSymbol(
             'PATH_SEP',
             Type::I_STRING,
-            new \Tphp\Ast\expr\StrLit('/'),
+            new \Tphp\Ast\expr\StrLit($sep),
         );
     }
 
