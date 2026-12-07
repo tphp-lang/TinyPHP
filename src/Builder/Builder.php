@@ -57,8 +57,11 @@ final class Builder
             $sources[$idx] = $src;
         }
 
+        // TPHP_USE（规范 07 章）= 入口文件（含 function main）所在目录；无入口时取首个输入
+        $entryInput = $this->pref->inputs[$entryIndex ?? 0];
+        $entryReal = realpath($entryInput) ?: $entryInput;
         $errors = new Errors();
-        $table = new Table();
+        $table = new Table(dirname($entryReal));
         $parser = new Parser($errors);
 
         // 解析顺序：CLI 辅助文件 → 入口（含全局 function main）最后

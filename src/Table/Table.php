@@ -92,7 +92,11 @@ final class Table
     /** @var array<string, int> fn 类型实例缓存：签名键 → 实例码 */
     private array $fnCache = [];
 
-    public function __construct()
+    /**
+     * @param string $useDir 入口文件所在目录（TPHP_USE，规范 07 章）；
+     *                       空则回退编译时工作目录
+     */
+    public function __construct(private readonly string $useDir = '')
     {
         foreach (Type::BUILTIN_NAMES as $code => $name) {
             $this->registerBuiltin($code, $name);
@@ -119,7 +123,7 @@ final class Table
         // 路径常量：按编译平台解析（Windows 盘符即平台差异），分隔符统一为 /——
         // 与 Install\Paths::root() 既有约定一致，避免盘符路径与 / 拼接时分隔符混用
         $root = \Tphp\Install\Paths::root();
-        $use = str_replace('\\', '/', getcwd() ?: '.'); // TPHP_USE = 编译时工作目录
+        $use = str_replace('\\', '/', $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));
         $this->consts['TPHP_ROOT'] = new ConstSymbol(
             'TPHP_ROOT',
             Type::I_STRING,

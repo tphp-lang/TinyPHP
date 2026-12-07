@@ -1,4 +1,4 @@
-// 规范 07 章：预定义路径常量（值随编译平台/目录变化，做平台无关断言）
+// 规范 07 章：预定义路径常量（值随编译平台/入口位置变化，做平台无关断言）
 // expect:
 // true
 // true
@@ -8,5 +8,5 @@ function main(): void
 {
     println(TPHP_ROOT->length() > 0);                                   // 根目录非空
     println(TPHP_LIB->substr(TPHP_LIB->length() - 3, 3) == "lib");      // LIB 以 lib 结尾（ROOT + /lib）
-    println(TPHP_USE->length() > 0);                                    // 用户开发目录非空
+    println(TPHP_USE->substr(TPHP_USE->length() - 5, 5) == "cases");    // 入口文件所在目录（tests/cases）
 }
