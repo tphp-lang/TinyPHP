@@ -1,8 +1,11 @@
 // Json 内建库：struct 单态 decode（架构行为，见 doc/ops/compiler.md）
+// 含 >23B 堆串字段与字符串数组——覆盖 string RC 的 fill/push 平衡（leaks=0）
 // expect:
 // Tiny
 // 1
 // true
+// tag-alpha-0123456789-abcdefghijklmnop
+// note-xyz-9876543210-zyxwvutsrqponmlkj
 
 use Json;
 
@@ -11,13 +14,22 @@ struct User
     public string $name;
     public int[] $ver;
     public bool $ok;
+    public string[] $tags;
+    public ?string $note;
 }
 
 function main(): void
 {
-    $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";
+    $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true,"
+        + "\"tags\":[\"tag-alpha-0123456789-abcdefghijklmnop\",\"tag-beta-0123456789-qrstuvwxyz012345\"],"
+        + "\"note\":\"note-xyz-9876543210-zyxwvutsrqponmlkj\"}";
     $doc:User = Json::decode($str) or { error(ERR); };
     println($doc->name);
     println($doc->ver[0]);
     println($doc->ok);
+    println($doc->tags[0]);
+    $n = $doc->note;
+    if ($n != null) {
+        println($n);
+    }
 }

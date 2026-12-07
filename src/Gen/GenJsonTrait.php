@@ -456,7 +456,15 @@ trait GenJsonTrait
             $this->w('tphp_arr_push_arr(' . $a . ', ' . $sv . '); tphp_arr_unref(' . $sv . ');');
             return;
         }
-        // 标量/字符串：pushCall 分发（string 无 RC，字节拷贝即拥有）
+        if ($elem === Type::I_STRING) {
+            // 堆串引用计数（R4）：push_str 让数组持自己的引用，fresh 临时随后放掉——
+            // 与 Gen 的 hoist → push → unref 形态一致（SSO/字面量免计，长串 slot 计数）
+            $sv = $this->tmp('ss');
+            $this->w('String ' . $sv . ' = ' . $this->jsonScalarRead($elem, $e) . ';');
+            $this->w('tphp_arr_push_str(' . $a . ', ' . $sv . '); tphp_str_unref(' . $sv . ');');
+            return;
+        }
+        // 其余标量无 RC：pushCall 分发
         $this->w($this->pushCall($a, $elem, $this->jsonScalarRead($elem, $e), null) . ';');
     }
 

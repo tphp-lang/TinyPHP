@@ -357,14 +357,23 @@ trait GenExprTrait
     private function genBinary(BinaryExpr $e): string
     {
         $op = $e->op;
-        $l = $this->genExpr($e->left);
-        // in/!in 容器是新鲜堆值产生式（如字面量数组）：hoist 入临时、语句尾释放，否则泄漏
-        $r = (($op === TokenKind::KwIn || $op === TokenKind::NotIn)
-            && $this->isFreshProducer($e->right) && $this->isHeapType($e->right->type))
-            ? $this->rcHoist($e->right)
-            : $this->genExpr($e->right);
         $lt = $e->left->type;
         $rt = $e->right->type;
+        // 新鲜堆值操作数入临时、语句尾释放：string 拼接/比较与 in 都只借用不消费，
+        // 否则 (a+b)+c 链式与 f()+$x 的中间堆串泄漏（&&/|| 短路不在列——右侧不得先行求值）
+        $rcOps = [
+            TokenKind::Plus, TokenKind::EqEq, TokenKind::NotEq,
+            TokenKind::Lt, TokenKind::Gt, TokenKind::LtEq, TokenKind::GtEq,
+            TokenKind::KwIn, TokenKind::NotIn,
+        ];
+        $hoist = in_array($op, $rcOps, true);
+        $l = ($hoist && $this->isFreshProducer($e->left) && $this->isHeapType($lt))
+            ? $this->rcHoist($e->left)
+            : $this->genExpr($e->left);
+        // in/!in 容器是新鲜堆值产生式（如字面量数组）：hoist 入临时、语句尾释放，否则泄漏
+        $r = ($hoist && $this->isFreshProducer($e->right) && $this->isHeapType($rt))
+            ? $this->rcHoist($e->right)
+            : $this->genExpr($e->right);
 
         switch ($op) {
             case TokenKind::Slash:
