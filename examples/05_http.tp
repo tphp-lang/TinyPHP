@@ -1,0 +1,80 @@
+
+// Http 扩展：Web 服务器 / 路由 / Request / Response
+// 起服务 → 回环客户端逐项演示 → $w 离开作用域析构停服
+
+use Http\Web;
+use Http\Request;
+use Http\Response;
+use Http\ResponseInfo;
+use function Http\C_mg_connect_client;
+use function Http\C_mg_get_response;
+use function Http\C_mg_get_response_info;
+use function Http\C_mg_write;
+use function Http\C_mg_read;
+use function Http\C_mg_close_connection;
+
+// 客户端回环请求：发原始请求串 → 收状态码与响应体，封装成 Response 返回
+function fetch(int $port, string $req): Response
+{
+    $err = cAlloc(256);
+    $cli = C_mg_connect_client(cStr("127.0.0.1"), $port, 0, $err, 256);
+    if ($cli == null) {
+        cFree($err);
+        error("connect failed");
+    }
+    C_mg_write($cli, cStr($req), $req->length());
+    C_mg_get_response($cli, $err, 256, 5000);
+    $ri = *(&ResponseInfo)C_mg_get_response_info($cli);
+    $buf = cAlloc(4096); // 零初始化 → 读后 NUL 结尾
+    $n = C_mg_read($cli, $buf, 4096);
+    $body = "";
+    if ($n > 0) {
+        $body = strFromC($buf);
+    }
+    cFree($buf);
+    C_mg_close_connection($cli);
+    cFree($err);
+    return new Response($ri->status_code, $body);
+}
+
+function main(): void
+{
+    $w = new Web(18925); // 端口 18925，其余默认（根目录/线程/超时/请求上限/日志）
+    // 链式注册多条路由（route 返回 self）
+    $w->route("/", function (Request $req): Response {
+        return new Response(200, "home " + $req->uri()); // uri() = 路径
+    })->route("/hello", function (Request $req): Response {
+        return new Response(200, "hi " + $req->query()); // query() = ? 后查询串
+    })->route("/echo", function (Request $req): Response {
+        return new Response(200, $req->method() + " " + $req->body()); // method()/body()
+    })->route("/fail", function (Request $req): Response {
+        return new Response(500, "{\"err\":1}", "application/json"); // 自定义状态/类型
+    })->route("/gone", function (Request $req): Response {
+        return new Response(404, "this route is gone"); // handler 主动回 404
+    });
+    $w->run();
+
+    println("civetweb " + $w->version()); // 版本号
+
+    $r1 = fetch(18925, "GET / HTTP/1.1\r\nHost: t\r\n\r\n");
+    println("GET /       -> " + strval($r1->status) + " " + $r1->body);
+
+    $r2 = fetch(18925, "GET /hello?name=tphp HTTP/1.1\r\nHost: t\r\n\r\n");
+    println("GET /hello  -> " + strval($r2->status) + " " + $r2->body);
+
+    $r3 = fetch(18925, "POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\nhello");
+    println("POST /echo  -> " + strval($r3->status) + " " + $r3->body);
+
+    $r4 = fetch(18925, "GET /fail HTTP/1.1\r\nHost: t\r\n\r\n");
+    println("GET /fail   -> " + strval($r4->status) + " " + $r4->body);
+
+    // handler 主动返回 404（状态行 Not Found 由分发器拼）
+    $r5 = fetch(18925, "GET /gone HTTP/1.1\r\nHost: t\r\n\r\n");
+    println("GET /gone   -> " + strval($r5->status) + " " + $r5->body);
+
+    // 未命中路由 → 分发器返回 0 → civetweb 落回静态/404
+    $r6 = fetch(18925, "GET /nope HTTP/1.1\r\nHost: t\r\n\r\n");
+    println("GET /nope   -> " + strval($r6->status));
+
+    // $w 离开作用域 → __destruct：mg_stop + mg_exit_library + 路由表归零
+}
