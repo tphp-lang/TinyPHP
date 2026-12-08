@@ -21,3 +21,4 @@ namespace Http;
 }
 
 extern fn C_mg_init_library(u32 $features): u32;
+extern fn C_mg_exit_library(): u32;

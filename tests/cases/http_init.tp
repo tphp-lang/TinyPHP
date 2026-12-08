@@ -1,0 +1,16 @@
+// Http 库 c.tp 功能对接：civetweb payload 参编（-I 头/-DNO_SSL/平台库/#flag 源）
+// + extern 直调（加载时同目录 Web.tp 一并编译）
+// expect:
+// true
+// true
+
+use function Http\C_mg_init_library;
+use function Http\C_mg_exit_library;
+
+function main(): void
+{
+    $r = C_mg_init_library((u32)0); // MG_FEATURES_DEFAULT = 0 → 返回已初始化特性集 0（成功）
+    println($r == 0);
+    $e = C_mg_exit_library();            // civetweb 源码语义：完成反初始化返回 1，未初始化返回 0
+    println($e == 1);
+}
