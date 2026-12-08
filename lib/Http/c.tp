@@ -4,6 +4,7 @@ namespace Http;
 // {TPHP_LIB} 占位符在编译期替换为安装 lib 根绝对路径（规范 18 章 §4）
 #flag -I{TPHP_LIB}/Http/civetweb/include;
 #flag "civetweb/src/civetweb.c";
+#flag "http_opt.c";
 
 #include "civetweb.h";
 
@@ -22,3 +23,42 @@ namespace Http;
 
 extern fn C_mg_init_library(u32 $features): u32;
 extern fn C_mg_exit_library(): u32;
+
+// ---- 服务器生命周期（callbacks/user_data/options 可传 null；options 经 http_opt.c 构造） ----
+extern fn C_mg_start(?voidptr $callbacks, ?voidptr $user_data, ?voidptr $options): ?voidptr;
+extern fn C_mg_stop(voidptr $ctx): void;
+
+// ---- 请求处理器注册：handler 走 cfun（TPHP 侧传零捕获闭包，规范 18 章 §3） ----
+extern fn C_mg_set_request_handler(voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
+
+// ---- 请求侧访问（连接与请求信息） ----
+extern fn C_mg_get_request_info(voidptr $conn): voidptr;
+extern fn C_mg_get_header(voidptr $conn, voidptr $name): ?voidptr;
+extern fn C_mg_write(voidptr $conn, voidptr $buf, int $len): int;
+extern fn C_mg_read(voidptr $conn, voidptr $buf, int $len): int;
+
+// ---- 客户端（出站请求/自测回环） ----
+extern fn C_mg_connect_client(voidptr $host, int $port, int $use_ssl, voidptr $errbuf, int $errlen): ?voidptr;
+extern fn C_mg_get_response(voidptr $conn, voidptr $errbuf, int $errlen, int $timeout): int;
+extern fn C_mg_get_response_info(voidptr $conn): voidptr;
+extern fn C_mg_close_connection(voidptr $conn): void;
+
+// ---- 工具 ----
+extern fn C_mg_version(): ?voidptr;
+
+// ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 4 对；未用对传 null） ----
+extern fn C_tphp_http_options(?voidptr $k1, ?voidptr $v1, ?voidptr $k2, ?voidptr $v2, ?voidptr $k3, ?voidptr $v3, ?voidptr $k4, ?voidptr $v4): ?voidptr;
+extern fn C_tphp_http_options_free(?voidptr $o): void;
+
+// ---- C 结构体镜像（规范 18 章 §5：字段顺序/类型/对齐与 civetweb.h 一致，由用户保证；
+// 只声明所需前缀字段——request_info 的 char[48]/头数组在后方，前缀指针字段偏移不受影响） ----
+struct RequestInfo
+{
+    public voidptr $request_method;
+    public voidptr $request_uri;
+}
+
+struct ResponseInfo
+{
+    public int $status_code;
+}

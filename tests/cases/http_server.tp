@@ -1,0 +1,84 @@
+// 规范 18 章：Http 服务器回环——mg_start + cfun 请求处理器（零捕获闭包）+
+// 结构体镜像读请求/响应 + 客户端收发（civetweb payload + http_opt.c options 数组）
+// expect:
+// true
+// true
+// true
+// true
+// true
+
+use Http\RequestInfo;
+use Http\ResponseInfo;
+use function Http\C_mg_init_library;
+use function Http\C_mg_exit_library;
+use function Http\C_mg_start;
+use function Http\C_mg_stop;
+use function Http\C_mg_set_request_handler;
+use function Http\C_mg_get_request_info;
+use function Http\C_mg_get_response_info;
+use function Http\C_mg_write;
+use function Http\C_mg_read;
+use function Http\C_mg_connect_client;
+use function Http\C_mg_get_response;
+use function Http\C_mg_close_connection;
+use function Http\C_mg_version;
+use function Http\C_tphp_http_options;
+use function Http\C_tphp_http_options_free;
+
+function main(): void
+{
+    println(C_mg_version() != null);          // civetweb 已链接（版本串非空）
+    println(C_mg_init_library((u32)0) == 0);  // MG_FEATURES_DEFAULT = 0 → 返回 0 成功
+
+    // 监听回环端口；options 数组经 http_opt.c 构造（NULL 终止 key/value 对）
+    $opts = C_tphp_http_options(
+        cStr("listening_ports"), cStr("127.0.0.1:18923"),
+        cStr("num_threads"), cStr("4"),
+        null, null, null, null
+    );
+    $ctx = C_mg_start(null, null, $opts);
+    C_tphp_http_options_free($opts);
+    if ($ctx == null) {
+        error("mg_start failed");
+    }
+
+    // cfun 处理器 = 零捕获闭包（规范 18 章 §3）：读请求信息镜像 → 回写固定响应
+    C_mg_set_request_handler($ctx, cStr("/hello"), function (voidptr $conn, voidptr $cb): int {
+        $ri = *(&RequestInfo)C_mg_get_request_info($conn); // 指针强转 + 解引用 → 镜像结构体值
+        $body = "uri=" + strFromC($ri->request_uri);
+        $resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
+            + strval($body->length()) + "\r\n\r\n" + $body;
+        C_mg_write($conn, cStr($resp), $resp->length());
+        return 200;
+    }, null);
+
+    $err = cAlloc(256);
+    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18923, 0, $err, 256);
+    if ($cli == null) {
+        $msg = strFromC($err);
+        cFree($err);
+        error("mg_connect_client failed: " + $msg);
+    }
+    $req = "GET /hello HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    C_mg_write($cli, cStr($req), $req->length());
+    $gr = C_mg_get_response($cli, $err, 256, 5000);
+    $st = -1;
+    if ($gr >= 0) {
+        $ri2 = *(&ResponseInfo)C_mg_get_response_info($cli); // 解引用取镜像结构体值
+        $st = $ri2->status_code;
+    }
+    println($st == 200); // 客户端收到 200
+
+    $buf = cAlloc(64); // 零初始化 → 响应体后随 NUL
+    $n = C_mg_read($cli, $buf, 64);
+    $got = "";
+    if ($n > 0) {
+        $got = strFromC($buf);
+    }
+    println($got == "uri=/hello"); // 请求信息镜像读出 request_uri
+    cFree($buf);
+    C_mg_close_connection($cli);
+    C_mg_stop($ctx);
+    cFree($err);
+    println(C_mg_exit_library() == 1);
+}
