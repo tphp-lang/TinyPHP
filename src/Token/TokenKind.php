@@ -160,6 +160,7 @@ enum TokenKind
             self::KwU8, self::KwU16, self::KwU32, self::KwU64, self::KwF32, self::KwF64,
             self::KwBool, self::KwString, self::KwVoid, self::KwVoidptr, self::KwCfun, self::KwNull,
             self::Ident,
+            self::KwFn,   // fn(T): T 类型起始（属性/结构体字段的函数类型，规范 04 章）
             self::Amp => true,   // &T 指针类型起始（规范 18 章）
             default => false,
         };

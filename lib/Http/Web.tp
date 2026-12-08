@@ -1,5 +1,150 @@
 namespace Http;
 
-function initLibary(u32 $f): u32 {
-    return C_mg_init_library($f);
+// 路由表条目（静态表存放：cfun 分发闭包无法捕获实例，经 Web::dispatch 静态访问；
+// 字段名不用 fn——fn 是关键字）
+struct Route {
+    public string $path;
+    public fn(Request):Response $handler;
+}
+
+class Web {
+
+    // 注意：无 ctx 属性——规范 18 章 §6 指针只能活在局部变量，不入属性；
+    // mg_context 移交 C 侧全局（http_opt.c 的 ctx_set/get）
+    private static ?Route[] $routes = null;  // 路由表（路径 → 处理器）
+
+    public function __construct(
+        public int $port = 8080, // 端口
+        public string $root = ".", // 根目录
+        public int $thread = 50, // 最大线程数
+        public int $timeout = 30, // 超时秒数
+        public int $request_max_size = 65536, // 请求体大小（civetweb max_request_size 统管请求/上传）
+        public ?string $error_log_file = null, // 错误日志文件
+        public ?string $access_log_file = null, // 访问日志文件
+    ) {
+
+    }
+
+    /**
+     * 获取版本号
+     * @return string 版本号
+     */
+    public function version(): string {
+        return strFromC(C_mg_version());
+    }
+
+    /**
+     * 注册路由：路径 → 处理器（链式：return $this）
+     * @param string $path 精确路径（如 /hello；/ 为兜底，未命中落回静态文件/404）
+     * @param fn(Request):Response $handler 处理器（普通闭包，可捕获）
+     * @return self
+     */
+    public function route(string $path, fn(Request):Response $handler): self {
+        $routes = self::$routes;
+        if ($routes != null) {
+            $routes->push(Route{path: $path, handler: $handler});
+        } else {
+            $fresh:Route[] = [];
+            $fresh->push(Route{path: $path, handler: $handler});
+            self::$routes = $fresh;
+        }
+        return $this;
+    }
+
+    /**
+     * 启动服务（非阻塞：工作线程常驻；作用域结束析构停止）
+     */
+    public function run(): void {
+        C_mg_init_library((u32)0);
+        $port = strval($this->port);
+        $threads = strval($this->thread);
+        $timeout = strval($this->timeout * 1000); // 秒 → 毫秒
+        $rmax = strval($this->request_max_size);
+        // 可选日志：未设置时 key 传 null（http_opt.c 跳过该对）
+        $ek:?voidptr = null;
+        $ev:?voidptr = null;
+        $ak:?voidptr = null;
+        $av:?voidptr = null;
+        $elog = $this->error_log_file;
+        $alog = $this->access_log_file;
+        if ($elog != null) {
+            $ek = cStr("error_log_file");
+            $ev = cStr($elog);
+        }
+        if ($alog != null) {
+            $ak = cStr("access_log_file");
+            $av = cStr($alog);
+        }
+        $opts = C_tphp_http_options(
+            cStr("listening_ports"), cStr($port),
+            cStr("document_root"), cStr($this->root),
+            cStr("num_threads"), cStr($threads),
+            cStr("request_timeout_ms"), cStr($timeout),
+            cStr("max_request_size"), cStr($rmax),
+            cStr("enable_keep_alive"), cStr("yes"),
+            $ek, $ev,
+            $ak, $av
+        );
+        $ctx = C_mg_start(null, null, $opts);
+        C_tphp_http_options_free($opts);
+        if ($ctx == null) {
+            error("Http\\Web: mg_start failed");
+        }
+        // 上下文移交 C 侧全局（§6：TPHP 侧指针只活在局部）
+        C_tphp_http_ctx_set($ctx);
+        // 兜底分发器（零捕获 cfun 闭包，规范 18 章 §3）：未命中返回 0 → 落回静态文件/404
+        C_mg_set_request_handler($ctx, cStr("/"), function (voidptr $conn, voidptr $cb): int {
+            return Web::dispatch($conn);
+        }, null);
+    }
+
+    /**
+     * 请求分发（civetweb 工作线程回调入口）：查静态路由表 → 构造 Request → 调处理器 → 写响应
+     * @param voidptr $conn civetweb 连接（借用，不入属性——18 章 §6 借用规则）
+     * @return int 处理状态码；0 = 未命中（civetweb 落回静态/404）
+     */
+    public static function dispatch(voidptr $conn): int {
+        $routes = self::$routes;
+        if ($routes != null) {
+            $ri = *(&RequestInfo)C_mg_get_request_info($conn); // 指针强转 + 解引用 → 镜像结构体值
+            $uri = strFromC($ri->request_uri);
+            for ($i = 0; $i < $routes->length(); $i++) {
+                $r = $routes[$i];
+                if ($r->path == $uri) {
+                    $m = strFromC($ri->request_method);
+                    $q = $ri->query_string != null ? strFromC($ri->query_string) : "";
+                    $buf = cAlloc(65536); // 零初始化 → 读后 NUL 结尾
+                    $n = C_mg_read($conn, $buf, 65536);
+                    $body = $n > 0 ? strFromC($buf) : "";
+                    cFree($buf);
+                    $handler = $r->handler;
+                    $resp = $handler(new Request($m, $uri, $q, $body));
+                    $text = "OK";
+                    if ($resp->status == 404) {
+                        $text = "Not Found";
+                    } elseif ($resp->status == 500) {
+                        $text = "Internal Server Error";
+                    }
+                    $head = "HTTP/1.1 " + strval($resp->status) + " " + $text
+                        + "\r\nContent-Type: " + $resp->content_type
+                        + "\r\nContent-Length: " + strval($resp->body->length())
+                        + "\r\n\r\n";
+                    $full = $head + $resp->body;
+                    C_mg_write($conn, cStr($full), $full->length());
+                    return $resp->status;
+                }
+            }
+        }
+        return 0;
+    }
+
+    public function __destruct(): void {
+        $ctx = C_tphp_http_ctx_get();
+        if ($ctx != null) {
+            C_mg_stop($ctx);
+            C_tphp_http_ctx_set(null);
+            C_mg_exit_library();
+        }
+        self::$routes = null; // 放掉路由表持有的闭包（进程退出前归零）
+    }
 }

@@ -703,7 +703,8 @@ trait GenExprTrait
         $this->w($this->cType($subjT) . ' ' . $mv . ' = ' . $subjText . ';');
         $this->rcDeclareLocal($mv, $subjT);
         if ($this->isHeapType($subjT)
-            && ($e->subject instanceof VarExpr || $e->subject instanceof PropFetch || $e->subject instanceof IndexExpr)) {
+            && ($e->subject instanceof VarExpr || $e->subject instanceof PropFetch || $e->subject instanceof IndexExpr
+                || $e->subject instanceof StaticProp)) {
             $this->rcRefStmt($mv, $subjT); // 借用初始化：临时需要自己的引用
         }
 
@@ -1273,7 +1274,7 @@ trait GenExprTrait
                 return $this->rcAssignText($lv, $e->type, $value, $fresh) . ';';
             }
             $borrowed = !$fresh && ($e->value instanceof VarExpr || $e->value instanceof PropFetch
-                || $e->value instanceof IndexExpr);
+                || $e->value instanceof IndexExpr || $e->value instanceof StaticProp);
             // 简单变量 + 尚未声明（推断声明的降级路径）：语句表达式内声明
             // （捕获/盒子等重映射左值不走声明路径）
             if ($target instanceof VarExpr && $lv === Names::localVar($target->name)

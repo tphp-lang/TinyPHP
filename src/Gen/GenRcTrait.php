@@ -314,6 +314,7 @@ trait GenRcTrait
         if ($this->table->isNullable($t) && $this->table->nullableElemOf($t) === Type::I_STRING) {
             return 'tphp_opt_str_ref(' . $c . ')';
         }
+        $t = $this->derefNullable($t);
         if ($t === Type::I_STRING) {
             return 'tphp_str_ref(' . $c . ')'; // 按值 API：左值/右值通吃
         }

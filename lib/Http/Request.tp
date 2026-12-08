@@ -1,0 +1,44 @@
+namespace Http;
+
+class Request {
+
+    public function __construct(
+        private string $method,   // 请求方法（GET/POST/…，构造时从连接拷出）
+        private string $uri,       // 请求路径（URL-decoded，如 /hello）
+        private string $query,     // 查询串（? 之后不含 ?，无则空串）
+        private string $body,      // 请求体（构造时一次性读入，无体为空串）
+    ) {
+    }
+
+    /**
+     * 获取请求方法
+     * @return string 如 GET、POST
+     */
+    public function method(): string {
+        return $this->method;
+    }
+
+    /**
+     * 获取请求路径
+     * @return string URL-decoded 路径
+     */
+    public function uri(): string {
+        return $this->uri;
+    }
+
+    /**
+     * 获取查询串
+     * @return string ? 之后的原始串（无查询时为空串）
+     */
+    public function query(): string {
+        return $this->query;
+    }
+
+    /**
+     * 获取请求体
+     * @return string 构造时读入的完整请求体（无体为空串）
+     */
+    public function body(): string {
+        return $this->body;
+    }
+}

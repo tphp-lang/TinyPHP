@@ -1,0 +1,62 @@
+// 规范 18 章 + Http 库封装：Web/Request/Response——路由注册、静态分发表、
+// 零捕获 cfun 分发闭包、回环断言（命中路由 / 未命中落回 404）
+// expect:
+// true
+// true
+// true
+// true
+
+use Http\Web;
+use Http\Request;
+use Http\Response;
+use Http\ResponseInfo;
+use function Http\C_mg_connect_client;
+use function Http\C_mg_get_response;
+use function Http\C_mg_get_response_info;
+use function Http\C_mg_write;
+use function Http\C_mg_read;
+use function Http\C_mg_close_connection;
+
+function main(): void
+{
+    $w = new Web(18924);
+    $w->route("/", function (Request $req): Response {
+        return new Response(200, "home:" + $req->method() + " " + $req->uri());
+    });
+    $w->run();
+    println($w->version()->length() > 0); // civetweb 版本串非空
+
+    $err = cAlloc(256);
+    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18924, 0, $err, 256);
+    if ($cli == null) {
+        $msg = strFromC($err);
+        cFree($err);
+        error("connect failed: " + $msg);
+    }
+
+    // 命中路由 → 处理器回写
+    $req = "GET / HTTP/1.1\r\nHost: t\r\n\r\n";
+    C_mg_write($cli, cStr($req), $req->length());
+    C_mg_get_response($cli, $err, 256, 5000);
+    $ri = *(&ResponseInfo)C_mg_get_response_info($cli);
+    println($ri->status_code == 200);
+    $buf = cAlloc(128);
+    $n = C_mg_read($cli, $buf, 128);
+    $got = "";
+    if ($n > 0) {
+        $got = strFromC($buf);
+    }
+    println($got == "home:GET /");
+
+    // 未命中路由 → 分发器返回 0 → civetweb 落回静态/404
+    $req2 = "GET /nope HTTP/1.1\r\nHost: t\r\n\r\n";
+    C_mg_write($cli, cStr($req2), $req2->length());
+    C_mg_get_response($cli, $err, 256, 5000);
+    $ri2 = *(&ResponseInfo)C_mg_get_response_info($cli);
+    println($ri2->status_code == 404);
+
+    cFree($buf);
+    C_mg_close_connection($cli);
+    cFree($err);
+    // $w 离开作用域 → __destruct：mg_stop + mg_exit_library + 路由表归零
+}

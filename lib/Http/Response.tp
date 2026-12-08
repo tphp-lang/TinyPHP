@@ -1,0 +1,11 @@
+namespace Http;
+
+class Response {
+
+    public function __construct(
+        public int $status = 200,                            // 状态码
+        public string $body = "",                            // 响应体
+        public string $content_type = "text/plain; charset=utf-8", // Content-Type
+    ) {
+    }
+}

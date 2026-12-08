@@ -7,6 +7,7 @@ namespace Http;
 #flag "http_opt.c";
 
 #include "civetweb.h";
+#include "Http/http_opt.h"; // 相对 lib/ 根（-I{TPHP_LIB}）：http_opt.c 的原型
 
 // civetweb 编译期裁剪：不接 TLS 后端（OpenSSL/MbedTLS/GnuTLS 均不引入）
 #flag -DNO_SSL;
@@ -29,7 +30,7 @@ extern fn C_mg_start(?voidptr $callbacks, ?voidptr $user_data, ?voidptr $options
 extern fn C_mg_stop(voidptr $ctx): void;
 
 // ---- 请求处理器注册：handler 走 cfun（TPHP 侧传零捕获闭包，规范 18 章 §3） ----
-extern fn C_mg_set_request_handler(voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
+extern fn C_mg_set_request_handler(?voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
 
 // ---- 请求侧访问（连接与请求信息） ----
 extern fn C_mg_get_request_info(voidptr $conn): voidptr;
@@ -46,16 +47,25 @@ extern fn C_mg_close_connection(voidptr $conn): void;
 // ---- 工具 ----
 extern fn C_mg_version(): ?voidptr;
 
-// ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 4 对；未用对传 null） ----
-extern fn C_tphp_http_options(?voidptr $k1, ?voidptr $v1, ?voidptr $k2, ?voidptr $v2, ?voidptr $k3, ?voidptr $v3, ?voidptr $k4, ?voidptr $v4): ?voidptr;
+// ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 8 对；key 为 null 的对跳过） ----
+extern fn C_tphp_http_options(?voidptr $k1, ?voidptr $v1, ?voidptr $k2, ?voidptr $v2, ?voidptr $k3, ?voidptr $v3, ?voidptr $k4, ?voidptr $v4, ?voidptr $k5, ?voidptr $v5, ?voidptr $k6, ?voidptr $v6, ?voidptr $k7, ?voidptr $v7, ?voidptr $k8, ?voidptr $v8): ?voidptr;
 extern fn C_tphp_http_options_free(?voidptr $o): void;
+
+// ---- 服务器上下文的 C 侧持有（18 章 §6：指针不入 TPHP 属性） ----
+extern fn C_tphp_http_ctx_set(?voidptr $ctx): void;
+extern fn C_tphp_http_ctx_get(): ?voidptr;
 
 // ---- C 结构体镜像（规范 18 章 §5：字段顺序/类型/对齐与 civetweb.h 一致，由用户保证；
 // 只声明所需前缀字段——request_info 的 char[48]/头数组在后方，前缀指针字段偏移不受影响） ----
 struct RequestInfo
 {
-    public voidptr $request_method;
-    public voidptr $request_uri;
+    public ?voidptr $request_method;
+    public ?voidptr $request_uri;
+    public ?voidptr $local_uri_raw;
+    public ?voidptr $local_uri;
+    public ?voidptr $http_version;
+    public ?voidptr $query_string;
+    public ?voidptr $remote_user;
 }
 
 struct ResponseInfo

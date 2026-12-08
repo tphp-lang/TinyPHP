@@ -11,6 +11,7 @@ use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\IndexExpr;
 use Tphp\Ast\expr\PropFetch;
+use Tphp\Ast\expr\StaticProp;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\expr\NullLit;
 use Tphp\Ast\stmt\BlockStmt;
@@ -50,6 +51,9 @@ trait GenStmtTrait
             }
             if ($s->expr instanceof AssignExpr) {
                 $this->genAssignStmt($s->expr); // 顶层赋值：支持推断声明落 C
+            } elseif ($this->isFreshProducer($s->expr) && $this->isHeapType($s->expr->type)) {
+                // 语句位丢弃堆值产生式（如链式调用返回 self）：求值即持有，语句尾释放未转移的持有
+                $this->rcHoist($s->expr);
             } else {
                 $this->w($this->genExpr($s->expr) . ';');
             }
@@ -180,7 +184,7 @@ trait GenStmtTrait
             $this->rcDeclareLocal($lv, $e->type);
             if ($this->isHeapType($e->type)
                 && ($e->value instanceof \Tphp\Ast\expr\VarExpr || $e->value instanceof PropFetch
-                    || $e->value instanceof IndexExpr)) {
+                    || $e->value instanceof IndexExpr || $e->value instanceof StaticProp)) {
                 $this->rcRefStmt($lv, $e->type); // 借用初始化：变量需要自己的引用
             }
             $this->rcStmtEnd();
@@ -242,7 +246,7 @@ trait GenStmtTrait
         if ($s->init !== null && $this->isHeapType($type)
             && !$freshBox
             && ($s->init instanceof \Tphp\Ast\expr\VarExpr || $s->init instanceof PropFetch
-                || $s->init instanceof IndexExpr)) {
+                || $s->init instanceof IndexExpr || $s->init instanceof StaticProp)) {
             $this->rcRefStmt($name, $type);
         }
     }
@@ -287,8 +291,9 @@ trait GenStmtTrait
             // 返回局部变量：所有权转移给调用方（作用域清理跳过）
             $this->rcScopeTake(Names::localVar($s->expr->name));
         } elseif ($heap && !($s->expr instanceof NullLit)
-            && ($s->expr instanceof PropFetch || $s->expr instanceof IndexExpr)) {
-            // 返回借用（字段/元素）：调用方需要自己的引用
+            && ($s->expr instanceof PropFetch || $s->expr instanceof IndexExpr
+                || $s->expr instanceof StaticProp)) {
+            // 返回借用（字段/元素/静态属性）：调用方需要自己的引用
             $this->rcRefStmt($text, $s->expr->type);
         } elseif ($heap && $s->expr instanceof \Tphp\Ast\expr\ThisExpr) {
             // 返回 $this（: self 链式）：借用 incref——调用方持有自己的引用
@@ -438,7 +443,8 @@ trait GenStmtTrait
         $this->w($this->cType($arrT) . ' ' . $at . ' = ' . $subjText . ';');
         $this->rcDeclareLocal($at, $arrT);
         if ($this->isHeapType($arrT)
-            && ($subject instanceof VarExpr || $subject instanceof PropFetch || $subject instanceof IndexExpr)) {
+            && ($subject instanceof VarExpr || $subject instanceof PropFetch || $subject instanceof IndexExpr
+                || $subject instanceof StaticProp)) {
             $this->rcRefStmt($at, $arrT);
         }
         $this->w('for (int32_t ' . $it . ' = 0; ' . $it . ' < ' . $at . '->length; ' . $it . '++) {');

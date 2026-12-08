@@ -30,10 +30,12 @@ function main(): void
     println(C_mg_version() != null);          // civetweb 已链接（版本串非空）
     println(C_mg_init_library((u32)0) == 0);  // MG_FEATURES_DEFAULT = 0 → 返回 0 成功
 
-    // 监听回环端口；options 数组经 http_opt.c 构造（NULL 终止 key/value 对）
+    // 监听回环端口；options 数组经 http_opt.c 构造（NULL 终止 key/value 对，未用对传 null）
     $opts = C_tphp_http_options(
         cStr("listening_ports"), cStr("127.0.0.1:18923"),
         cStr("num_threads"), cStr("4"),
+        null, null, null, null,
+        null, null, null, null,
         null, null, null, null
     );
     $ctx = C_mg_start(null, null, $opts);

@@ -332,6 +332,10 @@ trait GenDeclTrait
                 }
                 $global = Names::staticProp($class->name, $prop->name);
                 $init = $prop->hasDefault ? $this->genExpr($prop->default) : $this->zeroValue($prop->type);
+                if ($prop->hasDefault && $this->table->isNullable($prop->type)) {
+                    // 可空值类型默认 null → {false}（NULL 只能给引用型）
+                    $init = $this->nullableWrap($init, $prop->type, $prop->default);
+                }
                 $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ' = ' . $init . ';');
             }
         }
@@ -1225,7 +1229,12 @@ trait GenDeclTrait
                 if ($prop->isStatic || !$prop->hasDefault) {
                     continue;
                 }
-                $this->w('self->' . Names::localVar($prop->name) . ' = ' . $this->genExpr($prop->default) . ';');
+                $init = $this->genExpr($prop->default);
+                // 可空值类型（?string 等 tag 结构）：null 字面量包成 {false}——NULL 只能给引用型
+                if ($this->table->isNullable($prop->type)) {
+                    $init = $this->nullableWrap($init, $prop->type, $prop->default);
+                }
+                $this->w('self->' . Names::localVar($prop->name) . ' = ' . $init . ';');
             }
         }
     }
