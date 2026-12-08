@@ -18,7 +18,7 @@
 #flag -I{TPHP_USE};
 #include "usehdr.h";
 #include "interop.h";
-#flag "aux.c";
+#flag "auxiliary.c";
 
 extern fn C_cc_mode(): int;
 extern fn C_aux_val(): int;
