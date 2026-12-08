@@ -1,7 +1,9 @@
 /* tphp_http_options —— 构造 mg_start 所需的 NULL 终止 options 数组（最多 8 对）。
- * key 为 NULL 的对跳过（可选项按需省略）；值为 cStr 借用指针：mg_start 解析配置时
- * 会复制进内部存储，本数组返回后即可释放。原始 malloc（不经 cAlloc 统计）。 */
+ * key 为 NULL 或值为空串的对跳过（可选项按需省略——TPHP 侧未设置的字符串选项
+ * 传空串哨兵）；值为 cStr 借用指针：mg_start 解析配置时会复制进内部存储，
+ * 本数组返回后即可释放。原始 malloc（不经 cAlloc 统计）。 */
 #include <stdlib.h>
+#include "civetweb.h"
 
 const char **tphp_http_options(const char *k1, const char *v1,
                                const char *k2, const char *v2,
@@ -20,7 +22,7 @@ const char **tphp_http_options(const char *k1, const char *v1,
         return NULL;
     }
     for (i = 0; i < 16; i += 2) {
-        if (pairs[i] != NULL) {
+        if (pairs[i] != NULL && pairs[i + 1] != NULL && pairs[i + 1][0] != '\0') {
             o[n++] = pairs[i];
             o[n++] = pairs[i + 1];
         }
@@ -32,6 +34,15 @@ const char **tphp_http_options(const char *k1, const char *v1,
 void tphp_http_options_free(const char **o)
 {
     free((void *)o);
+}
+
+/* mg_set_request_handler 适配层：cfun 与 mg_request_handler 二进制兼容
+ * （int 返回 + 两个指针参数），但 C 函数指针类型不同——此处显式转型。 */
+void tphp_http_set_request_handler(void *ctx, const char *uri,
+                                   int (*handler)(void *, void *), void *cbdata)
+{
+    mg_set_request_handler((struct mg_context *)ctx, uri,
+                           (mg_request_handler)handler, cbdata);
 }
 
 /* mg_context 由 C 侧全局持有：规范 18 章 §6——TPHP 侧指针只能活在局部变量，

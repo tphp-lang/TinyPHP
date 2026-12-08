@@ -13,7 +13,7 @@ use function Http\C_mg_init_library;
 use function Http\C_mg_exit_library;
 use function Http\C_mg_start;
 use function Http\C_mg_stop;
-use function Http\C_mg_set_request_handler;
+use function Http\C_tphp_http_set_request_handler;
 use function Http\C_mg_get_request_info;
 use function Http\C_mg_get_response_info;
 use function Http\C_mg_write;
@@ -45,7 +45,8 @@ function main(): void
     }
 
     // cfun 处理器 = 零捕获闭包（规范 18 章 §3）：读请求信息镜像 → 回写固定响应
-    C_mg_set_request_handler($ctx, cStr("/hello"), function (voidptr $conn, voidptr $cb): int {
+    // 经 http_opt.c 适配层注册（cfun 与 mg_request_handler 二进制兼容，C 侧转型）
+    C_tphp_http_set_request_handler($ctx, cStr("/hello"), function (voidptr $conn, voidptr $cb): int {
         $ri = *(&RequestInfo)C_mg_get_request_info($conn); // 指针强转 + 解引用 → 镜像结构体值
         $body = "uri=" + strFromC($ri->request_uri);
         $resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "

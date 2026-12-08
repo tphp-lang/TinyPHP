@@ -6,8 +6,10 @@ namespace Http;
 #flag "civetweb/src/civetweb.c";
 #flag "http_opt.c";
 
+// 自写 C 函数原型：http_opt.c（相对 lib/ 根 -I{TPHP_LIB}）
+// 注意：#include 行不能带行尾注释——会透传进生成的 C，tcc 报 extra tokens 警告
 #include "civetweb.h";
-#include "Http/http_opt.h"; // 相对 lib/ 根（-I{TPHP_LIB}）：http_opt.c 的原型
+#include "Http/http_opt.h";
 
 // civetweb 编译期裁剪：不接 TLS 后端（OpenSSL/MbedTLS/GnuTLS 均不引入）
 #flag -DNO_SSL;
@@ -29,8 +31,10 @@ extern fn C_mg_exit_library(): u32;
 extern fn C_mg_start(?voidptr $callbacks, ?voidptr $user_data, ?voidptr $options): ?voidptr;
 extern fn C_mg_stop(voidptr $ctx): void;
 
-// ---- 请求处理器注册：handler 走 cfun（TPHP 侧传零捕获闭包，规范 18 章 §3） ----
-extern fn C_mg_set_request_handler(?voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
+// ---- 请求处理器注册：经 http_opt.c 适配层（TPHP 的 cfun 与 civetweb 的
+// mg_request_handler 二进制兼容但 C 类型不兼容，C 侧显式转型消除警告）；
+// handler 走 cfun（TPHP 侧传零捕获闭包，规范 18 章 §3） ----
+extern fn C_tphp_http_set_request_handler(?voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
 
 // ---- 请求侧访问（连接与请求信息） ----
 extern fn C_mg_get_request_info(voidptr $conn): voidptr;
@@ -47,7 +51,7 @@ extern fn C_mg_close_connection(voidptr $conn): void;
 // ---- 工具 ----
 extern fn C_mg_version(): ?voidptr;
 
-// ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 8 对；key 为 null 的对跳过） ----
+// ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 8 对；key 为 null 或值为空串的对跳过） ----
 extern fn C_tphp_http_options(?voidptr $k1, ?voidptr $v1, ?voidptr $k2, ?voidptr $v2, ?voidptr $k3, ?voidptr $v3, ?voidptr $k4, ?voidptr $v4, ?voidptr $k5, ?voidptr $v5, ?voidptr $k6, ?voidptr $v6, ?voidptr $k7, ?voidptr $v7, ?voidptr $k8, ?voidptr $v8): ?voidptr;
 extern fn C_tphp_http_options_free(?voidptr $o): void;
 

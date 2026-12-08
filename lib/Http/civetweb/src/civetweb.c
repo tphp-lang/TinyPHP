@@ -5531,7 +5531,9 @@ dlclose(void *handle)
 
 
 #if !defined(NO_CGI)
+#if !defined(SIGKILL) /* tcc/MinGW 头文件已定义，避免 redefined 警告 */
 #define SIGKILL (0)
+#endif
 
 
 static int
