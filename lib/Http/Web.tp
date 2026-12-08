@@ -12,6 +12,7 @@ class Web {
     // 注意：无 ctx 属性——规范 18 章 §6 指针只能活在局部变量，不入属性；
     // mg_context 移交 C 侧全局（http_opt.c 的 ctx_set/get）
     private static ?Route[] $routes = null;  // 路由表（路径 → 处理器）
+    private static bool $running = false;    // 单服务进程：run 防重复启动
 
     public function __construct(
         public int $port = 8080, // 端口
@@ -27,7 +28,7 @@ class Web {
 
     /**
      * 获取版本号
-     * @return string 版本号
+     * @return string civetweb 版本号
      */
     public function version(): string {
         return strFromC(C_mg_version());
@@ -35,7 +36,11 @@ class Web {
 
     /**
      * 注册路由：路径 → 处理器（链式：return $this）
-     * @param string $path 精确路径（如 /hello；/ 为兜底，未命中落回静态文件/404）
+     * @param string $path 路径模式：
+     *   - 精确路径（如 /hello）
+     *   - 段参数：/user/:id —— :id 捕获一个非空段，Request::param("id") 取值
+     *   - 尾通配：/static/* —— 前缀匹配（/static/ 及其下全部路径）
+     *   未命中落回 civetweb 静态文件/404
      * @param fn(Request):Response $handler 处理器（普通闭包，可捕获）
      * @return self
      */
@@ -52,9 +57,12 @@ class Web {
     }
 
     /**
-     * 启动服务（非阻塞：工作线程常驻；作用域结束析构停止）
+     * 启动服务（非阻塞：工作线程常驻；作用域结束析构停止；重复调用编译期报错由 error 硬 panic）
      */
     public function run(): void {
+        if (self::$running) {
+            error("Http\\Web: server is already running");
+        }
         C_mg_init_library((u32)0);
         $port = strval($this->port);
         $threads = strval($this->thread);
@@ -89,6 +97,7 @@ class Web {
         }
         // 上下文移交 C 侧全局（§6：TPHP 侧指针只活在局部）
         C_tphp_http_ctx_set($ctx);
+        self::$running = true;
         // 兜底分发器（零捕获 cfun 闭包，规范 18 章 §3）：未命中返回 0 → 落回静态文件/404
         // 经 http_opt.c 适配层注册（cfun 与 mg_request_handler 二进制兼容，C 侧转型）
         C_tphp_http_set_request_handler($ctx, cStr("/"), function (voidptr $conn, voidptr $cb): int {
@@ -97,7 +106,7 @@ class Web {
     }
 
     /**
-     * 请求分发（civetweb 工作线程回调入口）：查静态路由表 → 构造 Request → 调处理器 → 写响应
+     * 请求分发（civetweb 工作线程回调入口）：路由匹配 → 构造 Request → 调处理器 → 写响应
      * @param voidptr $conn civetweb 连接（借用，不入属性——18 章 §6 借用规则）
      * @return int 处理状态码；0 = 未命中（civetweb 落回静态/404）
      */
@@ -108,29 +117,62 @@ class Web {
             $uri = strFromC($ri->request_uri);
             for ($i = 0; $i < $routes->length(); $i++) {
                 $r = $routes[$i];
-                if ($r->path == $uri) {
-                    $m = strFromC($ri->request_method);
-                    $q = $ri->query_string != null ? strFromC($ri->query_string) : "";
-                    $buf = cAlloc(65536); // 零初始化 → 读后 NUL 结尾
-                    $n = C_mg_read($conn, $buf, 65536);
-                    $body = $n > 0 ? strFromC($buf) : "";
-                    cFree($buf);
-                    $handler = $r->handler;
-                    $resp = $handler(new Request($m, $uri, $q, $body));
-                    $text = "OK";
-                    if ($resp->status == 404) {
-                        $text = "Not Found";
-                    } elseif ($resp->status == 500) {
-                        $text = "Internal Server Error";
-                    }
-                    $head = "HTTP/1.1 " + strval($resp->status) + " " + $text
-                        + "\r\nContent-Type: " + $resp->content_type
-                        + "\r\nContent-Length: " + strval($resp->body->length())
-                        + "\r\n\r\n";
-                    $full = $head + $resp->body;
-                    C_mg_write($conn, cStr($full), $full->length());
-                    return $resp->status;
+                $vals: ?string[] = Web::matchRoute($r->path, $uri);
+                if ($vals == null) {
+                    continue;
                 }
+                $m = strFromC($ri->request_method);
+                $q = $ri->query_string != null ? strFromC($ri->query_string) : "";
+                // 请求体：按 Content-Length 分配并循环读满（旧实现固定 65536 单次读，
+                // 大 body 被截断；civetweb max_request_size 已限制尺寸上界）
+                $body = "";
+                $len = C_tphp_http_content_length($conn);
+                if ($len > 0) {
+                    $buf = cAlloc($len + 1); // 零初始化 → 读后 NUL 结尾
+                    C_tphp_http_read_body($conn, $buf, $len);
+                    $body = strFromC($buf);
+                    cFree($buf);
+                }
+                // 请求头枚举：HeaderPair[] 连续槽区对拷（http_opt.c copy_headers）
+                $hns: string[] = [];
+                $hvs: string[] = [];
+                $hn = C_tphp_http_num_headers($conn);
+                if ($hn > 0) {
+                    $pairs: HeaderPair[] = [];
+                    for ($j = 0; $j < $hn; $j++) {
+                        $pairs->push(HeaderPair{name: null, value: null});
+                    }
+                    C_tphp_http_copy_headers($conn, (voidptr)&$pairs[0], $hn);
+                    for ($j = 0; $j < $hn; $j++) {
+                        $hns->push(strFromC($pairs[$j]->name));
+                        $hvs->push(strFromC($pairs[$j]->value));
+                    }
+                }
+                // 路径参数（:id 段声明顺序与捕获值一一对应；$vals 已被上方守卫收窄为非空）
+                $pns: string[] = [];
+                $pvs: string[] = [];
+                $pn = Web::patternNames($r->path);
+                if ($pn->length() > 0) {
+                    for ($pn as $nm) {
+                        $pns->push($nm);
+                    }
+                    for ($vals as $v) {
+                        $pvs->push($v);
+                    }
+                }
+                $handler = $r->handler;
+                $resp = $handler(new Request($m, $uri, $q, $body, $hns, $hvs, $pns, $pvs));
+                // 写响应：状态行 + 固定头 + 额外头（原样行）+ 体
+                $head = "HTTP/1.1 " + strval($resp->status) + " " + Web::statusText($resp->status) + "\r\n"
+                    + "Content-Type: " + $resp->content_type + "\r\n"
+                    + "Content-Length: " + strval($resp->body->length()) + "\r\n";
+                for ($resp->headers as $h) {
+                    $head = $head + $h + "\r\n";
+                }
+                $head = $head + "\r\n";
+                $full = $head + $resp->body;
+                C_mg_write($conn, cStr($full), $full->length());
+                return $resp->status;
             }
         }
         return 0;
@@ -143,6 +185,69 @@ class Web {
             C_tphp_http_ctx_set(null);
             C_mg_exit_library();
         }
+        self::$running = false;
         self::$routes = null; // 放掉路由表持有的闭包（进程退出前归零）
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    /** 路由匹配：精确 → []；尾通配 /pre/* → 前缀命中 → []；段模式 → 捕获值；不匹配 → null */
+    private static function matchRoute(string $pattern, string $uri): ?string[] {
+        if ($pattern == $uri) {
+            return [];
+        }
+        if ($pattern->endsWith("/*")) {
+            $pre = $pattern->substr(0, $pattern->charLength() - 2);
+            if ($uri == $pre || $uri->startsWith($pre + "/")) {
+                return [];
+            }
+            return null;
+        }
+        $ps = $pattern->split("/");
+        $us = $uri->split("/");
+        if ($ps->length() != $us->length()) {
+            return null;
+        }
+        $vals: string[] = [];
+        for ($i = 0; $i < $ps->length(); $i++) {
+            $p = $ps[$i];
+            if ($p->startsWith(":")) {
+                if ($us[$i] == "") {
+                    return null;
+                }
+                $vals->push($us[$i]);
+            } elseif ($p != $us[$i]) {
+                return null;
+            }
+        }
+        // clone 返回：规避"末尾 return 变量"的所有权静态转移——
+        // 命中精确路由时本函数经 return [] 早退，$vals 的 take 标记
+        // 会让未走 return 的路径在退出时泄漏该数组
+        return $vals->clone();
+    }
+
+    /** 路由模式的参数名列表（:id 段，按声明顺序） */
+    private static function patternNames(string $pattern): string[] {
+        $out: string[] = [];
+        for ($pattern->split("/") as $seg) {
+            if ($seg->startsWith(":")) {
+                $out->push($seg->substr(1, $seg->charLength() - 1));
+            }
+        }
+        return $out;
+    }
+
+    /** 常见状态短语；其余码返回空（状态行无短语合法） */
+    private static function statusText(int $status): string {
+        if ($status == 200) { return "OK"; }
+        if ($status == 201) { return "Created"; }
+        if ($status == 204) { return "No Content"; }
+        if ($status == 302) { return "Found"; }
+        if ($status == 400) { return "Bad Request"; }
+        if ($status == 403) { return "Forbidden"; }
+        if ($status == 404) { return "Not Found"; }
+        if ($status == 405) { return "Method Not Allowed"; }
+        if ($status == 500) { return "Internal Server Error"; }
+        return "";
     }
 }

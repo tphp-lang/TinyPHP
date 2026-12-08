@@ -984,6 +984,12 @@ trait CheckDeclTrait
                     continue;
                 }
                 $fq = $prefix . $decl->name;
+                // #if 块内的条件版 extern：假分支完全不注册（规范 18 章 §4）——
+                // 必须先于符号注册判断，否则会在 Table 里残留空体非 extern 符号
+                if ($decl->extern && $decl->cond !== null
+                    && !\Tphp\Ast\dir\CondNode::eval($decl->cond, $this->targetOs, $this->targetArch, $this->targetCc)) {
+                    continue;
+                }
                 // extern 的 C_ 符号全局保留（不挂 ns 前缀——与调用侧 resolveFunctionName 豁免一致）；
                 // 同一 C 函数的重复 extern 声明幂等（多文件各声明一次是常态）
                 if ($decl->extern) {

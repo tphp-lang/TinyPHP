@@ -1532,9 +1532,13 @@ trait GenExprTrait
                 $texts[] = $this->genClosureExpr($arg, cfunArg: true);
                 continue;
             }
-            // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）
-            $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
-                ? $this->rcHoist($arg)
+            // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）；
+            // 数组字面量实参（含空 []）一律 hoist——其 genExpr 产物是自持语句表达式，
+            // 裸内嵌无人释放（实测每实参泄漏一个 slot）
+            $argHoist = $arg instanceof \Tphp\Ast\expr\ArrayLit
+                || ($this->isFreshProducer($arg) && $this->isHeapType($arg->type));
+            $text = $argHoist
+                ? $this->rcHoist($arg, $paramTypes[$i] ?? null)
                 : $this->genExpr($arg);
             if ($paramTypes !== null && isset($paramTypes[$i]) && $this->needsIfaceWrap($arg, $paramTypes[$i])) {
                 $text = $this->genIfaceWrap($arg, $text, $paramTypes[$i]);
@@ -1688,7 +1692,7 @@ trait GenExprTrait
             if (isset($map[$p->name])) {
                 $arg = $map[$p->name];
                 $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
-                    ? $this->rcHoist($arg)
+                    ? $this->rcHoist($arg, null, false)
                     : $this->genExpr($arg);
                 if ($this->table->isNullable($p->type)) {
                     $text = $this->nullableWrap($text, $p->type, $arg);

@@ -148,7 +148,7 @@ trait GenRcTrait
     {
         $scope = array_pop($this->rcScopes);
         foreach (array_reverse($scope['vars'], true) as $name => $v) {
-            if (!$v['keep'] && $this->isHeapType($v['t'])) {
+            if (!$v['keep'] && empty($v['taken']) && $this->isHeapType($v['t'])) {
                 $this->rcUnrefStmt($name, $v['t']);
             }
         }
@@ -175,12 +175,14 @@ trait GenRcTrait
         return null;
     }
 
-    /** 所有权转移：把变量从作用域清理表中摘除（return 变量）。 */
+    /** 所有权转移：把变量标记为 taken（return 转移，退出不递减）。
+     * 不摘除登记键——后续作用域对同一变量的赋值仍须命中既有 C 存储，
+     * 否则会降级成 shadow 声明（early return 后的循环内赋值，实测段错误源）。 */
     private function rcScopeTake(string $cName): bool
     {
         for ($i = count($this->rcScopes) - 1; $i >= 0; $i--) {
             if (isset($this->rcScopes[$i]['vars'][$cName])) {
-                unset($this->rcScopes[$i]['vars'][$cName]);
+                $this->rcScopes[$i]['vars'][$cName]['taken'] = true;
                 return true;
             }
         }
@@ -192,7 +194,7 @@ trait GenRcTrait
     private function rcCleanupScope(array $scope): void
     {
         foreach (array_reverse($scope['vars'], true) as $name => $v) {
-            if (!$v['keep'] && $this->isHeapType($v['t'])) {
+            if (!$v['keep'] && empty($v['taken']) && $this->isHeapType($v['t'])) {
                 $this->rcUnrefStmt($name, $v['t']);
             }
         }
@@ -203,7 +205,7 @@ trait GenRcTrait
     {
         $parts = [];
         foreach (array_reverse($scope['vars'], true) as $name => $v) {
-            if (!$v['keep'] && $this->isHeapType($v['t'])) {
+            if (!$v['keep'] && empty($v['taken']) && $this->isHeapType($v['t'])) {
                 $parts[] = $this->rcUnrefText($name, $v['t']) . ';';
             }
         }
@@ -254,13 +256,28 @@ trait GenRcTrait
     }
 
     /** hoist 一个堆值产生式到临时变量（用于实参等借用位置）。 */
-    private function rcHoist(Expr $e): string
+    private function rcHoist(Expr $e, ?int $typeOverride = null, bool $flushable = true): string
     {
         $tmp = '__h' . ($this->rcTmpSeq++);
-        $ctype = $this->cType($e->type);
+        $ctype = $typeOverride !== null ? $this->cType($typeOverride) : $this->cType($e->type);
         $this->w($ctype . ' ' . $tmp . ' = ' . $this->genExpr($e) . ';');
-        $this->rcStmtReleases[] = [$tmp, $e->type];
+        // flushable：return 短路语句流时可在 return __rv 前补释放（临时已被被调方 incref）；
+        // false = move 语义（struct 字面量字段直塞返回值），提前释放会崩（03_struct 实证）
+        $this->rcStmtReleases[] = [$tmp, $typeOverride ?? $e->type, $flushable];
         return $tmp;
+    }
+
+    /**
+     * 容器方法（push/pushAll/insert）实参统一入口：容器助手 incref 拿自己的引用，
+     * fresh 堆值实参须 hoist 入临时、语句尾释放创建者本份，否则引用失衡泄漏
+     * （Http dispatch 头枚举 strFromC 实参实证）；借用值直出（genExpr）。
+     */
+    private function hoistFreshArg(Expr $e): string
+    {
+        if ($this->isFreshProducer($e) && $this->isHeapType($e->type)) {
+            return $this->rcHoist($e);
+        }
+        return $this->genExpr($e);
     }
 
     /** 语句结束：释放全部 hoist 临时。 */
@@ -281,6 +298,14 @@ trait GenRcTrait
      */
     private function rcAssignText(string $lhs, int $lhsType, string $rhs, bool $rhsFresh): string
     {
+        // 重新赋值恢复所有权归属：早前 return 转移（taken）后本作用域又对该变量赋值
+        // → 新值归本作用域清理（taken 复位），否则未走 return 的路径会泄漏新值
+        foreach ($this->rcScopes as $si => $sc) {
+            if (isset($this->rcScopes[$si]['vars'][$lhs])) {
+                $this->rcScopes[$si]['vars'][$lhs]['taken'] = false;
+                break;
+            }
+        }
         // weak<T> 赋值：hold 建立观察 + drop 旧观察。
         // fresh 源（new/调用结果）强引用无人接收——hold 后立即 unref（对象立即进入
         // 僵尸判定，weak 观察者读 null）；borrow 源（变量/字段）强引用归源所有。

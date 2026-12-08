@@ -112,7 +112,7 @@ final class Builder
         }
 
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
-        (new Checker($table, $errors, $this->loadedLibNs))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
+        (new Checker($table, $errors, $this->loadedLibNs, $this->pref->os, $this->pref->arch, $this->pref->cc))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
         $this->printWarnings($errors);
         if ($errors->hasErrors()) {
             return $this->report($errors);
@@ -127,7 +127,7 @@ final class Builder
 
         // shared（规范 18 章）：不生成 main，产出动态库
         $noMain = $this->pref->noMain || $this->pref->shared;
-        $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os === 'windows'))->generate($files);
+        $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os, $this->pref->arch, $this->pref->cc))->generate($files);
 
         // 输出路径：可执行文件默认当前目录（根目录）；C 源码默认放 build/ 目录。
         // -o 显式指定输出路径时，C 源码与产物同目录。
@@ -218,15 +218,7 @@ final class Builder
         $os = $this->pref->os;
         $arch = $this->pref->arch;
         $cc = $this->pref->cc;
-        $eval = function (CondNode $c) use (&$eval, $os, $arch, $cc): bool {
-            return match ($c->op) {
-                'name' => in_array($c->name, [$os, $arch, $cc], true),
-                'not' => !$eval($c->l),
-                'and' => $eval($c->l) && $eval($c->r),
-                'or' => $eval($c->l) || $eval($c->r),
-                default => false,
-            };
-        };
+        $eval = fn (CondNode $c): bool => CondNode::eval($c, $os, $arch, $cc);
 
         $installRoot = str_replace('\\', '/', Paths::root());
         $paths = [
@@ -439,10 +431,13 @@ final class Builder
         $libFiles = [];
         // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）
         $loadTp = function (string $libPath) use (&$queue, &$libFiles, &$files, &$loadedFiles, $parser): bool {
-            if (isset($loadedFiles[$libPath])) {
+            // 去重按 realpath 归一：Windows 大小写不敏感，use 尾段（函数名）与库文件名
+            // 同名时（use function Sleep\sleep → lib/Sleep/sleep.tp ≡ Sleep.tp）字面路径不同而实为同一文件
+            $key = realpath($libPath) ?: $libPath;
+            if (isset($loadedFiles[$key])) {
                 return true;
             }
-            $loadedFiles[$libPath] = true;
+            $loadedFiles[$key] = true;
             $src = file_get_contents($libPath);
             if ($src === false) {
                 fwrite(STDERR, "TinyPHP: cannot read library file: {$libPath}\n");
@@ -456,6 +451,25 @@ final class Builder
             }
             return true;
         };
+        // 根级全局标准库（规范 10 章查找顺序 #4）：lib/*.tp 中无 C payload（#flag/#pkgconfig）
+        // 的根级文件恒加载——全局函数免 use 直接可用；携带 payload 的根级文件
+        // （如 lib/Json.tp）仍由 use 触发（payload 只随激活参与编译链接）。
+        foreach (glob($libRoot . '/*.tp') ?: [] as $rootPath) {
+            $probe = $parser->parseFile(str_replace('\\', '/', $rootPath), (string)file_get_contents($rootPath));
+            $hasPayload = false;
+            foreach ($probe->directives as $d) {
+                if ($d->kind === 'flag' || $d->kind === 'pkgconfig') {
+                    $hasPayload = true;
+                    break;
+                }
+            }
+            if ($hasPayload) {
+                continue; // use 触发路径再载（loadTp 按 realpath 去重）
+            }
+            if (!$loadTp(str_replace('\\', '/', $rootPath))) {
+                return $libFiles;
+            }
+        }
         while ($queue !== []) {
             $fq = array_shift($queue);
             // 从短到长尝试 ns 前缀（use Mylib\hello → lib/Mylib；use Mylib\Sub\f → + lib/Mylib/Sub）

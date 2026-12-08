@@ -1021,6 +1021,12 @@ trait GenDeclTrait
                 if ($st->else !== null) {
                     $this->collectLabels($st->else, $depth + 1);
                 }
+            } elseif ($st instanceof \Tphp\Ast\stmt\CondStmt) {
+                // $if 只生成活分支（裸块 +1 层），死分支零生成不参与标签登记
+                $active = $st->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
+                if ($active !== null) {
+                    $this->collectLabels($active['body'], $depth + 1);
+                }
             } elseif ($st instanceof \Tphp\Ast\stmt\ForStmt) {
                 $d = $st->subject !== null ? $depth + 1 : $depth; // 迭代式多一层主体块
                 $this->collectLabels($st->body, $d + 1);

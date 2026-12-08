@@ -1,0 +1,14 @@
+// lib 根级全局标准库（规范 10 章查找顺序 #4）：sleep 免 use 直接可用；
+// 平台分支经 $if（18 章 §4）+ #if 内 extern 声明（Windows Sleep / POSIX nanosleep）
+// expect:
+// begin
+// end
+
+function main(): void
+{
+    println("begin");
+    sleep(50);      // 挂起 50ms
+    sleep(0);       // <= 0 为无操作
+    sleep(-5);      // 负值同为无操作
+    println("end");
+}

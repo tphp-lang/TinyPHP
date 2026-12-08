@@ -78,6 +78,10 @@ final class Checker
         private readonly Errors $errors,
         /** 已加载的安装库 ns 目录（lib/ 相对路径，如 Json/Mylib）——内建库激活判定用（如 use Json;）。 */
         private readonly array $loadedLibNs = [],
+        /** 编译期条件目标（$if / 条件 extern 声明求值，规范 18 章 §4）。 */
+        private readonly string $targetOs = 'windows',
+        private readonly string $targetArch = 'x86_64',
+        private readonly string $targetCc = 'tcc',
     ) {
         $this->scope = new Scope();
         $this->closureFns = new \SplObjectStorage();

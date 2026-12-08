@@ -657,7 +657,9 @@ trait GenBuiltinMethodTrait
 
     private function genStringMethod(MethodCall $e, string $recv): string
     {
-        $arg = fn (int $i): string => $this->genExpr($e->args[$i]);
+        // 实参统一经 hoistFreshArg：内置助手一律借用实参（不 incref 也不代放），
+        // fresh 堆实参须 hoist 入临时、语句尾释放创建者本份（与 genArgs 同约定）
+        $arg = fn (int $i): string => $this->hoistFreshArg($e->args[$i]);
         $n = count($e->args);
         switch ($e->name) {
             case 'length':
@@ -735,7 +737,9 @@ trait GenBuiltinMethodTrait
         // 接收者求值一次入临时（循环/多次引用；借用指针无需登记释放）
         $a = $this->tmp('am');
         $this->w('Array* ' . $a . ' = ' . $recv . ';');
-        $arg = fn (int $i): string => $this->genExpr($e->args[$i]);
+        // 实参统一经 hoistFreshArg：push/pushAll/insert 助手 incref 自持引用，其余助手
+        // 借用——fresh 堆实参均须 hoist 入临时、语句尾释放创建者本份（与 genArgs 同约定）
+        $arg = fn (int $i): string => $this->hoistFreshArg($e->args[$i]);
         $n = count($e->args);
         $len = '(' . $a . ')->length';
 
@@ -754,7 +758,11 @@ trait GenBuiltinMethodTrait
                 return 'tphp_arr_clone(' . $a . ')';
 
             case 'push':
-                return $this->pushCall($a, $elem, $arg(0), $e->args[0]);
+                // 接口装箱路径（needsIfaceWrap）自带 iw 登记（内部已释放 fresh 本份），
+                // 闭包 hoist 会双重释放 → 此路径回退直出；其余路径（str/arr/obj incref、
+                // 裸接口 ref）统一走闭包 hoist
+                $wrapPath = $this->table->isInterface($elem) && $this->needsIfaceWrap($e->args[0], $elem);
+                return $this->pushCall($a, $elem, $wrapPath ? $this->genExpr($e->args[0]) : $arg(0), $e->args[0]);
             case 'pushAll':
                 return 'tphp_arr_push_all(' . $a . ', ' . $arg(0) . ')';
 
@@ -778,7 +786,11 @@ trait GenBuiltinMethodTrait
             case 'insert':
                 $v = $this->tmp('iv');
                 $ct = $this->elemCType($elem);
-                return '({ ' . $ct . ' ' . $v . ' = ' . $arg(1) . '; tphp_arr_insert(' . $a . ', '
+                // tphp_arr_insert 对 ARRAY/OBJECT/STR 元素 incref 自持引用（闭包 hoist 已
+                // 覆盖）；IFACE 元素助手无 incref 分支，fresh 直出维持现状（借用/泄漏原状，
+                // hoist 反致悬垂）
+                $vt = $this->table->isInterface($elem) ? $this->genExpr($e->args[1]) : $arg(1);
+                return '({ ' . $ct . ' ' . $v . ' = ' . $vt . '; tphp_arr_insert(' . $a . ', '
                     . $arg(0) . ', &' . $v . '); })';
 
             case 'removeAt':

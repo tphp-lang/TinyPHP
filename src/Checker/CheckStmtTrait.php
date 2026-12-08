@@ -62,6 +62,13 @@ trait CheckStmtTrait
                 && $this->bodyTerminates($s->then) && $this->bodyTerminates($s->else)) {
                 return true;
             }
+            if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
+                // $if 只生成活分支：活分支必然终止即整语句终止（规范 18 章 §4）
+                $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
+                if ($active !== null && $this->bodyTerminates($active['body'])) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -105,6 +112,16 @@ trait CheckStmtTrait
             $neg = $this->negativeNarrowFact($s->cond);
             if ($neg !== null && $this->alwaysTerminates($s->then)) {
                 $this->writeNarrow($neg['name'], $neg['class'], $neg['cStorageType'], $neg['pos']);
+            }
+            return;
+        }
+
+        if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
+            // $if 编译期条件（规范 18 章 §4）：仅活分支参与检查——
+            // 死分支可能引用目标平台不存在的 extern，不生成也不校验
+            $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
+            if ($active !== null) {
+                $this->checkStmtsScoped($active['body']);
             }
             return;
         }

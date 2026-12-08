@@ -42,6 +42,13 @@ extern fn C_mg_get_header(voidptr $conn, voidptr $name): ?voidptr;
 extern fn C_mg_write(voidptr $conn, voidptr $buf, int $len): int;
 extern fn C_mg_read(voidptr $conn, voidptr $buf, int $len): int;
 
+// ---- 请求侧读取助手（http_opt.c：TPHP 禁指针算术，深镜像中间字段由 C 侧直取） ----
+extern fn C_tphp_http_content_length(voidptr $conn): int;
+extern fn C_tphp_http_read_body(voidptr $conn, voidptr $buf, int $len): int;
+extern fn C_tphp_http_num_headers(voidptr $conn): int;
+// 头对拷：$pairs 指向 TPHP HeaderPair[] 数据区（每元素两个 const char* 槽）
+extern fn C_tphp_http_copy_headers(voidptr $conn, voidptr $pairs, int $max): int;
+
 // ---- 客户端（出站请求/自测回环） ----
 extern fn C_mg_connect_client(voidptr $host, int $port, int $use_ssl, voidptr $errbuf, int $errlen): ?voidptr;
 extern fn C_mg_get_response(voidptr $conn, voidptr $errbuf, int $errlen, int $timeout): int;
@@ -75,4 +82,11 @@ struct RequestInfo
 struct ResponseInfo
 {
     public int $status_code;
+}
+
+// 请求头对（http_opt.c copy_headers 直接往 HeaderPair[] 数据区写两个 const char* 槽）
+struct HeaderPair
+{
+    public ?voidptr $name;
+    public ?voidptr $value;
 }

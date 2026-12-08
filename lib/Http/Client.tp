@@ -1,0 +1,91 @@
+namespace Http;
+
+// 出站 HTTP 客户端（civetweb client externs 封装，http_opt.c 同库 payload）
+class Client {
+
+    /**
+     * 发起 HTTP 请求（http:// 纯文本；Connection: close 单次往返）
+     * @param string $method 如 GET / POST
+     * @param string $url http://host[:port]/path（缺省端口 80）
+     * @param string $body 请求体（经 Content-Length 通告）
+     * @param ?string $contentType 请求体类型（body 非空时建议设置）
+     * @param string[] $headers 额外请求头（"Name: value" 原样行）
+     * @return Response 状态码 + 响应体（响应头不解析；body 假定文本）
+     */
+    public static function request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): Response {
+        $u = $url->replace("http://", "");
+        $slash = $u->indexOf("/");
+        $hostPort = $u;
+        $path = "/";
+        if ($slash != null) {
+            $hostPort = $u->substr(0, $slash);
+            $path = $u->substr($slash, $u->charLength() - $slash);
+        }
+        $colon = $hostPort->indexOf(":");
+        $host = $hostPort;
+        $port = 80;
+        if ($colon != null) {
+            $host = $hostPort->substr(0, $colon);
+            $port = 0;
+            // 端口手工解析（intval 不收 string）
+            $ps = $hostPort->substr($colon + 1, $hostPort->charLength() - $colon - 1);
+            for ($i = 0; $i < $ps->length(); $i = $i + 1) {
+                $b = $ps->byteAt($i);
+                if ($b >= 48 && $b <= 57) {
+                    $port = $port * 10 + ($b - 48);
+                }
+            }
+        }
+        $head = $method + " " + $path + " HTTP/1.1\r\nHost: " + $host
+            + "\r\nConnection: close\r\nContent-Length: " + strval($body->length()) + "\r\n";
+        if ($contentType != null) {
+            $head = $head + "Content-Type: " + $contentType + "\r\n";
+        }
+        if ($headers != null) {
+            $hs: string[] = $headers;
+            for ($hs as $h) {
+                $head = $head + $h + "\r\n";
+            }
+        }
+        $req = $head + "\r\n" + $body;
+
+        $err = cAlloc(256);
+        $cli = C_mg_connect_client(cStr($host), $port, 0, $err, 256);
+        if ($cli == null) {
+            $msg = strFromC($err);
+            cFree($err);
+            error("Http\\Client: connect failed: " + $msg);
+        }
+        C_mg_write($cli, cStr($req), $req->length());
+        C_mg_get_response($cli, $err, 256, 30000);
+        $ri = *(&ResponseInfo)C_mg_get_response_info($cli);
+        // 读响应体至连接关闭（Connection: close）：分块拷出累计
+        $out = "";
+        $buf = cAlloc(4096); // 零初始化 → 读后 NUL 结尾
+        for (true) {
+            $n = C_mg_read($cli, $buf, 4096);
+            if ($n <= 0) {
+                break;
+            }
+            $out = $out + strFromC($buf)->substrBytes(0, $n);
+        }
+        cFree($buf);
+        C_mg_close_connection($cli);
+        cFree($err);
+        return new Response($ri->status_code, $out, "text/plain; charset=utf-8", []);
+    }
+
+    /**
+     * GET 便捷方法
+     */
+    public static function get(string $url): Response {
+        return Client::request("GET", $url);
+    }
+
+    /**
+     * POST 便捷方法（表单编码）
+     */
+    public static function post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): Response {
+        return Client::request("POST", $url, $body, $contentType);
+    }
+}

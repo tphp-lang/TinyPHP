@@ -13,13 +13,13 @@ function main(): void
 
     // 链式注册路由（route 返回 self）；处理器收 Request 回 Response
     $w->route("/", function (Request $req): Response {
-        return new Response(200, "home " + $req->uri()); // uri() = 路径
+        return new Response(200, "home " + $req->uri(), "text/plain; charset=utf-8", []); // uri() = 路径
     })->route("/hello", function (Request $req): Response {
-        return new Response(200, "hi " + $req->query()); // query() = ? 后查询串
+        return new Response(200, "hi " + $req->query(), "text/plain; charset=utf-8", []); // query() = ? 后查询串
     })->route("/echo", function (Request $req): Response {
-        return new Response(200, $req->method() + " " + $req->body()); // method()/body()
+        return new Response(200, $req->method() + " " + $req->body(), "text/plain; charset=utf-8", []); // method()/body()
     })->route("/fail", function (Request $req): Response {
-        return new Response(500, "{\"err\":1}", "application/json"); // 自定义状态/类型
+        return new Response(500, "{\"err\":1}", "application/json", []); // 自定义状态/类型
     });
 
     $w->run();

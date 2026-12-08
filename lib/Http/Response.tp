@@ -1,11 +1,27 @@
 namespace Http;
 
+// HTTP 响应（handler 构造；dispatch 写回连接）
 class Response {
 
     public function __construct(
         public int $status = 200,                            // 状态码
         public string $body = "",                            // 响应体
         public string $content_type = "text/plain; charset=utf-8", // Content-Type
+        public string[] $headers,                            // 额外响应头（"Name: value" 原样行，逐行追加；无则传 []）
     ) {
+    }
+
+    /**
+     * JSON 响应（Content-Type: application/json）
+     */
+    public static function json(string $body): Response {
+        return new Response(200, $body, "application/json", []);
+    }
+
+    /**
+     * 302 重定向（Location 头；响应体为空）
+     */
+    public static function redirect(string $location): Response {
+        return new Response(302, "", "text/plain; charset=utf-8", ["Location: " + $location]);
     }
 }

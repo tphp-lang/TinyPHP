@@ -1,0 +1,28 @@
+// Sleep 全局标准库（规范 10 章查找顺序 #4：lib 根级文件免 use 直接使用）。
+//
+// 平台睡眠 API 无交集（Windows Sleep / POSIX nanosleep），按 18 章 §4 分发：
+//   #if 块内 extern 声明 —— 平台专有 C 符号按目标条件注册；
+//   $if 条件代码         —— 死分支零生成，未选平台的 extern 不进链接。
+// timespec 布局镜像用 i64[2]：POSIX {long,long} 与 Windows {time_t,long+pad}
+// 写侧布局一致（tv_nsec < 1e9 高 32 位恒零），经 voidptr 直传免指针强转。
+#include <time.h>;
+#if windows {
+    #include <windows.h>;
+    extern fn C_Sleep(u32 $ms): void;
+}
+#else {
+    extern fn C_nanosleep(voidptr $req, ?voidptr $rem): int;
+}
+
+// sleep：挂起当前线程 $ms 毫秒；$ms <= 0 立即返回（无操作）
+function sleep(i64 $ms): void {
+    if ($ms <= 0) {
+        return;
+    }
+    $if windows {
+        C_Sleep((u32)$ms);
+    } $else {
+        $ts: i64[] = [$ms / 1000, ($ms % 1000) * 1000000];
+        C_nanosleep((voidptr)&$ts[0], null);
+    }
+}

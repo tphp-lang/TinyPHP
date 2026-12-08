@@ -65,7 +65,9 @@ final class Gen
         private readonly bool $noMain = false,
         private readonly bool $memStats = false,
         private readonly array $includes = [], // 生效的 #include 原文（Builder 按目标平台求值后传入，规范 18 章）
-        private readonly bool $winTarget = false, // Windows 目标：#[export] 需 __declspec(dllexport)（规范 18 章 §7）
+        private readonly string $targetOs = 'windows', // 编译期条件目标（$if 活分支选择，规范 18 章 §4）
+        private readonly string $targetArch = 'x86_64',
+        private readonly string $targetCc = 'tcc',
     ) {
         foreach (self::SECTION_ORDER as $section) {
             $this->sections[$section] = '';
@@ -75,7 +77,7 @@ final class Gen
     /** #[export] 函数的 C 声明前缀（Windows 目标 dllexport，ELF/Mach-O 默认导出）。 */
     private function exportPrefix(FnSymbol $fn): string
     {
-        return ($fn->exportAs !== '' && $this->winTarget) ? '__declspec(dllexport) ' : '';
+        return ($fn->exportAs !== '' && $this->targetOs === 'windows') ? '__declspec(dllexport) ' : '';
     }
 
     /** @param list<File> $files */

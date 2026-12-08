@@ -23,4 +23,19 @@ void tphp_http_set_request_handler(void *ctx, const char *uri,
 void tphp_http_ctx_set(void *ctx);
 void *tphp_http_ctx_get(void);
 
+/* ---- 请求侧读取助手（TPHP 禁指针算术，深镜像 struct 的中间字段在此取） ---- */
+
+/* 请求体字节数（Content-Length；无长度为 -1——调用方不读）。 */
+long long tphp_http_content_length(void *conn);
+
+/* 循环读满请求体（mg_read 单次可能少读）；返回实际读取字节数。 */
+long long tphp_http_read_body(void *conn, void *buf, long long len);
+
+/* 请求头数量。 */
+int tphp_http_num_headers(void *conn);
+
+/* 把请求头 (name,value) 指针对拷进调用方预分配的连续槽区
+ * （TPHP HeaderPair[] 数据区：每元素两个 const char* 槽），返回拷贝条数（≤max）。 */
+int tphp_http_copy_headers(void *conn, void *pairs, int max);
+
 #endif /* TPHP_HTTP_OPT_H */

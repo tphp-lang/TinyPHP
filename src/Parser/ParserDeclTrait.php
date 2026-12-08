@@ -53,6 +53,12 @@ trait ParserDeclTrait
             // C 互操作（规范 18 章）：预处理指令 / #[export] 注解 / extern fn
             if ($this->is(TokenKind::DirLine)) {
                 $this->parseDirective();
+                // #if 块内解析出的条件版 extern fn 归位为顶层声明
+                foreach ($this->condDecls as $cd) {
+                    $declared = true;
+                    $decls[] = $cd;
+                }
+                $this->condDecls = [];
                 continue;
             }
             if ($this->is(TokenKind::DirAttr)) {
@@ -382,7 +388,7 @@ trait ParserDeclTrait
         return $decl;
     }
 
-    private function parseFunctionRest(bool $export = false, bool $extern = false, ?string $exportSym = null): object
+    private function parseFunctionRest(bool $export = false, bool $extern = false, ?string $exportSym = null, ?\Tphp\Ast\dir\CondNode $cond = null): object
     {
         $nameTok = $this->expect(TokenKind::Ident, 'function name');
         if ($extern && !str_starts_with($nameTok->lit, 'C_')) {
@@ -402,17 +408,18 @@ trait ParserDeclTrait
         }
         // 导出符号名 = #[export("sym")] 参数（缺省 = 函数名，规范 18 章 §7）
         $decl = new FunctionDecl($nameTok->lit, $params, $ret, $body, $extern,
-            $export ? ($exportSym ?? $nameTok->lit) : null);
+            $export ? ($exportSym ?? $nameTok->lit) : null, $cond);
         $decl->pos = $nameTok->pos;
         return $decl;
     }
 
-    /** extern fn C_name(...): T;（'extern' 由 parseTopLevel 消费，此处接 'fn'）。 */
-    private function parseExternFn(): FunctionDecl
+    /** extern fn C_name(...): T;（'extern' 由 parseTopLevel 消费，此处接 'fn'）。
+     * $cond：#if 块内声明时的编译期条件（规范 18 章 §4），假分支不注册。 */
+    private function parseExternFn(?\Tphp\Ast\dir\CondNode $cond = null): FunctionDecl
     {
         $this->next(); // extern
         $this->expect(TokenKind::KwFn, "'fn' after 'extern'");
-        return $this->parseFunctionRest(export: false, extern: true);
+        return $this->parseFunctionRest(export: false, extern: true, cond: $cond);
     }
 
     /** #[export("sym")] 注解 + 紧随的函数声明（规范 18 章）。 */
@@ -441,6 +448,9 @@ trait ParserDeclTrait
 
     /** @var list<CondNode|null> #if 分支条件栈（指令的所属分支条件） */
     private array $dirStack = [];
+
+    /** @var list<FunctionDecl> #if 块内解析出的顶层声明（条件版 extern fn，规范 18 章 §4），parseTopLevel 统一收取 */
+    private array $condDecls = [];
 
     /** 解析一条 # 指令行（include/flag/pkgconfig/if/elseif/else）。 */
     private function parseDirective(): void
@@ -588,7 +598,12 @@ trait ParserDeclTrait
                 }
                 return 'end';
             }
-            $this->errHere('only #include / #flag / #pkgconfig / #if are allowed inside an #if block');
+            if ($this->is(TokenKind::KwExtern)) {
+                // #if 块内允许 extern fn 声明（规范 18 章 §4）：带当前分支条件，假分支不注册
+                $this->condDecls[] = $this->parseExternFn($this->dirCond());
+                continue;
+            }
+            $this->errHere('only #include / #flag / #pkgconfig / #if / extern fn are allowed inside an #if block');
             $this->next();
         }
         return 'end';
@@ -641,7 +656,7 @@ trait ParserDeclTrait
             $i++;
         }
 
-        $names = ['windows', 'linux', 'darwin', 'x86_64', 'i386', 'arm64', 'tcc', 'gcc', 'clang'];
+        $names = \Tphp\Ast\dir\CondNode::COND_NAMES;
         $k = 0;
         $parseOr = null;
         $parseAnd = null;

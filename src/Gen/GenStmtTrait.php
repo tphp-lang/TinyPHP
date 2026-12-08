@@ -65,6 +65,16 @@ trait GenStmtTrait
             $this->rcStmtEnd();
             return;
         }
+        if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
+            // $if 编译期条件（规范 18 章 §4）：只生成活分支（裸块承载词法作用域），
+            // 死分支的语句零生成——平台专有 extern 不会进入链接
+            $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
+            if ($active !== null) {
+                $this->genStmt(new BlockStmt($active['body']));
+            }
+            $this->rcStmtEnd();
+            return;
+        }
         if ($s instanceof ForStmt) {
             $this->genFor($s);
             $this->rcStmtEnd();
@@ -283,8 +293,11 @@ trait GenStmtTrait
             }
         }
         // 返回 ?T：值类型 tag 回绕（引用型同指针；引用型 null → NULL 直出）
+        $wrapped = false;
         if ($this->table->isNullable($this->curRet)) {
-            $text = $this->nullableWrap($text, $this->curRet, $s->expr);
+            $wrappedText = $this->nullableWrap($text, $this->curRet, $s->expr);
+            $wrapped = $wrappedText !== $text; // 值类型可空：文本已包成 tag
+            $text = $wrappedText;
         }
         $heap = $this->isHeapType($s->expr->type);
         if ($heap && $s->expr instanceof \Tphp\Ast\expr\VarExpr) {
@@ -293,20 +306,29 @@ trait GenStmtTrait
         } elseif ($heap && !($s->expr instanceof NullLit)
             && ($s->expr instanceof PropFetch || $s->expr instanceof IndexExpr
                 || $s->expr instanceof StaticProp)) {
-            // 返回借用（字段/元素/静态属性）：调用方需要自己的引用
-            $this->rcRefStmt($text, $s->expr->type);
+            // 返回借用（字段/元素/静态属性）：调用方需要自己的引用；
+            // 文本已按返回类型包装（?string 等）→ incref 函数按返回类型选（否则
+            // tphp_str_ref 会吃到 tphp_opt_String tag）
+            $this->rcRefStmt($text, $wrapped ? $this->curRet : $s->expr->type);
         } elseif ($heap && $s->expr instanceof \Tphp\Ast\expr\ThisExpr) {
             // 返回 $this（: self 链式）：借用 incref——调用方持有自己的引用
-            $this->rcRefStmt($text, $s->expr->type);
+            $this->rcRefStmt($text, $wrapped ? $this->curRet : $s->expr->type);
         }
         // 顺序很关键：**先求值返回表达式**，再做本帧清理。
         // 返回表达式可能"读"局部堆变量（如 return implode("", $parts)），
         // 若先 rcCleanupReturn() 会释放它 → 读到已释放内存（段错误）。
         // 顺带：递归调用发生在求值处，本帧深度必须仍在计数，故 leave 也放在求值之后。
         $this->w($this->cType($this->curRet) . ' __rv = ' . $text . ';');
-        // 注意：不在此刷新 rcStmtReleases——struct 字面量字段的 hoist 是 move 进返回值的
-        //（genStructLit `.field = __h` 无 ref），统一释放会把返回值字段提前 free（03_struct 崩溃实证）；
-        // 消费型临时（concat 操作数等）在返回路径的残留泄漏属既有 hoist 所有权歧义，另行处理。
+        // 注意：struct 字面量字段的 hoist 是 move 进返回值的（flushable=false，03_struct 实证），
+        // 不在此刷新；但 return 短路语句流——构造/调用实参的 hoist 临时（被被调方 incref）
+        // 其释放语句若留在 return 之后即不可达（Http 用例实测每实参泄漏一个数组），
+        // 故 flushable=true 的临时必须在 return __rv 之前补释放。
+        foreach (array_reverse($this->rcStmtReleases) as [$rName, $rType, $rFlush]) {
+            if ($rFlush) {
+                $this->rcUnrefStmt($rName, $rType);
+            }
+        }
+        $this->rcStmtReleases = [];
         $this->rcCleanupReturn();
         $this->condDepthLeave();
         $this->w('return __rv;');

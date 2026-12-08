@@ -58,3 +58,41 @@ void *tphp_http_ctx_get(void)
 {
     return tphp_http_srv_ctx;
 }
+
+/* ---- 请求侧读取助手：统一经 mg_get_request_info 取 request_info
+ * （conn 是 mg_connection*，request_info 在其内部有偏移，不可直接转型） ---- */
+
+long long tphp_http_content_length(void *conn)
+{
+    return mg_get_request_info((const struct mg_connection *)conn)->content_length;
+}
+
+long long tphp_http_read_body(void *conn, void *buf, long long len)
+{
+    long long got = 0;
+    while (got < len) {
+        int n = mg_read((struct mg_connection *)conn, (char *)buf + got, (int)(len - got));
+        if (n <= 0) {
+            break; /* 对端关闭或无更多数据 */
+        }
+        got += n;
+    }
+    return got;
+}
+
+int tphp_http_num_headers(void *conn)
+{
+    return mg_get_request_info((const struct mg_connection *)conn)->num_headers;
+}
+
+int tphp_http_copy_headers(void *conn, void *pairs, int max)
+{
+    const struct mg_request_info *ri = mg_get_request_info((const struct mg_connection *)conn);
+    struct mg_header *h = (struct mg_header *)pairs;
+    int n = ri->num_headers < max ? ri->num_headers : max;
+    for (int i = 0; i < n; i++) {
+        h[i].name = ri->http_headers[i].name;
+        h[i].value = ri->http_headers[i].value;
+    }
+    return n;
+}

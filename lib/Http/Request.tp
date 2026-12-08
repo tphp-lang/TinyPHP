@@ -1,12 +1,20 @@
 namespace Http;
 
+// HTTP 请求（Web::dispatch 构造；headers/params 平行数组由 dispatch 填充）
 class Request {
+
+    // 可打印 ASCII 表（0x20..0x7E）：query %XX 解码的字符还原表
+    private const PRINTABLE = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~';
 
     public function __construct(
         private string $method,   // 请求方法（GET/POST/…，构造时从连接拷出）
         private string $uri,       // 请求路径（URL-decoded，如 /hello）
         private string $query,     // 查询串（? 之后不含 ?，无则空串）
         private string $body,      // 请求体（构造时一次性读入，无体为空串）
+        private string[] $headerNames,   // 请求头名（与 headerValues 平行；无头为空数组）
+        private string[] $headerValues,  // 请求头值
+        private string[] $paramNames,    // 路径参数名（路由 :id 段声明顺序；无参数为空数组）
+        private string[] $paramValues,   // 路径参数值
     ) {
     }
 
@@ -40,5 +48,93 @@ class Request {
      */
     public function body(): string {
         return $this->body;
+    }
+
+    /**
+     * 获取请求头（HTTP 语义不区分大小写）
+     * @return ?string 头值；未出现返回 null
+     */
+    public function header(string $name): ?string {
+        $key = $name->toLower();
+        for ($i = 0; $i < $this->headerNames->length(); $i = $i + 1) {
+            if ($this->headerNames[$i]->toLower() == $key) {
+                return $this->headerValues[$i];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 获取路径参数（路由 :id 段捕获，见 Web::route）
+     * @return ?string 参数值；未出现返回 null
+     */
+    public function param(string $name): ?string {
+        for ($i = 0; $i < $this->paramNames->length(); $i = $i + 1) {
+            if ($this->paramNames[$i] == $name) {
+                return $this->paramValues[$i];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 获取查询参数（按 & 分段取首个匹配；+ 还原空格，%XX 解码可打印 ASCII）
+     * @return ?string 参数值；裸 key（?flag）为空串；未出现返回 null
+     */
+    public function queryParam(string $name): ?string {
+        $q = $this->query;
+        if ($q == "") {
+            return null;
+        }
+        for ($q->split("&") as $seg) {
+            if ($seg->startsWith($name + "=")) {
+                $klen = ($name + "=")->length();   // 字节
+                return Request::decode($seg->substrBytes($klen, $seg->length() - $klen));
+            }
+            if ($seg == $name) {
+                return "";   // 裸 key（?flag）
+            }
+        }
+        return null;
+    }
+
+    // ---- 内部：URL 解码（字节扫描；+ 已在上一步还原空格；
+    //      %XX 还原可打印 ASCII——其余字节序列保留原样，不做 UTF-8 拼合） ----
+
+    private static function decode(string $s): string {
+        $out = $s->replace("+", " ");
+        $n = $out->length();
+        for ($i = 0; $i + 2 < $n; $i = $i + 1) {
+            if ($out->byteAt($i) != 37) {   // '%'
+                continue;
+            }
+            $hi = Request::hexVal($out->byteAt($i + 1));
+            $lo = Request::hexVal($out->byteAt($i + 2));
+            if ($hi < 0 || $lo < 0) {
+                return $out;   // 非 %XX 序列：剩余保留原样
+            }
+            $b = $hi * 16 + $lo;
+            if ($b < 32 || $b >= 127) {
+                return $out;   // 非可打印 ASCII（%E4.. UTF-8 等）：保留原样
+            }
+            $out = $out->substrBytes(0, $i) + Request::PRINTABLE->charAt($b - 32)
+                + $out->substrBytes($i + 3, $n - $i - 3);
+            $n = $out->length();
+            $i = $i + 1;   // 跳过插入的单字符：%25 → '%' 不被二次解码（for 步进再 +1）
+        }
+        return $out;
+    }
+
+    private static function hexVal(u8 $b): int {
+        if ($b >= 48 && $b <= 57) {
+            return $b - 48;    // 0-9
+        }
+        if ($b >= 65 && $b <= 70) {
+            return $b - 55;    // A-F
+        }
+        if ($b >= 97 && $b <= 102) {
+            return $b - 87;    // a-f
+        }
+        return -1;
     }
 }

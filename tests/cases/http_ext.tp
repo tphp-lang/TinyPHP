@@ -1,0 +1,96 @@
+// Http 库扩展全分支：路径参数(:id)/尾通配(/*)/queryParam 解码(+与%XX)/
+// header 不区分大小写/Response::json/redirect/额外请求头/Client 出站回环
+// expect:
+// true
+// true
+// true
+// true
+// true
+// true
+// true
+// true
+
+use Http\Web;
+use Http\Request;
+use Http\Response;
+use Http\Client;
+
+function main(): void
+{
+    $w = new Web(18927);
+    $w->route("/", fn (Request $req): Response => Response::json("{\"ok\":true}"))
+      ->route("/echo", fn (Request $req): Response => new Response(200, $req->body(), "text/plain; charset=utf-8", []))
+      ->route("/user/:id", function (Request $req): Response {
+          $id = $req->param("id");
+          $idv = "none";
+          if ($id != null) {
+              $idv = $id;
+          }
+          $nm = $req->param("name");
+          $nmv = "none";
+          if ($nm != null) {
+              $nmv = $nm;
+          }
+          return new Response(200, "id=" + $idv + ";name=" + $nmv, "text/plain; charset=utf-8", []);
+      })
+      ->route("/files/*", fn (Request $req): Response => new Response(200, "file " + $req->uri(), "text/plain; charset=utf-8", []))
+      ->route("/search", function (Request $req): Response {
+          $q = $req->queryParam("q");
+          $qv = "null";
+          if ($q != null) {
+              $qv = $q;
+          }
+          $f = $req->queryParam("flag");
+          $fv = "null";
+          if ($f != null) {
+              $fv = $f;
+          }
+          return new Response(200, "q=" + $qv + ";flag=" + $fv, "text/plain; charset=utf-8", []);
+      })
+      ->route("/tag", function (Request $req): Response {
+          $t = $req->header("x-tag");
+          $tv = "null";
+          if ($t != null) {
+              $tv = $t;
+          }
+          return new Response(200, "tag=" + $tv, "text/plain; charset=utf-8", []);
+      })
+      ->route("/go", fn (Request $req): Response => Response::redirect("/moved"));
+    $w->run();
+
+    // Response::json 回环
+    $r1 = Client::get("http://127.0.0.1:18927/");
+    println($r1->status == 200 && $r1->body == "{\"ok\":true}");
+
+    // 路径参数：:id 捕获，未声明段取 null
+    $r2 = Client::get("http://127.0.0.1:18927/user/42");
+    println($r2->status == 200 && $r2->body == "id=42;name=none");
+
+    // 尾通配 /files/*：多段前缀命中
+    $r3 = Client::get("http://127.0.0.1:18927/files/a/b.txt");
+    println($r3->status == 200 && $r3->body == "file /files/a/b.txt");
+
+    // queryParam：%2B 解码 '+'、'+' 还原空格、裸 key 为空串、未出现为 null
+    $r4 = Client::get("http://127.0.0.1:18927/search?q=a+b%2Bc&flag");
+    println($r4->status == 200 && $r4->body == "q=a b+c;flag=");
+
+    // header 不区分大小写（请求发 X-Tag，查询 x-tag）
+    $r5 = Client::request("GET", "http://127.0.0.1:18927/tag", "", null, ["X-Tag: abc"]);
+    println($r5->status == 200 && $r5->body == "tag=abc");
+
+    // redirect：302 + 空 body（Location 由额外响应头行携带）
+    $r6 = Client::get("http://127.0.0.1:18927/go");
+    println($r6->status == 302 && $r6->body == "");
+
+    // POST 回环：Content-Length 按 body 通告，服务端循环读满
+    $r7 = Client::post("http://127.0.0.1:18927/echo", "k=v");
+    println($r7->status == 200 && $r7->body == "k=v");
+
+    // POST 大体（>1KB，验证按 Content-Length 循环读满而非单次截断）
+    $payload = "";
+    for ($i = 0; $i < 100; $i++) {
+        $payload = $payload + "0123456789";
+    }
+    $r8 = Client::post("http://127.0.0.1:18927/echo", $payload);
+    println($r8->status == 200 && $r8->body == $payload);
+}

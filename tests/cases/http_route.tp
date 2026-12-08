@@ -40,7 +40,7 @@ function fetch(int $port, string $req): Response
     cFree($buf);
     C_mg_close_connection($cli);
     cFree($err);
-    return new Response($ri->status_code, $body);
+    return new Response($ri->status_code, $body, "text/plain; charset=utf-8", []);
 }
 
 function main(): void
@@ -48,15 +48,15 @@ function main(): void
     $w = new Web(18926);
     // 链式注册（route 返回 self）
     $w->route("/", function (Request $req): Response {
-        return new Response(200, "home " + $req->uri());
+        return new Response(200, "home " + $req->uri(), "text/plain; charset=utf-8", []);
     })->route("/hello", function (Request $req): Response {
-        return new Response(200, "hi " + $req->query());
+        return new Response(200, "hi " + $req->query(), "text/plain; charset=utf-8", []);
     })->route("/echo", function (Request $req): Response {
-        return new Response(200, $req->method() + " " + $req->body());
+        return new Response(200, $req->method() + " " + $req->body(), "text/plain; charset=utf-8", []);
     })->route("/fail", function (Request $req): Response {
-        return new Response(500, "{\"err\":1}", "application/json");
+        return new Response(500, "{\"err\":1}", "application/json", []);
     })->route("/gone", function (Request $req): Response {
-        return new Response(404, "gone");
+        return new Response(404, "gone", "text/plain; charset=utf-8", []);
     });
     $w->run();
 

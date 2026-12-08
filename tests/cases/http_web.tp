@@ -21,7 +21,7 @@ function main(): void
 {
     $w = new Web(18924);
     $w->route("/", function (Request $req): Response {
-        return new Response(200, "home:" + $req->method() + " " + $req->uri());
+        return new Response(200, "home:" + $req->method() + " " + $req->uri(), "text/plain; charset=utf-8", []);
     });
     $w->run();
     println($w->version()->length() > 0); // civetweb 版本串非空
