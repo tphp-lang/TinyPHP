@@ -87,9 +87,11 @@ lib/
   namespace 的声明面）时一并载入，可与目录并存（如 `lib/Json/` + `lib/Json.tp`）
 - **根级全局标准库（查找顺序 #4）**：`lib/*.tp` 中**无 C payload**（不含
   `#flag`/`#pkgconfig`）的根级文件**恒加载**——其全局函数/常量/类型免 `use`
-  直接可用（规范 10 章查找顺序第 4 条；当前安装库均走目录/use 形态，机制保留）；
+  直接可用（如 `lib/Sleep.tp` 的 `sleep`，规范 10 章查找顺序第 4 条）；
   携带 payload 的根级文件（如 `lib/Json.tp`）仍由 `use` 触发——payload 只随
-  激活参与编译链接，不因恒加载而强行进产物
+  激活参与编译链接，不因恒加载而强行进产物。恒加载库的 C 桥接用**头文件
+  形式**：`#include` 不构成 payload，随库进生成代码（与 runtime static-inline
+  同一哲学，如 `lib/Sleep/sleep_impl.h`）
 - **C 源/头显式声明**：安装库携带的 `.c`/`.h` 不做目录隐式收集，由库 `.tp` 用
   `#flag "path.c"` / `#include "path.h"` 声明（路径解析见规范 18 章；激活时
   `lib/` 根自动进入 include 搜索路径）

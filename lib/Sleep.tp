@@ -1,0 +1,16 @@
+// Sleep 睡眠全局标准库（lib 根级恒加载，sleep 免 use 直接使用——规范 10 章查找顺序 #4）。
+//
+// 平台睡眠 API 无交集（Windows Sleep / POSIX nanosleep）——最小 C 桥接以**头文件
+// 形式**随库分发（lib/Sleep/sleep_impl.h，#include 进生成代码，与 runtime
+// static-inline 同一哲学）：库零 payload（无 #flag/#pkgconfig，保持根级恒加载），
+// runtime 不携带平台工具。extern 原型由该头文件提供（规范 18 章）。
+#include "Sleep/sleep_impl.h"
+extern fn C_tphp_sleep_ms(i64 $ms): void;
+
+// sleep：挂起当前线程 $ms 毫秒；$ms <= 0 立即返回（无操作，非错误）
+function sleep(i64 $ms): void {
+    if ($ms <= 0) {
+        return;
+    }
+    C_tphp_sleep_ms($ms);
+}

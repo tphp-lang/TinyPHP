@@ -1,10 +1,9 @@
-// Sleep 安装库：use function 触发 lib/Sleep 自动加载（含库内 C payload 编译链接）；
-// sleep 挂起当前线程毫秒数，<= 0 为无操作
+// lib 根级全局标准库（规范 10 章查找顺序 #4）：sleep 免 use 直接可用；
+// 平台桥接为库内头文件形式（lib/Sleep/sleep_impl.h #include 进生成代码，
+// Windows Sleep / POSIX nanosleep，库零 payload）
 // expect:
 // begin
 // end
-
-use function Sleep\sleep;
 
 function main(): void
 {

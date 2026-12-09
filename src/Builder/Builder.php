@@ -476,6 +476,8 @@ final class Builder
             if (!$loadTp(str_replace('\\', '/', $rootPath))) {
                 return $libFiles;
             }
+            // 恒加载库记入激活表：其 #include 需要 -I lib 解析（安装根动态，静态文本写不了）
+            $this->loadedLibNs[basename($rootPath, '.tp')] = true;
         }
         while ($queue !== []) {
             $fq = array_shift($queue);
