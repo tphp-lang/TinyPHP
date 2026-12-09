@@ -2,8 +2,10 @@
 
 时间睡眠全局标准库（`lib/Sleep.tp`，lib 根级免 `use` 直接使用——规范 10 章查找顺序 #4）。
 
-平台睡眠 API 无交集，平台分发经 18 章 §4：`#if` 条件版 extern 声明 +
-`$if` 编译期条件代码——Windows `Sleep` / POSIX `nanosleep` 循环（`EINTR` 续睡剩余时间），零 C payload。
+平台睡眠 API 无交集，跨平台分发在 **C 运行时层**（`tphp_builtin.h` 的 `tphp_sleep_ms`
+按目标平台条件编译）：Windows `Sleep` / POSIX `nanosleep`（`EINTR` 打断时续睡剩余时间）。
+TPHP 层零条件代码、零 C payload——保持 lib 根级无 payload 文件恒加载的免 `use` 语义
+（`doc/ops/compiler.md` 根级全局标准库规则）。
 
 ## sleep
 

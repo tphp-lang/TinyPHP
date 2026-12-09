@@ -1,0 +1,117 @@
+# Http
+
+Web 服务器 / 路由 / Request / Response / 出站客户端基础库（底层 **civetweb 1.17**，
+`-DNO_SSL` 编译期裁剪，纯 HTTP）。使用前按需激活安装库：
+`use Http\Web;` / `use Http\Request;` / `use Http\Response;` / `use Http\Client;`
+（加载与 C payload 链接属编译器架构行为，见 `doc/ops/compiler.md`；
+civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章）。
+
+## Web 类
+
+### 构造
+
+- 构造器属性提升（均可选）：
+
+| 参数 | 默认 | 说明 |
+| ---- | ---- | ---- |
+| `int $port` | `8080` | 监听端口 |
+| `string $root` | `"."` | 静态文件根目录 |
+| `int $thread` | `50` | 工作线程数 |
+| `int $timeout` | `30` | 请求超时（秒） |
+| `int $request_max_size` | `65536` | 请求体大小上界（civetweb max_request_size） |
+| `?string $error_log_file` | `null` | 错误日志文件（不设则 civetweb 默认） |
+| `?string $access_log_file` | `null` | 访问日志文件 |
+
+### route
+
+- 方法: `route(string $path, fn(Request):Response $handler): self`
+- 路径模式 `$path`：
+  - 精确路径（如 `/hello`）
+  - 段参数：`/user/:id` —— `:id` 捕获一个非空段，`Request::param("id")` 取值
+  - 尾通配：`/static/*` —— 前缀匹配（`/static/` 及其下全部路径）
+- 处理器为普通闭包（可捕获）；链式注册（返回 `self`）
+- 未命中路由落回 civetweb 静态文件 / 404
+
+### run
+
+- 方法: `run(): !void`（规范 15 章：启动失败属「无法继续的环境错误」）
+- 启动服务（非阻塞：工作线程常驻处理请求）；重复启动 `error()` 软 raise——
+  调用方可 `or { ... }` 兜底，不写 `or` 时失败即 panic
+- `$w` 离开作用域触发 `__destruct`：`mg_stop` + `mg_exit_library` + 路由表归零
+- 长驻服务在 `main` 里保持线程不退出（示例用 `for (true) {}`，Ctrl+C 由 OS 回收）
+
+### version
+
+- 方法: `version(): string` —— civetweb 版本号
+
+```php
+use Http\Web;
+use Http\Request;
+use Http\Response;
+
+function main(): void {
+    $w = new Web(18925);
+    $w->route("/", function (Request $req): Response {
+        return new Response(200, "home " + $req->uri());
+    })->route("/user/:id", function (Request $req): Response {
+        return Response::json("{\"id\":\"" + $req->param("id") + "\"}");
+    });
+    $w->run();
+    println("listening on http://127.0.0.1:18925");
+    for (true) {
+    }
+}
+```
+
+## Request 类
+
+`Web::dispatch` 构造传入处理器；方法如下：
+
+| 方法 | 返回 | 说明 |
+| ---- | ---- | ---- |
+| `method()` | `string` | 请求方法（GET/POST/…） |
+| `uri()` | `string` | 请求路径（URL-decoded） |
+| `query()` | `string` | `?` 之后的原始查询串（无则空串） |
+| `body()` | `string` | 完整请求体（按 Content-Length 循环读满；无体为空串） |
+| `header(string $name)` | `?string` | 请求头值（HTTP 语义不分大小写；未出现为 null） |
+| `param(string $name)` | `?string` | 路由 `:id` 段捕获值（未出现为 null） |
+| `queryParam(string $name)` | `?string` | 查询参数值：`+` 还原空格、`%XX` 解码可打印 ASCII；裸 key（`?flag`）为空串；未出现为 null |
+
+## Response 类
+
+- 构造器属性提升：`int $status = 200`、`string $body = ""`、
+  `string $content_type = "text/plain; charset=utf-8"`、`string[] $headers`（额外响应头，
+  `"Name: value"` 原样行；无则传 `[]`）
+- 静态便捷方法：
+  - `static json(string $body): Response` —— `Content-Type: application/json`
+  - `static redirect(string $location): Response` —— 302 + `Location` 头，体为空
+
+## Client 类
+
+出站 HTTP 客户端（civetweb client API 封装；`Connection: close` 单次往返，仅 `http://`）：
+
+- `static request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response`
+  - `$url` 形如 `http://host[:port]/path`（缺省端口 80）
+  - 返回 `Response`（状态码 + 响应体；响应头不解析，体假定文本）
+  - 连接失败 → `error(...)`（`!T` 语义：可被调用方 `or {}` 捕获，否则 panic）
+- `static get(string $url): !Response` —— GET 便捷方法
+- `static post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): !Response` —— POST 便捷方法
+
+```php
+use Http\Client;
+
+function main(): void {
+    $resp = Client::get("http://127.0.0.1:18925/");
+    println($resp->status);
+    println($resp->body);
+}
+```
+
+## 实现注记
+
+- 底层 civetweb 1.17（`lib/Http/civetweb/`，`-DNO_SSL` 裁剪 TLS）+ 自写 C 适配层
+  `http_opt.c/h`（options 数组构造、cfun 处理器注册、`mg_context` 由 C 侧全局持有）
+- 互操作遵循规范 18 章：连接指针只活在局部变量不入属性（§6）、
+  `RequestInfo`/`ResponseInfo` 结构体镜像按字段顺序前缀声明（§5）、
+  请求体缓冲走 `cAlloc`/`cFree`（计入 `--mem-stats` 泄漏统计）
+- 单服务进程模型：路由表与运行态为 `Web` 静态成员；进程退出前析构归零

@@ -22,7 +22,7 @@
   -os <name>    目标系统：windows / linux / darwin（macOS 宿主默认 darwin）
   -arch <name>  目标架构：x86_64（默认）/ i386(windows) / arm64(linux)
   --no-main     不生成 main()（库模式，供固件/宿主程序调用）
-  --shared      构建无依赖动态库（.so/.dll/.dylib，配合 #[export] 供 C 宿主链接，规范 18 章）
+  -shared       构建无依赖动态库（.so/.dll/.dylib，配合 #[export] 供 C 宿主链接，规范 18 章；兼容 --shared 别名）
   --cflag <arg> 透传参数给 C 编译器（可多次使用）
 
 帮助:

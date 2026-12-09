@@ -65,6 +65,8 @@ mem: arrays 17/17 objects 15/15 strings 6/6 leaks=0
 `arrays A/F` / `objects A/F` / `strings A/F` = 分配/释放次数；`leaks=0` 表示引用计数正确
 （leaks = 数组 + 对象 + 堆串的未回收数）。测试架 `tests/run.php` 对**所有用例**编译时
 开启统计并断言 `leaks=0`——内存正确性是回归测试的一部分。
+**panic 路径同样打印统计**（定位泄漏用）：panic 立即 exit 不做栈展开清理，
+未释放的堆局部计入 leaks 属预期，故 panic 用例不做 `leaks=0` 断言。
 
 ### 性能说明
 

@@ -33,7 +33,7 @@ function main(): void
     // 字符串插值与拼接
     $lang = "TinyPHP";
     $ver = "0.3";
-    println("{$lang} {$ver} — PHP 子集 → C");
+    println("{$lang} {$ver} — 类 PHP 强类型语言 → C");
     println("长度: " + strval($lang->length()));
     println("首字符: " + $lang[0]);
 }

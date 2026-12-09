@@ -1,6 +1,7 @@
 # TinyPHP
 
-> 强类型 → 人类可读 C 代码 → 原生可执行文件。
+> 类 PHP 语法的强类型语言：编译型、静态强类型、无异常、内存安全——
+> 转译为人类可读 C 代码，再编译为原生可执行文件。
 > 语法严格按 [doc/grammar](doc/grammar) 18 章（唯一规范准绳）。
 
 ```php
@@ -92,7 +93,7 @@ Checker 标注类型、Gen 纯消费；类型单一事实来源在 `Table`；分
 ## 测试
 
 ```bash
-php tests/run.php    # 全量（146 用例，断言 leaks=0）
+php tests/run.php    # 全量（151 用例，断言 leaks=0）
 php tests/cross.php  # 交叉编译
 php tests/dot.php    # 目录输入
 ```

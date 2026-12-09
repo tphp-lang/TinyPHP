@@ -95,9 +95,7 @@ typedef struct {
   不进内存统计）——进程期常量数据，借用/赋值的引用计数插桩对它无副作用
 - **只读成员**：`->name` / `->value`（backed）编译期拦截写入；纯枚举无 `value`
   （backing 省略时 `->value` 为声明序 0/1/2…）
-- **合成静态方法**：`values(): Name[]`（按声明序）、`from(v)`（无效值 panic）、
-  `tryFrom(v): ?Name`（无效值返回 null）——from/tryFrom 仅 backed 枚举有
-
+- **合成静态方法**：`values(): Name[]`（按声明序，规范 11 章）
 ## struct
 
 值语义复合类型（规范 17 章）：C 层为纯字段结构体（无对象头/refcount），

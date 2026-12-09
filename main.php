@@ -24,7 +24,8 @@ if (PHP_OS_FAMILY === 'Windows') {
 const TPHP_VERSION = '0.3.0';
 
 /*
- * TinyPHP — 强类型 PHP 子集 → C 转译器。
+ * TinyPHP —— 类 PHP 语法的强类型语言 → C 转译器。
+ * （编译型、静态强类型、无异常、失败编码进类型系统；语法形态借鉴 PHP，语义是一门独立语言。）
  *
  * CLI 入口：解析参数后交给 Builder 串联完整流水线。
  * 自带 PSR-4 自动加载兜底，未执行 composer install 也可直接运行。

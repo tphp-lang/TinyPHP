@@ -10,7 +10,8 @@
   `#elseif` `#else` `#pkgconfig` 与 `#[export]` 注解，18 章）外一律报错
   （`##` 是管道占位符 token）
 - 字符串：单引号（无插值）、双引号（`$var` / `{$expr}` 插值，`\{` 转义字面量）；
-  heredoc/nowdoc（`<<<`）不支持——规范 06 章未定义，遇 `<<<` 报编译错
+  heredoc（`<<<EOF`，规范 06 章）：结束标识顶格独自占一行，不带引号/带双引号 =
+  双引号语义（插值 + 转义），带单引号 = 原文（不解释变量与转义），体内单双引号免转义
 - 关键字小写敏感；常量名首字母必须大写（07 章：小写开头标识符按变量处理）
 
 ## 顶层结构
@@ -67,7 +68,7 @@ for         = "for" , "(" , (
               | expr , ".." , expr , "as" , ["$k" "=>"] "$v"    (* 范围 0..4 as $i，闭区间 *)
               | expr , "as" , ["$k" "=>"] "$v"                  (* 数组迭代；循环变量是副本 *)
               ) , ")" , block ;                            (* for 兼表达式：块尾表达式为值 *)
-match       = "match" , "(" expr , ")" , "{" , { pattern , [ "if" guard ] , "=>" , ( expr | block ) , "," } , "}" ;
+match       = "match" , "(" expr , ")" , "{" , { pattern , "=>" , ( expr | block ) , "," } , "}" ;
 goto        = "goto" , IDENT , ";" ;                      (* 禁跳入更深的块 *)
 ```
 
@@ -79,7 +80,6 @@ goto        = "goto" , IDENT , ";" ;                      (* 禁跳入更深的�
 ```
 赋值 = += -= *=        （右结合）
 or {}                  （错误兜底块，15 章）
-??                     （空合并）
 ||  &&                 （短路；&& 右侧参与收窄）
 ==  !=                 （== 即恒等；无 ===）
 <  >  <=  >=
@@ -95,7 +95,7 @@ instanceof
 ```
 
 - 无位运算、`**`、`?:` 短三元、`.` 拼接（解析期拒绝 + 替代写法提示）
-- 条件（if/for/match 守卫/三元/逻辑）要求严格 bool
+- 条件（if/for/三元/逻辑）要求严格 bool
 
 ## 错误处理（15 章）
 
@@ -103,8 +103,8 @@ instanceof
 orblock     = expr , "or" , "{" , { stmt } , [ expr ] , "}" ;
 ```
 
-- `?T or {}`：空值兜底（块内 `$x` 收窄为 T；`err` 不可用）
-- `!T or {}`：错误兜底（块内 `err` = 错误消息 string，只读）
+- `?T or {}`：空值兜底（块内 `$x` 收窄为 T；`ERR` 不可用）
+- `!T or {}`：错误兜底（块内 `ERR` = 错误消息 string，只读）
 - `error()` 在 `!T` 函数体内 = 软 raise，其余上下文 = 硬 panic；无 `throw`
 
 ## 类与对象（12 章）
@@ -146,7 +146,7 @@ enumdecl    = "enum" , IDENT , [ ":" , ("int" | "string") ] , [ "implements" ...
 ```
 
 - case = 单例对象（`==` 即恒等）；backed 值必须显式且唯一；纯枚举 `->value` = 声明序 0/1/2
-- `->name` / `->value` 只读；`values()` / `from(v)` / `tryFrom(v)`（后两者仅 backed）
+- `->name` / `->value` 只读；`values()` 遍历（规范 11 章）
 - 打印形式 `Color::Red`；不提供 dump/clone；case 先于方法声明
 
 ## struct（17 章）
@@ -171,7 +171,7 @@ structdecl  = "struct" , IDENT , [ "implements" ... ] , "{" , { member } , "}" ;
 ```
 tphp [build|run] <file.tp ... | 目录> [-o path] [--emit-c] [--mem-stats]
                            [--cc tcc|gcc|clang] [-os windows|linux|darwin] [-arch x86_64|i386|arm64]
-                           [--no-main] [--shared] [--cflag <arg>]
+                           [--no-main] [-shared] [--cflag <arg>]
 ```
 
 入口 = 含 `function main` 的文件；目录 = 递归收集 `.tp`（跳过 vendor/build/隐藏目录）。
