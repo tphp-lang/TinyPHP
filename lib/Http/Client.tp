@@ -12,7 +12,7 @@ class Client {
      * @param string[] $headers 额外请求头（"Name: value" 原样行）
      * @return Response 状态码 + 响应体（响应头不解析；body 假定文本）
      */
-    public static function request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): Response {
+    public static function request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response {
         $u = $url->replace("http://", "");
         $slash = $u->indexOf("/");
         $hostPort = $u;
@@ -78,14 +78,14 @@ class Client {
     /**
      * GET 便捷方法
      */
-    public static function get(string $url): Response {
+    public static function get(string $url): !Response {
         return Client::request("GET", $url);
     }
 
     /**
      * POST 便捷方法（表单编码）
      */
-    public static function post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): Response {
+    public static function post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): !Response {
         return Client::request("POST", $url, $body, $contentType);
     }
 }

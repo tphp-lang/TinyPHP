@@ -59,7 +59,7 @@ class Web {
     /**
      * 启动服务（非阻塞：工作线程常驻；作用域结束析构停止；重复调用编译期报错由 error 硬 panic）
      */
-    public function run(): void {
+    public function run(): !void {
         if (self::$running) {
             error("Http\\Web: server is already running");
         }

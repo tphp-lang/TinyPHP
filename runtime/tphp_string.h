@@ -33,7 +33,9 @@ typedef struct {
 
 static void tphp_panic(const char *msg)
 {
-    /* 统一 panic 风格（规范 15 章：panic: <msg> + exit(1)，与 tphp_err_uncaught 一致） */
+    /* 统一 panic 风格（规范 15 章：panic: <msg> + exit(1)，与 tphp_err_uncaught 一致）。
+     * exit 会执行 main 注入的 atexit(tphp_mem_report)——panic 路径同样打印
+     * --mem-stats 统计（且晚于 atexit(tphp_env_free_all)，计数含环境回收）。 */
     fprintf(stderr, "panic: %s\n", msg);
     exit(1);
 }

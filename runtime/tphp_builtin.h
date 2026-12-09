@@ -221,6 +221,42 @@ static int32_t tphp_int_pow(int32_t base, int32_t exp)
     return (int32_t)r; /* 溢出按 C 语义回绕 */
 }
 
+/* ---------------------------------------------------------------- 平台工具 */
+
+/* sleep_ms(ms)：跨平台毫秒睡眠（lib/Sleep.tp 经 extern C_tphp_sleep_ms 桥接）。
+ * 平台 API 无交集（Windows Sleep / POSIX nanosleep），分发在 C 层按目标平台
+ * 条件编译——TPHP 层零条件、库保持无 payload 根级恒加载语义（doc/ops/compiler.md）。
+ * Windows 手工声明 kernel32!Sleep，免把整个 windows.h 拉进 prelude 链（TCC 编译
+ * windows.h 代价高）；与 windows.h 同时可见时为兼容重复声明（DWORD=unsigned long）。
+ * POSIX 侧 nanosleep 被 EINTR 打断时续睡剩余时间。 */
+#if defined(_WIN32)
+#if defined(_WIN64)
+void Sleep(unsigned long ms); /* x64：唯一调用约定，无需 stdcall 标注 */
+#else
+void __stdcall Sleep(unsigned long ms);
+#endif
+static void tphp_sleep_ms(long long ms)
+{
+    if (ms > 0) {
+        Sleep((unsigned long)ms);
+    }
+}
+#else
+#include <time.h>
+#include <errno.h>
+static void tphp_sleep_ms(long long ms)
+{
+    if (ms <= 0) {
+        return;
+    }
+    struct timespec req;
+    req.tv_sec = (time_t)(ms / 1000);
+    req.tv_nsec = (long)((ms % 1000) * 1000000);
+    while (nanosleep(&req, &req) == -1 && errno == EINTR) {
+    }
+}
+#endif
+
 /* ---------------------------------------------------------------- 错误通道 */
 
 /* throw 设置；调用点自动传播（生成代码在每个调用后检查）；
@@ -251,7 +287,8 @@ static String tphp_err_take(void)
     return tphp_err_msg;
 }
 
-/* 带 String 的 panic（消息可能是堆串）：打印 → 放掉持有 → 退出，垂死进程不留统计尾巴。 */
+/* 带 String 的 panic（消息可能是堆串）：打印 → 放掉持有 → 退出
+ * （统计由 main 注入的 atexit(tphp_mem_report) 统一打印，覆盖 panic 路径）。 */
 static void tphp_panic_str(String msg)
 {
     fflush(stdout); /* 保证 stdout 先于 stderr 落盘，输出顺序确定 */
