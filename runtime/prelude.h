@@ -28,6 +28,8 @@
 #define TPHP_TLS __thread
 #else
 #define TPHP_TLS_PTHREAD 1
+/* 提前引入 pthread.h：TLS 分支与下方 RC 互斥后备（tphp_atomic_add32）共用 */
+#include <pthread.h>
 #endif
 
 /* 骞跺彂鍘熷瓙鍔狅紙64 浣嶏級锛氬唴瀛樼粺璁¤鏁板櫒鐨勫叡浜€掑蹇呴』鍘熷瓙锛屽惁鍒欏苟鍙戜涪璁℃暟
@@ -41,7 +43,9 @@ static void tphp_atomic_add64(int64_t *p, long long v)
 {
     __asm__ volatile("lock addq %1, (%0)" : : "r"(p), "r"(v) : "memory");
 }
-#elif defined(__GNUC__) || defined(__clang__)
+/* macOS tcc 定义 __GNUC__（Darwin 目标兼容 Apple 头文件）但无 __atomic 内建——
+ * 必须排除 __TINYC__，否则落入本分支报 __ATOMIC_RELAXED 未声明（CI macos-aarch64）。 */
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
 static void tphp_atomic_add64(int64_t *p, long long v)
 {
     __atomic_add_fetch(p, v, __ATOMIC_RELAXED);
@@ -50,6 +54,48 @@ static void tphp_atomic_add64(int64_t *p, long long v)
 static void tphp_atomic_add64(int64_t *p, long long v)
 {
     *p += v; /* 闈炲師瀛愬悗澶囷細骞跺彂涓嬬粺璁¤繎浼?*/
+}
+#endif
+
+/*
+ * 32 位原子加（引用计数专用）：返回**旧值**。
+ * RC 的 ++/-- 必须原子——civetweb 工作线程并发读共享堆对象（静态路由表等），
+ * 非原子增量丢更新 → 引用计数提前归零 → 对象被 free → use-after-free 段错误
+ *（TODO P1：Linux 并发每数千请求 SIGSEGV；gdb 坐实 routes 数组 fastbin 特征）。
+ *   tcc x86（win/linux/mac-x86 及 32 位目标）：lock xaddl 内联汇编
+ *   gcc/clang：__atomic_fetch_add（排除 __TINYC__——macOS tcc 定义 __GNUC__ 但无内建）
+ *   其余 tcc（arm64 等）：pthread 互斥（TPHP_TLS_PTHREAD 已引入 pthread.h）
+ *   兜底：非原子（exotic 编译器；RC 近似，见 doc/guide/memory.md）
+ */
+#if defined(__TINYC__) && (defined(__x86_64__) || defined(__i386__) || defined(_WIN32))
+static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
+{
+    int32_t old;
+    __asm__ volatile("lock xaddl %0, %1" : "=r"(old), "+m"(*p) : "0"(v) : "memory");
+    return old;
+}
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
+static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
+{
+    return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL);
+}
+#elif defined(TPHP_TLS_PTHREAD)
+static pthread_mutex_t tphp_rc_lock = PTHREAD_MUTEX_INITIALIZER;
+static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
+{
+    int32_t old;
+    pthread_mutex_lock(&tphp_rc_lock);
+    old = *p;
+    *p += v;
+    pthread_mutex_unlock(&tphp_rc_lock);
+    return old;
+}
+#else
+static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
+{
+    int32_t old = *p;
+    *p += v; /* 非原子兜底：仅 exotic 编译器路径 */
+    return old;
 }
 #endif
 

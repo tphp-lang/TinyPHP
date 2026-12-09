@@ -319,13 +319,14 @@ static int32_t tphp_len_arr(Array *a)
 static void tphp_arr_ref(Array *a)
 {
     if (a) {
-        a->refcount++;
+        tphp_atomic_add32(&a->refcount, 1); /* 并发共享数组：原子 +1（P1 根因） */
     }
 }
 
 static void tphp_arr_unref(Array *a)
 {
-    if (a && --a->refcount == 0) {
+    /* 原子减：旧值==1 → 减完归零 → 本线程独占释放（丢更新会提前 free → UAF，P1） */
+    if (a && tphp_atomic_add32(&a->refcount, -1) == 1) {
         if (a->elem_flags == TPHP_ELEM_ARRAY) {
             Array **items = (Array **)a->data;
             for (int32_t i = 0; i < a->length; i++) {

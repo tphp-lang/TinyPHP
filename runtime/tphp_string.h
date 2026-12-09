@@ -62,7 +62,7 @@ static int32_t *tphp_str_rcslot(const String *s)
 static void tphp_str_ref(String s)
 {
     if (tphp_str_is_heap(&s)) {
-        (*tphp_str_rcslot(&s))++;
+        tphp_atomic_add32(tphp_str_rcslot(&s), 1); /* 并发共享堆串：原子 +1（P1 根因） */
     }
 }
 
@@ -72,8 +72,8 @@ static void tphp_str_unref(String s)
         return;
     }
     int32_t *rc = tphp_str_rcslot(&s);
-    if (--*rc > 0) {
-        return;
+    if (tphp_atomic_add32(rc, -1) != 1) {
+        return; /* 旧值≠1 → 减完仍 >0，有人持有 */
     }
     free((char *)rc);
     tphp_atomic_add64(&tphp_mem_str_frees, 1);

@@ -143,13 +143,14 @@ static void *tphp_object_alloc_static(size_t size, void *vt, void (*dtor)(void *
 static void tphp_object_ref(void *obj)
 {
     if (obj) {
-        ((TphpObjHead *)obj)->refcount++;
+        tphp_atomic_add32(&((TphpObjHead *)obj)->refcount, 1); /* 并发共享对象：原子 +1（P1 根因） */
     }
 }
 
 static void tphp_object_unref(void *obj)
 {
-    if (obj && --((TphpObjHead *)obj)->refcount == 0) {
+    /* 原子减：旧值==1 → 减完归零 → 本线程独占释放（丢更新会提前 free → UAF，P1） */
+    if (obj && tphp_atomic_add32(&((TphpObjHead *)obj)->refcount, -1) == 1) {
         TphpObjHead *h = (TphpObjHead *)obj;
         void (*dtor)(void *) = h->dtor;
         h->refcount = -1; /* dtoring 标记：dtor 递归链中子孙的 weak_drop 不得 free 本壳 */
@@ -171,7 +172,7 @@ static void tphp_object_unref(void *obj)
 static void tphp_weak_hold(void *obj)
 {
     if (obj) {
-        ((TphpObjHead *)obj)->weak_count++;
+        tphp_atomic_add32(&((TphpObjHead *)obj)->weak_count, 1);
     }
 }
 
@@ -186,7 +187,7 @@ static void tphp_weak_drop(void *obj)
         return;
     }
     TphpObjHead *h = (TphpObjHead *)obj;
-    if (--h->weak_count == 0 && h->refcount == 0) {
+    if (tphp_atomic_add32(&h->weak_count, -1) == 1 && h->refcount == 0) {
         free(obj);
         tphp_mem_track_object(-1);
     }
@@ -198,13 +199,15 @@ static bool tphp_weak_live(const void *obj)
     return obj != NULL && ((const TphpObjHead *)obj)->refcount > 0;
 }
 
-/* upgrade：活对象强引用 +1 返回（?T），死/null 返回 NULL */
+/* upgrade：活对象强引用 +1 返回（?T），死/null 返回 NULL。
+ * 注意 live 检查与递增之间存在 TOCTOU 窗口（并发下对象可能恰被释放）——
+ * 弱引用并发 upgrade 的完整语义需 CAS，见 TODO P3 共享状态条目；此处先原子化防丢更新。 */
 static void *tphp_weak_upgrade(void *obj)
 {
     if (!tphp_weak_live(obj)) {
         return NULL;
     }
-    ((TphpObjHead *)obj)->refcount++;
+    tphp_atomic_add32(&((TphpObjHead *)obj)->refcount, 1);
     return obj;
 }
 

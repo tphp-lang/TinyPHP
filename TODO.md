@@ -1,0 +1,88 @@
+# 待解决问题清单（TODO）
+
+> 2026-12-09 Linux 稳定性/性能检查（vs webman 对比实测）发现的未决问题。
+> 已修复项见 git log：`8533ed5`（BOM）、`7ec015e`（POSIX TLS 分支）、`9d5092d`（并发隔离/原子化/CAS）、
+> `412e5d5`（Http 边界防护）、**本次提交（P1 引用计数原子化 + CI macos-aarch64 编译 + clang 警告清零）**。
+
+## ✅ P1：Linux 并发负载下间歇性段错误（已修复）
+
+- **根因（gdb 坐实）**：引用计数 `++/--` 非原子。civetweb 多工作线程并发执行
+  `dispatch` 时对 `self::$routes` 的 `tphp_arr_ref` 并发递增**丢失更新** → 某次
+  `tphp_arr_unref` 把 rc 打到 0 → 路由表（Array 对象 + data 缓冲）被 free 而
+  静态指针悬垂 → 后续请求读到 tcache/fastbin 元数据（fd = 块地址>>12，即崩溃
+  现场的 `0x19214`/`0x1db1c` 类小值）→ `tphp_str_eq` 解引用 → SIGSEGV。
+- **崩溃现场证据**（gdb 复现 dump）：routes Array 对象 `length` 字段 =
+  `0x1db1c`（= 块地址>>12 的 safe-linking fd，next=NULL）、`capacity`=0、
+  `refcount` 残留旧值 1 —— 典型 **fastbin freed** 特征；生成代码中
+  `tphp_arr_ref(routes)` 在场（引用平衡，唯操作非原子）。
+- **修复**：runtime 新增 `tphp_atomic_add32`（返回旧值）——tcc x86 走
+  `lock xaddl` 内联汇编、gcc/clang 走 `__atomic_fetch_add`（排除 `__TINYC__`，
+  macOS tcc 定义 `__GNUC__` 但无内建）、其余 tcc（arm64 等）走 pthread 互斥、
+  exotic 编译器非原子兜底。`tphp_str_ref/unref`、`tphp_arr_ref/unref`、
+  `tphp_object_ref/unref`、`tphp_weak_hold/drop/upgrade` **八处全部原子化**
+  （unref 判定：旧值==1 → 减完归零 → 本线程独占释放）。
+- **验证**：修复前 1 轮负载（4 路并行 curl × 1250）即 SIGSEGV；修复后
+  **9 轮 × ~4700 请求全部 EXIT=0**（gdb 复现脚本 `build/probe-http/`）；
+  Windows 全量 154 / cross 5 / dot 7、Linux 容器（Debian trixie + tcc 0.9.27
+  同崩溃环境）全量 154 全绿。
+- **顺带修复**：CI macos-aarch64 编译失败——macOS tcc 定义 `__GNUC__`
+  （Darwin 目标兼容 Apple 头文件）但无 `__atomic` 内建，`prelude.h`/
+  `tphp_callable.h` 的 GNUC 分支显式排除 `__TINYC__`，回落非原子/汇编路径。
+
+## P2：Linux 单连接吞吐落后 webman 3.5 倍（待定位）
+
+- **实测**（Ubuntu 24.04 容器 loopback，5000 req/轮 × 5，curl 配置文件法，ec=0 校验）：
+  TinyPHP 3720 rps 中位（269µs/req）vs webman 13021 rps 中位（77µs/req）。
+  同源码 clang 构建同速（3771）——排除 tcc 代码生成因素。
+- **对照**：Windows 上 TinyPHP 6250 rps（自快 15%）/ webman 7222 rps——Linux 反而
+  比 Windows 慢 40%，不符合原生代码预期。
+- **归因候选**：① civetweb 线程池 + poll 系统调用模式（每请求多次 poll/读写
+  syscall）vs Workerman 事件循环；② WSL2 容器 loopback 特性；③ TPHP 每请求
+  对象分配/字符串复制的组合成本。
+- **下一步**：① 原生 Linux（非 WSL2）perf 分析 269µs 构成；② 纯 C civetweb
+  基线（同机同 payload，C 直写 mg_start/处理器）分离「civetweb 天花板」与
+  「TPHP 处理器层开销」；③ 对照 Windows 数字定位平台差异。
+- 注：P1 修复（RC 原子化）后 Linux 并发行未复测，可顺带刷新基准。
+
+## P3：低优先级待办
+
+- ~~clang 构建的 `-Wparentheses-equality` 警告~~ **已修复**：Gen 的 equality
+  （`==`/`!=`/接口比较/match 模式/内置 equals 等 11 处拼接点）不再加整体外层
+  括号（操作数括号与 unary/cast/链式父上下文括号全保留，语义安全）——
+  生成 C 实测 **27 → 0**，全量 154 全绿。
+- ~~`max_request_size` 超限未见 413~~ **已核对属实**：civetweb 1.17 的
+  `max_request_size` 仅作连接读缓冲分配尺寸（civetweb.c:20313/20321，配置解析
+  21406），全源无按其拒绝请求的逻辑——框架层 411/413 防线（`Web::dispatch`）
+  即为正确设计，`http_edge.tp` 已回归覆盖（413-ok/411-ok）。无需改 vendored 上游。
+- **工作线程共享状态无锁**：处理器修改静态成员/引用捕获变量为数据竞争
+  （TPHP 无原子原语）——语言级课题，如需并发原语可立项 `os/atomic` 库。
+  附：`weak<T>::upgrade` 的 live 检查与递增间存在 TOCTOU 复活窗口（`++` 已
+  原子化防丢更新，完整语义需 CAS），同属本条课题。
+- **clang `-Wunused-value`（表达式语句的语句表达式结果未用）**：`$a++` 语句位
+  生成 `(({ ...; __old; }));` 触发，行为无影响纯噪音（未复现于 CI，仅用户
+  手开 clang 时可见）——如需清理在 ExprStmt 对 incdec 形态加 `(void)` 前缀。
+
+## 基准数据快照（2026-12-09，本机 Windows 10 + WSL2 Docker/Ubuntu 24.04）
+
+| 环境 | 服务器 | 单连接（5000 req × 5 中位） | 4 路并行（5000 req） |
+| ---- | ---- | ---- | ---- |
+| Windows | TinyPHP（tcc-win 0.9.28rc） | 6250 rps | 13561/13987 rps |
+| Windows | webman（PHP 8.5.6 select） | 7222 rps | 13897 rps |
+| Linux | TinyPHP（tcc-linux 0.9.27） | 3720 rps | 28345 rps（伴随 P1 段错误） |
+| Linux | webman（PHP 8.5.9 select，48 进程） | 13021 rps | 9034 rps |
+
+- 负载形状：纯文本 OKMETA、curl keep-alive 串发、无业务逻辑——测的是
+  civetweb（C 线程池）vs Workerman（PHP 事件循环）的网络栈比拼。
+- Linux 并行数字伴随 P1 段错误（已修复，未复测），量级参考。
+- webman 侧基准路由为临时添加（已恢复原状）。
+
+## 复现工具与证据
+
+- 容器：`docker run -d --name tphp-p1 -v <项目>:/tphp -w /tphp php:latest sleep infinity`
+  + `apt install gdb tcc`（tcc 包提供 `/usr/lib/x86_64-linux-gnu/tcc/include` 头，
+  仓库自带 Debian tcc 二进制 `tcc/tcc` 依赖它）+ `libc6-dev`。
+- 脚本（build/ 为忽略目录，本地留存）：`build/probe-http/srv-gdb.tp`（10s 窗口
+  gdb 用）、`load.sh`（4 路并行 curl）、`gdbcmd`（崩溃后 dump 路由表与堆特征）、
+  `run_repro.sh`/`verify_fix.sh`（复现/修复验证轮跑）。
+- 证据：`build/probe-http/crash-gdb-evidence.txt`（原始崩溃栈）+ 修复验证轮次
+  输出（9 轮 EXIT=0）。
