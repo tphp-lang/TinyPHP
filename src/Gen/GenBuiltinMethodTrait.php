@@ -618,7 +618,7 @@ trait GenBuiltinMethodTrait
         if ($this->table->isString($elem)) {
             return 'tphp_str_eq(' . $x . ', ' . $y . ')';
         }
-        return '((' . $x . ') == (' . $y . '))'; // 数值/bool/数组/对象按值或指针恒等
+        return '(' . $x . ') == (' . $y . ')'; // 数值/bool/数组/对象按值或指针恒等（equality 不加整体外层括号，消除 clang -Wparentheses-equality）
     }
 
     /** 堆元素读取 → 自有引用（get/min/max/find 的借用转自有）。 */

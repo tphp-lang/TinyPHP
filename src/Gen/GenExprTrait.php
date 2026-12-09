@@ -402,7 +402,10 @@ trait GenExprTrait
                 if ($lt === Type::I_STRING || $rt === Type::I_STRING) {
                     return 'tphp_str_eq(' . $l . ', ' . $r . ')';
                 }
-                return '((' . $l . ') == (' . $r . '))';
+                // equality 不加整体外层括号（操作数括号保留）：消除 clang
+                // -Wparentheses-equality 噪音（TODO P3）；unary/cast/链式等
+                // 父上下文均自带括号，语义安全
+                return '(' . $l . ') == (' . $r . ')';
 
             case TokenKind::NotEq:
                 if ($this->table->isInterface($lt) || $this->table->isInterface($rt)) {
@@ -416,7 +419,7 @@ trait GenExprTrait
                 if ($lt === Type::I_STRING || $rt === Type::I_STRING) {
                     return '(!tphp_str_eq(' . $l . ', ' . $r . '))';
                 }
-                return '((' . $l . ') != (' . $r . '))';
+                return '(' . $l . ') != (' . $r . ')';
 
             case TokenKind::Lt:
             case TokenKind::Gt:
@@ -463,14 +466,14 @@ trait GenExprTrait
     private function ifaceCompare(int $lt, int $rt, string $l, string $r, BinaryExpr $e): string
     {
         $op = $e->op === TokenKind::EqEq ? '==' : '!=';
-        // 一侧是 null 字面量
+        // 一侧是 null 字面量（equality 不加整体外层括号，同 genBinary 注）
         if ($e->left instanceof NullLit) {
-            return '((' . $r . ').obj ' . $op . ' NULL)';
+            return '(' . $r . ').obj ' . $op . ' NULL';
         }
         if ($e->right instanceof NullLit) {
-            return '((' . $l . ').obj ' . $op . ' NULL)';
+            return '(' . $l . ').obj ' . $op . ' NULL';
         }
-        return '((' . $l . ').obj ' . $op . ' (' . $r . ').obj)';
+        return '(' . $l . ').obj ' . $op . ' (' . $r . ').obj';
     }
 
     /** in 成员判断的数组路径：按元素类型分发到 runtime contains 助手。 */
@@ -569,7 +572,7 @@ trait GenExprTrait
         $this->rcDeclareLocal($rv, $ret);
         $this->w($this->cType($nType) . ' ' . $nv . ' = ' . $leftText . ';');
         // __n 不登记：成功路径所有权移交 __r；失败路径为 null/值副本（RC 中性）
-        $isNull = $this->isRefLike($elem) ? '(' . $nv . ' == NULL)' : '!(' . $nv . ').ok';
+        $isNull = $this->isRefLike($elem) ? $nv . ' == NULL' : '!(' . $nv . ').ok';
         $this->w('if (' . $isNull . ') {');
         $this->indent++;
         $bodyText = $this->captureValueBlock($e->block, $rv);
@@ -772,20 +775,20 @@ trait GenExprTrait
         // 字面 / 常量 / 枚举 case
         $lit = $p->lit;
         if ($lit instanceof NullLit) {
-            // null 模式：引用型比指针；值型 ?T 看 ok 标志
+            // null 模式：引用型比指针；值型 ?T 看 ok 标志（equality 不加整体外层括号，同 genBinary）
             if ($this->table->isNullable($subjT) && !$this->isRefLike($this->table->nullableElemOf($subjT))) {
                 return '!(' . $mv . ').ok';
             }
-            return '((' . $mv . ') == NULL)';
+            return '(' . $mv . ') == NULL';
         }
         if ($lit instanceof StaticConst && $lit->isEnumCase) {
             // 枚举单例：指针恒等（genStaticConstName 惰性初始化后返回单例指针）
-            return '(' . $mv . ' == ' . $this->genExpr($lit) . ')';
+            return $mv . ' == ' . $this->genExpr($lit);
         }
         if ($lit->type === Type::I_STRING || $subjT === Type::I_STRING) {
             return 'tphp_str_eq(' . $mv . ', ' . $this->genExpr($lit) . ')';
         }
-        return '((' . $mv . ') == (' . $this->genExpr($lit) . '))';
+        return '(' . $mv . ') == (' . $this->genExpr($lit) . ')';
     }
 
     /**
@@ -1760,10 +1763,10 @@ trait GenExprTrait
         // 接口接收者：null = TphpIface.obj 为 NULL（胖指针值结构，不能与 NULL 整体比较）
         // weak 接收者：存活 = rc > 0（僵尸壳指针非 NULL 但已死）
         $isNull = $this->table->isInterface($elemT)
-            ? '(' . $o . '.obj == NULL)'
+            ? $o . '.obj == NULL'
             : ($isWeakRecv
                 ? '(!tphp_weak_live(' . $o . '))'
-                : '(' . $o . ' == NULL)');
+                : $o . ' == NULL');
         $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
 
         if ($resultT === Type::NONE) {
