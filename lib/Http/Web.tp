@@ -1,5 +1,7 @@
 namespace Http;
 
+use function Sleep\sleep;   // run() 阻塞保活用（安装库依赖：加载迭代至不动点，规范 10 章）
+
 // 路由表条目（静态表存放：cfun 分发闭包无法捕获实例，经 Web::dispatch 静态访问；
 // 字段名不用 fn——fn 是关键字）
 struct Route {

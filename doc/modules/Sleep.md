@@ -1,15 +1,15 @@
 # Sleep
 
-时间睡眠全局标准库（`lib/Sleep.tp`，lib 根级免 `use` 直接使用——规范 10 章查找顺序 #4）。
+时间睡眠安装库（`lib/Sleep/`，`use function Sleep\sleep;` 激活——规范 10 章安装库
+自动加载，库依赖库迭代至不动点）。
 
-平台睡眠 API 无交集，跨平台分发在 **C 运行时层**（`tphp_builtin.h` 的 `tphp_sleep_ms`
-按目标平台条件编译）：Windows `Sleep` / POSIX `nanosleep`（`EINTR` 打断时续睡剩余时间）。
-TPHP 层零条件代码、零 C payload——保持 lib 根级无 payload 文件恒加载的免 `use` 语义
-（`doc/ops/compiler.md` 根级全局标准库规则）。
+平台睡眠 API 无交集（Windows `Sleep` / POSIX `nanosleep`），跨平台分发在**库内最小
+C 桥接**（`lib/Sleep/sleep_opt.c` 按目标平台条件编译，`EINTR` 打断时续睡剩余时间）
+——TPHP 层零条件代码，runtime 不携带平台工具（运行时只做语法/内存基础设施）。
 
 ## sleep
 
-- 函数: `sleep`（全局函数）
+- 函数: `Sleep\sleep`
 - 参数:
   - `i64 $ms` 挂起时长（毫秒）
 - 返回: `void`
@@ -19,6 +19,8 @@ TPHP 层零条件代码、零 C payload——保持 lib 根级无 payload 文件
   - 主线程挂起期间程序无响应，长睡眠放后台任务
 
 ```php
+use function Sleep\sleep;
+
 function main(): void {
     println("begin");
     sleep(500);   // 挂起 500ms

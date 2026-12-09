@@ -439,7 +439,7 @@ final class Builder
         // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）
         $loadTp = function (string $libPath) use (&$queue, &$libFiles, &$files, &$loadedFiles, $parser): bool {
             // 去重按 realpath 归一：Windows 大小写不敏感，use 尾段（函数名）与库文件名
-            // 同名时（use function Sleep\sleep → lib/Sleep/sleep.tp ≡ Sleep.tp）字面路径不同而实为同一文件
+            // 同名时（use function Sleep\sleep → lib/Sleep/sleep.tp）字面路径不同而实为同一文件
             $key = realpath($libPath) ?: $libPath;
             if (isset($loadedFiles[$key])) {
                 return true;

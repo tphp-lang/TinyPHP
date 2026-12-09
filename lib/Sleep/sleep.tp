@@ -1,0 +1,20 @@
+// Sleep 睡眠安装库（`use function Sleep\sleep;` 激活，规范 10 章安装库自动加载）。
+//
+// 平台睡眠 API 无交集（Windows Sleep / POSIX nanosleep）——最小 C 桥接放在**库内**
+// （sleep_opt.c，~20 行，按目标平台条件编译）：TPHP 层零条件代码，runtime 只做
+// 语法/内存基础设施、不携带平台工具。桥接按规范 18 章：#include/#flag 显式声明
+// payload，extern 声明 C 符号（C 符号 = 去 C_ 前缀）。
+namespace Sleep;
+
+#include "Sleep/sleep_opt.h"
+#flag "sleep_opt.c"
+
+extern fn C_tphp_sleep_ms(i64 $ms): void;
+
+/** 挂起当前线程 $ms 毫秒；$ms <= 0 立即返回（无操作，非错误）。 */
+function sleep(i64 $ms): void {
+    if ($ms <= 0) {
+        return;
+    }
+    C_tphp_sleep_ms($ms);
+}
