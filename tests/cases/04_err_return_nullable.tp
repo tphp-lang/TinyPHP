@@ -1,0 +1,15 @@
+// expect-error: declare the return type as ?int
+// 返回可空值（?int）而签名是非空 int：提示先判空收窄，或把签名改为 ?int
+function maybe(): ?int
+{
+    return null;
+}
+
+function f(): int
+{
+    return maybe();
+}
+
+function main(): void
+{
+}

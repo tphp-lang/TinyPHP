@@ -38,11 +38,11 @@ function main(): void
         null, null, null, null,
         null, null, null, null
     );
-    $ctx = C_mg_start(null, null, $opts);
-    C_tphp_http_options_free($opts);
-    if ($ctx == null) {
+    // or 兜底（规范 15 章形式一）：启动失败（null）→ error 转换为 panic（?voidptr 折回 voidptr）
+    $ctx = C_mg_start(null, null, $opts) or {
         error("mg_start failed");
-    }
+    };
+    C_tphp_http_options_free($opts);
 
     // cfun 处理器 = 零捕获闭包（规范 18 章 §3）：读请求信息镜像 → 回写固定响应
     // 经 http_opt.c 适配层注册（cfun 与 mg_request_handler 二进制兼容，C 侧转型）
@@ -56,12 +56,9 @@ function main(): void
     }, null);
 
     $err = cAlloc(256);
-    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18923, 0, $err, 256);
-    if ($cli == null) {
-        $msg = strFromC($err);
-        cFree($err);
-        error("mg_connect_client failed: " + $msg);
-    }
+    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18923, 0, $err, 256) or {
+        error("mg_connect_client failed: " + strFromC($err));
+    };
     $req = "GET /hello HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
     C_mg_write($cli, cStr($req), $req->length());
     $gr = C_mg_get_response($cli, $err, 256, 5000);

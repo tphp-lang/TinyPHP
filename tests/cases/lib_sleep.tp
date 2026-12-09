@@ -1,5 +1,5 @@
 // lib 根级全局标准库（规范 10 章查找顺序 #4）：sleep 免 use 直接可用；
-// 平台分支经 $if（18 章 §4）+ #if 内 extern 声明（Windows Sleep / POSIX nanosleep）
+// 跨平台睡眠实现在 C 运行时（tphp_builtin.h tphp_sleep_ms 按目标平台条件编译）
 // expect:
 // begin
 // end

@@ -1,0 +1,21 @@
+// heredoc（规范 06 章）：不带引号开始标识 = 双引号语义（解释插值与转义）；
+// 结束标识顶格独自占一行 + 分号；体内单双引号免转义
+// expect:
+// begin
+// hello Tiny
+// count=4
+// say "hi" to 'me'
+// end
+
+function main(): void
+{
+    println("begin");
+    $name = "Tiny";
+    $s = <<<EOF
+hello $name
+count={$name->length()}
+say "hi" to 'me'
+EOF;
+    println($s);
+    println("end");
+}

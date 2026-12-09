@@ -19,8 +19,9 @@ use function Http\C_mg_write;
 use function Http\C_mg_read;
 use function Http\C_mg_close_connection;
 
-// 单次回环请求：原始请求串 → 状态码与响应体封装成 Response 返回
-function fetch(int $port, string $req): Response
+// 单次回环请求：原始请求串 → 状态码与响应体封装成 Response 返回（!T：连接失败
+// 经 error 软 raise 写进签名，规范 15 章——调用方未写 or 时传播到顶层 panic）
+function fetch(int $port, string $req): !Response
 {
     $err = cAlloc(256);
     $cli = C_mg_connect_client(cStr("127.0.0.1"), $port, 0, $err, 256);

@@ -1,9 +1,9 @@
-// expect-error: heredoc/nowdoc is not supported
-// 规范 06 章未定义 heredoc/nowdoc（<<<）：报错并跳过整个 heredoc 体恢复
+// expect-error: unterminated heredoc
+// 规范 06 章 rule 3：结束标识必须顶格独自占一行——缺失顶格结束行报编译错
 function main(): void
 {
     $s = <<<EOT
 hello
-EOT;
+    EOT;
     println($s);
 }

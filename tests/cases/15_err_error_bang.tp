@@ -1,0 +1,9 @@
+// expect-error: error() is only allowed inside a function with a !T return type
+// 非 !T 函数体内的 error() 编译错误（规范 15 章）：失败通道必须写在签名上——
+// 声明为 !T / !void（软 raise，可被 or{} 捕获），或用 or { error(...) } 转换已捕获的失败
+function maybe(bool $bad): void
+{
+    if ($bad) {
+        error("boom");
+    }
+}

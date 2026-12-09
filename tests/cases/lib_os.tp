@@ -1,0 +1,16 @@
+// os 平台信息标准库：use function 激活 lib/os（安装库自动加载，迭代至不动点）；
+// userOs/userArch 反映编译目标平台（与 CLI -os/-arch 一致，非编译主机）
+// expect:
+// os-ok
+// arch-ok
+
+use function os\userOs;
+use function os\userArch;
+
+function main(): void
+{
+    $os = userOs();
+    println($os == "windows" || $os == "linux" || $os == "darwin" ? "os-ok" : "os-bad");
+    $arch = userArch();
+    println($arch == "x86_64" || $arch == "i386" || $arch == "arm64" ? "arch-ok" : "arch-bad");
+}

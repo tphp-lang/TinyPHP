@@ -1,0 +1,13 @@
+// heredoc 单引号开始标识（规范 06 章 rule 4）：原文——不解释内嵌变量与转义符号
+// expect:
+// no $interp \n here
+// keep "quotes" and 'quotes'
+
+function main(): void
+{
+    $s = <<<'RAW'
+no $interp \n here
+keep "quotes" and 'quotes'
+RAW;
+    println($s);
+}

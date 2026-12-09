@@ -1,15 +1,14 @@
 // expect-panic: 硬 panic
-
-// error() 在非 !T 函数中 = 硬 panic，程序立即终止（规范 15 章）
-function check(int $v): void
+// error() 只允许出现在 !T 函数体内（软 raise，规范 15 章）：!void 函数 raise 后
+// 调用方未写 or{} → 失败未捕获传播到顶层 → panic 退出（exit 1）
+function check(int $v): !void
 {
     if ($v < 0) {
         error("硬 panic");
     }
-    println("unreachable after error");
 }
 
 function main(): void
 {
-    check(-1);
+    check(-1);   // 未捕获 → panic: 硬 panic
 }

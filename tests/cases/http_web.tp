@@ -27,12 +27,10 @@ function main(): void
     println($w->version()->length() > 0); // civetweb 版本串非空
 
     $err = cAlloc(256);
-    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18924, 0, $err, 256);
-    if ($cli == null) {
-        $msg = strFromC($err);
-        cFree($err);
-        error("connect failed: " + $msg);
-    }
+    // or 兜底（规范 15 章形式一）：连接失败（null）→ error 转换为 panic（?voidptr 折回 voidptr）
+    $cli = C_mg_connect_client(cStr("127.0.0.1"), 18924, 0, $err, 256) or {
+        error("connect failed: " + strFromC($err));
+    };
 
     // 命中路由 → 处理器回写
     $req = "GET / HTTP/1.1\r\nHost: t\r\n\r\n";

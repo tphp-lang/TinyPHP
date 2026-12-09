@@ -8,7 +8,9 @@ declare(strict_types=1);
  * 单文件用例：tests/cases/<name>.tp，头部 `// expect:` 块即预期输出；
  * `// expect-error: <子串>` 表示期望编译失败且错误信息含该子串；
  * `// expect-panic: <子串>` 表示期望运行时 panic（退出码 1，stderr 含该子串，
- *   不做 mem-stats 断言——panic 直接 exit(1) 不打印统计）。
+ *   不做 leaks=0 断言——panic 立即 exit 不做栈展开清理，未释放的堆局部计入
+ *   leaks 属预期；mem 统计行会打印便于定位，比对时过滤）。
+ * `// expect-warning: <子串>` 表示期望编译成功且警告输出含该子串（警告不阻断）。
  *
  * 多文件用例（命名空间，规范 10 章）：tests/cases/<name>/ 目录，入口必须为
  * `<name>/main.tp`（全局命名空间，expect 块写在其头部）；目录下其余 .tp 按命名空间
@@ -31,7 +33,7 @@ foreach (glob($casesDir . '/*.tp') ?: [] as $file) {
     if ($filter !== null && !str_contains($name, $filter)) {
         continue;
     }
-    $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file)];
+    $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file), 'expectWarning' => extractExpectWarning($file)];
 }
 
 /** 递归收集目录下全部 .tp 文件（多文件用例输入）。 @return list<string> */
@@ -64,6 +66,7 @@ foreach (glob($casesDir . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
         'inputs' => collectTpFiles($dir),
         'expectError' => extractExpectError($main),
         'expectPanic' => extractExpectPanic($main),
+        'expectWarning' => extractExpectWarning($main),
     ];
 }
 
@@ -74,6 +77,22 @@ function extractExpectPanic(string $file): ?string
         $trim = trim($line);
         if (str_starts_with($trim, '// expect-panic:')) {
             $msg = trim(substr($trim, strlen('// expect-panic:')));
+            return $msg === '' ? null : $msg;
+        }
+        if ($trim === '// expect:') {
+            break;
+        }
+    }
+    return null;
+}
+
+/** 提取文件头 `// expect-warning: <子串>`（期望编译成功且警告输出含该子串）。 */
+function extractExpectWarning(string $file): ?string
+{
+    foreach (file($file) ?: [] as $line) {
+        $trim = trim($line);
+        if (str_starts_with($trim, '// expect-warning:')) {
+            $msg = trim(substr($trim, strlen('// expect-warning:')));
             return $msg === '' ? null : $msg;
         }
         if ($trim === '// expect:') {
@@ -165,7 +184,14 @@ foreach ($cases as $name => $case) {
         continue;
     }
 
-    // 运行时 panic 用例：退出码必须为 1，输出含指定子串（panic 直接 exit，无 mem 统计）
+    // 警告用例：编译必须成功且输出含指定警告子串（警告不阻断编译）
+    if ($case['expectWarning'] !== null && !str_contains((string) $out, $case['expectWarning'])) {
+        echo "FAIL {$name}（警告输出未包含 \"{$case['expectWarning']}\"）\n{$out}\n";
+        $fail++;
+        continue;
+    }
+
+    // 运行时 panic 用例：退出码必须为 1，输出含指定子串（panic 打印 mem 统计后 exit）
     if ($case['expectPanic'] !== null) {
         $po = [];
         $code = 0;
