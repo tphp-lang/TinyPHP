@@ -75,3 +75,17 @@ mem: arrays 17/17 objects 15/15 strings 6/6 leaks=0
 - 整数/bool/浮点/struct 值体零计数
 - last-use move 优化（`$a = $b` 后 b 不再用则免递增）留后续版本；
   当前为正确性优先的 uniform 计数
+
+### 并发说明（Http 等多线程宿主）
+
+civetweb 工作线程并发执行 TPHP 代码时，runtime 的并发安全边界：
+
+- **安全**：每请求对象/字符串的分配与释放（线程局部 + 引用计数）、只读共享
+  （路由表启动后只读、常量、枚举单例）、`cAlloc`/`cFree`（C 分配器线程安全）
+- **runtime 按线程隔离（TPHP_TLS）**：错误通道（`error`/`or{}`）与递归深度
+  计数——并发下每个工作线程的软 raise / 兜底互不干扰（实测 200 并发请求
+  隔离零串扰）
+- **原子统计**：`--mem-stats` 计数器为原子加（tcc x86_64 内联汇编 `lock addq` /
+  gcc-clang `__atomic`；其余编译器后备非原子，并发下统计近似）
+- **仍需调用方自律**：静态成员 / 引用捕获变量的并发写是数据竞争（无锁原语，
+  见 `doc/modules/Http.md` 限制）；引用循环需 `weak<T>`（本节「已知例外」）

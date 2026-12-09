@@ -30,9 +30,30 @@ static void *tphp_env_alloc(size_t size, void (*dtor)(void *))
         tphp_panic("out of memory");
     }
     memset(b, 0, sizeof(TphpEnvBlock) + size);
-    b->next = tphp_env_blocks;
     b->dtor = dtor;
+    /* 并发安全头插（工作线程可动态创建闭包，如处理器内的高阶函数）：
+     * lock cmpxchg 重试循环（tcc x86_64 内联汇编 / GNUC __atomic / 后备非原子）。 */
+#if defined(__TINYC__) && (defined(__x86_64__) || defined(_WIN64))
+    long long old;
+    do {
+        old = (long long)tphp_env_blocks;
+        b->next = (TphpEnvBlock *)old;
+        __asm__ volatile("lock cmpxchgq %1, (%2)"
+                         :
+                         : "a"(old), "r"((long long)b), "r"(&tphp_env_blocks)
+                         : "memory");
+    } while (tphp_env_blocks != (TphpEnvBlock *)b);
+#elif defined(__GNUC__) || defined(__clang__)
+    TphpEnvBlock *old;
+    do {
+        old = __atomic_load_n(&tphp_env_blocks, __ATOMIC_RELAXED);
+        b->next = old;
+    } while (!__atomic_compare_exchange_n(&tphp_env_blocks, &old, b, false,
+                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+#else
+    b->next = tphp_env_blocks;
     tphp_env_blocks = b;
+#endif
     return (char *)b + sizeof(TphpEnvBlock);
 }
 

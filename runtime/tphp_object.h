@@ -21,9 +21,30 @@ static int64_t tphp_mem_c_allocs = 0;
 static int64_t tphp_mem_c_frees = 0;
 static bool tphp_mem_stats_on = false;
 
-static void tphp_mem_track_array(int delta) { tphp_mem_arr_allocs += delta > 0; tphp_mem_arr_frees += delta < 0; }
-static void tphp_mem_track_object(int delta) { tphp_mem_obj_allocs += delta > 0; tphp_mem_obj_frees += delta < 0; }
-static void tphp_mem_track_c(int delta) { tphp_mem_c_allocs += delta > 0; tphp_mem_c_frees += delta < 0; }
+static void tphp_mem_track_array(int delta)
+{
+    if (delta > 0) {
+        tphp_atomic_add64(&tphp_mem_arr_allocs, 1);
+    } else if (delta < 0) {
+        tphp_atomic_add64(&tphp_mem_arr_frees, 1);
+    }
+}
+static void tphp_mem_track_object(int delta)
+{
+    if (delta > 0) {
+        tphp_atomic_add64(&tphp_mem_obj_allocs, 1);
+    } else if (delta < 0) {
+        tphp_atomic_add64(&tphp_mem_obj_frees, 1);
+    }
+}
+static void tphp_mem_track_c(int delta)
+{
+    if (delta > 0) {
+        tphp_atomic_add64(&tphp_mem_c_allocs, 1);
+    } else if (delta < 0) {
+        tphp_atomic_add64(&tphp_mem_c_frees, 1);
+    }
+}
 
 typedef struct {
     int32_t refcount;

@@ -76,7 +76,7 @@ static void tphp_str_unref(String s)
         return;
     }
     free((char *)rc);
-    tphp_mem_str_frees++;
+    tphp_atomic_add64(&tphp_mem_str_frees, 1);
 }
 
 /* 左值覆盖赋值：先放旧串再位拷贝（runtime 内部 / dump 助手的 s = concat(s,x) 形态） */
@@ -145,7 +145,7 @@ static String tphp_str_alloc(int32_t length)
     s.length = length;
     s.is_local = false;
     s.is_lit = false;
-    tphp_mem_str_allocs++;
+    tphp_atomic_add64(&tphp_mem_str_allocs, 1);
     return s;
 }
 

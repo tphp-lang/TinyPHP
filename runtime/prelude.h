@@ -14,6 +14,39 @@
 #include <stdint.h>
 #include <math.h>
 
+/* ---------------------------------------------- 并发基础设施（civetweb 工作线程并发执行 TPHP 代码） */
+
+/* 线程局部存储：错误通道 / 递归深度必须按线程隔离（原「单线程」假设在
+ * Http 等并发场景下不成立）。tcc-win 实测 __thread 编译运行正常。 */
+#if defined(_MSC_VER)
+#define TPHP_TLS __declspec(thread)
+#else
+#define TPHP_TLS __thread
+#endif
+
+/* 并发原子加（64 位）：内存统计计数器的共享递增必须原子，否则并发丢计数
+ * → leaks 误报。
+ *   tcc：无 __atomic/__sync 内建（win64 实测 unresolved）——x86_64 用内联
+ *        汇编 lock addq（PE/ELF 通用）；i386/arm64 无内联路径 → 非原子后备
+ *        （统计近似，见 doc/guide/memory.md）。
+ *   gcc/clang：__atomic（全平台含 arm64）。 */
+#if defined(__TINYC__) && (defined(__x86_64__) || defined(_WIN64))
+static void tphp_atomic_add64(long long *p, long long v)
+{
+    __asm__ volatile("lock addq %1, (%0)" : : "r"(p), "r"(v) : "memory");
+}
+#elif defined(__GNUC__) || defined(__clang__)
+static void tphp_atomic_add64(long long *p, long long v)
+{
+    __atomic_add_fetch(p, v, __ATOMIC_RELAXED);
+}
+#else
+static void tphp_atomic_add64(long long *p, long long v)
+{
+    *p += v; /* 非原子后备：并发下统计近似 */
+}
+#endif
+
 #include "tphp_string.h"
 #include "tphp_object.h"
 #include "tphp_callable.h"

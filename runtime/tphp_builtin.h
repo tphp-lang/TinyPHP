@@ -11,7 +11,7 @@
 #define TPHP_MAX_DEPTH 2000 /* Windows 默认 1MB 栈下的保守深度；-DTPHP_MAX_DEPTH=n 可调 */
 #endif
 
-static int32_t tphp_depth = 0;
+static TPHP_TLS int32_t tphp_depth = 0; /* 按线程隔离：工作线程并发递归各自计数 */
 
 /* 宏而非 static 函数：TCC 不做跨函数内联，函数调用形态会让
  * 调用密集程序（每次调用 2 次 call）付出 ~80% 开销（实测 fib +81%）；
@@ -224,10 +224,12 @@ static int32_t tphp_int_pow(int32_t base, int32_t exp)
 /* ---------------------------------------------------------------- 错误通道 */
 
 /* throw 设置；调用点自动传播（生成代码在每个调用后检查）；
- * 最近的 `f() or { ... }` 用 tphp_err_take() 取走并处理。v0.1 单线程。
+ * 最近的 `f() or { ... }` 用 tphp_err_take() 取走并处理。
+ * **按线程隔离（TPHP_TLS）**：Http 等并发场景下每个工作线程有独立错误槽，
+ * 软 raise / or{} 捕获互不干扰；线程内未捕获的失败传播到顶层 panic。
  * 全局持有语义：set 时引用计数归全局，覆盖时放掉旧值；take 所有权转移给调用方。 */
-static bool tphp_err_flag = false;
-static String tphp_err_msg;
+static TPHP_TLS bool tphp_err_flag = false;
+static TPHP_TLS String tphp_err_msg;
 
 static void tphp_err_set(String msg)
 {
