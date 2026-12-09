@@ -57,9 +57,12 @@ class Web {
     }
 
     /**
-     * 启动服务（非阻塞：工作线程常驻；作用域结束析构停止；重复调用编译期报错由 error 硬 panic）
+     * 启动服务（非阻塞）：工作线程常驻处理请求；作用域结束析构停止。
+     * 重复启动软 raise（!void 失败可被调用方 or{} 兜底，规范 15 章）。
+     * 进程存活由调用方负责——常规服务器程序用 run()（启动 + 阻塞保活），
+     * 本方法面向测试回环 / 嵌入式场景（主线程启动后还要继续工作）。
      */
-    public function run(): !void {
+    public function start(): !void {
         if (self::$running) {
             error("Http\\Web: server is already running");
         }
@@ -103,6 +106,19 @@ class Web {
         C_tphp_http_set_request_handler($ctx, cStr("/"), function (voidptr $conn, voidptr $cb): int {
             return Web::dispatch($conn);
         }, null);
+    }
+
+    /**
+     * 启动并阻塞保持服务（常规服务器程序形态）：
+     * start() 成功后主线程周期休眠（Sleep 标准库，1s 粒度，不空转烧 CPU）——
+     * civetweb 工作线程继续处理请求；进程由外部终止（Ctrl+C / kill，OS 回收资源）。
+     * 无报错时**不返回**；失败（重复启动 / mg_start 失败）软 raise 可 or{} 兜底。
+     */
+    public function run(): !void {
+        $this->start();
+        for (true) {
+            sleep(1000);   // 主线程保活：周期休眠而非忙等
+        }
     }
 
     /**

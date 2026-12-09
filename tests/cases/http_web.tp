@@ -23,7 +23,7 @@ function main(): void
     $w->route("/", function (Request $req): Response {
         return new Response(200, "home:" + $req->method() + " " + $req->uri(), "text/plain; charset=utf-8", []);
     });
-    $w->run();
+    $w->start();   // 非阻塞启动：主线程随后回环自测（阻塞版是 run()）
     println($w->version()->length() > 0); // civetweb 版本串非空
 
     $err = cAlloc(256);

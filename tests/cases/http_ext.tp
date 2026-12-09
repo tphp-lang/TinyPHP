@@ -56,7 +56,7 @@ function main(): void
           return new Response(200, "tag=" + $tv, "text/plain; charset=utf-8", []);
       })
       ->route("/go", fn (Request $req): Response => Response::redirect("/moved"));
-    $w->run();
+    $w->start();   // 非阻塞启动：主线程随后回环自测（阻塞版是 run()）
 
     // Response::json 回环
     $r1 = Client::get("http://127.0.0.1:18927/");

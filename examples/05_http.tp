@@ -8,8 +8,8 @@ use Http\Response;
 
 function main(): void
 {
-    // 创建服务器：端口 18925，其余默认（根目录/线程/超时/请求上限/日志）
-    $w = new Web(18925);
+    // 创建服务器：默认端口 8080，其余默认（根目录/线程/超时/请求上限/日志）
+    $w = new Web();
 
     // 链式注册路由（route 返回 self）；处理器收 Request 回 Response
     $w->route("/", function (Request $req): Response {
@@ -22,19 +22,16 @@ function main(): void
         return new Response(500, "{\"err\":1}", "application/json", []); // 自定义状态/类型
     });
 
-    $w->run();
+    // 服务信息在启动前打印（run 阻塞后不再返回）
     println("civetweb " + $w->version());
-    println("listening on http://127.0.0.1:18925");
+    println("listening on http://127.0.0.1:8080");
     println("  GET  /              -> home /");
     println("  GET  /hello?name=x  -> hi name=x");
     println("  POST /echo (hello)  -> POST hello");
     println("  GET  /fail          -> 500 {\"err\":1}");
     println("  未命中路径           -> civetweb 404");
 
-    // 阻塞主线程保持服务（civetweb 工作线程继续处理请求；忙等——示例简化写法，
-    // 进程被终止/Ctrl+C 时 OS 回收，不走析构）
-    for (true) {
-    }
-
-    // $w 离开作用域 → __destruct：mg_stop + mg_exit_library + 路由表归零
+    // 启动并阻塞保持服务：主线程周期休眠（不空转烧 CPU），civetweb 工作线程
+    // 处理请求；进程由 Ctrl+C / kill 终止，OS 回收资源（不走析构）
+    $w->run();
 }

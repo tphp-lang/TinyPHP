@@ -59,7 +59,7 @@ function main(): void
     })->route("/gone", function (Request $req): Response {
         return new Response(404, "gone", "text/plain; charset=utf-8", []);
     });
-    $w->run();
+    $w->start();   // 非阻塞启动：主线程随后回环自测（阻塞版是 run()）
 
     // 命中 + Request::uri()
     $r1 = fetch(18926, "GET / HTTP/1.1\r\nHost: t\r\n\r\n");

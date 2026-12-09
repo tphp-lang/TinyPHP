@@ -35,10 +35,19 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 ### run
 
 - 方法: `run(): !void`（规范 15 章：启动失败属「无法继续的环境错误」）
-- 启动服务（非阻塞：工作线程常驻处理请求）；重复启动 `error()` 软 raise——
+- **启动并阻塞保持服务**（常规服务器程序形态）：start() 成功后主线程周期休眠
+  （Sleep 标准库，不空转烧 CPU），civetweb 工作线程继续处理请求
+- 无报错时**不返回**；失败（重复启动 / mg_start 失败）软 raise——
   调用方可 `or { ... }` 兜底，不写 `or` 时失败即 panic
-- `$w` 离开作用域触发 `__destruct`：`mg_stop` + `mg_exit_library` + 路由表归零
-- 长驻服务在 `main` 里保持线程不退出（示例用 `for (true) {}`，Ctrl+C 由 OS 回收）
+- 进程由 Ctrl+C / kill 终止（OS 回收资源，不走析构）
+- 需要启动后主线程继续工作（测试回环 / 嵌入式）用 start()
+
+### start
+
+- 方法: `start(): !void`
+- 仅启动不阻塞：工作线程常驻处理请求，进程存活由调用方负责
+- 重复启动软 raise；`$w` 离开作用域触发 `__destruct`（mg_stop + mg_exit_library + 路由表归零）
+- 适合测试回环自测、服务器 + 主线程周期任务等嵌入式形态
 
 ### version
 
@@ -56,10 +65,8 @@ function main(): void {
     })->route("/user/:id", function (Request $req): Response {
         return Response::json("{\"id\":\"" + $req->param("id") + "\"}");
     });
-    $w->run();
     println("listening on http://127.0.0.1:18925");
-    for (true) {
-    }
+    $w->run();   // 启动并阻塞保持服务（Ctrl+C 终止进程）
 }
 ```
 
