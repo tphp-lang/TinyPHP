@@ -122,3 +122,26 @@ function main(): void {
   `RequestInfo`/`ResponseInfo` 结构体镜像按字段顺序前缀声明（§5）、
   请求体缓冲走 `cAlloc`/`cFree`（计入 `--mem-stats` 泄漏统计）
 - 单服务进程模型：路由表与运行态为 `Web` 静态成员；进程退出前析构归零
+
+## 稳定性
+
+- 压测回归：`tests/cases/http_stress.tp`——同进程回环 150 次混合请求
+  （GET ×100 + 4KB POST ×50），leaks=0 断言
+- 外部并发实测（4 路并行 curl）：600 请求响应全对、泄漏精确配平
+  （arrays/objects/strings alloc=free）、畸形请求后服务不中断
+- 吞吐参考（本机 loopback，简单路由）：单连接 keep-alive ≈ 4500–5000 rps，
+  双连接并发 ≈ 9500 rps；稳态单请求延迟 ≈ 0.15–0.2ms
+
+## 限制与注意事项
+
+- **路由注册时机**：`route()` 必须在 `start()`/`run()` **之前**完成——
+  工作线程并发读取路由表，启动后写路由表属数据竞争
+- **工作线程回调中的共享状态**：路由处理器修改静态成员或引用捕获变量时，
+  并发下为数据竞争（TPHP 无锁原语）——计数器类用途建议只在主线程聚合，
+  或接受近似值
+- **chunked 请求体**：`Transfer-Encoding: chunked` 的 body 不读取
+  （按 Content-Length 工作；chunked 请求 body 视为空）
+- **`max_request_size` 超限行为**：实测 2MB body 超过 1MB 上限未触发 413
+  （服务不崩溃，body 处理上限依赖 `mg_read` 循环）——待与 civetweb 行为核对
+- **响应头为原样行**：`Response.headers` 内容由调用方保证合法（无 CRLF 校验）
+- **Client 不解析 IPv6 字面量**：URL host 含 `:` 会被按端口切分

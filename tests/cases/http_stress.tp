@@ -1,0 +1,46 @@
+// Http 稳定性压测：同进程回环 150 次混合请求（GET ×100 + POST 大 body ×50）——
+// 响应正确性 + 引用计数稳定性回归（leaks=0 由测试架 --mem-stats 断言）
+// expect:
+// done 150/150
+// echo 4096
+
+use Http\Web;
+use Http\Request;
+use Http\Response;
+use Http\Client;
+
+function main(): void
+{
+    $w = new Web(18928, ".", 4, 30, 131072);
+    $w->route("/t", function (Request $req): Response {
+        return new Response(200, "ok", "text/plain; charset=utf-8", []);
+    })->route("/echo", function (Request $req): Response {
+        return new Response(200, $req->body(), "text/plain; charset=utf-8", []);
+    });
+    $w->start();   // 非阻塞启动：主线程随后回环压测
+
+    // 4KB body（跨多次 mg_read 分段的概率低，但覆盖 Content-Length 循环读路径）
+    $big = "";
+    for (0..63 as $i) {
+        $big = $big + "0123456789ABCDEF";   // 64 × 16 = 1024
+    }
+    for (0..1 as $i) {
+        $big = $big + $big;                 // ×4 → 4096
+    }
+
+    $ok = 0;
+    for (0..99 as $i) {
+        $r = Client::get("http://127.0.0.1:18928/t");
+        if ($r->status == 200 && $r->body == "ok") {
+            $ok = $ok + 1;
+        }
+    }
+    for (0..49 as $i) {
+        $r = Client::post("http://127.0.0.1:18928/echo", $big, "text/plain");
+        if ($r->status == 200 && $r->body->length() == 4096) {
+            $ok = $ok + 1;
+        }
+    }
+    println("done " + strval($ok) + "/150");
+    println("echo " + strval($big->length()));
+}
