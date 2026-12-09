@@ -1071,8 +1071,9 @@ trait ParserDeclTrait
             $ref = $this->parseTypeRef();
         } else {
             $this->next();
-            if (!$this->peek()->kind->isTypeStart()) {
-                // `: !` 简写 = !void（后随函数体 / 抽象方法分号）
+            // `: !` 简写 = !void（后随函数体 / 抽象方法分号）；
+            // self 是合法类型起始（: !self —— 可失败方法链式返回声明类）
+            if (!$this->peek()->kind->isTypeStart() && $this->peek()->kind !== TokenKind::KwSelf) {
                 $ref = new TypeRef('void', null, false, true)->withPos($t->pos);
             } else {
                 $inner = $this->parseTypeRef(afterBang: true);

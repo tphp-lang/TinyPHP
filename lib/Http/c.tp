@@ -82,6 +82,10 @@ struct RequestInfo
 struct ResponseInfo
 {
     public int $status_code;
+    public voidptr $status_text;   // 占位：布局与 civetweb.h 严格对齐（x64 指针 8 字节）
+    public voidptr $http_version;
+    public i64 $content_length;
+    public int $num_headers;       // 偏移 32——镜像必须按字段顺序声明到所需字段（规范 18 章 §5）
 }
 
 // 请求头对（http_opt.c copy_headers 直接往 HeaderPair[] 数据区写两个 const char* 槽）

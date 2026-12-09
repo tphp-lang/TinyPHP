@@ -24,12 +24,14 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 
 ### route
 
-- 方法: `route(string $path, fn(Request):Response $handler): self`
+- 方法: `route(string $path, fn(Request):Response $handler): !self`
 - 路径模式 `$path`：
   - 精确路径（如 `/hello`）
   - 段参数：`/user/:id` —— `:id` 捕获一个非空段，`Request::param("id")` 取值
   - 尾通配：`/static/*` —— 前缀匹配（`/static/` 及其下全部路径）
-- 处理器为普通闭包（可捕获）；链式注册（返回 `self`）
+- 处理器为普通闭包（可捕获）；链式注册（返回 `!self`）
+- **必须在 `start()`/`run()` 之前注册**：工作线程并发读路由表，启动后注册
+  直接软 raise（未写 `or` 时 panic）；`stop()` 后可重新注册再启动
 - 未命中路由落回 civetweb 静态文件 / 404
 
 ### run
@@ -46,8 +48,13 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 
 - 方法: `start(): !void`
 - 仅启动不阻塞：工作线程常驻处理请求，进程存活由调用方负责
-- 重复启动软 raise；`$w` 离开作用域触发 `__destruct`（mg_stop + mg_exit_library + 路由表归零）
-- 适合测试回环自测、服务器 + 主线程周期任务等嵌入式形态
+- 重复启动软 raise；`$w` 离开作用域触发 `__destruct`（委托 `stop()`）
+
+### stop
+
+- 方法: `stop(): void`
+- 确定性停止服务：`mg_stop` + `mg_exit_library` + 路由表归零 + 清运行标记（幂等）
+- `stop()` 后可重新注册路由并再次 `start()`；`__destruct` 委托本方法
 
 ### version
 
@@ -134,14 +141,21 @@ function main(): void {
 
 ## 限制与注意事项
 
-- **路由注册时机**：`route()` 必须在 `start()`/`run()` **之前**完成——
-  工作线程并发读取路由表，启动后写路由表属数据竞争
+- **路由注册时机由编译器强制**：`route(): !self` —— `start()`/`run()` 之后注册
+  直接软 raise（工作线程并发读路由表，启动后写路由表属数据竞争）
 - **工作线程回调中的共享状态**：路由处理器修改静态成员或引用捕获变量时，
   并发下为数据竞争（TPHP 无锁原语）——计数器类用途建议只在主线程聚合，
   或接受近似值
-- **chunked 请求体**：`Transfer-Encoding: chunked` 的 body 不读取
-  （按 Content-Length 工作；chunked 请求 body 视为空）
-- **`max_request_size` 超限行为**：实测 2MB body 超过 1MB 上限未触发 413
-  （服务不崩溃，body 处理上限依赖 `mg_read` 循环）——待与 civetweb 行为核对
-- **响应头为原样行**：`Response.headers` 内容由调用方保证合法（无 CRLF 校验）
-- **Client 不解析 IPv6 字面量**：URL host 含 `:` 会被按端口切分
+- **chunked / 缺 Content-Length 的请求体 → 411**：`POST/PUT/PATCH` 无
+  Content-Length（含 `Transfer-Encoding: chunked`）时框架层直接回 411
+  （body 读取按定长 Content-Length 设计；civetweb 在 handler 返回后自动
+  排空未读 body）
+- **body 超限 → 413**：超过 `request_max_size` 的请求体框架层直接回 413，
+  不经处理器（civetweb 1.17 的 `max_request_size` 只是连接缓冲分配尺寸，
+  不拒绝超限请求——413 防线在 `Web::dispatch`）
+- **响应头 CRLF 注入防御**：`Response.headers` 头值内的 `\r`/`\n` 写出前
+  替换为空格（帧界不被破坏；调用方回显用户输入到响应头是安全的）
+- **Client 与 IPv6**：URL 支持 `[IPv6]` / `[IPv6]:port` 括号形式解析；
+  连接是否成功取决于 civetweb 编译是否启用 IPv6（`-DUSE_IPV6`，当前构建
+  未启用——失败经 `error` 给出可读信息）
+- **Client 不解析 IPv6 以外的裸主机冒号**（如 `user:pass@host`）

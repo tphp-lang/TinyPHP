@@ -1,0 +1,98 @@
+// Http 边界行为回归：超限 body → 框架层 413（不经处理器）、
+// 响应头 CRLF 注入防御（头值内 \r/\n 替换为空格，帧界不被破坏）、
+// chunked / 缺 Content-Length → 411
+// expect:
+// 413-ok
+// sanitize-ok
+// 411-ok
+
+use Http\Web;
+use Http\Request;
+use Http\Response;
+use Http\ResponseInfo;
+use Http\Client;
+use function Http\C_mg_connect_client;
+use function Http\C_mg_write;
+use function Http\C_mg_get_response;
+use function Http\C_mg_get_response_info;
+use function Http\C_mg_close_connection;
+
+function main(): void
+{
+    // 1) 超限 body（2048 > max_request_size 1024）→ 框架层 413，不经处理器
+    $w = new Web(18932, ".", 4, 30, 1024);
+    $w->route("/echo", function (Request $req): Response {
+        return new Response(200, $req->body(), "text/plain; charset=utf-8", []);
+    });
+    $w->start();
+    $big = "";
+    for (0..63 as $i) {
+        $big = $big + "0123456789ABCDEF";   // 1024
+    }
+    $big = $big + $big;                     // 2048
+    $r = Client::post("http://127.0.0.1:18932/echo", $big, "text/plain");
+    if ($r->status == 413) {
+        println("413-ok");
+    } else {
+        println("413-bad");
+    }
+    $w->stop();   // 确定性停止：running 归零后，后续 Web 实例可重新注册路由
+
+    // 2) 响应头 CRLF 注入防御 + 3) chunked/缺 Content-Length → 411
+    //    两者都经原始客户端读响应（Client 不暴露响应头）
+    $w2 = new Web(18933, ".", 4, 30, 65536);
+    $w2->route("/h", function (Request $req): Response {
+        return new Response(200, "body", "text/plain; charset=utf-8",
+            ["X-Tag: hello\r\nX-Injected: evil"]);
+    });
+    $w2->route("/x", function (Request $req): Response {
+        return new Response(200, "nope", "text/plain; charset=utf-8", []);
+    });
+    $w2->start();
+
+    $err = cAlloc(256);
+    // 2) CRLF 注入：畸形头值被清洗为单行（"X-Tag: hello  X-Injected: evil"）
+    // 连接失败走 or{} 转换器（规范 15 章：?voidptr 空值兜底；error 在兜底块内豁免）
+    $c1 = C_mg_connect_client(cStr("127.0.0.1"), 18933, 0, $err, 256) or {
+        error("connect failed: " + strFromC($err));
+    };
+    $req = "GET /h HTTP/1.1\r\nHost: t\r\n\r\n";
+    C_mg_write($c1, cStr($req), $req->length());
+    C_mg_get_response($c1, $err, 256, 5000);
+    $ri = *(&ResponseInfo)C_mg_get_response_info($c1);
+    $buf = cAlloc(2048); // 零初始化 → NUL 结尾
+    $got = "";
+    for (true) {
+        $n = C_mg_read($c1, $buf, 2048);
+        if ($n <= 0) {
+            break;
+        }
+        $got = $got + strFromC($buf)->substrBytes(0, $n);
+    }
+    $clean = $got->indexOf("body");
+    // 头计数断言：我们写的响应恰为 Content-Type + Content-Length + X-Tag 三行；
+    // 未清洗时注入的 X-Injected 会使其变成 4
+    if ($clean != null && $ri->num_headers == 3) {
+        println("sanitize-ok");
+    } else {
+        println("sanitize-bad (status=" + strval($ri->status_code) + ", headers=" + strval($ri->num_headers) + ", got=" + $got + ")");
+    }
+    C_mg_close_connection($c1);
+    cFree($buf);
+
+    // 3) chunked POST（无 Content-Length）→ 框架层 411
+    $c2 = C_mg_connect_client(cStr("127.0.0.1"), 18933, 0, $err, 256) or {
+        error("connect failed: " + strFromC($err));
+    };
+    $req2 = "POST /x HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n";
+    C_mg_write($c2, cStr($req2), $req2->length());
+    C_mg_get_response($c2, $err, 256, 5000);
+    $ri = *(&ResponseInfo)C_mg_get_response_info($c2);
+    if ($ri->status_code == 411) {
+        println("411-ok");
+    } else {
+        println("411-bad");
+    }
+    C_mg_close_connection($c2);
+    cFree($err);
+}

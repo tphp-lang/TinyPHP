@@ -1,0 +1,15 @@
+// expect-panic: route()
+// 启动后注册路由属数据竞争（工作线程并发读路由表）——route(): !self 软 raise，
+// 未写 or{} → 未捕获传播到顶层 panic
+use Http\Web;
+use Http\Request;
+use Http\Response;
+
+function main(): void
+{
+    $w = new Web(18935, ".", 4, 30, 65536);
+    $w->start();
+    $w->route("/late", function (Request $req): Response {
+        return new Response(200, "late", "text/plain; charset=utf-8", []);
+    });
+}

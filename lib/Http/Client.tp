@@ -24,7 +24,27 @@ class Client {
         $colon = $hostPort->indexOf(":");
         $host = $hostPort;
         $port = 80;
-        if ($colon != null) {
+        if ($hostPort->startsWith("[")) {
+            // RFC 3986 括号形式：[IPv6] 或 [IPv6]:port——按首个 : 切分会把
+            // IPv6 地址拆碎，必须先取 ] 再看端口。连接是否成功取决于 civetweb
+            // 编译是否启用 IPv6（未启用时经 extern 错误缓冲给出可读失败信息）
+            $close = $hostPort->indexOf("]");
+            if ($close == null) {
+                error("Http\\Client: malformed bracketed IPv6 host in URL: " + $url);
+            }
+            $host = $hostPort->substr(1, $close - 1);
+            $rest = $hostPort->substr($close + 1, $hostPort->charLength() - $close - 1);
+            if ($rest->startsWith(":")) {
+                $ps = $rest->substr(1, $rest->charLength() - 1);
+                $port = 0;
+                for ($i = 0; $i < $ps->length(); $i = $i + 1) {
+                    $b = $ps->byteAt($i);
+                    if ($b >= 48 && $b <= 57) {
+                        $port = $port * 10 + ($b - 48);
+                    }
+                }
+            }
+        } elseif ($colon != null) {
             $host = $hostPort->substr(0, $colon);
             $port = 0;
             // 端口手工解析（intval 不收 string）

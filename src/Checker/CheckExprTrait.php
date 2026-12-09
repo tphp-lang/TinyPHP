@@ -1319,8 +1319,8 @@ trait CheckExprTrait
     }
 
     /**
-     * 语句序列按控制流是否「必然终止」（所有路径以 return / break / continue 结束）。
-     * 至少覆盖「最后一条语句即上述之一」的常见形态，供守卫子句收窄使用。
+     * 语句序列按控制流是否「必然终止」（所有路径以 return / break / continue /
+     * error() 结束）。至少覆盖「最后一条语句即上述之一」的常见形态，供守卫子句收窄使用。
      */
     private function alwaysTerminates(array $stmts): bool
     {
@@ -1328,9 +1328,12 @@ trait CheckExprTrait
             return false;
         }
         $last = $stmts[count($stmts) - 1];
-        return $last instanceof ReturnStmt
-            || $last instanceof BreakStmt
-            || $last instanceof ContinueStmt;
+        if ($last instanceof ReturnStmt || $last instanceof BreakStmt || $last instanceof ContinueStmt) {
+            return true;
+        }
+        // error(...) 永不返回（规范 15 章）：守卫子句以 error 收尾同样使
+        // 后续代码不可达——可空收窄在其后同样成立
+        return $last instanceof ExprStmt && $last->expr instanceof CallExpr && $last->expr->never;
     }
 
     private function checkIndex(IndexExpr $e): int

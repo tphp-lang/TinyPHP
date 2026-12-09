@@ -13,6 +13,7 @@ class Web {
     // mg_context 移交 C 侧全局（http_opt.c 的 ctx_set/get）
     private static ?Route[] $routes = null;  // 路由表（路径 → 处理器）
     private static bool $running = false;    // 单服务进程：run 防重复启动
+    private static int $maxBody = 65536;     // 请求体上限（start 时从实例配置同步；dispatch 超限 413）
 
     public function __construct(
         public int $port = 8080, // 端口
@@ -42,9 +43,13 @@ class Web {
      *   - 尾通配：/static/* —— 前缀匹配（/static/ 及其下全部路径）
      *   未命中落回 civetweb 静态文件/404
      * @param fn(Request):Response $handler 处理器（普通闭包，可捕获）
-     * @return self
+     * @return !self —— 启动后注册路由属数据竞争（工作线程并发读路由表），
+     *   直接软 raise：调用方在 start()/run() 之前注册即可不触发
      */
-    public function route(string $path, fn(Request):Response $handler): self {
+    public function route(string $path, fn(Request):Response $handler): !self {
+        if (self::$running) {
+            error("Http\\Web: route() must be called before start()/run() (worker threads read the route table concurrently)");
+        }
         $routes = self::$routes;
         if ($routes != null) {
             $routes->push(Route{path: $path, handler: $handler});
@@ -66,6 +71,7 @@ class Web {
         if (self::$running) {
             error("Http\\Web: server is already running");
         }
+        self::$maxBody = $this->request_max_size;
         C_mg_init_library((u32)0);
         $port = strval($this->port);
         $threads = strval($this->thread);
@@ -139,10 +145,25 @@ class Web {
                 }
                 $m = strFromC($ri->request_method);
                 $q = $ri->query_string != null ? strFromC($ri->query_string) : "";
-                // 请求体：按 Content-Length 分配并循环读满（旧实现固定 65536 单次读，
-                // 大 body 被截断；civetweb max_request_size 已限制尺寸上界）
+                // 请求体防护（框架层拒绝、未经处理器——civetweb 在 handler 返回后
+                // 自动排空未读 body，见 civetweb.c discard_unread_request_data）：
+                //   411 —— POST/PUT/PATCH 无 Content-Length（chunked/不定长）：
+                //          mg_read 无法在有界缓冲内安全读不定长 body；
+                //   413 —— body 超过 request_max_size：civetweb 1.17 的
+                //          max_request_size 只是连接缓冲分配尺寸（civetweb.c:20313），
+                //          并不拒绝超限请求——读满会 cAlloc 无界内存，必须自行设防
                 $body = "";
                 $len = C_tphp_http_content_length($conn);
+                if ($len < 0 && ($m == "POST" || $m == "PUT" || $m == "PATCH")) {
+                    return Web::writeResponse($conn, new Response(411,
+                        "Length Required: chunked or missing Content-Length is not supported",
+                        "text/plain; charset=utf-8", []));
+                }
+                if ($len > self::$maxBody) {
+                    return Web::writeResponse($conn, new Response(413,
+                        "Payload Too Large: body exceeds " + strval(self::$maxBody) + " bytes",
+                        "text/plain; charset=utf-8", []));
+                }
                 if ($len > 0) {
                     $buf = cAlloc($len + 1); // 零初始化 → 读后 NUL 结尾
                     C_tphp_http_read_body($conn, $buf, $len);
@@ -178,23 +199,39 @@ class Web {
                 }
                 $handler = $r->handler;
                 $resp = $handler(new Request($m, $uri, $q, $body, $hns, $hvs, $pns, $pvs));
-                // 写响应：状态行 + 固定头 + 额外头（原样行）+ 体
-                $head = "HTTP/1.1 " + strval($resp->status) + " " + Web::statusText($resp->status) + "\r\n"
-                    + "Content-Type: " + $resp->content_type + "\r\n"
-                    + "Content-Length: " + strval($resp->body->length()) + "\r\n";
-                for ($resp->headers as $h) {
-                    $head = $head + $h + "\r\n";
-                }
-                $head = $head + "\r\n";
-                $full = $head + $resp->body;
-                C_mg_write($conn, cStr($full), $full->length());
-                return $resp->status;
+                return Web::writeResponse($conn, $resp);
             }
         }
         return 0;
     }
 
-    public function __destruct(): void {
+    /**
+     * 写响应：状态行 + 固定头 + 额外头 + 体。额外头做 **CRLF 注入防御**——
+     * 头值内的 \r/\n 替换为空格，保证响应帧界不被破坏（调用方回显用户输入到
+     * 响应头时不会被利用拆帧）。
+     * @return int 实际写入的状态码
+     */
+    private static function writeResponse(voidptr $conn, Response $resp): int {
+        $head = "HTTP/1.1 " + strval($resp->status) + " " + Web::statusText($resp->status) + "\r\n"
+            + "Content-Type: " + $resp->content_type + "\r\n"
+            + "Content-Length: " + strval($resp->body->length()) + "\r\n";
+        for ($resp->headers as $h) {
+            $h = $h->replace("\r", " ")->replace("\n", " ");
+            $head = $head + $h + "\r\n";
+        }
+        $head = $head + "\r\n";
+        $full = $head + $resp->body;
+        C_mg_write($conn, cStr($full), $full->length());
+        return $resp->status;
+    }
+
+    /**
+     * 停止服务：mg_stop + mg_exit_library + 路由表归零 + 清 running 标记。
+     * 幂等（未启动时为无操作）；__destruct 委托本方法。
+     * 非阻塞 start() 场景的主线程可显式调用以确定性停止（stop 后可再 start，
+     * 并重新注册路由——route() 在 running 期间软 raise，见其注释）。
+     */
+    public function stop(): void {
         $ctx = C_tphp_http_ctx_get();
         if ($ctx != null) {
             C_mg_stop($ctx);
@@ -202,7 +239,11 @@ class Web {
             C_mg_exit_library();
         }
         self::$running = false;
-        self::$routes = null; // 放掉路由表持有的闭包（进程退出前归零）
+        self::$routes = null; // 放掉路由表持有的闭包（归零后再注册重建新表）
+    }
+
+    public function __destruct(): void {
+        $this->stop();
     }
 
     // ---------------------------------------------------------------- 内部
