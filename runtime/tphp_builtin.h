@@ -11,6 +11,21 @@
 #define TPHP_MAX_DEPTH 2000 /* Windows 默认 1MB 栈下的保守深度；-DTPHP_MAX_DEPTH=n 可调 */
 #endif
 
+#if defined(TPHP_TLS_PTHREAD)
+/* POSIX（tcc ELF 无 __thread，实测 0.9.27/0.28-mob）：深度存于
+ * prelude.h tphp_tls_state 的每线程状态（pthread_key）。 */
+#define tphp_depth_enter() \
+    do { \
+        if (++tphp_tls_state()->depth > TPHP_MAX_DEPTH) { \
+            tphp_panic("stack overflow (recursion too deep)"); \
+        } \
+    } while (0)
+
+#define tphp_depth_leave() \
+    do { \
+        tphp_tls_state()->depth--; \
+    } while (0)
+#else
 static TPHP_TLS int32_t tphp_depth = 0; /* 按线程隔离：工作线程并发递归各自计数 */
 
 /* 宏而非 static 函数：TCC 不做跨函数内联，函数调用形态会让
@@ -27,6 +42,7 @@ static TPHP_TLS int32_t tphp_depth = 0; /* 按线程隔离：工作线程并发�
     do { \
         tphp_depth--; \
     } while (0)
+#endif
 
 /* ---------------------------------------------------------------- echo */
 
@@ -225,18 +241,44 @@ static int32_t tphp_int_pow(int32_t base, int32_t exp)
 
 /* throw 设置；调用点自动传播（生成代码在每个调用后检查）；
  * 最近的 `f() or { ... }` 用 tphp_err_take() 取走并处理。
- * **按线程隔离（TPHP_TLS）**：Http 等并发场景下每个工作线程有独立错误槽，
- * 软 raise / or{} 捕获互不干扰；线程内未捕获的失败传播到顶层 panic。
- * 全局持有语义：set 时引用计数归全局，覆盖时放掉旧值；take 所有权转移给调用方。 */
+ * **按线程隔离**：Http 等并发场景下每个工作线程有独立错误槽，软 raise /
+ * or{} 捕获互不干扰；线程内未捕获的失败传播到顶层 panic。
+ *   Windows：TPHP_TLS（__thread）直读；POSIX（tcc ELF 无 __thread）：
+ *   经 prelude.h tphp_tls_state（pthread_key）。
+ * 持有语义：set 时引用计数归本线程槽，覆盖时放掉旧值；take 所有权转移给调用方。 */
+#if defined(TPHP_TLS_PTHREAD)
+static void tphp_err_set(String msg)
+{
+    TphpThreadState *s = tphp_tls_state();
+    if (s->err_flag) {
+        tphp_str_unref(s->err_msg); /* 覆盖：旧错误无人 take，放掉持有 */
+    }
+    tphp_str_ref(msg); /* 槽持有 +1 */
+    s->err_flag = true;
+    s->err_msg = msg;
+}
+
+static bool tphp_err_has(void)
+{
+    return tphp_tls_state()->err_flag;
+}
+
+static String tphp_err_take(void)
+{
+    TphpThreadState *s = tphp_tls_state();
+    s->err_flag = false;
+    return s->err_msg;
+}
+#else
 static TPHP_TLS bool tphp_err_flag = false;
 static TPHP_TLS String tphp_err_msg;
 
 static void tphp_err_set(String msg)
 {
     if (tphp_err_flag) {
-        tphp_str_unref(tphp_err_msg); /* 覆盖：旧错误无人 take，放掉全局持有 */
+        tphp_str_unref(tphp_err_msg); /* 覆盖：旧错误无人 take，放掉持有 */
     }
-    tphp_str_ref(msg); /* 全局持有 +1 */
+    tphp_str_ref(msg); /* 槽持有 +1 */
     tphp_err_flag = true;
     tphp_err_msg = msg;
 }
@@ -246,12 +288,12 @@ static bool tphp_err_has(void)
     return tphp_err_flag;
 }
 
-/* 取走错误（清除标志）；所有权随之转移给调用方。 */
 static String tphp_err_take(void)
 {
     tphp_err_flag = false;
     return tphp_err_msg;
 }
+#endif
 
 /* 带 String 的 panic（消息可能是堆串）：打印 → 放掉持有 → 退出
  * （统计由 main 注入的 atexit(tphp_mem_report) 统一打印，覆盖 panic 路径）。 */
