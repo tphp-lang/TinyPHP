@@ -1,8 +1,8 @@
 /*
- * TinyPHP 运行时总入口。
+ * TinyPHP 杩愯鏃舵€诲叆鍙ｃ€?
  *
- * 生成的 C 代码只 #include "prelude.h"，其余运行时头文件由此按序引入。
- * 全部实现为 static inline / static 函数，零链接依赖（C99 + 语句表达式扩展）。
+ * 鐢熸垚鐨?C 浠ｇ爜鍙?#include "prelude.h"锛屽叾浣欒繍琛屾椂澶存枃浠剁敱姝ゆ寜搴忓紩鍏ャ€?
+ * 鍏ㄩ儴瀹炵幇涓?static inline / static 鍑芥暟锛岄浂閾炬帴渚濊禆锛圕99 + 璇彞琛ㄨ揪寮忔墿灞曪級銆?
  */
 #ifndef TPHP_PRELUDE_H
 #define TPHP_PRELUDE_H
@@ -14,36 +14,42 @@
 #include <stdint.h>
 #include <math.h>
 
-/* ---------------------------------------------- 并发基础设施（civetweb 工作线程并发执行 TPHP 代码） */
+/* ---------------------------------------------- 骞跺彂鍩虹璁炬柦锛坈ivetweb 宸ヤ綔绾跨▼骞跺彂鎵ц TPHP 浠ｇ爜锛?*/
 
-/* 线程局部存储：错误通道 / 递归深度必须按线程隔离（原「单线程」假设在
- * Http 等并发场景下不成立）。tcc-win 实测 __thread 编译运行正常。 */
+/* 绾跨▼灞€閮ㄥ瓨鍌細閿欒閫氶亾 / 閫掑綊娣卞害蹇呴』鎸夌嚎绋嬮殧绂伙紙鍘熴€屽崟绾跨▼銆嶅亣璁惧湪
+ * Http 绛夊苟鍙戝満鏅笅涓嶆垚绔嬶級銆?
+ *   Windows锛歘_thread锛坱cc-win / gcc-win / clang-win 瀹炴祴鍙敤锛夈€?
+ *   POSIX锛圠inux/macOS锛夛細**tcc ELF 涓嶆敮鎸?__thread**锛?.9.27/0.28-mob 瀹炴祴
+ *   瑙ｆ瀽鎶ラ敊锛夆€斺€旀敼鐢?pthread_key 鎸夌嚎绋嬮殧绂伙紙瑙佹湰鏂囦欢鏈熬 tphp_tls_state锛?
+ *   Cc 瀵?linux 鐩爣缁熶竴琛?-pthread锛夈€?*/
 #if defined(_MSC_VER)
 #define TPHP_TLS __declspec(thread)
-#else
+#elif defined(_WIN32)
 #define TPHP_TLS __thread
+#else
+#define TPHP_TLS_PTHREAD 1
 #endif
 
-/* 并发原子加（64 位）：内存统计计数器的共享递增必须原子，否则并发丢计数
- * → leaks 误报。
- *   tcc：无 __atomic/__sync 内建（win64 实测 unresolved）——x86_64 用内联
- *        汇编 lock addq（PE/ELF 通用）；i386/arm64 无内联路径 → 非原子后备
- *        （统计近似，见 doc/guide/memory.md）。
- *   gcc/clang：__atomic（全平台含 arm64）。 */
+/* 骞跺彂鍘熷瓙鍔狅紙64 浣嶏級锛氬唴瀛樼粺璁¤鏁板櫒鐨勫叡浜€掑蹇呴』鍘熷瓙锛屽惁鍒欏苟鍙戜涪璁℃暟
+ * 鈫?leaks 璇姤銆?
+ *   tcc锛氭棤 __atomic/__sync 鍐呭缓锛坵in64 瀹炴祴 unresolved锛夆€斺€攛86_64 鐢ㄥ唴鑱?
+ *        姹囩紪 lock addq锛圥E/ELF 閫氱敤锛夛紱i386/arm64 鏃犲唴鑱旇矾寰?鈫?闈炲師瀛愬悗澶?
+ *        锛堢粺璁¤繎浼硷紝瑙?doc/guide/memory.md锛夈€?
+ *   gcc/clang锛歘_atomic锛堝叏骞冲彴鍚?arm64锛夈€?*/
 #if defined(__TINYC__) && (defined(__x86_64__) || defined(_WIN64))
-static void tphp_atomic_add64(long long *p, long long v)
+static void tphp_atomic_add64(int64_t *p, long long v)
 {
     __asm__ volatile("lock addq %1, (%0)" : : "r"(p), "r"(v) : "memory");
 }
 #elif defined(__GNUC__) || defined(__clang__)
-static void tphp_atomic_add64(long long *p, long long v)
+static void tphp_atomic_add64(int64_t *p, long long v)
 {
     __atomic_add_fetch(p, v, __ATOMIC_RELAXED);
 }
 #else
-static void tphp_atomic_add64(long long *p, long long v)
+static void tphp_atomic_add64(int64_t *p, long long v)
 {
-    *p += v; /* 非原子后备：并发下统计近似 */
+    *p += v; /* 闈炲師瀛愬悗澶囷細骞跺彂涓嬬粺璁¤繎浼?*/
 }
 #endif
 
@@ -51,12 +57,56 @@ static void tphp_atomic_add64(long long *p, long long v)
 #include "tphp_object.h"
 #include "tphp_callable.h"
 #include "tphp_array.h"
+
+#if defined(TPHP_TLS_PTHREAD)
+/* POSIX 鎸夌嚎绋嬮殧绂伙紙tcc ELF 鏃?__thread锛夛細pthread_key 鎵胯浇姣忕嚎绋嬬姸鎬併€?
+ * 渚濊禆 String锛坱php_string.h 宸插紩鍏ワ級锛屼緵 tphp_builtin.h 鐨勯敊璇€氶亾涓?
+ * 閫掑綊娣卞害浣跨敤锛涚嚎绋嬮€€鍑烘椂閲婃斁鎸佹湁鐨勬湭鍙栬蛋閿欒銆?*/
+#include <pthread.h>
+
+typedef struct {
+    bool err_flag;      /* 閿欒妲斤細error() 杞?raise 缃綅锛宱r{} take 娓呬綅 */
+    String err_msg;     /* 鎸佹湁鐨勯敊璇秷鎭紙寮曠敤璁℃暟褰掓湰妲斤級 */
+    int32_t depth;      /* 閫掑綊娣卞害锛堟爤婧㈠嚭淇濇姢锛?*/
+} TphpThreadState;
+
+static pthread_key_t tphp_state_key;
+static pthread_once_t tphp_state_once = PTHREAD_ONCE_INIT;
+
+static void tphp_state_destructor(void *p)
+{
+    TphpThreadState *s = (TphpThreadState *)p;
+    if (s->err_flag) {
+        tphp_str_unref(s->err_msg); /* 绾跨▼鎸佹湁鐨勬湭鍙栬蛋閿欒 */
+    }
+    free(s);
+}
+
+static void tphp_state_key_init(void)
+{
+    pthread_key_create(&tphp_state_key, tphp_state_destructor);
+}
+
+static TphpThreadState *tphp_tls_state(void)
+{
+    pthread_once(&tphp_state_once, tphp_state_key_init);
+    TphpThreadState *s = (TphpThreadState *)pthread_getspecific(tphp_state_key);
+    if (s == NULL) {
+        s = (TphpThreadState *)calloc(1, sizeof(TphpThreadState));
+        if (s == NULL) {
+            tphp_panic("out of memory");
+        }
+        pthread_setspecific(tphp_state_key, s);
+    }
+    return s;
+}
+#endif
 #include "tphp_builtin.h"
 
 /*
- * 可空基本类型的 tag 结构（规范 14/17 章：值类型的 ?T = { ok, v } 内联标签）。
- * 引用类型的 ?T 是同一指针（null = NULL），无需结构。
- * ok=false 表示 null；读取 .v 前必须经编译期判空收窄（阶段 6）。
+ * 鍙┖鍩烘湰绫诲瀷鐨?tag 缁撴瀯锛堣鑼?14/17 绔狅細鍊肩被鍨嬬殑 ?T = { ok, v } 鍐呰仈鏍囩锛夈€?
+ * 寮曠敤绫诲瀷鐨??T 鏄悓涓€鎸囬拡锛坣ull = NULL锛夛紝鏃犻渶缁撴瀯銆?
+ * ok=false 琛ㄧず null锛涜鍙?.v 鍓嶅繀椤荤粡缂栬瘧鏈熷垽绌烘敹绐勶紙闃舵 6锛夈€?
  */
 typedef struct { bool ok; int8_t v; } tphp_opt_int8_t;
 typedef struct { bool ok; int16_t v; } tphp_opt_int16_t;
@@ -71,7 +121,7 @@ typedef struct { bool ok; double v; } tphp_opt_double;
 typedef struct { bool ok; bool v; } tphp_opt_bool;
 typedef struct { bool ok; String v; } tphp_opt_String;
 
-/* ?int 包装助手：v < 0 视为「无值」（indexOf/findIndex 等 -1 约定 → null） */
+/* ?int 鍖呰鍔╂墜锛歷 < 0 瑙嗕负銆屾棤鍊笺€嶏紙indexOf/findIndex 绛?-1 绾﹀畾 鈫?null锛?*/
 static tphp_opt_int32_t tphp_opt_i32(int32_t v)
 {
     tphp_opt_int32_t r;
@@ -85,7 +135,7 @@ static tphp_opt_int32_t tphp_opt_i32(int32_t v)
     return r;
 }
 
-/* ?String tag 的堆串计数（值型可空：计数挂 v 的 slot 头；ok=false 无串免计） */
+/* ?String tag 鐨勫爢涓茶鏁帮紙鍊煎瀷鍙┖锛氳鏁版寕 v 鐨?slot 澶达紱ok=false 鏃犱覆鍏嶈锛?*/
 static void tphp_opt_str_ref(tphp_opt_String v)
 {
     if (v.ok) {
@@ -100,7 +150,7 @@ static void tphp_opt_str_unref(tphp_opt_String v)
     }
 }
 
-/* (T) 整型转换的溢出检查（规范 16 章：超范围 panic，不静默截断）。 */
+/* (T) 鏁村瀷杞崲鐨勬孩鍑烘鏌ワ紙瑙勮寖 16 绔狅細瓒呰寖鍥?panic锛屼笉闈欓粯鎴柇锛夈€?*/
 static int8_t tphp_cast_i8(int64_t v)
 {
     if (v < INT8_MIN || v > INT8_MAX) {
@@ -154,7 +204,7 @@ static uint64_t tphp_cast_u64(int64_t v)
     }
     return (uint64_t)v;
 }
-/* 浮点 → 整型：向零截断后做范围检查。 */
+/* 娴偣 鈫?鏁村瀷锛氬悜闆舵埅鏂悗鍋氳寖鍥存鏌ャ€?*/
 static int64_t tphp_cast_ifromf(double v, int64_t lo, int64_t hi)
 {
     if (v != v || v <= (double)lo - 1.0 || v >= (double)hi + 1.0) {
@@ -171,8 +221,8 @@ static int64_t tphp_cast_ifromf(double v, int64_t lo, int64_t hi)
 }
 
 /*
- * ++/-- 与复合赋值的整型溢出检查（规范 16 章：溢出 panic，不静默回绕）。
- * 仅 i64/u64 需要——更窄的类型先拓宽到 64 位计算再做目标类型范围检查，无溢出可能。
+ * ++/-- 涓庡鍚堣祴鍊肩殑鏁村瀷婧㈠嚭妫€鏌ワ紙瑙勮寖 16 绔狅細婧㈠嚭 panic锛屼笉闈欓粯鍥炵粫锛夈€?
+ * 浠?i64/u64 闇€瑕佲€斺€旀洿绐勭殑绫诲瀷鍏堟嫇瀹藉埌 64 浣嶈绠楀啀鍋氱洰鏍囩被鍨嬭寖鍥存鏌ワ紝鏃犳孩鍑哄彲鑳姐€?
  */
 static int64_t tphp_add_i64(int64_t a, int64_t b)
 {
