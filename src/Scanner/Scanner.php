@@ -93,60 +93,83 @@ final class Scanner
     }
 
     /**
-     * heredoc/nowdoc（<<<EOT / <<<'EOT'）不支持（规范 06 章未定义该形态）。
-     * 报错后跳过整个 heredoc 体到顶格 `Label;` 结束行，产出空字符串字面量 +
-     * 归还分号，让解析以 `$x = "";` 形态继续（单次报错、无级联）。
+     * heredoc（规范 06 章「EOF(heredoc) 使用」）：<<<LABEL / <<<"LABEL" / <<<'LABEL'。
+     * 开始标识后接标识符（可带单/双引号）；不带引号或带双引号 = 双引号语义
+     * （解释插值与转义），带单引号 = 原文（不解释变量与转义，rule 4）。
+     * 结束标识必须顶格独自占一行（rule 3），后接分号（rule 1；缺失分号由
+     * Parser 的语句层分号要求报错）。体内单双引号免转义（rule 5）。
+     * Token：单引号标识 → RawStrLit（Parser 不做转义处理）；其余 → DStrLit
+     * （体原始字节，插值与转义由 Parser 走双引号字面量同路径）。
      */
     private function scanHeredoc(Pos $start): void
     {
-        $this->error('heredoc/nowdoc is not supported (spec 06); use an interpolated string instead');
-        // 读取结束标签（容忍 <<<'EOT' / <<"EOT" 引号形式），用于跳过 heredoc 体
         $label = '';
-        while (!$this->eof() && (ctype_alpha($this->peek()) || $this->peek() === '_')) {
-            $label .= $this->step();
-        }
-        if ($label !== '' && ($this->peek() === "'" || $this->peek() === '"')) {
+        $raw = false;
+        if ($this->peek() === "'" || $this->peek() === '"') {
             $quote = $this->step();
-            $label = '';
-            while (!$this->eof() && (ctype_alpha($this->peek()) || $this->peek() === '_')) {
+            $raw = $quote === "'";
+            while (!$this->eof() && (ctype_alnum($this->peek()) || $this->peek() === '_')) {
                 $label .= $this->step();
             }
             if (!$this->eof() && $this->peek() === $quote) {
-                $this->step();
+                $this->step(); // 闭引号
+            } else {
+                $this->error('unterminated heredoc label (missing closing quote)');
+            }
+        } else {
+            while (!$this->eof() && (ctype_alnum($this->peek()) || $this->peek() === '_')) {
+                $label .= $this->step();
             }
         }
         if ($label === '') {
-            return; // 标签无法识别：已报错，交由后续扫描继续
+            // 标签无法识别：报错后以空串恢复，交由语句层继续（无法定位结束行，不再跳体）
+            $this->error('heredoc requires an identifier label after <<< (spec 06)');
+            $this->takeToLineEnd();
+            if (!$this->eof()) {
+                $this->step();
+            }
+            $this->tokens[] = new Token(TokenKind::StrLit, '', $start);
+            return;
         }
-        // 开标签行剩余内容跳到行尾
+        // 开标签行剩余内容跳到行尾（容忍尾随注释；规范示例为标签后直接换行）
         while (!$this->eof() && $this->peek() !== "\n") {
             $this->step();
         }
         if (!$this->eof()) {
             $this->step();
         }
-        // 逐行跳过直到顶格 `label;` 结束行；形似结束行（缩进/缺分号）也按结束行恢复
+        // 体：逐行累积，直到顶格 `label` / `label;` 结束行（rule 3：前后不衔接任何字符）
+        $body = '';
+        $closed = false;
+        $closeSemi = false;
         while (!$this->eof()) {
             $lineStart = $this->i;
             while (!$this->eof() && $this->peek() !== "\n") {
                 $this->step();
             }
             $line = rtrim(substr($this->src, $lineStart, $this->i - $lineStart), "\r");
-            if (!$this->eof()) {
+            $atEol = !$this->eof();
+            if ($atEol) {
                 $this->step();
             }
-            if ($line === $label . ';') {
+            if ($line === $label || $line === $label . ';') {
+                $closed = true;
+                $closeSemi = $line !== $label;
                 break;
             }
-            $bare = ltrim($line);
-            if (str_starts_with($bare, $label)
-                && preg_match('/^[ \t]*;?[ \t]*$/', substr($bare, strlen($label))) === 1) {
-                break;
+            $body .= ($body === '' ? '' : "\n") . $line;
+            if (!$atEol) {
+                break; // 文件在体中途结束
             }
         }
-        // 空字符串字面量 + 结束行的分号归还语句层
-        $this->tokens[] = new Token(TokenKind::StrLit, '', $start);
-        $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
+        if (!$closed) {
+            $this->error("unterminated heredoc body (missing {$label}; terminator line)");
+        }
+        // 先体 token、后结束行分号（分号属于语句层，必须跟在字符串表达式之后）
+        $this->tokens[] = new Token($raw ? TokenKind::RawStrLit : TokenKind::DStrLit, $body, $start);
+        if ($closeSemi) {
+            $this->tokens[] = new Token(TokenKind::Semicolon, ';', $this->here());
+        }
     }
 
     /**
@@ -484,7 +507,7 @@ final class Scanner
         if ($c === '<' && $c2 === '<' && $c3 === '<') {
             $this->step(); // 第二个 <
             $this->step(); // 第三个 <
-            $this->scanHeredoc($start); // 不支持（规范 06 章未定义）：报错 + 跳体恢复
+            $this->scanHeredoc($start); // heredoc（规范 06 章「EOF(heredoc) 使用」）
             return;
         }
         if ($c === '#') {

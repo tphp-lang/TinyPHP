@@ -1465,9 +1465,6 @@ trait GenExprTrait
             };
             return $this->castValue($x, $e->args[0]->type, $tt);
         }
-        if ($e->name === 'sqrt') {
-            return 'sqrt((double)(' . $this->genExpr($e->args[0]) . '))';
-        }
         if ($e->name === 'cStr') {
             // string → char* 借用（规范 18 章 §5）：字面量直出 .rodata；lvalue 取址
             $a = $e->args[0];

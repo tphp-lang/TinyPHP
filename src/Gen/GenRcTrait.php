@@ -37,32 +37,8 @@ trait GenRcTrait
 
     public function isHeapType(int $code): bool
     {
-        // ?string 是值型 tag（{ok, v}）：堆串计数挂在 v 的 slot 头
-        if ($this->table->isNullable($code) && $this->table->nullableElemOf($code) === Type::I_STRING) {
-            return true;
-        }
-        $code = $this->derefNullable($code);
-        // string：堆串 slot 头计数（SSO/字面量运行时免计，插桩无害）
-        if ($code === Type::I_STRING) {
-            return true;
-        }
-        // weak<T>：weak_count 观察计数（hold/drop），复用堆插桩骨架
-        if ($this->table->isWeak($code)) {
-            return true;
-        }
-        if ($this->table->isArray($code) || $this->table->isInterface($code)) {
-            return true;
-        }
-        if ($this->table->isClass($code)) {
-            $class = $this->table->classByCode($code);
-            if ($class === null) {
-                return false;
-            }
-            // struct 是值类型：仅含堆字段（数组/接口/类/嵌套 struct）时需要字段级引用计数
-            return $class->isStruct ? $this->structNeedsRc($class) : true;
-        }
-        return false;
-        // fn 类型（Callable）是值结构，按值拷贝，不走引用计数
+        // 单一事实来源在 Table（Gen/Checker 共用，不再平行定义）
+        return $this->table->isHeapType($code);
     }
 
     /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 可空链访问 / 串并接与插值）。 */

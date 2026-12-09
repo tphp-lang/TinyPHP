@@ -61,7 +61,7 @@ final class Builder
         $entryInput = $this->pref->inputs[$entryIndex ?? 0];
         $entryReal = realpath($entryInput) ?: $entryInput;
         $errors = new Errors();
-        $table = new Table(dirname($entryReal));
+        $table = new Table(dirname($entryReal), $this->pref->os, $this->pref->arch);
         $parser = new Parser($errors);
 
         // 解析顺序：CLI 辅助文件 → 入口（含全局 function main）最后
@@ -127,7 +127,7 @@ final class Builder
 
         // shared（规范 18 章）：不生成 main，产出动态库
         $noMain = $this->pref->noMain || $this->pref->shared;
-        $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os, $this->pref->arch, $this->pref->cc))->generate($files);
+        $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os))->generate($files);
 
         // 输出路径：可执行文件默认当前目录（根目录）；C 源码默认放 build/ 目录。
         // -o 显式指定输出路径时，C 源码与产物同目录。
@@ -390,6 +390,13 @@ final class Builder
             static fn ($f) => str_replace('\\', '/', $f->path),
             $files,
         );
+        $rootSegs = self::commonDirSegs($paths);
+        return $rootSegs === [] ? '.' : implode('/', $rootSegs);
+    }
+
+    /** 路径列表的最长公共目录前缀分段（各路径末段视为文件名，一并剔除）。 */
+    private static function commonDirSegs(array $paths): array
+    {
         $rootSegs = explode('/', $paths[0]);
         array_pop($rootSegs);
         foreach (array_slice($paths, 1) as $p) {
@@ -401,7 +408,7 @@ final class Builder
             }
             $rootSegs = array_slice($rootSegs, 0, $k);
         }
-        return $rootSegs === [] ? '.' : implode('/', $rootSegs);
+        return $rootSegs;
     }
 
     /**
@@ -542,18 +549,8 @@ final class Builder
             static fn ($f) => str_replace('\\', '/', $f->path),
             $files,
         );
-        // 最长公共目录前缀（按 / 分段比较）
-        $rootSegs = explode('/', $paths[0]);
-        array_pop($rootSegs);
-        foreach (array_slice($paths, 1) as $p) {
-            $segs = explode('/', $p);
-            array_pop($segs);
-            $k = 0;
-            while ($k < count($rootSegs) && $k < count($segs) && $rootSegs[$k] === $segs[$k]) {
-                $k++;
-            }
-            $rootSegs = array_slice($rootSegs, 0, $k);
-        }
+        // 最长公共目录前缀（按 / 分段比较，与 commonRootDir 共用实现）
+        $rootSegs = self::commonDirSegs($paths);
         $rootLen = count($rootSegs);
         foreach ($files as $file) {
             $rel = explode('/', str_replace('\\', '/', $file->path));

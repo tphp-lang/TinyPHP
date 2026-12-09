@@ -29,7 +29,7 @@ final class ClassSymbol
     /** @var list<string> vtable 中的方法名顺序 */
     public array $vtableOrder = [];
 
-    /** 枚举类：case 单例集（对象恒等、->name/->value 只读、from/tryFrom/cases 合成方法） */
+    /** 枚举类：case 单例集（对象恒等、->name/->value 只读、values 合成方法） */
     public bool $isEnum = false;
 
     /** struct（规范 17 章）：值语义，C 表示为纯字段结构体（无对象头/虚表） */

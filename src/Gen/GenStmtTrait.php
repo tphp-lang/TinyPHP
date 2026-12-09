@@ -65,16 +65,6 @@ trait GenStmtTrait
             $this->rcStmtEnd();
             return;
         }
-        if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
-            // $if 编译期条件（规范 18 章 §4）：只生成活分支（裸块承载词法作用域），
-            // 死分支的语句零生成——平台专有 extern 不会进入链接
-            $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
-            if ($active !== null) {
-                $this->genStmt(new BlockStmt($active['body']));
-            }
-            $this->rcStmtEnd();
-            return;
-        }
         if ($s instanceof ForStmt) {
             $this->genFor($s);
             $this->rcStmtEnd();

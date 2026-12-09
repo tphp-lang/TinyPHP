@@ -146,7 +146,7 @@ trait CheckBuiltinMethodTrait
         return $out;
     }
 
-    /** strval/intval/floatval/boolval/sqrt（规范 04 章：单参数，标量/数值限定）。 */
+    /** strval/intval/floatval/boolval（规范 04 章：单参数，标量/数值限定）。 */
     private function checkConvertCall(CallExpr $e, string $name): int
     {
         if (count($e->args) !== 1) {
@@ -161,7 +161,7 @@ trait CheckBuiltinMethodTrait
         $scalar = $num || $this->table->isString($at) || $this->table->isBool($at);
         $bad = match ($name) {
             'strval', 'boolval' => !$scalar,
-            default => !$num, // intval / floatval / sqrt 需要数值
+            default => !$num, // intval / floatval 需要数值
         };
         if ($bad) {
             $this->error("{$name}() parameter type mismatch (got " . $this->table->displayName($at) . ')', $e->args[0]->pos);
@@ -170,7 +170,7 @@ trait CheckBuiltinMethodTrait
             'strval' => Type::I_STRING,
             'intval' => Type::I_INT,
             'boolval' => Type::I_BOOL,
-            default => Type::I_F64, // floatval / sqrt
+            default => Type::I_F64, // floatval
         };
     }
 

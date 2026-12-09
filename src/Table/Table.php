@@ -96,7 +96,11 @@ final class Table
      * @param string $useDir 入口文件所在目录（TPHP_USE，规范 07 章）；
      *                       空则回退编译时工作目录
      */
-    public function __construct(private readonly string $useDir = '')
+    public function __construct(
+        private readonly string $useDir = '',
+        private readonly string $targetOs = 'windows',
+        private readonly string $targetArch = 'x86_64',
+    )
     {
         foreach (Type::BUILTIN_NAMES as $code => $name) {
             $this->registerBuiltin($code, $name);
@@ -109,9 +113,12 @@ final class Table
         $this->cnames[Type::I_ARRAY] = 'Array';
         $this->cnames[Type::I_NULL] = 'void*'; // null 类型 = C 空指针
 
-        // 内置极小函数集（规范 04 章：不可重定义、不可作值传递、无需导入；
-        // error 由 checkCall 单独处理为永不返回）
-        foreach (['println', 'print', 'printf', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC', 'cAlloc', 'cFree'] as $b) {
+        // 内置极小函数集（名单唯一来源 Builtins::FUNCTIONS，规范 04 章 + 18 章：
+        // 不可重定义、不可作值传递、无需导入；error 由 checkCall 单独处理为永不返回）
+        foreach (Builtins::FUNCTIONS as $b) {
+            if ($b === 'error') {
+                continue;
+            }
             $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
         }
         // 预定义常量（规范 07 章）；版本号唯一来源见 main.php 的 TPHP_VERSION
@@ -145,6 +152,18 @@ final class Table
             'PATH_SEP',
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit($sep),
+        );
+        // 编译目标平台/架构（规范 07 章）：值取 CLI -os/-arch（交叉编译随目标一致），
+        // os 标准库（lib/os 的 userOs/userArch）以此为单一数据源——库内零 C 代码
+        $this->consts['TPHP_OS'] = new ConstSymbol(
+            'TPHP_OS',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit($this->targetOs),
+        );
+        $this->consts['TPHP_ARCH'] = new ConstSymbol(
+            'TPHP_ARCH',
+            Type::I_STRING,
+            new \Tphp\Ast\expr\StrLit($this->targetArch),
         );
     }
 
@@ -259,6 +278,61 @@ final class Table
     public function isBarePtr(int $code): bool
     {
         return $code === Type::I_VOIDPTR || $code === Type::I_CHANDLE || $this->isPtr($code);
+    }
+
+    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn / 指针族 / weak（规范 14 章 ?T 表示）。 */
+    public function isRefLike(int $code): bool
+    {
+        if ($this->isBarePtr($code) || $this->isCfunType($code) || $this->isWeak($code)) {
+            return true; // 裸指针/函数指针/弱引用族：?T = 同一指针（NULL 判别），无 tag 结构
+        }
+        $kind = $this->kindOf($code);
+        return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
+            || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;
+    }
+
+    /**
+     * 堆类型判定（引用计数插桩的单一事实来源，Gen 插桩侧经此判定）：
+     * ?string / string / weak<T> / 数组 / 接口 / 类；struct 仅含堆字段时
+     * （structNeedsRc）。fn 类型（Callable）是值结构，按值拷贝，不走引用计数。
+     */
+    public function isHeapType(int $code): bool
+    {
+        if ($this->isNullable($code)) {
+            $elem = $this->nullableElemOf($code);
+            if ($elem === Type::I_STRING) {
+                return true; // ?string 是值型 tag（{ok, v}）：堆串计数挂在 v 的 slot 头
+            }
+            if ($this->isRefLike($elem)) {
+                $code = $elem; // 可空引用型：同一指针通路，按元素类型判定
+            }
+        }
+        if ($code === Type::I_STRING) {
+            return true; // string：堆串 slot 头计数（SSO/字面量运行时免计，插桩无害）
+        }
+        if ($this->isWeak($code) || $this->isArray($code) || $this->isInterface($code)) {
+            return true;
+        }
+        if ($this->isClass($code)) {
+            $class = $this->classByCode($code);
+            if ($class === null) {
+                return false;
+            }
+            // struct 是值类型：仅含堆字段（数组/接口/类/嵌套 struct）时需要字段级引用计数
+            return $class->isStruct ? $this->structNeedsRc($class) : true;
+        }
+        return false;
+    }
+
+    /** struct 是否含需要引用计数的堆字段（数组/接口/类/string/weak/含堆字段的嵌套 struct）。 */
+    public function structNeedsRc(ClassSymbol $class): bool
+    {
+        foreach ($class->props as $prop) {
+            if (!$prop->isStatic && $this->isHeapType($prop->type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 取出（或注册）?T 类型码。引用类型 = 可空指针；值类型 = tag 结构。 */

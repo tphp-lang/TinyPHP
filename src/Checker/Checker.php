@@ -73,12 +73,15 @@ final class Checker
     /** @var \SplObjectStorage<ClosureExpr, FnSymbol> 闭包字面量 → FnSymbol（跨两遍记忆化：类型码由参数声明决定，幂等） */
     private \SplObjectStorage $closureFns;
 
+    /** or 兜底块嵌套深度（块内 error(...) 是规范的「改为 panic」写法，不作缺 ! 提示）。 */
+    private int $orBlockDepth = 0;
+
     public function __construct(
         private readonly Table $table,
         private readonly Errors $errors,
         /** 已加载的安装库 ns 目录（lib/ 相对路径，如 Json/Mylib）——内建库激活判定用（如 use Json;）。 */
         private readonly array $loadedLibNs = [],
-        /** 编译期条件目标（$if / 条件 extern 声明求值，规范 18 章 §4）。 */
+        /** 编译期条件目标（条件 extern 声明求值，规范 18 章 §4）。 */
         private readonly string $targetOs = 'windows',
         private readonly string $targetArch = 'x86_64',
         private readonly string $targetCc = 'tcc',
@@ -406,6 +409,24 @@ final class Checker
         }
         if ($this->table->isNullable($value->type) && !$this->table->isNullable($dst)) {
             return '(nullable value must be null-checked and narrowed before assignment to ' . $dn . ')';
+        }
+        return '';
+    }
+
+    /** return 处 null/可空值被非空签名拒绝时的提示（规范 14 章）：指路 ?T 或判空收窄。 */
+    private function returnNullHint(int $dst, Expr $value): string
+    {
+        if ($this->table->isNullable($dst)) {
+            return '';
+        }
+        $dn = $this->table->displayName($dst);
+        if ($value instanceof NullLit) {
+            return ' (null is only a valid result of a ?' . $dn . ' function; declare the return type as ?'
+                . $dn . ' or return a concrete value, spec 14)';
+        }
+        if ($this->table->isNullable($value->type)) {
+            return ' (the value is ' . $this->table->displayName($value->type)
+                . ': null-check and narrow it before return, or declare the return type as ?' . $dn . ', spec 14)';
         }
         return '';
     }

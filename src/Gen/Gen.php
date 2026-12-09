@@ -65,9 +65,7 @@ final class Gen
         private readonly bool $noMain = false,
         private readonly bool $memStats = false,
         private readonly array $includes = [], // 生效的 #include 原文（Builder 按目标平台求值后传入，规范 18 章）
-        private readonly string $targetOs = 'windows', // 编译期条件目标（$if 活分支选择，规范 18 章 §4）
-        private readonly string $targetArch = 'x86_64',
-        private readonly string $targetCc = 'tcc',
+        private readonly string $targetOs = 'windows', // 编译目标（#[export] 的 Windows dllexport 前缀用，规范 18 章 §7）
     ) {
         foreach (self::SECTION_ORDER as $section) {
             $this->sections[$section] = '';
@@ -172,15 +170,10 @@ final class Gen
         return $name;
     }
 
-    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn 类型 / 指针族（voidptr、C_ 句柄、&T、cfun）/ weak。 */
-    private function isRefLike(int $code): bool
+    /** 引用语义（可空后仍是同一指针）：单一判定在 Table::isRefLike，此为宿主委托。 */
+    public function isRefLike(int $code): bool
     {
-        if ($this->table->isBarePtr($code) || $this->table->isCfunType($code) || $this->table->isWeak($code)) {
-            return true; // 裸指针/函数指针/弱引用族：?T = 同一指针（NULL 判别），无 tag 结构
-        }
-        $kind = $this->table->kindOf($code);
-        return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
-            || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;
+        return $this->table->isRefLike($code);
     }
 
     /** ?T 值类型 tag 结构的类型后缀（如 int32_t / String）。 */
@@ -192,7 +185,7 @@ final class Gen
     /** 可空引用型去包装：?T → T（下游按元素种类的指针/胖指针通路处理）。 */
     public function derefNullable(int $code): int
     {
-        if ($this->table->isNullable($code) && $this->isRefLike($this->table->nullableElemOf($code))) {
+        if ($this->table->isNullable($code) && $this->table->isRefLike($this->table->nullableElemOf($code))) {
             return $this->table->nullableElemOf($code);
         }
         return $code;

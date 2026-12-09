@@ -19,6 +19,7 @@ enum TokenKind
     case FloatLit;
     case StrLit;      // '...' 单引号，原始内容
     case DStrLit;     // "..." 双引号，原始内容（可能含插值）
+    case RawStrLit;   // heredoc 单引号开始标识（规范 06 章 rule 4：原文，不解释变量与转义）
     case BacktickChar; // `x` 反引号字符字面量（match 范围模式，规范 09 章）
     case Ident;       // 名字（函数/类/类型别名 c.*）
     case Var;         // $name

@@ -742,11 +742,6 @@ trait GenDeclTrait
                         $this->w('static ' . Names::classStruct($class->name) . '* tphp_e_' . Names::mangle($class->name) . '_' . $c['name'] . ';');
                     }
                     $struct = Names::classStruct($class->name);
-                    if ($class->enumBacking !== null) {
-                        $backC = $class->enumBacking === Type::I_STRING ? 'String' : 'int32_t';
-                        $this->w('static ' . $struct . '* ' . Names::method($class->name, 'from') . '(' . $backC . ' value);');
-                        $this->w('static ' . $struct . '* ' . Names::method($class->name, 'tryFrom') . '(' . $backC . ' value);');
-                    }
                     $this->w('static Array* ' . Names::method($class->name, 'values') . '(void);');
                     continue;
                 }
@@ -867,48 +862,8 @@ trait GenDeclTrait
         $this->w('');
 
         // case 引用原型（protos 节已声明指针；此处生成 getter 复合表达式由调用点内联）
-        // from/tryFrom/cases 合成静态方法
-        $this->genEnumFrom($class, true);
-        $this->genEnumFrom($class, false);
+        // cases 合成静态方法（规范 11 章：values() 遍历）
         $this->genEnumCases($class);
-        $this->w('');
-    }
-
-    /** from（找不到抛错）/ tryFrom（找不到返回 null）。 */
-    private function genEnumFrom(ClassSymbol $class, bool $throwing): void
-    {
-        if ($class->enumBacking === null || $class->enumCases === []) {
-            return;
-        }
-        $this->sourceLine($class->pos);
-        $struct = Names::classStruct($class->name);
-        $fn = Names::method($class->name, $throwing ? 'from' : 'tryFrom');
-        $init = Names::method($class->name, '__enum_init');
-        $backC = $class->enumBacking === Type::I_STRING ? 'String' : 'int32_t';
-        $this->w('static ' . $struct . '* ' . $fn . '(' . $backC . ' value)');
-        $this->w('{');
-        $this->indent = 1;
-        $this->w($init . '();');
-        $cmp = static fn (string $a, string $b): string => $class->enumBacking === Type::I_STRING
-            ? 'tphp_str_eq(' . $a . ', ' . $b . ')'
-            : '((' . $a . ') == (' . $b . '))';
-        foreach ($class->enumCases as $c) {
-            $ptr = 'tphp_e_' . Names::mangle($class->name) . '_' . $c['name'];
-            $v = $c['value'];
-            $lit = $class->enumBacking === Type::I_STRING
-                ? $this->strLitExpr($v instanceof \Tphp\Ast\expr\StrLit ? $v->value : '')
-                : (string) ($v instanceof \Tphp\Ast\expr\IntLit ? $v->value
-                    : ($v instanceof \Tphp\Ast\expr\UnaryExpr && $v->expr instanceof \Tphp\Ast\expr\IntLit ? -$v->expr->value : 0));
-            $this->w('if (' . $cmp('value', $lit) . ') { return ' . $ptr . '; }');
-        }
-        if ($throwing) {
-            $this->w('tphp_err_set(tphp_str_lit("ValueError: not a valid enum value", 33));');
-            $this->w('return NULL;');
-        } else {
-            $this->w('return NULL;');
-        }
-        $this->indent = 0;
-        $this->w('}');
         $this->w('');
     }
 
@@ -1020,12 +975,6 @@ trait GenDeclTrait
                 $this->collectLabels($st->then, $depth + 1);
                 if ($st->else !== null) {
                     $this->collectLabels($st->else, $depth + 1);
-                }
-            } elseif ($st instanceof \Tphp\Ast\stmt\CondStmt) {
-                // $if 只生成活分支（裸块 +1 层），死分支零生成不参与标签登记
-                $active = $st->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
-                if ($active !== null) {
-                    $this->collectLabels($active['body'], $depth + 1);
                 }
             } elseif ($st instanceof \Tphp\Ast\stmt\ForStmt) {
                 $d = $st->subject !== null ? $depth + 1 : $depth; // 迭代式多一层主体块
@@ -1212,15 +1161,10 @@ trait GenDeclTrait
         return ($ref ? 'tphp_rc_ref_' : 'tphp_rc_unref_') . Names::mangle($class->name);
     }
 
-    /** struct 是否含需要引用计数的堆字段（数组/接口/类/含堆字段的嵌套 struct）。 */
+    /** struct 是否含需要引用计数的堆字段（单一判定在 Table::structNeedsRc）。 */
     public function structNeedsRc(ClassSymbol $class): bool
     {
-        foreach ($class->props as $prop) {
-            if (!$prop->isStatic && $this->isHeapType($prop->type)) {
-                return true;
-            }
-        }
-        return false;
+        return $this->table->structNeedsRc($class);
     }
 
     private function emitPropDefaults(ClassSymbol $class): void

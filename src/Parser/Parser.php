@@ -9,6 +9,7 @@ use Tphp\Ast\File;
 use Tphp\Ast\Node;
 use Tphp\Errors\Errors;
 use Tphp\Scanner\Scanner;
+use Tphp\Table\Builtins;
 use Tphp\Token\Pos;
 use Tphp\Token\Token;
 use Tphp\Token\TokenKind;
@@ -94,7 +95,7 @@ final class Parser
     /** 函数名：内置豁免 → C_ 互操作前缀豁免（规范 18 章，不加 ns 前缀）→ use function 表 → use 类表（裸构造 Point(...) ≡ new，规范 17）→ 当前 ns 前缀。 */
     public function resolveFunctionName(string $name): string
     {
-        if (in_array($name, ['println', 'print', 'printf', 'error', 'strval', 'intval', 'floatval', 'boolval', 'sqrt', 'cStr', 'strFromC', 'cAlloc', 'cFree'], true)
+        if (in_array($name, Builtins::FUNCTIONS, true)
             || str_starts_with($name, 'C_')
             || str_contains($name, '\\')) {
             return $name;

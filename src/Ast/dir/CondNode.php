@@ -7,7 +7,7 @@ namespace Tphp\Ast\dir;
 use Tphp\Ast\Node;
 
 /**
- * #if / $if 编译期条件（规范 18 章）：平台/架构/C 编译器名字 + ! && || 与括号。
+ * #if 编译期条件（规范 18 章 §4）：平台/架构/C 编译器名字 + ! && || 与括号。
  * 求值目标 = -os/-arch/--cc（缺省本机探测 + tcc），假分支整块跳过。
  */
 final class CondNode extends Node
@@ -22,7 +22,7 @@ final class CondNode extends Node
         public readonly ?self $r = null,
     ) {}
 
-    /** 编译期求值（#if 指令与 $if 语句共用；假分支整块跳过）。 */
+    /** 编译期求值（#if 指令块与条件 extern 声明共用；假分支整块跳过）。 */
     public static function eval(self $node, string $os, string $arch, string $cc): bool
     {
         return match ($node->op) {

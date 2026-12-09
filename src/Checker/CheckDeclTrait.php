@@ -211,8 +211,9 @@ trait CheckDeclTrait
                     continue;
                 }
                 // 规范 07 章：常量名首字母必须大写（首字母小写的标识符按变量处理）
-                $first = mb_substr($decl->name, 0, 1);
-                if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+                // 标识符在 Scanner 层即 ASCII，首字符取单字节即可（不引入 mbstring 依赖）
+                $first = $decl->name[0];
+                if (ctype_lower($first)) {
                     $this->error("constant name '{$decl->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $decl->pos);
                     continue;
                 }
@@ -529,8 +530,9 @@ trait CheckDeclTrait
     {
         $pos = $cc->typeRef?->pos ?? $cc->pos;
         // 规范 12 章：类常量名首字母必须大写
-        $first = mb_substr($cc->name, 0, 1);
-        if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+        // 标识符在 Scanner 层即 ASCII，首字符取单字节即可（不引入 mbstring 依赖）
+        $first = $cc->name[0];
+        if (ctype_lower($first)) {
             $this->error("class constant '{$cc->name}' must start with an uppercase letter", $pos);
             return;
         }
@@ -868,7 +870,7 @@ trait CheckDeclTrait
                             continue;
                         }
                         // 值唯一性（按字面量文本归一）
-                        $vt = $sym->enumBacking === Type::I_INT ? $inner->value : $inner->value;
+                        $vt = $inner->value;
                         if (in_array($vt, array_column($sym->enumCases, 'v'), true)) {
                             $this->error("case value {$vt} duplicates an existing case", $c['pos']);
                             continue;
@@ -909,21 +911,11 @@ trait CheckDeclTrait
                     }
                     $this->registerMethod($sym, $method);
                 }
-                // 合成静态方法：values()（全部枚举，规范 11 章枚举遍历）；from/tryFrom（backed）
+                // 合成静态方法：values()（全部枚举，规范 11 章枚举遍历）
                 $casesRet = $this->table->arrayOf($sym->code);
                 $casesFn = new FnSymbol('values', null, isMethod: true, ownerClass: $sym, isStatic: true);
                 $casesFn->ret = $casesRet;
                 $sym->methods['values'] = $casesFn;
-                if ($sym->enumBacking !== null) {
-                    $from = new FnSymbol('from', null, isMethod: true, ownerClass: $sym, isStatic: true);
-                    $from->ret = $sym->code;
-                    $from->params[] = new ParamSymbol($sym->enumBacking, 'value');
-                    $sym->methods['from'] = $from;
-                    $tryFrom = new FnSymbol('tryFrom', null, isMethod: true, ownerClass: $sym, isStatic: true);
-                    $tryFrom->ret = $sym->code;
-                    $tryFrom->params[] = new ParamSymbol($sym->enumBacking, 'value');
-                    $sym->methods['tryFrom'] = $tryFrom;
-                }
                 foreach ($decl->implements as $ifaceName) {
                     $iface = $this->table->ifaces[$ifaceName] ?? null;
                     if ($iface === null) {
@@ -1287,17 +1279,6 @@ trait CheckDeclTrait
             if ($s->else !== null) {
                 $this->scanStmts($s->else);
             }
-        } elseif ($s instanceof ForStmt) {
-            if ($s->init !== null) {
-                $this->scanStmt($s->init);
-            }
-            if ($s->cond !== null) {
-                $this->scanExpr($s->cond);
-            }
-            if ($s->post !== null) {
-                $this->scanExpr($s->post);
-            }
-            $this->scanStmts($s->body);
         } elseif ($s instanceof ReturnStmt) {
             if ($s->expr !== null) {
                 $this->scanExpr($s->expr);
@@ -1426,7 +1407,8 @@ trait CheckDeclTrait
 
     /** 属性/参数默认值必须是标量或 null 字面量。 */
     private function isLiteralScalar(Expr $e): bool
-    {        if ($e instanceof IntLit || $e instanceof FloatLit || $e instanceof StrLit || $e instanceof BoolLit || $e instanceof NullLit) {
+    {
+        if ($e instanceof IntLit || $e instanceof FloatLit || $e instanceof StrLit || $e instanceof BoolLit || $e instanceof NullLit) {
             return true;
         }
         if ($e instanceof UnaryExpr

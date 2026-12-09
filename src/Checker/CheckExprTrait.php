@@ -322,7 +322,9 @@ trait CheckExprTrait
         // or 块是语句上下文：清空赋值位期望类型（块内裸 decode 不得借用外层目标类型）
         $prevExpected = $this->jsonExpected;
         $this->jsonExpected = null;
+        $this->orBlockDepth++;
         $this->checkStmts($e->block);
+        $this->orBlockDepth--;
         $this->jsonExpected = $prevExpected;
         $this->blockDepth--;
         $this->scope = $saved;
@@ -1975,6 +1977,20 @@ trait CheckExprTrait
                 $this->error('error() message must be a string (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
             }
             $e->never = true;
+            // error() 是失败通道（软 raise），「可能失败」必须出现在签名上（规范 15 章）：
+            // 仅允许在 !T / !void 函数体内直接调用——非 !T 上下文编译错误。
+            // 豁免：or{} 兜底块内的 error(...)（规范的「失败转 panic」转换器，任何上下文合法）；
+            // 闭包体无 ! 形态，同样禁止；sigOnly 静默遍不产出诊断。
+            if (!$this->sigOnly && $this->orBlockDepth === 0
+                && ($this->curFn === null || !$this->curFn->mayPanic)) {
+                $owner = $this->curFn?->ownerClass;
+                $where = $owner !== null ? $owner->name . '::' . $this->curFn->name : ($this->curFn?->name ?? 'closure');
+                $this->error(
+                    "error() is only allowed inside a function with a !T return type (soft raise, spec 15);"
+                    . " declare '{$where}()' as !T, or convert a caught failure with or { error(...) }",
+                    $e->pos,
+                );
+            }
             return Type::NONE;
         }
         $fn = $this->table->fns[$e->name] ?? null;
@@ -2074,10 +2090,6 @@ trait CheckExprTrait
                 );
             }
         }
-        // 固定参数数量不足时补检查（错误已报）
-        for ($k = $n; $k < $m; $k++) {
-            // 无需检查（缺参已报）
-        }
         return $fn->ret;
     }
 
@@ -2086,7 +2098,7 @@ trait CheckExprTrait
         if ($fn->name === 'printf') {
             return $this->checkPrintf($e);
         }
-        if (in_array($fn->name, ['strval', 'intval', 'floatval', 'boolval', 'sqrt'], true)) {
+        if (in_array($fn->name, ['strval', 'intval', 'floatval', 'boolval'], true)) {
             return $this->checkConvertCall($e, $fn->name);
         }
         if ($fn->name === 'cStr') {

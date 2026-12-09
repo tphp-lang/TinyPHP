@@ -80,7 +80,8 @@ final class Pref
                 $memStats = true;
             } elseif ($arg === '--no-main') {
                 $noMain = true;
-            } elseif ($arg === '--shared') {
+            } elseif ($arg === '-shared' || $arg === '--shared') {
+                // -shared 为规范 18 章 §7 的规范形式；--shared 为兼容别名
                 $shared = true;
             } elseif ($arg === 'build' || $arg === 'run') {
                 // 动作命令（位置参数；文件必须是 *.tp，非 *.tp 的动作词无歧义）
@@ -152,7 +153,7 @@ final class Pref
         }
 
         if ($shared && $runFlag) {
-            $errors[] = '--shared builds a dynamic library and cannot be combined with run';
+            $errors[] = '-shared builds a dynamic library and cannot be combined with run';
         }
 
         // 目标解析：默认本机系统 + 本机架构；只指定 -os 时架构默认 x86_64
@@ -260,7 +261,7 @@ Options:
     -os <name>    target OS: windows / linux / darwin (default darwin on macOS hosts)
     -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux)
     --no-main     do not generate main() (library mode, for firmware/host programs)
-    --shared      build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18)
+    -shared       build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18; --shared alias accepted)
     --cflag <arg> pass arguments through to the C compiler (may be repeated)
 
 Help:

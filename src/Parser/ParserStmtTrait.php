@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Tphp\Parser;
 
-use Tphp\Ast\dir\CondNode;
 use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\stmt\BlockStmt;
 use Tphp\Ast\stmt\BreakStmt;
-use Tphp\Ast\stmt\CondStmt;
 use Tphp\Ast\stmt\ContinueStmt;
 use Tphp\Ast\stmt\ExprStmt;
 use Tphp\Ast\stmt\ForStmt;
@@ -31,8 +29,6 @@ trait ParserStmtTrait
 
         $stmt = match (true) {
             $kind === TokenKind::KwIf => $this->parseIf(),
-            // $if 编译期条件语句（规范 18 章 §4）：目标平台/架构/C 编译器选择唯一活分支
-            $kind === TokenKind::Var && $t->lit === '$if' => $this->parseCondStmt(),
             $kind === TokenKind::KwFor => $this->parseFor(),
             $kind === TokenKind::KwBreak => $this->parseBreakOrContinue(true),
             $kind === TokenKind::KwContinue => $this->parseBreakOrContinue(false),
@@ -90,77 +86,6 @@ trait ParserStmtTrait
             $else = $this->parseBracedBlock();
         }
         return new IfStmt($cond, $then, $else);
-    }
-
-    /** $if 编译期条件语句（规范 18 章 §4）：$if cond { } [$elseif cond { }] [$else { }]。 */
-    private function parseCondStmt(): Stmt
-    {
-        $this->next(); // $if
-        $branches = [['cond' => $this->parseCondTokens(), 'body' => $this->parseBracedBlock()]];
-        while (true) {
-            $t = $this->peek();
-            if ($t->kind === TokenKind::Var && $t->lit === '$elseif') {
-                $this->next();
-                $branches[] = ['cond' => $this->parseCondTokens(), 'body' => $this->parseBracedBlock()];
-                continue;
-            }
-            if ($t->kind === TokenKind::Var && $t->lit === '$else') {
-                $this->next();
-                $branches[] = ['cond' => null, 'body' => $this->parseBracedBlock()];
-                break;
-            }
-            break;
-        }
-        return new CondStmt($branches);
-    }
-
-    /** $if 条件（与 #if 同语法，规范 18 章 §4）：NAME | !c | (c) | c && c | c || c。 */
-    private function parseCondTokens(): CondNode
-    {
-        $parseOr = null;
-        $parseAnd = null;
-        $parseUnary = null;
-        $parseOr = function () use (&$parseOr, &$parseAnd): CondNode {
-            $left = $parseAnd();
-            while ($this->is(TokenKind::OrOr)) {
-                $this->next();
-                $left = new CondNode('or', '', $left, $parseAnd());
-            }
-            return $left;
-        };
-        $parseAnd = function () use (&$parseAnd, &$parseUnary): CondNode {
-            $left = $parseUnary();
-            while ($this->is(TokenKind::AndAnd)) {
-                $this->next();
-                $left = new CondNode('and', '', $left, $parseUnary());
-            }
-            return $left;
-        };
-        $parseUnary = function () use (&$parseUnary): CondNode {
-            $t = $this->peek();
-            if ($t->kind === TokenKind::Not) {
-                $this->next();
-                return new CondNode('not', '', $parseUnary());
-            }
-            if ($t->kind === TokenKind::Lparen) {
-                $this->next();
-                $node = $parseOr();
-                $this->expect(TokenKind::Rparen, "')'");
-                return $node;
-            }
-            if ($t->kind === TokenKind::Ident && in_array($t->lit, CondNode::COND_NAMES, true)) {
-                $this->next();
-                return new CondNode('name', $t->lit);
-            }
-            $this->errHere('expected a $if condition name (windows/linux/darwin/x86_64/i386/arm64/tcc/gcc/clang)');
-            $this->next();
-            return new CondNode('name', 'linux'); // 容错占位
-        };
-        $node = $parseOr();
-        if (!$this->is(TokenKind::Lbrace)) {
-            $this->errHere("expected '{' after \$if condition");
-        }
-        return $node;
     }
 
     /** match 语句（规范 09 章）：分支分发，结尾分号可选。 */
@@ -344,7 +269,8 @@ trait ParserStmtTrait
         if ($this->match(TokenKind::Eq)) {
             $init = $this->parseExpr();
             $this->rejectDanglingRange();
-        }        if ($consumeSemi) {
+        }
+        if ($consumeSemi) {
             $this->expect(TokenKind::Semicolon, "';'");
         }
         $decl = new LocalDecl($typeRef, $name, $init);

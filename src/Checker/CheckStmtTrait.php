@@ -62,13 +62,6 @@ trait CheckStmtTrait
                 && $this->bodyTerminates($s->then) && $this->bodyTerminates($s->else)) {
                 return true;
             }
-            if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
-                // $if 只生成活分支：活分支必然终止即整语句终止（规范 18 章 §4）
-                $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
-                if ($active !== null && $this->bodyTerminates($active['body'])) {
-                    return true;
-                }
-            }
         }
         return false;
     }
@@ -112,16 +105,6 @@ trait CheckStmtTrait
             $neg = $this->negativeNarrowFact($s->cond);
             if ($neg !== null && $this->alwaysTerminates($s->then)) {
                 $this->writeNarrow($neg['name'], $neg['class'], $neg['cStorageType'], $neg['pos']);
-            }
-            return;
-        }
-
-        if ($s instanceof \Tphp\Ast\stmt\CondStmt) {
-            // $if 编译期条件（规范 18 章 §4）：仅活分支参与检查——
-            // 死分支可能引用目标平台不存在的 extern，不生成也不校验
-            $active = $s->activeBranch($this->targetOs, $this->targetArch, $this->targetCc);
-            if ($active !== null) {
-                $this->checkStmtsScoped($active['body']);
             }
             return;
         }
@@ -216,7 +199,9 @@ trait CheckStmtTrait
             if (!$this->assignableExpr($ret, $s->expr)) {
                 $this->error(
                     'return type mismatch: expected ' . $this->table->displayName($ret)
-                    . ', got ' . $this->table->displayName($t) . $this->narrowHint($ret, $t),
+                    . ', got ' . $this->table->displayName($t)
+                    . $this->returnNullHint($ret, $s->expr)
+                    . $this->narrowHint($ret, $t),
                     $s->expr->pos,
                 );
             }
@@ -230,8 +215,10 @@ trait CheckStmtTrait
 
         if ($s instanceof LocalConstStmt) {
             // 规范 07 章：常量名首字母必须大写（文件级/函数级通用）
-            $first = mb_substr($s->name, 0, 1);
-            if (mb_strtolower($first) === $first && mb_strtoupper($first) !== $first) {
+            // 标识符在 Scanner 层即 ASCII（字母/数字/下划线），首字符取单字节即可，
+            // 不引入 mbstring 依赖（保持发行包 PHP 零扩展要求）
+            $first = $s->name[0];
+            if (ctype_lower($first)) {
                 $this->error("constant '{$s->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $s->pos);
                 return;
             }
@@ -412,7 +399,9 @@ trait CheckStmtTrait
         $this->declareLoopVar($s->valName, $elem, $s->pos, $s);
     }
 
-    /** struct 是否含需要引用计数的堆字段（与 Gen 侧 structNeedsRc 同判定，Checker 独立实现）。 */
+    /** struct 是否含需要引用计数的堆字段——此处刻意用更窄的容器类判定
+     * （string 字段不触发迭代限制：Gen 侧经字段级 RC 助手处理；全量判定见
+     * Table::structNeedsRc / Table::isHeapType）。 */
     private function structHasHeapFields(\Tphp\Table\ClassSymbol $class): bool
     {
         foreach ($class->props as $prop) {

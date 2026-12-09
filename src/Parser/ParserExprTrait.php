@@ -566,6 +566,10 @@ trait ParserExprTrait
             case TokenKind::StrLit:
                 $this->next();
                 return $this->at(new StrLit($this->resolveSingleQuoted($t->lit)), $t->pos);
+            case TokenKind::RawStrLit:
+                $this->next();
+                // heredoc 原文（规范 06 章 rule 4：不解释内嵌变量与转义符号）
+                return $this->at(new StrLit($t->lit), $t->pos);
             case TokenKind::DStrLit:
                 $this->next();
                 return $this->parseInterpolated($t);
