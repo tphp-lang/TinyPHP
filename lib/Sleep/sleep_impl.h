@@ -5,8 +5,8 @@
  * 与 windows.h 同时可见时为兼容重复声明（DWORD=unsigned long）。
  * POSIX 侧 nanosleep 被 EINTR 打断时续睡剩余时间。
  */
-#ifndef TPHP_SLEEP_IMPL_H
-#define TPHP_SLEEP_IMPL_H
+#ifndef SLEEP_IMPL_H
+#define SLEEP_IMPL_H
 
 #if defined(_WIN32)
 #if defined(_WIN64)
@@ -14,7 +14,7 @@ void Sleep(unsigned long ms); /* x64：唯一调用约定，无需 stdcall 标�
 #else
 void __stdcall Sleep(unsigned long ms);
 #endif
-static void tphp_sleep_ms(long long ms)
+static void sleep_ms(long long ms)
 {
     if (ms > 0) {
         Sleep((unsigned long)ms);
@@ -23,7 +23,7 @@ static void tphp_sleep_ms(long long ms)
 #else
 #include <time.h>
 #include <errno.h>
-static void tphp_sleep_ms(long long ms)
+static void sleep_ms(long long ms)
 {
     if (ms <= 0) {
         return;
@@ -36,4 +36,4 @@ static void tphp_sleep_ms(long long ms)
 }
 #endif
 
-#endif /* TPHP_SLEEP_IMPL_H */
+#endif /* SLEEP_IMPL_H */
