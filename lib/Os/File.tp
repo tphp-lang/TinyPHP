@@ -1,0 +1,5 @@
+namespace Os;
+
+class File {
+    
+}

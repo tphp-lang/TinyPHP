@@ -1,16 +1,95 @@
-// os 平台信息标准库：use function 激活 lib/os（安装库自动加载，迭代至不动点）；
-// userOs/userArch 反映编译目标平台（与 CLI -os/-arch 一致，非编译主机）
+// os 平台信息与文件操作标准库：use function 激活 lib/Os（安装库自动加载，迭代至不动点）；
+// userOs/userArch 反映编译目标平台（与 CLI -os/-arch 一致，非编译主机）；
+// 文件操作覆盖 isFile/isDir/readFile/readBytes/rename/rmFile/rmDir/rmDirAll
 // expect:
 // os-ok
 // arch-ok
+// isfile-ok
+// isdir-ok
+// notfound-ok
+// readfile-ok
+// readbytes-ok
+// rename-ok
+// rmfile-ok
+// mkdir-ok
+// rmdir-ok
+// rmdirall-ok
 
-use function os\userOs;
-use function os\userArch;
+use function Os\userOs;
+use function Os\userArch;
+use function Os\isFile;
+use function Os\isDir;
+use function Os\readFile;
+use function Os\readBytes;
+use function Os\rename;
+use function Os\rmFile;
+use function Os\rmDir;
+use function Os\rmDirAll;
+
+#include <stdio.h>
+
+extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
+extern fn C_fclose(?C_FILE $f): int;
+extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
+extern fn C_system(voidptr $cmd): int;
+
+function makeFile(string $path, string $content): void {
+    $f = C_fopen(cStr($path), cStr("w"));
+    if ($f != null) {
+        C_fputs(cStr($content), $f);
+        C_fclose($f);
+    }
+}
 
 function main(): void
 {
+    // ---- 平台信息 ----
     $os = userOs();
     println($os == "windows" || $os == "linux" || $os == "darwin" ? "os-ok" : "os-bad");
     $arch = userArch();
     println($arch == "x86_64" || $arch == "i386" || $arch == "arm64" ? "arch-ok" : "arch-bad");
+
+    // ---- isFile / isDir / 不存在路径 ----
+    println(isFile("README.md") ? "isfile-ok" : "isfile-bad");
+    println(isDir("lib") ? "isdir-ok" : "isdir-bad");
+    println(!isFile("no_such_file_12345") && !isDir("no_such_file_12345") ? "notfound-ok" : "notfound-bad");
+
+    // ---- readFile / readBytes ----
+    $text = readFile("README.md");
+    println($text->length() > 100 ? "readfile-ok" : "readfile-bad");
+    $bytes = readBytes("README.md");
+    println($bytes->length() > 100 ? "readbytes-ok" : "readbytes-bad");
+
+    // ---- 写操作（fixture 落在 build/tests/ 下，测试后清理） ----
+    $base = "build/tests/lib_os_tmp";
+    $baseW = $base->replace("/", "\\");
+    if (isDir($base)) { rmDirAll($base); }
+    $cmd = TPHP_OS == "windows" ? "mkdir " + $baseW : "mkdir -p " + $base;
+    C_system(cStr($cmd));
+
+    $a = $base + "/a.txt";
+    makeFile($a, "hello os");
+
+    // rename
+    $b = $base + "/b.txt";
+    rename($a, $b);
+    println(!isFile($a) && isFile($b) ? "rename-ok" : "rename-bad");
+
+    // rmFile
+    rmFile($b);
+    println(!isFile($b) ? "rmfile-ok" : "rmfile-bad");
+
+    // rmDir（空目录）
+    println(isDir($base) ? "mkdir-ok" : "mkdir-bad");
+    rmDir($base);
+    println(!isDir($base) ? "rmdir-ok" : "rmdir-bad");
+
+    // rmDirAll（嵌套目录树）
+    $sub = $base + "/sub";
+    $subW = $sub->replace("/", "\\");
+    $cmd2 = TPHP_OS == "windows" ? "mkdir " + $subW : "mkdir -p " + $sub;
+    C_system(cStr($cmd2));
+    makeFile($sub + "/c.txt", "x");
+    rmDirAll($base);
+    println(!isDir($base) ? "rmdirall-ok" : "rmdirall-bad");
 }

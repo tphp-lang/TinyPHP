@@ -21,7 +21,7 @@ if (PHP_OS_FAMILY === 'Windows') {
  * 版本号唯一来源（统一在此设置）：
  * CLI `-v/--version` 输出、生成 C 头注释、TPHP_VERSION 预定义常量均取此值。
  */
-const TPHP_VERSION = '0.3.0';
+const TPHP_VERSION = '0.3.1';
 
 /*
  * TinyPHP —— 类 PHP 语法的强类型语言 → C 转译器。

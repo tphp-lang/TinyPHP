@@ -18,7 +18,7 @@
 | `strFromC` | `(voidptr $p): string` | C 字符串拷贝为 TPHP string（规范 18 章 §5） |
 | `cAlloc` | `(int $bytes): voidptr` | C 侧零初始化堆分配，进 leaks 统计（规范 18 章 §5） |
 | `cFree` | `(voidptr $p): void` | 归还 cAlloc 分配；野指针/双重 free panic（规范 18 章 §5） |
-| `TPHP_VERSION` | 常量 | `"0.3.0"` |
+| `TPHP_VERSION` | 常量 | `"0.3.1"` |
 
 `println` / `print` / `printf` 为内置保留名，不可重定义、不可作值传递。
 内置函数不可被用户同名函数遮蔽。

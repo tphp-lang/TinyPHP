@@ -154,7 +154,7 @@ final class Table
             new \Tphp\Ast\expr\StrLit($sep),
         );
         // 编译目标平台/架构（规范 07 章）：值取 CLI -os/-arch（交叉编译随目标一致），
-        // os 标准库（lib/os 的 userOs/userArch）以此为单一数据源——库内零 C 代码
+        // os 标准库（lib/Os 的 userOs/userArch）以此为单一数据源——库内零 C 代码
         $this->consts['TPHP_OS'] = new ConstSymbol(
             'TPHP_OS',
             Type::I_STRING,
