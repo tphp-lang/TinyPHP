@@ -352,7 +352,8 @@ trait GenJsonTrait
             $elem = $this->table->arrayElemOf($type);
             $n = $this->tmp('fa');
             $i = $this->tmp('fi');
-            $a = $this->tmp('fp');
+            // 前缀避开 __fp16——clang 把 __fp16 当 ARM 半精度浮点类型关键字
+            $a = $this->tmp('farr');
             $e = $this->tmp('fe');
             $this->w('size_t ' . $n . ' = yyjson_arr_size(' . $v . ');');
             $this->w('Array *' . $a . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), (int32_t)'

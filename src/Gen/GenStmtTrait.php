@@ -55,7 +55,9 @@ trait GenStmtTrait
                 // 语句位丢弃堆值产生式（如链式调用返回 self）：求值即持有，语句尾释放未转移的持有
                 $this->rcHoist($s->expr);
             } else {
-                $this->w($this->genExpr($s->expr) . ';');
+                // 语句位丢弃结果：(void) 前缀消除 clang -Wunused-value
+                //（incdec 等语句表达式 `{ ...; __old; }` 结果未用；对函数调用无害）
+                $this->w('(void)(' . $this->genExpr($s->expr) . ');');
             }
             $this->rcStmtEnd();
             return;
@@ -190,7 +192,8 @@ trait GenStmtTrait
             $this->rcStmtEnd();
             return;
         }
-        $this->w($this->genAssign($e) . ';');
+        // (void) 前缀：复合赋值的语句表达式结果在语句位未用（clang -Wunused-value）
+        $this->w('(void)(' . $this->genAssign($e) . ');');
         $this->rcStmtEnd();
     }
 
@@ -378,10 +381,12 @@ trait GenStmtTrait
             $init = $this->cType($type) . ' ' . Names::localVar($s->init->name)
                 . ' = ' . ($s->init->init !== null ? $this->genExpr($s->init->init) : $this->zeroValue($type));
         } elseif ($s->init instanceof ExprStmt) {
-            $init = $this->genExpr($s->init->expr);
+            // init 位结果未用（clang -Wunused-value）：(void) 前缀
+            $init = '(void)(' . $this->genExpr($s->init->expr) . ')';
         }
         $cond = $s->cond !== null ? $this->genExpr($s->cond) : '';
-        $post = $s->post !== null ? $this->genExpr($s->post) : '';
+        // post 位结果未用（clang -Wunused-value）：(void) 前缀；C 的 for 第三式允许 void 表达式
+        $post = $s->post !== null ? '(void)(' . $this->genExpr($s->post) . ')' : '';
         $this->w('for (' . $init . '; ' . $cond . '; ' . $post . ') {');
         $this->indent++;
         $this->rcScopeBegin('loop');

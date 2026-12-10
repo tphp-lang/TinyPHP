@@ -8793,6 +8793,15 @@ open_auth_file(struct mg_connection *conn,
                const char *path,
                struct mg_file *filep)
 {
+#if defined(MG_SKIP_AUTH_PROBE)
+	/* 纯 API 服务器（TinyPHP Http -DMG_SKIP_AUTH_PROBE）：跳过每请求的
+	 * 目录 .htpasswd 探测（ENOENT stat ~2µs/req）。注意：目录级 .htpasswd
+	 * 静态文件保护随之失效——依赖该保护时勿定义本宏。 */
+	(void)conn;
+	(void)path;
+	(void)filep;
+	return;
+#else
 	if ((conn != NULL) && (conn->dom_ctx != NULL)) {
 		char name[UTF8_PATH_MAX];
 		const char *p, *e,
@@ -8857,6 +8866,7 @@ open_auth_file(struct mg_connection *conn,
 			}
 		}
 	}
+#endif /* MG_SKIP_AUTH_PROBE */
 }
 #endif /* NO_FILESYSTEMS */
 

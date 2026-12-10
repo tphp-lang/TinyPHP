@@ -3,7 +3,8 @@
 > 2026-12-09 Linux 稳定性/性能检查（vs webman 对比实测）发现的未决问题。
 > 已修复/已结项见 git log：`8533ed5`（BOM）、`7ec015e`（POSIX TLS 分支）、`9d5092d`（并发隔离/原子化/CAS）、
 > `412e5d5`（Http 边界防护）、`bcbf52b`（**P1 引用计数原子化** + CI macos-aarch64）、
-> `89f01a6`（clang 警告清零）、**本次提交（P2 性能定位结案）**。
+> `89f01a6`（clang 警告清零）、`65151d1`（P2 性能定位结案）、
+> **本次提交（.htpasswd 探测 opt-in 宏 + clang -Wunused-value 清零）**。
 
 ## ✅ P1：Linux 并发负载下间歇性段错误（已修复）
 
@@ -52,10 +53,12 @@
 - **旧数据（3720 vs 13021）不可复现**：测量于 P1 崩溃环境（并发段错误 +
   宿主负载干扰）；P1 修复后环境干净，三者同速。旧单连接/并行数字方向互相
   矛盾（单连接 webman 快 3.5×、并行 TinyPHP 快 3×），本身即失真信号。
-- **顺带发现（不修，记录）**：civetweb 对每请求做 1 次必失败的文件存在性
-  stat（interpret_uri 路径探测，civetweb.c:8172）；实测**不依赖
-  document_root**（去掉仅 +1.5%，strace 下 stat 仍 200/200）——vendored
-  上游不值得动；若未来要抠，方向是 stat 结果缓存。
+- **顺带发现（已提供 opt-in 修复）**：civetweb 对每请求做 1 次必失败的文件存在性
+  stat（`open_auth_file` 搜 `目录/.htpasswd`，civetweb.c:8791）；实测**不依赖
+  document_root**（去掉仅 +1.5%，strace 下 stat 仍 200/200）。已加编译期宏
+  `MG_SKIP_AUTH_PROBE`（默认不定义，行为完全不变）——带宏 strace 实测
+  newfstatat **50/50 → 0**；纯 API 服务器可按 `doc/modules/Http.md` 文档
+  `#flag` 启用（省 ~1.5%），依赖目录 `.htpasswd` 静态保护时勿开。
 - **基准方法教训**：单连接串发测的是往返延迟而非服务端吞吐——后续基准
   应以多路并行为主指标；strace -f 下 8 线程被串行拖慢，样本用 200 req
   即可（每请求 syscall 数与样本量无关）；容器 seccomp 禁 PTRACE_SEIZE
@@ -77,9 +80,18 @@
   （TPHP 无原子原语）——语言级课题，如需并发原语可立项 `os/atomic` 库。
   附：`weak<T>::upgrade` 的 live 检查与递增间存在 TOCTOU 复活窗口（`++` 已
   原子化防丢更新，完整语义需 CAS），同属本条课题。
-- **clang `-Wunused-value`（表达式语句的语句表达式结果未用）**：`$a++` 语句位
-  生成 `(({ ...; __old; }));` 触发，行为无影响纯噪音（未复现于 CI，仅用户
-  手开 clang 时可见）——如需清理在 ExprStmt 对 incdec 形态加 `(void)` 前缀。
+- ~~clang `-Wunused-value`（表达式语句的语句表达式结果未用）~~ **已修复**：
+  丢弃结果的位置统一加 `(void)(...)` 前缀——ExprStmt 丢弃分支、复合赋值语句位、
+  for 的 init/post 位（incdec 语句表达式 `(({ ...; __old; }))` 结果未用触发；
+  对函数调用无害，`genPrintf` 返回值顺带去掉自带的 `;`）。全部 76 个测试
+  生成 C + 5 个 examples `clang -fsyntax-only -Wunused-value` **0 警告**，
+  全量 154 / cross 5 / dot 7 全绿。附带修复：`tmp('fp')` 前缀改为 `farr`
+  （序号 16 时生成 `__fp16`，与 clang ARM 半精度浮点类型关键字冲突）。
+- **clang 编译 18_cinterop_qsort 报 `-Wincompatible-function-pointer-types`
+  （error）**：用例回调 `cfun(voidptr, voidptr)` 生成 `int (*)(void*, void*)`，
+  与 glibc qsort 的 `int (*)(const void*, const void*)` 不匹配——tcc 仅 warning
+  故 CI/全量不受影响；修法需语言层支持 const 指针参数或生成侧按 extern 原型
+  强转，暂记录。
 
 ## 基准数据快照（2026-12-09，本机 Windows 10 + WSL2 Docker/Ubuntu 24.04）
 

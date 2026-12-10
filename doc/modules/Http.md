@@ -125,6 +125,10 @@ function main(): void {
 
 - 底层 civetweb 1.17（`lib/Http/civetweb/`，`-DNO_SSL` 裁剪 TLS）+ 自写 C 适配层
   `http_opt.c/h`（options 数组构造、cfun 处理器注册、`mg_context` 由 C 侧全局持有）
+- 可选编译宏 `-DMG_SKIP_AUTH_PROBE`（规范 18 章 `#flag "-DMG_SKIP_AUTH_PROBE";`）：
+  跳过 civetweb 对每个请求的目录 `.htpasswd` 存在性探测（默认每请求 1 次必失败
+  stat，纯 API 服务器可省 ~1.5% 开销）。**默认不启用**——启用后目录级 `.htpasswd`
+  静态文件保护随之失效，依赖该保护时勿加
 - 互操作遵循规范 18 章：连接指针只活在局部变量不入属性（§6）、
   `RequestInfo`/`ResponseInfo` 结构体镜像按字段顺序前缀声明（§5）、
   请求体缓冲走 `cAlloc`/`cFree`（计入 `--mem-stats` 泄漏统计）

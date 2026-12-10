@@ -503,9 +503,10 @@ trait GenBuiltinMethodTrait
             }
             $i = $j;
         }
-        $call = 'printf("' . $out . '"' . ($args !== [] ? ', ' . implode(', ', $args) : '') . ');';
+        // 返回值是表达式文本（不带分号）：语句位由 ExprStmt 统一补 `(void)(...)` 与 `;`
+        $call = 'printf("' . $out . '"' . ($args !== [] ? ', ' . implode(', ', $args) : '') . ')';
         if ($decls !== []) {
-            return '({ ' . implode('; ', $decls) . '; ' . $call . ' })';
+            return '({ ' . implode('; ', $decls) . '; ' . $call . '; })';
         }
         return $call;
     }

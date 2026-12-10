@@ -1230,12 +1230,12 @@ trait GenExprTrait
         if ($target instanceof IndexExpr && $target->index === null) {
             $lv = $this->genLValue($target->base);
             $elem = $this->table->arrayElemOf($target->base->type);
-            return $lv . ' = ' . $this->pushCall($lv, $elem, $value) . ';';
+            return $lv . ' = ' . $this->pushCall($lv, $elem, $value);
         }
 
         // $a[i] = v：普通下标写入（带越界检查；hoist 临时由语句尾统一释放）
         if ($target instanceof IndexExpr) {
-            return $this->setElemCall($target, $value, $e->value) . ';';
+            return $this->setElemCall($target, $value, $e->value);
         }
 
         // *p = v（规范 18 章）：Checker 已限 elem 为非引用类型 → 裸写
@@ -1274,7 +1274,7 @@ trait GenExprTrait
             $fresh = $ifaceWrapped || $this->isFreshProducer($e->value);
             // weak<T> 目标：委托 rcAssignText（hold/drop 定制形态——fresh 源 hold 后立即放强引用）
             if ($this->table->isWeak($e->type)) {
-                return $this->rcAssignText($lv, $e->type, $value, $fresh) . ';';
+                return $this->rcAssignText($lv, $e->type, $value, $fresh);
             }
             $borrowed = !$fresh && ($e->value instanceof VarExpr || $e->value instanceof PropFetch
                 || $e->value instanceof IndexExpr || $e->value instanceof StaticProp);
