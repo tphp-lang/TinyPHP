@@ -1,8 +1,9 @@
 # 待解决问题清单（TODO）
 
 > 2026-12-09 Linux 稳定性/性能检查（vs webman 对比实测）发现的未决问题。
-> 已修复项见 git log：`8533ed5`（BOM）、`7ec015e`（POSIX TLS 分支）、`9d5092d`（并发隔离/原子化/CAS）、
-> `412e5d5`（Http 边界防护）、**本次提交（P1 引用计数原子化 + CI macos-aarch64 编译 + clang 警告清零）**。
+> 已修复/已结项见 git log：`8533ed5`（BOM）、`7ec015e`（POSIX TLS 分支）、`9d5092d`（并发隔离/原子化/CAS）、
+> `412e5d5`（Http 边界防护）、`bcbf52b`（**P1 引用计数原子化** + CI macos-aarch64）、
+> `89f01a6`（clang 警告清零）、**本次提交（P2 性能定位结案）**。
 
 ## ✅ P1：Linux 并发负载下间歇性段错误（已修复）
 
@@ -29,20 +30,38 @@
   （Darwin 目标兼容 Apple 头文件）但无 `__atomic` 内建，`prelude.h`/
   `tphp_callable.h` 的 GNUC 分支显式排除 `__TINYC__`，回落非原子/汇编路径。
 
-## P2：Linux 单连接吞吐落后 webman 3.5 倍（待定位）
+## ✅ P2：Linux 单连接吞吐落后 webman 3.5 倍（已定位结案：测量方法 + 历史环境状态，非代码问题）
 
-- **实测**（Ubuntu 24.04 容器 loopback，5000 req/轮 × 5，curl 配置文件法，ec=0 校验）：
-  TinyPHP 3720 rps 中位（269µs/req）vs webman 13021 rps 中位（77µs/req）。
-  同源码 clang 构建同速（3771）——排除 tcc 代码生成因素。
-- **对照**：Windows 上 TinyPHP 6250 rps（自快 15%）/ webman 7222 rps——Linux 反而
-  比 Windows 慢 40%，不符合原生代码预期。
-- **归因候选**：① civetweb 线程池 + poll 系统调用模式（每请求多次 poll/读写
-  syscall）vs Workerman 事件循环；② WSL2 容器 loopback 特性；③ TPHP 每请求
-  对象分配/字符串复制的组合成本。
-- **下一步**：① 原生 Linux（非 WSL2）perf 分析 269µs 构成；② 纯 C civetweb
-  基线（同机同 payload，C 直写 mg_start/处理器）分离「civetweb 天花板」与
-  「TPHP 处理器层开销」；③ 对照 Windows 数字定位平台差异。
-- 注：P1 修复（RC 原子化）后 Linux 并发行未复测，可顺带刷新基准。
+- **复测（2026-12-10，P1 修复后，WSL2 Docker/trixie，同方法 curl -K 单连接
+  5000 req × 5 中位，payload 对齐 /t → OKMETA）**：
+
+  | 服务 | Linux 单连接 | Windows 单连接 | Linux 4路并行(20000) | 每请求 syscall |
+  | ---- | ---- | ---- | ---- | ---- |
+  | 纯 C civetweb（基线） | 7309 | 7342 | 24721 | 4（recvfrom+sendto+poll+1 次必失败 stat） |
+  | **TinyPHP** | **7153（97.9%）** | **6935（94.5%）** | **23724（96%）** | 4（同基线） |
+  | webman | 7122 | — | 22346（**90%，并行最慢**） | ~180+（PHP 框架文件系统：openat/getdents/autoload，含启动污染） |
+
+- **三个归因候选全部排除**：
+  - ③ TPHP 每请求分配/复制成本：处理器层开销仅 **2%**（7309→7153）；
+  - ① civetweb 线程池 vs Workerman 事件循环：单连接三者持平，**4 路并行
+    webman 反而最慢**——同机同方法下网络栈差异不成立；
+  - ② 平台差异：Linux ≈ Windows 同速，旧「Linux 慢 40%」不复现。
+- **单连接 7300 rps（137µs/req）= 客户端一问一答串发的往返延迟上限**——
+  4 路并行 3.4×（24k rps）证明服务端吞吐余力充足；瓶颈在测量方法本身，
+  不在服务端。
+- **旧数据（3720 vs 13021）不可复现**：测量于 P1 崩溃环境（并发段错误 +
+  宿主负载干扰）；P1 修复后环境干净，三者同速。旧单连接/并行数字方向互相
+  矛盾（单连接 webman 快 3.5×、并行 TinyPHP 快 3×），本身即失真信号。
+- **顺带发现（不修，记录）**：civetweb 对每请求做 1 次必失败的文件存在性
+  stat（interpret_uri 路径探测，civetweb.c:8172）；实测**不依赖
+  document_root**（去掉仅 +1.5%，strace 下 stat 仍 200/200）——vendored
+  上游不值得动；若未来要抠，方向是 stat 结果缓存。
+- **基准方法教训**：单连接串发测的是往返延迟而非服务端吞吐——后续基准
+  应以多路并行为主指标；strace -f 下 8 线程被串行拖慢，样本用 200 req
+  即可（每请求 syscall 数与样本量无关）；容器 seccomp 禁 PTRACE_SEIZE
+  attach，strace 须包裹启动（杀 tracee 才能让 strace 退出并写 summary）。
+- 复现材料：`build/probe-http/{cbench.c,bench.sh,bench_win.ps1,run_bench.sh,
+  bench2.sh,st3.sh,st_c.sh,st_doc.sh}`（build/ 忽略，本地留存）。
 
 ## P3：低优先级待办
 
@@ -63,6 +82,9 @@
   手开 clang 时可见）——如需清理在 ExprStmt 对 incdec 形态加 `(void)` 前缀。
 
 ## 基准数据快照（2026-12-09，本机 Windows 10 + WSL2 Docker/Ubuntu 24.04）
+
+> **历史数据，已被 P2 结案复测取代**（2026-12-10 三服务同速，见上表）——
+> 本表为 P1 崩溃环境下的失真测量，留档对照。
 
 | 环境 | 服务器 | 单连接（5000 req × 5 中位） | 4 路并行（5000 req） |
 | ---- | ---- | ---- | ---- |
