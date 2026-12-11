@@ -10,6 +10,7 @@ namespace Os;
  *
  *   $f = new File("config.json");
  *   $text = $f->read();
+ *   $lines = $f->readLines();
  *   $f->write("{\"k\":1}");
  *   $f->remove();
  */
@@ -40,6 +41,14 @@ class File {
      */
     public function readBytes(): !u8[] {
         return readBytes($this->path);
+    }
+
+    /**
+     * 读取为行数组（按 \n 分割，剥行尾 \r\n 或 \n；空文件返回空数组）
+     * @return !string[] 行数组（不含换行符）；失败抛出异常
+     */
+    public function readLines(): !string[] {
+        return readLines($this->path);
     }
 
     // ---- 写入 ----

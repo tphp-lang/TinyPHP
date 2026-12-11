@@ -10,6 +10,7 @@
 // notfound-ok
 // readfile-ok
 // readbytes-ok
+// readlines-ok
 // filesize-ok
 // rename-ok
 // rmfile-ok
@@ -20,6 +21,8 @@
 // filewrite-ok
 // fileappend-ok
 // fileremove-ok
+// readlines-fixture-ok
+// readlines-cr-ok
 
 use function Os\userOs;
 use function Os\userArch;
@@ -27,6 +30,7 @@ use function Os\isFile;
 use function Os\isDir;
 use function Os\readFile;
 use function Os\readBytes;
+use function Os\readLines;
 use function Os\fileSize;
 use function Os\rename;
 use function Os\rmFile;
@@ -67,6 +71,8 @@ function main(): void
     println($text->length() > 100 ? "readfile-ok" : "readfile-bad");
     $bytes = readBytes("README.md");
     println($bytes->length() > 100 ? "readbytes-ok" : "readbytes-bad");
+    $ls = readLines("README.md");
+    println($ls->length() > 10 && !$ls[0]->contains("\n") ? "readlines-ok" : "readlines-bad");
     $size = fileSize("README.md");
     println($size == $text->length() ? "filesize-ok" : "filesize-bad");
 
@@ -122,6 +128,20 @@ function main(): void
     $wf->remove();
     println(!$wf->exists() ? "fileremove-ok" : "fileremove-bad");
 
-    // 清理 fixture 目录
-    rmDir($base);
+    // readLines fixture：LF/CRLF 双平台一致（makeFile 的 "w" 模式 Windows 写
+    // CRLF、readLines 的 "r" 模式读回转换；POSIX 原样 + stripEol 剥 \r 兜底）
+    $lf = $base + "/lines.txt";
+    makeFile($lf, "l1\nl2\n");
+    $ls2 = readLines($lf);
+    println($ls2->length() == 2 && $ls2[0] == "l1" && $ls2[1] == "l2"
+        ? "readlines-fixture-ok" : "readlines-fixture-bad");
+    // 尾 \r 剥离（\r 不受文本模式转换影响，双平台字节一致）
+    $cr = $base + "/cr.txt";
+    makeFile($cr, "a\rb\r");
+    $ls3 = readLines($cr);
+    println($ls3->length() == 1 && $ls3[0] == "a\rb"
+        ? "readlines-cr-ok" : "readlines-cr-bad");
+
+    // 清理 fixture 目录（内含 readLines 的 lines.txt/cr.txt——非空须递归删）
+    rmDirAll($base);
 }

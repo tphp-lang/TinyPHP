@@ -43,6 +43,12 @@ function logOs(string $msg): void {
 // fseek/ftell 的 long 语义在 Windows 亦为 32 位，>2GB 由 ftell<0 拦截）
 const FILE_SIZE_MAX = 2147483646;
 
+// readLines 的行读取缓冲：fgets 每次最多读 LINE_BUF-1 字节，
+// 超长行由 readLines 拼接续读（片段恰逢换行或读满即判定行边界）。
+// 取 64KB——正常行一次读完零拼接；超长行（如 minified 单行）拼接次数
+// 因缓冲大而少，+ 拼接的 O(n²) 仅作用于罕见的超长行
+const LINE_BUF = 65536;
+
 /**
  * 读取文本文件全部内容（按 NUL 截断；二进制文件用 readBytes）
  * @param string $path 文件路径
@@ -115,6 +121,64 @@ function readBytes(string $path): !u8[] {
     }
     C_fclose($f);
     return $out;
+}
+
+/**
+ * 剥除行尾换行符（先 \n 后 \r——兼容 LF 与 CRLF；行中间字符不动）
+ * @param string $line 行内容
+ * @return string
+ */
+function stripEol(string $line): string {
+    if ($line->endsWith("\n")) {
+        $line = $line->substrBytes(0, $line->length() - 1); // length() 字节 → 字节语义配对
+    }
+    if ($line->endsWith("\r")) {
+        $line = $line->substrBytes(0, $line->length() - 1);
+    }
+    return $line;
+}
+
+/**
+ * 读取文本文件为行数组（按 \n 分割，剥除行尾 \r\n 或 \n；空文件返回空数组）
+ * @param string $path 文件路径
+ * @return !string[] 行数组（不含换行符）；失败（不存在/不可读/超限）抛出异常
+ *
+ * 单函数局部句柄的逐行读取——句柄不跨函数（规范 18 章 §6 借出指针不得存
+ * 属性/作返回值，故无状态流对象不可表达）；"r" 文本模式下 Windows 的
+ * CRLF→LF 由 libc 完成，POSIX 上的 CRLF 由 stripEol 剥 \r 兜底，双平台一致。
+ * 超过 LINE_BUF 的超长行自动拼接续读；与 readFile 一致按文本处理（含 NUL 截断）。
+ */
+function readLines(string $path): !string[] {
+    $f = C_fopen(cStr($path), cStr("r"));
+    if ($f == null) {
+        error("cannot open file: " + $path);
+    }
+    $buf = cAlloc(LINE_BUF);
+    $lines: string[];
+    $cur = ""; // 当前行缓冲（超长行跨片段拼接）
+    $pending = false; // 有未收尾的超长行片段
+    for (true) { // 语言无 while——无限 for 条件循环（规范 09 章）
+        $p = C_fgets($buf, LINE_BUF, $f);
+        if ($p == null) {
+            break; // EOF 或读错误
+        }
+        $frag = strFromC($buf);
+        $cur = $cur + $frag;
+        $pending = true;
+        // fgets 只在 \n 处停止 → 片段要么以 \n 结尾（行完整），
+        // 要么恰为 LINE_BUF-1 字节（被截断，续读拼接），要么 EOF 短读（末行无换行）
+        if ($frag->length() < LINE_BUF - 1 || $frag->endsWith("\n")) {
+            $lines->push(stripEol($cur));
+            $cur = "";
+            $pending = false;
+        }
+    }
+    cFree($buf);
+    C_fclose($f);
+    if ($pending) { // 末段恰满缓冲且 EOF——行未收尾
+        $lines->push(stripEol($cur));
+    }
+    return $lines;
 }
 
 // ---- 文件写入 ----

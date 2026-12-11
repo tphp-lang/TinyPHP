@@ -54,6 +54,20 @@
   - 实现：预构造定长数组后 `fread` 直读数据区（规范 18 章 §5 数组桥接
     `&$arr[0]` 即元素连续区）
 
+## readLines
+
+- 函数: `Os\readLines(string $path): !string[]`
+- 参数: `$path` 文件路径
+- 返回: `!string[]` 行数组（**不含换行符**，按 `\n` 分割并剥除行尾 `\r`）；空文件返回空数组；失败 `error()` 抛出
+- 说明:
+  - **单函数局部句柄的逐行读取**——句柄不跨函数：规范 18 章 §6 借出指针
+    不得存对象属性/作返回值，故有状态流对象不可表达（`File` 门面同理无状态）
+  - `"r"` 文本模式：Windows 的 CRLF→LF 由 libc 完成；POSIX 上的 CRLF 由
+    `stripEol` 剥 `\r` 兜底 → 双平台读同一文件行内容一致
+  - 超过 64KB 缓冲的超长行自动拼接续读；与 `readFile` 一致按文本处理
+    （含 NUL 截断）
+  - 另提供 `Os\stripEol(string): string`——剥行尾 `\n`/`\r`（LF/CRLF 兼容）
+
 ## write
 
 - 函数: `Os\write(string $path, string $content): !void`
@@ -143,6 +157,7 @@
 | --- | --- | --- |
 | `read()` | `readFile` | `!string` |
 | `readBytes()` | `readBytes` | `!u8[]` |
+| `readLines()` | `readLines` | `!string[]` |
 | `write(string)` | `write` | `!void` |
 | `append(string)` | `append` | `!void` |
 | `writeBytes(u8[])` | `writeBytes` | `!void` |
