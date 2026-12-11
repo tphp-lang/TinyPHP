@@ -1,7 +1,8 @@
 # Os
 
 平台信息与文件操作标准库（`lib/Os/`，安装库——`use function Os\userOs;` 等按命名空间激活，
-见 `doc/ops/compiler.md` 安装库自动加载）。
+见 `doc/ops/compiler.md` 安装库自动加载）。文件分层：`c.tp` 只放 `#include`/`extern fn`
+（仿 Http 库），`os.tp` 放纯 TPHP 函数，`File.tp` 放面向对象门面类。
 
 **平台信息零 C 代码**：`userOs`/`userArch` 来自编译期预定义常量 `TPHP_OS` / `TPHP_ARCH`
 （规范 07 章，编译器按 CLI `-os`/`-arch` 注入），结果反映**编译目标**平台（交叉编译随
@@ -53,6 +54,33 @@
   - 实现：预构造定长数组后 `fread` 直读数据区（规范 18 章 §5 数组桥接
     `&$arr[0]` 即元素连续区）
 
+## write
+
+- 函数: `Os\write(string $path, string $content): !void`
+- 参数: `$path` 文件路径（父目录须已存在）；`$content` 内容
+- 返回: `!void`；失败（不可创建/不可写）`error()` 抛出
+- 说明: C `fopen("wb")` 语义——不存在则创建，已存在则**截断覆盖**
+
+## append
+
+- 函数: `Os\append(string $path, string $content): !void`
+- 参数: `$path` 文件路径；`$content` 追加内容
+- 返回: `!void`；失败 `error()` 抛出
+- 说明: C `fopen("ab")` 语义——定位到末尾追加，不存在则创建
+
+## writeBytes
+
+- 函数: `Os\writeBytes(string $path, u8[] $data): !void`
+- 参数: `$path` 文件路径；`$data` 字节内容
+- 返回: `!void`；失败 `error()` 抛出
+- 说明: 同 `write` 的覆盖语义；实现 `fwrite` 直读数组数据区（18 章 §5 数组桥接）
+
+## fileSize
+
+- 函数: `Os\fileSize(string $path): !i64`
+- 返回: `!i64` 文件大小（字节）；失败（不存在/超限）`error()` 抛出
+- 说明: 同 `readFile` 的 ~2GB 上限
+
 ## isFile
 
 - 函数: `Os\isFile(string $path): bool`
@@ -103,17 +131,45 @@
   - **Windows 下拒绝含 `%` 的路径**（cmd 环境变量展开风险）
   - 每次调用 spawn 一个 shell（~几 ms），非热路径
 
+## File 类（面向对象门面）
+
+- 类: `Os\File`（`use Os\File;` 后 `new File($path)`）
+- 形态: **无状态路径对象**——属性只有 `path: string`，方法委托上述自由函数
+- 为什么不开句柄对象: 规范 18 章 §6 禁止 C 借出指针（`fopen` 的 `FILE*`）存
+  对象属性（借用违规编译报错；Http 库连接指针不入属性同理）。因此 `File`
+  每个方法内部局部打开/关闭，无跨方法状态
+
+| 方法 | 委托 | 返回 |
+| --- | --- | --- |
+| `read()` | `readFile` | `!string` |
+| `readBytes()` | `readBytes` | `!u8[]` |
+| `write(string)` | `write` | `!void` |
+| `append(string)` | `append` | `!void` |
+| `writeBytes(u8[])` | `writeBytes` | `!void` |
+| `exists()` | `isFile \|\| isDir` | `bool` |
+| `isFile()` | `isFile` | `bool` |
+| `isDir()` | `isDir` | `bool` |
+| `size()` | `fileSize` | `!i64` |
+| `remove()` | `rmFile` | `!void` |
+| `renameTo(string)` | `rename` | `!void` |
+
+分工: 自由函数是底层原语（脚本式 `readFile($p)` 更轻），`File` 是聚合常用
+操作的面向对象门面——两层零逻辑重复（门面纯委托）。
+
 ```php
 use function Os\userOs;
 use function Os\readFile;
 use function Os\isDir;
+use Os\File;
 
 function main(): void {
     println("target: " + userOs());
-    if (userOs() == "windows") {
-        println("win path");
-    }
     $text = readFile("README.md");
     println(isDir("lib") ? "lib is dir" : "?");
+
+    $f = new File("config.json");
+    $f->write("{\"k\":1}");
+    println($f->read());
+    $f->remove();
 }
 ```

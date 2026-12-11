@@ -10,31 +10,6 @@
 //   - 命令差异（rmDirAll）→ 运行时 TPHP_OS 字符串分支选择系统命令。
 namespace Os;
 
-#include <stdio.h>      // fopen/fclose/fread/fseek/ftell/ferror/rename/remove
-#include <stdlib.h>     // system
-
-#if windows {
-    #include <direct.h> // rmdir
-    #include <io.h>     // access
-} #else {
-    #include <unistd.h> // rmdir / access（POSIX）
-}
-
-// ---- extern 声明（C 原型由 #include 提供；签名白名单见规范 18 章 §1） ----
-// fseek/ftell 的 offset/返回按 C long 语义：ftell 声明 i64 避免 LP64 下截断
-// （Windows 的 long 为 32 位 → >2GB 文件 ftell 返回 -1，由调用侧拦截）
-extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
-extern fn C_fclose(?C_FILE $f): int;
-extern fn C_fread(voidptr $buf, int $size, int $nmemb, ?C_FILE $f): int;
-extern fn C_fseek(?C_FILE $f, int $off, int $whence): int;
-extern fn C_ftell(?C_FILE $f): i64;
-extern fn C_ferror(?C_FILE $f): int;
-extern fn C_remove(voidptr $path): int;
-extern fn C_rename(voidptr $old, voidptr $new): int;
-extern fn C_rmdir(voidptr $path): int;
-extern fn C_access(voidptr $path, int $mode): int;
-extern fn C_system(voidptr $cmd): int;
-
 // ---- 平台信息（编译期常量，规范 07 章） ----
 
 /**
@@ -140,6 +115,91 @@ function readBytes(string $path): !u8[] {
     }
     C_fclose($f);
     return $out;
+}
+
+// ---- 文件写入 ----
+
+/**
+ * 新建或覆盖写入文本文件
+ * @param string $path 文件路径（父目录须已存在）
+ * @param string $content 内容
+ * @return !void 失败（不可创建/不可写）抛出异常
+ */
+function write(string $path, string $content): !void {
+    $f = C_fopen(cStr($path), cStr("wb")); // w：不存在则创建，已存在则截断
+    if ($f == null) {
+        error("cannot create file: " + $path);
+    }
+    $r = C_fputs(cStr($content), $f);
+    C_fclose($f);
+    if ($r < 0) { // fputs 失败返回 EOF(-1)
+        error("cannot write file: " + $path);
+    }
+}
+
+/**
+ * 追加写入文本文件（不存在则创建）
+ * @param string $path 文件路径
+ * @param string $content 追加内容
+ * @return !void 失败抛出异常
+ */
+function append(string $path, string $content): !void {
+    $f = C_fopen(cStr($path), cStr("ab")); // a：定位到末尾，不存在则创建
+    if ($f == null) {
+        error("cannot open file for append: " + $path);
+    }
+    $r = C_fputs(cStr($content), $f);
+    C_fclose($f);
+    if ($r < 0) { // fputs 失败返回 EOF(-1)
+        error("cannot append file: " + $path);
+    }
+}
+
+/**
+ * 新建或覆盖写入二进制文件
+ * @param string $path 文件路径（父目录须已存在）
+ * @param u8[] $data 字节内容
+ * @return !void 失败抛出异常
+ */
+function writeBytes(string $path, u8[] $data): !void {
+    $f = C_fopen(cStr($path), cStr("wb"));
+    if ($f == null) {
+        error("cannot create file: " + $path);
+    }
+    $len = $data->length();
+    if ($len > 0) {
+        // 18 章 §5 数组桥接：&data[0] 即元素连续区，fwrite 直写
+        $n = C_fwrite(&$data[0], 1, $len, $f);
+        if ($n != $len) {
+            C_fclose($f);
+            error("cannot write file: " + $path);
+        }
+    }
+    C_fclose($f);
+}
+
+// ---- 文件信息 ----
+
+/**
+ * 获取文件大小（字节）
+ * @param string $path 文件路径
+ * @return !i64 大小；失败（不存在/不可读/超限）抛出异常
+ */
+function fileSize(string $path): !i64 {
+    $f = C_fopen(cStr($path), cStr("rb"));
+    if ($f == null) {
+        error("cannot open file: " + $path);
+    }
+    if (C_fseek($f, 0, 2) != 0) { // SEEK_END = 2
+        C_fclose($f);
+        error("cannot seek file: " + $path);
+    }
+    $size = C_ftell($f);
+    C_fclose($f);
+    if ($size < 0 || $size > FILE_SIZE_MAX) {
+        error("cannot get file size (or file too large): " + $path);
+    }
+    return $size;
 }
 
 // ---- 文件/目录判定 ----

@@ -1,5 +1,126 @@
 namespace Os;
 
+/**
+ * 文件路径对象：把「一个路径上的文件操作」聚合为方法调用的门面。
+ *
+ * 形态说明（规范 18 章 §6 借用规则）：File **不持有打开的 C 句柄**——fopen 返回的
+ * FILE* 是借出指针，存对象属性属借用违规（编译报错；Http 库连接指针不入属性同理）。
+ * 因此 File 是无状态路径对象：属性只有 path 字符串，每个方法内部局部打开/关闭，
+ * 实现全部委托 os.tp 的同名自由函数（自由函数保留为底层原语，脚本式直接调用更轻）。
+ *
+ *   $f = new File("config.json");
+ *   $text = $f->read();
+ *   $f->write("{\"k\":1}");
+ *   $f->remove();
+ */
 class File {
-    
+    /** 文件/目录路径 */
+    public string $path;
+
+    /**
+     * @param string $path 文件路径
+     */
+    public function __construct(string $path) {
+        $this->path = $path;
+    }
+
+    // ---- 读取 ----
+
+    /**
+     * 读取全部文本内容（按 NUL 截断；二进制用 readBytes）
+     * @return !string 失败抛出异常
+     */
+    public function read(): !string {
+        return readFile($this->path);
+    }
+
+    /**
+     * 读取全部字节（二进制安全）
+     * @return !u8[] 失败抛出异常
+     */
+    public function readBytes(): !u8[] {
+        return readBytes($this->path);
+    }
+
+    // ---- 写入 ----
+
+    /**
+     * 新建或覆盖写入文本（父目录须已存在）
+     * @param string $content 内容
+     * @return !void 失败抛出异常
+     */
+    public function write(string $content): !void {
+        write($this->path, $content);
+    }
+
+    /**
+     * 追加写入文本（不存在则创建）
+     * @param string $content 追加内容
+     * @return !void 失败抛出异常
+     */
+    public function append(string $content): !void {
+        append($this->path, $content);
+    }
+
+    /**
+     * 新建或覆盖写入二进制（父目录须已存在）
+     * @param u8[] $data 字节内容
+     * @return !void 失败抛出异常
+     */
+    public function writeBytes(u8[] $data): !void {
+        writeBytes($this->path, $data);
+    }
+
+    // ---- 判定 ----
+
+    /**
+     * 路径是否存在（文件或目录）
+     * @return bool
+     */
+    public function exists(): bool {
+        return isFile($this->path) || isDir($this->path);
+    }
+
+    /**
+     * 是否为可读文件
+     * @return bool
+     */
+    public function isFile(): bool {
+        return isFile($this->path);
+    }
+
+    /**
+     * 是否为目录
+     * @return bool
+     */
+    public function isDir(): bool {
+        return isDir($this->path);
+    }
+
+    /**
+     * 文件大小（字节）
+     * @return !i64 失败抛出异常
+     */
+    public function size(): !i64 {
+        return fileSize($this->path);
+    }
+
+    // ---- 变更 ----
+
+    /**
+     * 删除文件（目录请用 Os\rmDir / Os\rmDirAll）
+     * @return !void 失败抛出异常
+     */
+    public function remove(): !void {
+        rmFile($this->path);
+    }
+
+    /**
+     * 重命名或移动到新路径
+     * @param string $dst 目标路径（Windows 下目标已存在时失败；POSIX 覆盖）
+     * @return !void 失败抛出异常
+     */
+    public function renameTo(string $dst): !void {
+        rename($this->path, $dst);
+    }
 }

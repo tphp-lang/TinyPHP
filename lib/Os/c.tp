@@ -1,0 +1,28 @@
+namespace Os;
+
+#include <stdio.h>      // fopen/fclose/fread/fwrite/fputs/fseek/ftell/ferror/rename/remove
+#include <stdlib.h>     // system
+
+#if windows {
+    #include <direct.h> // rmdir
+    #include <io.h>     // access
+} #else {
+    #include <unistd.h> // rmdir / access（POSIX）
+}
+
+// ---- extern 声明（C 原型由 #include 提供；签名白名单见规范 18 章 §1） ----
+// fseek/ftell 的 offset/返回按 C long 语义：ftell 声明 i64 避免 LP64 下截断
+// （Windows 的 long 为 32 位 → >2GB 文件 ftell 返回 -1，由调用侧拦截）
+extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
+extern fn C_fclose(?C_FILE $f): int;
+extern fn C_fread(voidptr $buf, int $size, int $nmemb, ?C_FILE $f): int;
+extern fn C_fwrite(voidptr $buf, int $size, int $nmemb, ?C_FILE $f): int;
+extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
+extern fn C_fseek(?C_FILE $f, int $off, int $whence): int;
+extern fn C_ftell(?C_FILE $f): i64;
+extern fn C_ferror(?C_FILE $f): int;
+extern fn C_remove(voidptr $path): int;
+extern fn C_rename(voidptr $old, voidptr $new): int;
+extern fn C_rmdir(voidptr $path): int;
+extern fn C_access(voidptr $path, int $mode): int;
+extern fn C_system(voidptr $cmd): int;
