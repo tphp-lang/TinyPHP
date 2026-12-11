@@ -37,6 +37,19 @@
 // fileeachline-ok
 // fileeachchunk-ok
 // filecopyto-ok
+// mkdir-ok
+// mkdirall-ok
+// chdir-ok
+// cwd-ok
+// listdir-ok
+// chmod-ok
+// chmod-ro-ok
+// access-ok
+// join-ok
+// dirname-ok
+// basename-ok
+// ext-ok
+// isabs-ok
 
 use function Os\userOs;
 use function Os\userArch;
@@ -56,6 +69,19 @@ use function Os\writeAt;
 use function Os\copyFile;
 use function Os\eachLine;
 use function Os\eachChunk;
+use function Os\mkdir;
+use function Os\mkdirAll;
+use function Os\cwd;
+use function Os\chdir;
+use function Os\listDir;
+use function Os\chmod;
+use function Os\isReadable;
+use function Os\isWritable;
+use function Os\join;
+use function Os\dirname;
+use function Os\basename;
+use function Os\ext;
+use function Os\isAbs;
 use Os\File;
 
 #include <stdio.h>
@@ -249,6 +275,62 @@ function main(): void
     $fdst = $base + "/facade_copy.txt";
     $ff->copyTo($fdst);
     println(readFile($fdst) == $ff->read() ? "filecopyto-ok" : "filecopyto-bad");
+
+    // ---- 目录操作：mkdir / mkdirAll（幂等） ----
+    $d1 = $base + "/dir1";
+    mkdir($d1);
+    mkdir($d1); // 重复创建——幂等，不报错
+    println(isDir($d1) ? "mkdir-ok" : "mkdir-bad");
+    $d2 = $d1 + "/sub1/deep";
+    mkdirAll($d2); // 父目录不存在——递归创建
+    println(isDir($d2) ? "mkdirall-ok" : "mkdirall-bad");
+
+    // ---- cwd / chdir ----
+    $old = cwd();
+    chdir($d1);
+    $now = cwd();
+    println($now != $old && $now->endsWith("dir1") ? "chdir-ok" : "chdir-bad");
+    chdir($old);
+    println(cwd() == $old ? "cwd-ok" : "cwd-bad"); // 恢复——后续相对路径依赖
+
+    // ---- listDir（dir /b 与 ls -1 输出经 popen 捕获，不依赖排序规则） ----
+    makeFile($d1 + "/x1.txt", "1");
+    makeFile($d1 + "/x2.txt", "2");
+    $ents = listDir($d1);
+    $has1 = false;
+    $has2 = false;
+    for ($i = 0; $i < $ents->length(); $i++) {
+        if ($ents[$i] == "x1.txt") {
+            $has1 = true;
+        }
+        if ($ents[$i] == "x2.txt") {
+            $has2 = true;
+        }
+    }
+    // dir1 含 sub1/ + x1.txt + x2.txt = 3 项（dir 与 ls 排序不同，只断言成员与数量）
+    println($ents->length() == 3 && $has1 && $has2 ? "listdir-ok" : "listdir-bad");
+
+    // ---- chmod / isReadable / isWritable ----
+    $pf = $d1 + "/x1.txt";
+    chmod($pf, 128); // Windows _S_IWRITE=128 → 可写；POSIX 0200 属主写
+    println(isReadable($pf) && isWritable($pf) ? "chmod-ok" : "chmod-bad");
+    chmod($pf, 256); // Windows _S_IREAD=256 → 只读；POSIX 0400 属主读
+    println(!isWritable($pf) ? "chmod-ro-ok" : "chmod-ro-bad");
+    chmod($pf, 420); // 恢复常规（0644 / 可写）——避免只读文件阻碍末尾清理
+    println(!isReadable("no_such_file_12345") && !isWritable("no_such_file_12345")
+        ? "access-ok" : "access-bad");
+
+    // ---- 路径处理（纯字符串） ----
+    println(join("a", "b", "c") == "a/b/c" && join("a/", "/b") == "a/b"
+        && join("", "x") == "x" ? "join-ok" : "join-bad");
+    println(dirname("/x/y/z.txt") == "/x/y" && dirname("file.txt") == "."
+        && dirname("/x") == "/" && dirname("a/b/") == "a" ? "dirname-ok" : "dirname-bad");
+    println(basename("/x/y/z.txt") == "z.txt" && basename("a/b/") == "b"
+        && basename("plain") == "plain" ? "basename-ok" : "basename-bad");
+    println(ext("a.tar.gz") == "gz" && ext("noext") == ""
+        && ext(".hidden") == "" && ext("a.") == "" ? "ext-ok" : "ext-bad");
+    println(isAbs("/a") && isAbs("C:\\a") && isAbs("\\\\srv\\share")
+        && isAbs("C:") && !isAbs("a/b") ? "isabs-ok" : "isabs-bad");
 
     // 清理 fixture 目录（内含 readLines 的 lines.txt/cr.txt——非空须递归删）
     rmDirAll($base);

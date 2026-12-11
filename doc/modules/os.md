@@ -165,6 +165,84 @@
 - 返回: `bool` —— 路径是目录返回 `true`
 - 说明: 实现 `access(F_OK)` 存在性 + `fopen`/`fread` 探测，同上
 
+## chmod
+
+- 函数: `Os\chmod(string $path, int $mode): !void`
+- 参数: `$path` 路径（须已存在）；`$mode` 权限模式
+- 返回: `!void`；失败（不存在/无权限）`error()` 抛出
+- 说明:
+  - **纯透传**：两平台同名同签名 `chmod` 直连（18 章同名约束），但 **mode
+    语义不同**——POSIX 为 unix 权限位（如 `420` 即 `0644`），Windows 只认
+    `_S_IREAD(256)`=只读 / `_S_IWRITE(128)`=可写；按目标平台解释，
+    差异由调用方按 `TPHP_OS` 分支选择（编译期常量）
+  - POSIX 下为**全量设置**（无 stat 读不到旧值）——要保留其它位须传完整权限位
+
+## isReadable
+
+- 函数: `Os\isReadable(string $path): bool`
+- 返回: `bool` —— 本进程能以读模式打开返回 `true`（不存在返回 `false`）
+- 说明: 实现：存在性 + `fopen("rb")` 探测——按**文件**语义判定（目录返回
+  `false`），与 `isWritable` 保持同一双平台语义
+
+## isWritable
+
+- 函数: `Os\isWritable(string $path): bool`
+- 返回: `bool` —— 本进程能以写模式打开返回 `true`（不存在返回 `false`）
+- 说明:
+  - 实现：存在性 + `fopen("ab")` 探测（不写入任何内容）
+  - **不用 `access(W_OK)`**：Windows 的 `access` 不检查只读属性（实测
+    `chmod` 设只读后 `access(W_OK)` 仍返回可写）；`fopen` 写模式打开
+    只读文件/无写权限文件在两平台都会失败，语义一致
+
+## mkdir
+
+- 函数: `Os\mkdir(string $path): !void`
+- 参数: `$path` 目录路径
+- 返回: `!void`；失败（父目录不存在/无权限）`error()` 抛出
+- 说明:
+  - **幂等**：已存在视为成功（返回 `void` 不报错）
+  - 实现经 `system()`（同 `rmDirAll` 的取舍）：`mkdir` 两平台**同名但签名
+    不同**（POSIX 2 参带 mode / Windows 1 参），函数体只能一份且不能进
+    `#if`（18 章 §4），无法用 extern 直连统一调用
+  - POSIX 用 `mkdir -- '<path>'`（父目录须已存在）；Windows 的 cmd `mkdir`
+    **固有递归行为**（自动创建中间目录），等效 `mkdirAll`
+  - Windows 路径拒绝含 `%` 的路径（cmd 环境变量展开风险，同 `rmDirAll`）
+
+## mkdirAll
+
+- 函数: `Os\mkdirAll(string $path): !void`
+- 参数: `$path` 目录路径（父目录可不存在）
+- 返回: `!void`；失败抛出异常
+- 说明: 幂等同 `mkdir`；POSIX 用 `mkdir -p -- '<path>'`，Windows 同 `mkdir`
+
+## cwd
+
+- 函数: `Os\cwd(): !string`
+- 返回: `!string` 当前工作目录绝对路径；失败 `error()` 抛出
+- 说明: `getcwd` 直连（两平台同名：Windows 在 `direct.h`，POSIX 在
+  `unistd.h`）；缓冲 4096 覆盖常规路径
+
+## chdir
+
+- 函数: `Os\chdir(string $path): !void`
+- 参数: `$path` 目标目录（须存在）
+- 返回: `!void`；失败 `error()` 抛出
+- 说明: `chdir` 直连；**影响整个进程**——调用后所有相对路径基于新目录
+
+## listDir
+
+- 函数: `Os\listDir(string $path): !string[]`
+- 参数: `$path` 目录路径
+- 返回: `!string[]` 名字数组（不含路径前缀、不含 `.` 与 `..`；空目录返回
+  空数组）；失败（不存在/不是目录/无权限）`error()` 抛出
+- 说明:
+  - 实现经 `popen()` 捕获命令输出：Windows `dir /b`、POSIX `ls -1`——
+    `opendir` 在 Windows tcc 无链接符号（实测，同 `rmDirAll` 的取舍）
+  - 行尾由 `stripEol` 统一剥除（cmd 输出 CRLF、ls 输出 LF）
+  - **已知限制**：非 UTF-8 环境下本地编码的文件名可能失真（命令输出按系统
+    代码页编码，库按字节透传）
+  - 不保证排序（`dir` 与 `ls` 排序规则不同），调用方需要顺序时自行排序
+
 ## rename
 
 - 函数: `Os\rename(string $src, string $dst): !void`
@@ -197,6 +275,44 @@
     而 `opendir`（POSIX）/`_findfirst`（Windows）无同名交集，且函数体不能进 `#if`
   - **Windows 下拒绝含 `%` 的路径**（cmd 环境变量展开风险）
   - 每次调用 spawn 一个 shell（~几 ms），非热路径
+
+## 路径处理（纯字符串，零系统调用）
+
+分隔符按字节判断：`'/'(47)` 与 `'\'(92)` 都认——路径在双平台上常混用，
+纯字符规则与平台无关，无需分支。
+
+### join
+
+- 函数: `Os\join(string ...$parts): string`
+- 参数: `...$parts` 路径段（可变参数，编译期展开为数组）
+- 返回: `string` —— 段间以 `/` 连接，空段跳过；段自带的首尾分隔符去重
+  不叠加（`join("a/", "/b")` → `"a/b"`）；无有效段返回 `""`
+
+### dirname
+
+- 函数: `Os\dirname(string $path): string`
+- 返回: `string` —— 最后一个分隔符之前的部分；无分隔符返回 `"."`，
+  根返回分隔符本身（`dirname("/x")` → `"/"`）；尾部分隔符先剥除
+  （`dirname("a/b/")` → `"a"`）
+
+### basename
+
+- 函数: `Os\basename(string $path): string`
+- 返回: `string` —— 最后一段（文件名/目录名）；尾部分隔符先剥除
+  （`basename("a/b/")` → `"b"`）
+
+### ext
+
+- 函数: `Os\ext(string $path): string`
+- 返回: `string` —— 扩展名**不含**点（`"a.tar.gz"` → `"gz"`）；无扩展
+  返回 `""`；前导点不算扩展（`".gitignore"` → `""`），末尾点不算（`"a."` → `""`）
+
+### isAbs
+
+- 函数: `Os\isAbs(string $path): bool`
+- 返回: `bool` —— 首字符 `/` 或 `\`（含 UNC `"\\server\share"`），或
+  `"X:"` 盘符形式返回 `true`；空路径为 `false`
+- 说明: 盘符按 Windows 语义判定（纯字符规则，双平台返回一致）
 
 ## File 类（面向对象门面）
 

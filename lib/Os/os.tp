@@ -574,6 +574,205 @@ function isDir(string $path): bool {
     return $n == 0 && $err != 0; // POSIX：目录 fread 报 EISDIR
 }
 
+// ---- 权限 ----
+
+/**
+ * 修改路径权限模式（纯透传——两平台 mode 语义不同，按目标平台解释）
+ * @param string $path 路径（须已存在）
+ * @param int $mode 权限模式：POSIX 为 unix 权限位（如 420 即 0644）；
+ *                  Windows 只认 _S_IREAD(256)=只读 / _S_IWRITE(128)=可写
+ * @return !void 失败（不存在/无权限）抛出异常
+ *
+ * 两平台同名同签名 chmod 直连（18 章同名约束）；mode 语义差异由调用方
+ * 按 TPHP_OS 分支选择（编译期常量，零运行期开销）。POSIX 下 mode 是全量
+ * 设置（不做读-改-写，无 stat 则读不到旧值）——要保留其它位须传完整权限位。
+ */
+function chmod(string $path, int $mode): !void {
+    if (C_chmod(cStr($path), $mode) != 0) {
+        error("cannot change mode: " + $path);
+    }
+}
+
+/**
+ * 路径是否可读（本进程能否以读模式打开）
+ * @param string $path 路径（不存在返回 false）
+ * @return bool
+ *
+ * 探测实现：存在性 + `fopen("rb")`——不用 access(R_OK)：与 isWritable 保持
+ * 同一双平台语义（按文件可写性判定，目录返回 false）。
+ */
+function isReadable(string $path): bool {
+    if (C_access(cStr($path), 0) != 0) { // F_OK = 0：不存在
+        return false;
+    }
+    $f = C_fopen(cStr($path), cStr("rb"));
+    if ($f == null) {
+        return false;
+    }
+    C_fclose($f);
+    return true;
+}
+
+/**
+ * 路径是否可写（本进程能否以写模式打开）
+ * @param string $path 路径（不存在返回 false）
+ * @return bool
+ *
+ * 探测实现：存在性 + `fopen("ab")`——不用 access(W_OK)：**Windows 的
+ * access 不检查只读属性**（实测 chmod 设只读后 access(W_OK) 仍返回可写），
+ * 而 fopen 写模式打开只读文件/无写权限文件在两平台都会失败，语义一致。
+ * 注意按**文件**语义判定（目录返回 false），且不写入任何内容。
+ */
+function isWritable(string $path): bool {
+    if (C_access(cStr($path), 0) != 0) { // F_OK = 0：不存在（ab 不存在会创建，必须先挡）
+        return false;
+    }
+    $f = C_fopen(cStr($path), cStr("ab"));
+    if ($f == null) {
+        return false;
+    }
+    C_fclose($f);
+    return true;
+}
+
+// ---- 目录操作 ----
+
+// 创建/列出命令经 system()/popen() 执行的原因（同 rmDirAll 的取舍）：
+// mkdir 两平台**同名但签名不同**（POSIX 2 参带 mode / Windows 1 参），
+// 函数体只能一份且不能进 #if（18 章 §4），无法用 extern 直连统一调用；
+// opendir 在 Windows tcc 无链接符号（实测），listDir 只能取命令输出。
+
+/**
+ * 创建单级目录（已存在视为成功——幂等）
+ * @param string $path 目录路径
+ * @return !void 失败（父目录不存在/无权限）抛出异常
+ *
+ * Windows 下 cmd `mkdir` 固有递归行为（自动创建中间目录），等效 mkdirAll；
+ * POSIX 用 `mkdir`（不带 -p），父目录须已存在。Windows 路径拒绝含 % 的路径
+ * （cmd 环境变量展开风险，同 rmDirAll）。
+ */
+function mkdir(string $path): !void {
+    if (isDir($path)) {
+        return; // 幂等
+    }
+    $cmd = "";
+    if (TPHP_OS == "windows") {
+        if ($path->contains("%")) {
+            error("unsupported character '%' in path: " + $path);
+        }
+        $p = $path->replace("/", "\\");
+        $cmd = "mkdir \"" + $p + "\"";
+    } else {
+        $q = $path->replace("'", "'\\''");
+        $cmd = "mkdir -- '" + $q + "'";
+    }
+    if (C_system(cStr($cmd)) != 0) {
+        error("cannot create directory: " + $path);
+    }
+}
+
+/**
+ * 递归创建目录树（已存在视为成功——幂等；父目录可不存在）
+ * @param string $path 目录路径
+ * @return !void 失败（无权限/路径含非法字符）抛出异常
+ *
+ * POSIX 用 `mkdir -p`；Windows 的 cmd `mkdir` 本身递归（同 mkdir）。
+ * 路径转义与 % 检查同 rmDirAll。
+ */
+function mkdirAll(string $path): !void {
+    if (isDir($path)) {
+        return; // 幂等
+    }
+    $cmd = "";
+    if (TPHP_OS == "windows") {
+        if ($path->contains("%")) {
+            error("unsupported character '%' in path: " + $path);
+        }
+        $p = $path->replace("/", "\\");
+        $cmd = "mkdir \"" + $p + "\""; // cmd mkdir 自动创建中间目录
+    } else {
+        $q = $path->replace("'", "'\\''");
+        $cmd = "mkdir -p -- '" + $q + "'";
+    }
+    if (C_system(cStr($cmd)) != 0) {
+        error("cannot create directory: " + $path);
+    }
+}
+
+/**
+ * 获取当前工作目录
+ * @return !string 当前目录绝对路径；失败抛出异常
+ */
+function cwd(): !string {
+    $buf = cAlloc(4096); // 覆盖常规路径（POSIX PATH_MAX 4096 / Windows 常规 <260）
+    $p = C_getcwd($buf, 4096);
+    if ($p == null) {
+        cFree($buf);
+        error("cannot get current directory");
+    }
+    $s = strFromC($buf);
+    cFree($buf);
+    return $s;
+}
+
+/**
+ * 切换当前工作目录（影响整个进程——调用后相对路径基于新目录）
+ * @param string $path 目标目录（须存在）
+ * @return !void 失败抛出异常
+ */
+function chdir(string $path): !void {
+    if (C_chdir(cStr($path)) != 0) {
+        error("cannot change directory: " + $path);
+    }
+}
+
+/**
+ * 列出目录下的文件与子目录名（不含 . 与 ..；返回名字不含路径前缀）
+ * @param string $path 目录路径
+ * @return !string[] 名字数组（空目录返回空数组）；失败（不存在/不是目录/无权限）抛出异常
+ *
+ * 经 popen 捕获系统命令输出：Windows `dir /b`、POSIX `ls -1`（opendir 在
+ * Windows tcc 无链接符号，见文件头跨平台约定）。命令输出的行尾（cmd 为
+ * CRLF、ls 为 LF）由 stripEol 统一剥除。
+ * 已知限制：**非 UTF-8 环境下本地编码的文件名可能失真**（命令输出按系统
+ * 代码页编码，库按字节透传）。
+ */
+function listDir(string $path): !string[] {
+    if (!isDir($path)) {
+        error("not a directory: " + $path);
+    }
+    $cmd = "";
+    if (TPHP_OS == "windows") {
+        if ($path->contains("%")) {
+            error("unsupported character '%' in path: " + $path);
+        }
+        $p = $path->replace("/", "\\");
+        $cmd = "dir /b \"" + $p + "\"";
+    } else {
+        $q = $path->replace("'", "'\\''");
+        $cmd = "ls -1 -- '" + $q + "'";
+    }
+    $f = C_popen(cStr($cmd), cStr("r"));
+    if ($f == null) {
+        error("cannot list directory: " + $path);
+    }
+    $buf = cAlloc(LINE_BUF);
+    $out: string[];
+    for (true) { // 语言无 while——无限 for 条件循环（规范 09 章）
+        $got = C_fgets($buf, LINE_BUF, $f);
+        if ($got == null) {
+            break; // 输出结束
+        }
+        $out->push(stripEol(strFromC($buf)));
+    }
+    cFree($buf);
+    $rc = C_pclose($f);
+    if ($rc != 0) {
+        error("cannot list directory: " + $path);
+    }
+    return $out;
+}
+
 // ---- 重命名 / 删除 ----
 
 /**
@@ -640,4 +839,129 @@ function rmDirAll(string $path): !void {
     if (C_system(cStr($cmd)) != 0) {
         error("cannot remove directory tree: " + $path);
     }
+}
+
+// ---- 路径处理（纯字符串，零系统调用） ----
+//
+// 分隔符按字节判断：'/'(47) 与 '\'(92) 都认——路径在双平台上常混用，
+// 纯字符规则与平台无关，无需分支。
+
+/**
+ * 拼接路径段（段间以 / 连接，空段跳过；段自带的首尾分隔符去重不叠加）
+ * @param string ...$parts 路径段
+ * @return string 拼接结果（无有效段返回 ""）
+ */
+function join(string ...$parts): string {
+    $out = "";
+    for ($i = 0; $i < $parts->length(); $i++) {
+        $seg = $parts[$i];
+        if ($seg == "") {
+            continue;
+        }
+        if ($out == "") {
+            $out = $seg;
+        } else if ($out->endsWith("/") && $seg->startsWith("/")) {
+            $out = $out + $seg->substrBytes(1, $seg->length() - 1); // 两头都有——去段首
+        } else if ($out->endsWith("/") || $seg->startsWith("/")) {
+            $out = $out + $seg; // 一头有——直接拼
+        } else {
+            $out = $out + "/" + $seg;
+        }
+    }
+    return $out;
+}
+
+/**
+ * 取路径的目录部分（最后一个分隔符之前；无分隔符返回 "."，根返回分隔符本身）
+ * @param string $path 路径
+ * @return string
+ */
+function dirname(string $path): string {
+    $p = $path;
+    // 去尾部分隔符（根 "/" 保留）
+    for (true) {
+        if ($p->length() > 1 && ($p->endsWith("/") || $p->endsWith("\\"))) {
+            $p = $p->substrBytes(0, $p->length() - 1);
+        } else {
+            break;
+        }
+    }
+    for ($i = $p->length() - 1; $i >= 0; $i--) {
+        $b = $p->byteAt($i);
+        if ($b == 47 || $b == 92) { // / 或 \
+            if ($i == 0) {
+                return $p->substrBytes(0, 1); // 根："/a" → "/"
+            }
+            return $p->substrBytes(0, $i);
+        }
+    }
+    return "."; // 无分隔符
+}
+
+/**
+ * 取路径的最后一段（文件名/目录名；尾部分隔符先剥除）
+ * @param string $path 路径
+ * @return string
+ */
+function basename(string $path): string {
+    $p = $path;
+    // 去尾部分隔符（根 "/" 保留）
+    for (true) {
+        if ($p->length() > 1 && ($p->endsWith("/") || $p->endsWith("\\"))) {
+            $p = $p->substrBytes(0, $p->length() - 1);
+        } else {
+            break;
+        }
+    }
+    for ($i = $p->length() - 1; $i >= 0; $i--) {
+        $b = $p->byteAt($i);
+        if ($b == 47 || $b == 92) { // / 或 \
+            return $p->substrBytes($i + 1, $p->length() - $i - 1);
+        }
+    }
+    return $p;
+}
+
+/**
+ * 取扩展名（最后一段中最后一个 '.' 之后的部分；无扩展返回 ""）
+ * @param string $path 路径
+ * @return string 扩展名**不含**点（如 "a.tar.gz" → "gz"）
+ *
+ * 前导点不算扩展（".gitignore" → ""），末尾点不算（"a." → ""）。
+ */
+function ext(string $path): string {
+    $name = basename($path);
+    for ($i = $name->length() - 1; $i >= 1; $i--) { // i>=1：跳过前导点
+        if ($name->byteAt($i) == 46) { // '.'
+            if ($i == $name->length() - 1) {
+                return ""; // 末尾点
+            }
+            return $name->substrBytes($i + 1, $name->length() - $i - 1);
+        }
+    }
+    return "";
+}
+
+/**
+ * 是否为绝对路径（首字符 / 或 \（含 UNC），或 "X:" 盘符形式）
+ * @param string $path 路径
+ * @return bool
+ *
+ * 盘符按 Windows 语义判定（纯字符规则，双平台返回一致）；空路径为 false。
+ */
+function isAbs(string $path): bool {
+    if ($path == "") {
+        return false;
+    }
+    $b0 = $path->byteAt(0);
+    if ($b0 == 47 || $b0 == 92) { // / 或 \（含 UNC "\\server\share"）
+        return true;
+    }
+    // 盘符 "X:"（X 为字母）
+    if ($path->length() >= 2 && $path->byteAt(1) == 58) { // ':'
+        if (($b0 >= 65 && $b0 <= 90) || ($b0 >= 97 && $b0 <= 122)) {
+            return true;
+        }
+    }
+    return false;
 }

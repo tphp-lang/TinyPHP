@@ -1,13 +1,14 @@
 namespace Os;
 
-#include <stdio.h>      // fopen/fclose/fread/fwrite/fgets/fputs/fseek/ftell/ferror/rename/remove
+#include <stdio.h>      // fopen/fclose/fread/fwrite/fgets/fputs/fseek/ftell/ferror/rename/remove/popen/pclose
 #include <stdlib.h>     // system
+#include <sys/stat.h>   // chmod（两平台同路径同名）
 
 #if windows {
-    #include <direct.h> // rmdir
+    #include <direct.h> // rmdir / getcwd / chdir
     #include <io.h>     // access
 } #else {
-    #include <unistd.h> // rmdir / access（POSIX）
+    #include <unistd.h> // rmdir / access / getcwd / chdir（POSIX）
 }
 
 // ---- extern 声明（C 原型由 #include 提供；签名白名单见规范 18 章 §1） ----
@@ -28,3 +29,11 @@ extern fn C_rename(voidptr $old, voidptr $new): int;
 extern fn C_rmdir(voidptr $path): int;
 extern fn C_access(voidptr $path, int $mode): int;
 extern fn C_system(voidptr $cmd): int;
+// chmod 两平台同名同签名（mode 语义不同：POSIX 权限位 / Windows _S_IREAD|_S_IWRITE）
+extern fn C_chmod(voidptr $path, int $mode): int;
+// getcwd/chdir 两平台同名（Windows 在 direct.h，POSIX 在 unistd.h）
+extern fn C_getcwd(voidptr $buf, int $sz): ?voidptr;
+extern fn C_chdir(voidptr $path): int;
+// popen/pclose 两平台同名（stdio.h）——读命令输出，供 listDir 捕获 dir/ls 结果
+extern fn C_popen(voidptr $cmd, voidptr $mode): ?C_FILE;
+extern fn C_pclose(?C_FILE $f): int;
