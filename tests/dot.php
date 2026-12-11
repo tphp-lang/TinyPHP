@@ -32,7 +32,8 @@ function check(string $name, bool $ok, string $detail = ''): bool
 }
 
 $dir = $root . '/build/tests/dot_src';
-$exe = $dir . '/main.exe';
+// 产物后缀按宿主平台（Windows 带 .exe，POSIX 无后缀——Builder 按目标 os 决定）
+$exe = $dir . (PHP_OS_FAMILY === 'Windows' ? '/main.exe' : '/main');
 $cFile = $dir . '/build/main.c';
 @mkdir($dir . '/sub', 0777, true);
 @mkdir($dir . '/ignored/vendor', 0777, true);
@@ -79,7 +80,7 @@ $cmd = 'cd ' . escapeshellarg($dir) . ' && ' . escapeshellarg($php) . ' '
 $out = shell_exec($cmd) ?? '';
 
 check('递归编译成功（含子目录）', is_file($exe), $out);
-check('产物以入口命名（main.exe，与参数顺序无关）', is_file($exe), $out);
+check('产物以入口命名（' . basename($exe) . '，与参数顺序无关）', is_file($exe), $out);
 check('入口输出', str_contains($out, 'main-ok'), $out);
 check('根层文件包含', str_contains($out, 'lib-ok'), $out);
 check('子目录文件包含', str_contains($out, 'sub-ok'), $out);

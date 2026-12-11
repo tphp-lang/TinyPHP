@@ -591,6 +591,12 @@ final class Builder
      */
     private function runExe(string $exe): int
     {
+        // POSIX 下相对路径须 ./ 前缀——sh 不在 PATH 中搜当前目录
+        //（Windows CreateProcess 搜索当前目录，无需处理）
+        if (PHP_OS_FAMILY !== 'Windows' && $exe !== '' && $exe[0] !== '/'
+            && !str_starts_with($exe, './')) {
+            $exe = './' . $exe;
+        }
         $descriptors = [
             0 => ['file', 'php://stdin', 'r'],
             1 => ['file', 'php://stdout', 'w'],
