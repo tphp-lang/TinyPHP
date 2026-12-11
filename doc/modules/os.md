@@ -68,6 +68,40 @@
     （含 NUL 截断）
   - 另提供 `Os\stripEol(string): string`——剥行尾 `\n`/`\r`（LF/CRLF 兼容）
 
+## readAt
+
+- 函数: `Os\readAt(string $path, int $offset, int $len): !u8[]`
+- 参数: `$path` 文件路径；`$offset` 起始偏移（字节，0 起，负数报错）；`$len` 最多读取字节数（负数报错）
+- 返回: `!u8[]` 读到的字节数组——**越尾自动截断**（`offset` 已到尾或 `len=0` 返回空数组）；失败 `error()` 抛出
+- 说明:
+  - **无状态随机访问**：`fopen` → 定位 → `fread` → `fclose` 单函数局部句柄
+  - 先 `ftell` 量尺寸算出实际可读字节数（`min(len, size-offset)`），返回长度精确
+
+## eachLine
+
+- 函数: `Os\eachLine(string $path, fn(string, int): bool $fn): !void`
+- 参数: `$path` 文件路径；`$fn` 回调——`(行内容不含换行符, 行号 0 起)`，**返回 `false` 提前停止**
+- 返回: `!void`；失败（不存在/不可读）`error()` 抛出
+- 说明:
+  - **回调式有界流**：句柄只活在包装函数栈上——`fopen` 于 `eachLine` 局部，
+    读出一行交给回调，返回前必 `fclose`，句柄从不逃逸（规范 18 章 §6 借出指针
+    不得存属性/作返回值，故有状态流对象不可表达）
+  - 行边界与 `stripEol` 规则同 `readLines`（超长行自动拼接；CRLF 双平台一致），
+    区别仅在消费方式：`readLines` 收集成数组，`eachLine` 逐行回调——
+    大文件按行处理**零全量驻留**
+
+## eachChunk
+
+- 函数: `Os\eachChunk(string $path, int $chunkSize, fn(u8[], int): bool $fn): !void`
+- 参数: `$path` 文件路径；`$chunkSize` 每块字节数（必须 > 0）；`$fn` 回调——`(缓冲区, 本块有效字节数)`，**返回 `false` 提前停止**
+- 返回: `!void`；失败（不存在/不可读/块大小非法）`error()` 抛出
+- 说明:
+  - 按固定字节数分块——二进制大文件/定长记录逐块处理，与 `eachLine`
+    （按 `\n` 分块的特例）互补
+  - `$buf` 长度恒为 `$chunkSize`（一次分配复用），**仅前 `$n` 字节有效**
+    （末块 `$n < $chunkSize`）；空文件不触发回调
+  - 读错误（`ferror`）与 EOF 区分：前者 `error()` 抛出，后者正常结束
+
 ## write
 
 - 函数: `Os\write(string $path, string $content): !void`
@@ -88,6 +122,25 @@
 - 参数: `$path` 文件路径；`$data` 字节内容
 - 返回: `!void`；失败 `error()` 抛出
 - 说明: 同 `write` 的覆盖语义；实现 `fwrite` 直读数组数据区（18 章 §5 数组桥接）
+
+## writeAt
+
+- 函数: `Os\writeAt(string $path, int $offset, u8[] $data): !void`
+- 参数: `$path` 文件路径（**须已存在**，`r+b` 打开）；`$offset` 起始偏移（字节，0 起，负数报错）；`$data` 要写入的字节
+- 返回: `!void`；失败 `error()` 抛出
+- 说明:
+  - **部分写入**：不覆盖写到的区域原样保留，`offset+data` 不截断尾部既有内容
+  - `offset` 超出现有文件尾时先**补零扩展**（二进制模式越界写为实现定义，
+    主动补齐保证两平台结果一致）
+
+## copyFile
+
+- 函数: `Os\copyFile(string $src, string $dst): !void`
+- 参数: `$src` 源路径；`$dst` 目标路径（不存在则创建、已存在则截断覆盖）
+- 返回: `!void`；失败（源不可读/目标不可写）`error()` 抛出
+- 说明:
+  - 单缓冲循环 `fread→fwrite`，内存恒为 64KB——**文件大小无关**
+  - **不支持自复制**（源=目标时 `fopen(dst,"wb")` 已截断源，属调用方误用）
 
 ## fileSize
 
@@ -158,9 +211,14 @@
 | `read()` | `readFile` | `!string` |
 | `readBytes()` | `readBytes` | `!u8[]` |
 | `readLines()` | `readLines` | `!string[]` |
+| `readAt(int, int)` | `readAt` | `!u8[]` |
+| `eachLine(fn)` | `eachLine` | `!void` |
+| `eachChunk(int, fn)` | `eachChunk` | `!void` |
 | `write(string)` | `write` | `!void` |
 | `append(string)` | `append` | `!void` |
 | `writeBytes(u8[])` | `writeBytes` | `!void` |
+| `writeAt(int, u8[])` | `writeAt` | `!void` |
+| `copyTo(string)` | `copyFile` | `!void` |
 | `exists()` | `isFile \|\| isDir` | `bool` |
 | `isFile()` | `isFile` | `bool` |
 | `isDir()` | `isDir` | `bool` |

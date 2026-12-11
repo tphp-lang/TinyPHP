@@ -49,6 +49,10 @@ const FILE_SIZE_MAX = 2147483646;
 // 因缓冲大而少，+ 拼接的 O(n²) 仅作用于罕见的超长行
 const LINE_BUF = 65536;
 
+// copyFile / eachChunk 的搬运缓冲：单次 fread/fwrite 的字节数，
+// 大文件复制与分块回调均摊零拼接开销
+const IO_BUF = 65536;
+
 /**
  * 读取文本文件全部内容（按 NUL 截断；二进制文件用 readBytes）
  * @param string $path 文件路径
@@ -124,6 +128,60 @@ function readBytes(string $path): !u8[] {
 }
 
 /**
+ * 从指定偏移读取一段字节（部分读取；越尾自动截断——读到多少返回多少）
+ * @param string $path 文件路径
+ * @param int $offset 起始偏移（字节，0 起；负数报错）
+ * @param int $len 最多读取字节数（负数报错）
+ * @return !u8[] 读到的字节数组（offset 已到尾或 len=0 时为空数组）；失败抛出异常
+ *
+ * 句柄纯局部（规范 18 章 §6 借出指针不跨函数）——无状态随机访问，
+ * 与 readBytes 同为「开-读-关」单函数形态。
+ */
+function readAt(string $path, int $offset, int $len): !u8[] {
+    if ($offset < 0 || $len < 0) {
+        error("invalid offset/len (must be >= 0): " + $path);
+    }
+    $f = C_fopen(cStr($path), cStr("rb"));
+    if ($f == null) {
+        error("cannot open file: " + $path);
+    }
+    if (C_fseek($f, 0, 2) != 0) { // SEEK_END = 2
+        C_fclose($f);
+        error("cannot seek file: " + $path);
+    }
+    $size = C_ftell($f);
+    if ($size < 0 || $size > FILE_SIZE_MAX) {
+        C_fclose($f);
+        error("cannot get file size (or file too large): " + $path);
+    }
+    $total = (int)$size;
+    $avail = 0;
+    if ($offset < $total) {
+        $avail = $total - $offset;
+        if ($avail > $len) {
+            $avail = $len;
+        }
+    }
+    $out: u8[];
+    for ($i = 0; $i < $avail; $i++) {
+        $out->push(0);
+    }
+    if ($avail > 0) {
+        if (C_fseek($f, $offset, 0) != 0) { // SEEK_SET = 0
+            C_fclose($f);
+            error("cannot seek file: " + $path);
+        }
+        $n = C_fread(&$out[0], 1, $avail, $f);
+        if ($n != $avail) {
+            C_fclose($f);
+            error("cannot read file: " + $path);
+        }
+    }
+    C_fclose($f);
+    return $out;
+}
+
+/**
  * 剥除行尾换行符（先 \n 后 \r——兼容 LF 与 CRLF；行中间字符不动）
  * @param string $line 行内容
  * @return string
@@ -179,6 +237,94 @@ function readLines(string $path): !string[] {
         $lines->push(stripEol($cur));
     }
     return $lines;
+}
+
+// ---- 文件流（回调式有界遍历） ----
+//
+// 形态说明（规范 18 章 §6 借用规则）：FILE* 是借出指针，不能存属性/作返回值，
+// 故无状态流对象不可表达。可行形态是「句柄只活在包装函数栈上」：fopen 于
+// eachLine/eachChunk 局部，读出一行/一块数据后交给回调消费，回调返回 false
+// 即提前停止，函数返回前必 fclose——句柄从不逃逸。
+
+/**
+ * 逐行流式读取并对每行调用回调（不构造行数组——大文件按行处理零全量驻留）
+ * @param string $path 文件路径
+ * @param fn(string, int): bool $fn 回调（行内容不含换行符, 行号 0 起）；返回 false 提前停止
+ * @return !void 失败（不存在/不可读）抛出异常
+ *
+ * 行边界与 stripEol 规则同 readLines（超长行自动拼接；CRLF 双平台一致），
+ * 区别仅在消费方式：readLines 收集成数组，eachLine 逐行回调。
+ */
+function eachLine(string $path, fn(string, int): bool $fn): !void {
+    $f = C_fopen(cStr($path), cStr("r"));
+    if ($f == null) {
+        error("cannot open file: " + $path);
+    }
+    $buf = cAlloc(LINE_BUF);
+    $cur = ""; // 当前行缓冲（超长行跨片段拼接）
+    $pending = false; // 有未收尾的超长行片段
+    $i = 0;
+    for (true) { // 语言无 while——无限 for 条件循环（规范 09 章）
+        $p = C_fgets($buf, LINE_BUF, $f);
+        if ($p == null) {
+            break; // EOF 或读错误
+        }
+        $frag = strFromC($buf);
+        $cur = $cur + $frag;
+        $pending = true;
+        if ($frag->length() < LINE_BUF - 1 || $frag->endsWith("\n")) {
+            $more = $fn(stripEol($cur), $i);
+            $cur = "";
+            $pending = false;
+            $i = $i + 1;
+            if (!$more) {
+                break; // 回调返回 false——提前停止
+            }
+        }
+    }
+    cFree($buf);
+    C_fclose($f);
+    if ($pending) { // 末段恰满缓冲且 EOF——行未收尾，照常回调
+        $fn(stripEol($cur), $i);
+    }
+}
+
+/**
+ * 按固定字节数分块流式读取并对每块调用回调（二进制大文件/定长记录逐块处理）
+ * @param string $path 文件路径
+ * @param int $chunkSize 每块字节数（必须 > 0）
+ * @param fn(u8[], int): bool $fn 回调（缓冲区, 本块有效字节数）；返回 false 提前停止
+ * @return !void 失败（不存在/不可读/块大小非法）抛出异常
+ *
+ * $buf 长度恒为 $chunkSize（一次分配复用），仅前 $n 字节有效——末块
+ * $n < $chunkSize。空文件不触发回调。
+ */
+function eachChunk(string $path, int $chunkSize, fn(u8[], int): bool $fn): !void {
+    if ($chunkSize <= 0) {
+        error("chunk size must be positive: " + $path);
+    }
+    $f = C_fopen(cStr($path), cStr("rb"));
+    if ($f == null) {
+        error("cannot open file: " + $path);
+    }
+    $buf: u8[]; // 预构造定长缓冲，逐块复用（18 章 §5：&buf[0] 即元素连续区）
+    for ($i = 0; $i < $chunkSize; $i++) {
+        $buf->push(0);
+    }
+    for (true) {
+        $n = C_fread(&$buf[0], 1, $chunkSize, $f);
+        if ($n == 0) {
+            if (C_ferror($f) != 0) { // 区分 EOF 与读错误
+                C_fclose($f);
+                error("cannot read file: " + $path);
+            }
+            break;
+        }
+        if (!$fn($buf, $n)) {
+            break; // 回调返回 false——提前停止
+        }
+    }
+    C_fclose($f);
 }
 
 // ---- 文件写入 ----
@@ -240,6 +386,118 @@ function writeBytes(string $path, u8[] $data): !void {
         }
     }
     C_fclose($f);
+}
+
+/**
+ * 在指定偏移写入一段字节（部分写入；不覆盖写到的区域原样保留）
+ * @param string $path 文件路径（须已存在——r+b 打开）
+ * @param int $offset 起始偏移（字节，0 起；负数报错）
+ * @param u8[] $data 要写入的字节
+ * @return !void 失败（不存在/不可写）抛出异常
+ *
+ * offset 超出现有文件尾时先补零扩展（二进制模式越界写为实现定义，
+ * 主动补齐保证两平台结果一致）；offset+data 不会截断尾部既有内容。
+ */
+function writeAt(string $path, int $offset, u8[] $data): !void {
+    if ($offset < 0) {
+        error("invalid offset (must be >= 0): " + $path);
+    }
+    $f = C_fopen(cStr($path), cStr("r+b")); // r+b：文件须已存在
+    if ($f == null) {
+        error("cannot open file for update: " + $path);
+    }
+    $len = $data->length();
+    if ($len == 0) {
+        C_fclose($f);
+        return;
+    }
+    // 空洞补齐：量出现有大小，offset 超出部分逐块写零
+    if (C_fseek($f, 0, 2) != 0) { // SEEK_END = 2
+        C_fclose($f);
+        error("cannot seek file: " + $path);
+    }
+    $size = C_ftell($f);
+    if ($size < 0 || $size > FILE_SIZE_MAX) {
+        C_fclose($f);
+        error("cannot get file size (or file too large): " + $path);
+    }
+    $pad = $offset - (int)$size;
+    if ($pad > 0) {
+        $z: u8[]; // 补零块（复用填充）
+        for ($i = 0; $i < 4096; $i++) {
+            $z->push(0);
+        }
+        for (true) {
+            if ($pad == 0) {
+                break;
+            }
+            $chunk = 4096;
+            if ($pad < $chunk) {
+                $chunk = $pad;
+            }
+            $w = C_fwrite(&$z[0], 1, $chunk, $f);
+            if ($w != $chunk) {
+                C_fclose($f);
+                error("cannot write file: " + $path);
+            }
+            $pad = $pad - $chunk;
+        }
+    }
+    if (C_fseek($f, $offset, 0) != 0) { // SEEK_SET = 0
+        C_fclose($f);
+        error("cannot seek file: " + $path);
+    }
+    // 18 章 §5 数组桥接：&data[0] 即元素连续区，fwrite 直写
+    $n = C_fwrite(&$data[0], 1, $len, $f);
+    C_fclose($f);
+    if ($n != $len) {
+        error("cannot write file: " + $path);
+    }
+}
+
+/**
+ * 复制文件（内容流式搬运，目标不存在则创建、已存在则截断覆盖）
+ * @param string $src 源路径
+ * @param string $dst 目标路径
+ * @return !void 失败（源不可读/目标不可写）抛出异常
+ *
+ * 单缓冲循环 fread→fwrite，内存恒为 IO_BUF——文件大小无关；
+ * 源=目标由 libc 行为决定（POSIX 上 fopen(dst,"wb") 已截断源，属调用方误用，
+ * 文档注明不支持自复制）。
+ */
+function copyFile(string $src, string $dst): !void {
+    $in = C_fopen(cStr($src), cStr("rb"));
+    if ($in == null) {
+        error("cannot open source file: " + $src);
+    }
+    $out = C_fopen(cStr($dst), cStr("wb"));
+    if ($out == null) {
+        C_fclose($in);
+        error("cannot create file: " + $dst);
+    }
+    $buf = cAlloc(IO_BUF);
+    for (true) { // 语言无 while——无限 for 条件循环（规范 09 章）
+        $n = C_fread($buf, 1, IO_BUF, $in);
+        if ($n == 0) {
+            if (C_ferror($in) != 0) { // 区分 EOF 与读错误
+                cFree($buf);
+                C_fclose($in);
+                C_fclose($out);
+                error("cannot read file: " + $src);
+            }
+            break;
+        }
+        $w = C_fwrite($buf, 1, $n, $out);
+        if ($w != $n) {
+            cFree($buf);
+            C_fclose($in);
+            C_fclose($out);
+            error("cannot write file: " + $dst);
+        }
+    }
+    cFree($buf);
+    C_fclose($in);
+    C_fclose($out);
 }
 
 // ---- 文件信息 ----

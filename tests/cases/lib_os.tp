@@ -23,6 +23,20 @@
 // fileremove-ok
 // readlines-fixture-ok
 // readlines-cr-ok
+// readat-ok
+// readat-tail-ok
+// writeat-ok
+// writeat-grow-ok
+// copyfile-ok
+// eachline-ok
+// eachline-stop-ok
+// eachchunk-ok
+// eachchunk-stop-ok
+// filereadat-ok
+// filewriteat-ok
+// fileeachline-ok
+// fileeachchunk-ok
+// filecopyto-ok
 
 use function Os\userOs;
 use function Os\userArch;
@@ -36,6 +50,12 @@ use function Os\rename;
 use function Os\rmFile;
 use function Os\rmDir;
 use function Os\rmDirAll;
+use function Os\write;
+use function Os\readAt;
+use function Os\writeAt;
+use function Os\copyFile;
+use function Os\eachLine;
+use function Os\eachChunk;
 use Os\File;
 
 #include <stdio.h>
@@ -51,6 +71,15 @@ function makeFile(string $path, string $content): void {
         C_fputs(cStr($content), $f);
         C_fclose($f);
     }
+}
+
+// 字符串 → 字节串（writeAt 实参用）
+function bytesOf(string $s): u8[] {
+    $out: u8[];
+    for ($i = 0; $i < $s->length(); $i++) {
+        $out->push($s->byteAt($i));
+    }
+    return $out;
 }
 
 function main(): void
@@ -141,6 +170,85 @@ function main(): void
     $ls3 = readLines($cr);
     println($ls3->length() == 1 && $ls3[0] == "a\rb"
         ? "readlines-cr-ok" : "readlines-cr-bad");
+
+    // ---- 文件流：readAt / writeAt / copyFile（无状态部分 I/O） ----
+    $bin = $base + "/stream.bin";
+    write($bin, "0123456789"); // wb 模式——双平台字节一致
+    $seg = readAt($bin, 2, 3);
+    println($seg->length() == 3 && $seg[0] == 50 ? "readat-ok" : "readat-bad"); // "234"
+    $segT = readAt($bin, 8, 100); // 越尾截断
+    println($segT->length() == 2 && $segT[0] == 56 ? "readat-tail-ok" : "readat-tail-bad"); // "89"
+    writeAt($bin, 3, bytesOf("XYZ"));
+    println(readFile($bin) == "012XYZ6789" ? "writeat-ok" : "writeat-bad");
+    writeAt($bin, 12, bytesOf("AB")); // 越尾补零扩展（10 → 14）
+    $grow = readAt($bin, 0, 64);
+    println($grow->length() == 14 ? "writeat-grow-ok" : "writeat-grow-bad");
+
+    $cp = $base + "/copy.bin";
+    copyFile($bin, $cp);
+    println(fileSize($cp) == 14 && readFile($cp) == readFile($bin)
+        ? "copyfile-ok" : "copyfile-bad");
+
+    // ---- 文件流：eachLine / eachChunk（回调式有界遍历） ----
+    $tx = $base + "/flow.txt";
+    write($tx, "aa\nbb\ncc");
+    $seen = "";
+    $lcnt = 0;
+    eachLine($tx, function (string $line, int $i) use (&$seen, &$lcnt): bool {
+        $seen = $seen + strval($i) + ":" + $line + ";";
+        $lcnt = $lcnt + 1;
+        return true;
+    });
+    println($lcnt == 3 && $seen == "0:aa;1:bb;2:cc;" ? "eachline-ok" : "eachline-bad");
+    $lstop = 0;
+    eachLine($tx, function (string $line, int $i) use (&$lstop): bool {
+        $lstop = $lstop + 1;
+        return $i < 0; // 首行后返回 false——提前停止
+    });
+    println($lstop == 1 ? "eachline-stop-ok" : "eachline-stop-bad");
+
+    $ccnt = 0;
+    $cfirst = 0;
+    $clast = 0;
+    eachChunk($bin, 4, function (u8[] $buf, int $n) use (&$ccnt, &$cfirst, &$clast): bool {
+        if ($ccnt == 0) {
+            $cfirst = $buf[0];
+        }
+        $clast = $n;
+        $ccnt = $ccnt + 1;
+        return true;
+    });
+    // 14 字节 → 4,4,4,2 四块；首块首字节 '0'=48；末块 n=2
+    println($ccnt == 4 && $cfirst == 48 && $clast == 2 ? "eachchunk-ok" : "eachchunk-bad");
+    $cstop = 0;
+    eachChunk($bin, 4, function (u8[] $buf, int $n) use (&$cstop): bool {
+        $cstop = $cstop + 1;
+        return false; // 首块后返回 false——提前停止
+    });
+    println($cstop == 1 ? "eachchunk-stop-ok" : "eachchunk-stop-bad");
+
+    // ---- File 门面：readAt / writeAt / eachLine / eachChunk / copyTo ----
+    $ff = new File($bin);
+    $fs = $ff->readAt(0, 3);
+    println($fs->length() == 3 && $fs[0] == 48 ? "filereadat-ok" : "filereadat-bad"); // "012"
+    $ff->writeAt(0, bytesOf("AB"));
+    println($ff->read() == "AB2XYZ6789" ? "filewriteat-ok" : "filewriteat-bad"); // NUL 截断尾部
+    $ftx = new File($tx);
+    $flcnt = 0;
+    $ftx->eachLine(function (string $line, int $i) use (&$flcnt): bool {
+        $flcnt = $flcnt + 1;
+        return true;
+    });
+    println($flcnt == 3 ? "fileeachline-ok" : "fileeachline-bad");
+    $fccnt = 0;
+    $ff->eachChunk(4, function (u8[] $buf, int $n) use (&$fccnt): bool {
+        $fccnt = $fccnt + 1;
+        return true;
+    });
+    println($fccnt == 4 ? "fileeachchunk-ok" : "fileeachchunk-bad");
+    $fdst = $base + "/facade_copy.txt";
+    $ff->copyTo($fdst);
+    println(readFile($fdst) == $ff->read() ? "filecopyto-ok" : "filecopyto-bad");
 
     // 清理 fixture 目录（内含 readLines 的 lines.txt/cr.txt——非空须递归删）
     rmDirAll($base);

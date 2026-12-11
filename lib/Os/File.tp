@@ -51,6 +51,37 @@ class File {
         return readLines($this->path);
     }
 
+    /**
+     * 从指定偏移读取一段字节（越尾自动截断）
+     * @param int $offset 起始偏移（字节，0 起）
+     * @param int $len 最多读取字节数
+     * @return !u8[] 读到的字节数组；失败抛出异常
+     */
+    public function readAt(int $offset, int $len): !u8[] {
+        return readAt($this->path, $offset, $len);
+    }
+
+    // ---- 流式遍历（回调式；句柄不逃逸，规范 18 章 §6） ----
+
+    /**
+     * 逐行流式读取并对每行调用回调（大文件按行处理零全量驻留）
+     * @param fn(string, int): bool $fn 回调（行内容不含换行符, 行号 0 起）；返回 false 提前停止
+     * @return !void 失败抛出异常
+     */
+    public function eachLine(fn(string, int): bool $fn): !void {
+        eachLine($this->path, $fn);
+    }
+
+    /**
+     * 按固定字节数分块流式读取并对每块调用回调
+     * @param int $chunkSize 每块字节数（必须 > 0）
+     * @param fn(u8[], int): bool $fn 回调（缓冲区, 本块有效字节数）；返回 false 提前停止
+     * @return !void 失败抛出异常
+     */
+    public function eachChunk(int $chunkSize, fn(u8[], int): bool $fn): !void {
+        eachChunk($this->path, $chunkSize, $fn);
+    }
+
     // ---- 写入 ----
 
     /**
@@ -78,6 +109,16 @@ class File {
      */
     public function writeBytes(u8[] $data): !void {
         writeBytes($this->path, $data);
+    }
+
+    /**
+     * 在指定偏移写入一段字节（不截断尾部；越尾自动补零扩展）
+     * @param int $offset 起始偏移（字节，0 起；文件须已存在）
+     * @param u8[] $data 要写入的字节
+     * @return !void 失败抛出异常
+     */
+    public function writeAt(int $offset, u8[] $data): !void {
+        writeAt($this->path, $offset, $data);
     }
 
     // ---- 判定 ----
@@ -131,5 +172,14 @@ class File {
      */
     public function renameTo(string $dst): !void {
         rename($this->path, $dst);
+    }
+
+    /**
+     * 复制到新路径（目标不存在则创建、已存在则截断覆盖；不支持自复制）
+     * @param string $dst 目标路径
+     * @return !void 失败抛出异常
+     */
+    public function copyTo(string $dst): !void {
+        copyFile($this->path, $dst);
     }
 }
