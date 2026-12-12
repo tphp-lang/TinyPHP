@@ -14,6 +14,8 @@ use Tphp\Ast\expr\PropFetch;
 use Tphp\Ast\expr\StaticProp;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\expr\NullLit;
+use Tphp\Ast\expr\PostfixExpr;
+use Tphp\Ast\expr\UnaryExpr;
 use Tphp\Ast\stmt\BlockStmt;
 use Tphp\Ast\stmt\BreakStmt;
 use Tphp\Ast\stmt\ContinueStmt;
@@ -385,8 +387,19 @@ trait GenStmtTrait
             $init = '(void)(' . $this->genExpr($s->init->expr) . ')';
         }
         $cond = $s->cond !== null ? $this->genExpr($s->cond) : '';
-        // post 位结果未用（clang -Wunused-value）：(void) 前缀；C 的 for 第三式允许 void 表达式
-        $post = $s->post !== null ? '(void)(' . $this->genExpr($s->post) . ')' : '';
+        // post 位结果未用（clang -Wunused-value）：(void) 前缀；C 的 for 第三式允许 void 表达式。
+        // incdec 走 drop 形态——省旧值读取与死值返回（热循环 for(...; i++) 每迭代少一条 load）
+        $post = '';
+        if ($s->post !== null) {
+            $p = $s->post;
+            if ($p instanceof PostfixExpr && in_array($p->op, [TokenKind::Inc, TokenKind::Dec], true)) {
+                $post = '(void)(' . $this->genIncDec($p->expr, $p->op, false, true) . ')';
+            } elseif ($p instanceof UnaryExpr && in_array($p->op, [TokenKind::Inc, TokenKind::Dec], true)) {
+                $post = '(void)(' . $this->genIncDec($p->expr, $p->op, true, true) . ')';
+            } else {
+                $post = '(void)(' . $this->genExpr($p) . ')';
+            }
+        }
         $this->w('for (' . $init . '; ' . $cond . '; ' . $post . ') {');
         $this->indent++;
         $this->rcScopeBegin('loop');

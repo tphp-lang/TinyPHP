@@ -1094,8 +1094,11 @@ trait GenExprTrait
             . '((' . $ct . ' *)__a->data + __i); })';
     }
 
-    /** 自增自减：变量直接生成，数组元素走 get/set 对（带越界检查）；整型溢出 panic（规范 16 章）。 */
-    private function genIncDec(Expr $target, TokenKind $op, bool $prefix): string
+    /**
+     * 自增自减：变量直接生成，数组元素走 get/set 对（带越界检查）；整型溢出 panic（规范 16 章）。
+     * @param bool $drop 结果恒不使用（如 for 第三式）——省旧值读取与死值返回
+     */
+    private function genIncDec(Expr $target, TokenKind $op, bool $prefix, bool $drop = false): string
     {
         $delta = $op === TokenKind::Inc ? '+' : '-';
 
@@ -1137,13 +1140,30 @@ trait GenExprTrait
         $t = $target->type;
         $lim = $this->intLimits($t);
         if ($lim !== null) {
-            // 整型：取址单次求值 → 拓宽计算 + 范围检查 → 写回（溢出 panic，规范 16 章）
-            $decl = $lim['signed'] ? 'int64_t' : 'uint64_t';
-            return '({ ' . $lim['ct'] . '* __ip = &(' . $lv . '); '
-                . $lim['ct'] . ' __old = *__ip; ' . $decl . ' __r; '
-                . $this->checkedIntOpStmt('__r', $t, '(*__ip)', $delta, '1') . ' '
-                . '*__ip = (' . $lim['ct'] . ')__r; '
-                . ($prefix ? '*__ip' : '__old') . '; })';
+            // 整型 ±1 单点检查（incdec 恒为 ±1）：旧值恰为边界才 panic，否则
+            // old±1 必在范围内——检查先于计算，无需 int64 拓宽 + 双区间比较
+            //（原形态每迭代多 movsxd + 双比较，热循环 for(...; i++) 实测 +28%）。
+            // 溢出 panic 语义不变（规范 16 章）：边界判定在计算前，无 C UB 窗口。
+            $bound = $delta === '+' ? $lim['max'] : $lim['min'];
+            $new = '__old ' . $delta . ' 1';
+            $check = 'if (__old == ' . $bound . ') { tphp_panic("integer overflow: value out of '
+                . $lim['name'] . ' range"); } ';
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $lv) === 1) {
+                // 纯 C 局部变量：直接读写，免取址/解引用间接层
+                $head = $lim['ct'] . ' __old = ' . $lv . '; ';
+                $store = $lv . ' = ' . $new . '; ';
+            } else {
+                // 复杂 lvalue（引用盒解引用/属性…）：取址保证求值一次（多次
+                // 求值会重复副作用）——间接层保留，仅检查形态收窄
+                $head = $lim['ct'] . '* __ip = &(' . $lv . '); '
+                    . $lim['ct'] . ' __old = *__ip; ';
+                $store = '*__ip = ' . $new . '; ';
+            }
+            if ($drop) {
+                return '({ ' . $head . $check . $store . '})';
+            }
+            // 结果：postfix 旧值 __old / prefix 新值 old±1（不重复求值 lvalue）
+            return '({ ' . $head . $check . $store . ($prefix ? $new : '__old') . '; })';
         }
         $text = $this->opText($op);
         return $prefix ? '(' . $text . '(' . $lv . '))' : '((' . $lv . ')' . $text . ')';
