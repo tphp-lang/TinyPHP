@@ -10,7 +10,9 @@ class Client {
      * @param string $body 请求体（经 Content-Length 通告）
      * @param ?string $contentType 请求体类型（body 非空时建议设置）
      * @param string[] $headers 额外请求头（"Name: value" 原样行）
-     * @return Response 状态码 + 响应体（响应头不解析；body 假定文本）
+     * @return Response 状态码 + 响应体（响应头不解析；body 假定文本——
+     *   二进制 body 经 strFromC 按 NUL 截断不可靠，已默认发
+     *   Accept-Encoding: identity 拒绝压缩编码）
      */
     public static function request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response {
         $u = $url->replace("http://", "");
@@ -36,28 +38,17 @@ class Client {
             $rest = $hostPort->substr($close + 1, $hostPort->charLength() - $close - 1);
             if ($rest->startsWith(":")) {
                 $ps = $rest->substr(1, $rest->charLength() - 1);
-                $port = 0;
-                for ($i = 0; $i < $ps->length(); $i = $i + 1) {
-                    $b = $ps->byteAt($i);
-                    if ($b >= 48 && $b <= 57) {
-                        $port = $port * 10 + ($b - 48);
-                    }
-                }
+                $port = Client::parsePort($ps, $url);
             }
         } elseif ($colon != null) {
             $host = $hostPort->substr(0, $colon);
-            $port = 0;
             // 端口手工解析（intval 不收 string）
             $ps = $hostPort->substr($colon + 1, $hostPort->charLength() - $colon - 1);
-            for ($i = 0; $i < $ps->length(); $i = $i + 1) {
-                $b = $ps->byteAt($i);
-                if ($b >= 48 && $b <= 57) {
-                    $port = $port * 10 + ($b - 48);
-                }
-            }
+            $port = Client::parsePort($ps, $url);
         }
         $head = $method + " " + $path + " HTTP/1.1\r\nHost: " + $host
-            + "\r\nConnection: close\r\nContent-Length: " + strval($body->length()) + "\r\n";
+            + "\r\nConnection: close\r\nAccept-Encoding: identity\r\n" // 不接受压缩——body 按明文读，gzip 响应会 NUL 截断损坏
+            + "Content-Length: " + strval($body->length()) + "\r\n";
         if ($contentType != null) {
             $head = $head + "Content-Type: " + $contentType + "\r\n";
         }
@@ -76,8 +67,19 @@ class Client {
             cFree($err);
             error("Http\\Client: connect failed: " + $msg);
         }
-        C_mg_write($cli, cStr($req), $req->length());
-        C_mg_get_response($cli, $err, 256, 30000);
+        $wr = C_mg_write($cli, cStr($req), $req->length());
+        if ($wr < 0) { // 写失败：早退而非干等 get_response 超时
+            C_mg_close_connection($cli);
+            cFree($err);
+            error("Http\\Client: write request failed: " + $url);
+        }
+        $gr = C_mg_get_response($cli, $err, 256, 30000);
+        if ($gr < 0) { // 错误/超时（civetweb：成功 >= 0，错误 < 0）
+            $msg = strFromC($err);
+            C_mg_close_connection($cli);
+            cFree($err);
+            error("Http\\Client: get response failed: " + $msg);
+        }
         $ri = *(&ResponseInfo)C_mg_get_response_info($cli);
         // 读响应体至连接关闭（Connection: close）：分块拷出累计
         $out = "";
@@ -100,6 +102,31 @@ class Client {
      */
     public static function get(string $url): !Response {
         return Client::request("GET", $url);
+    }
+
+    /**
+     * 解析端口串（非数字终止取前缀；越界抛出）
+     * @param string $ps 端口数字串
+     * @param string $url 出错信息用的原始 URL
+     * @return !int 端口（0 = 无端口段）
+     *
+     * 上限检查防 i32 环绕：port 已 ≤65535 时下一轮累加 ≤655359 不溢出，
+     * 检查置于累加之后即覆盖全部输入；无上限的 `*10` 累加会被超长数字串
+     * 环绕成任意端口（二元 * / + 无溢出检查，与 ++ 的 panic 语义不一致）。
+     */
+    private static function parsePort(string $ps, string $url): !int {
+        $port = 0;
+        for ($i = 0; $i < $ps->length(); $i = $i + 1) {
+            $b = $ps->byteAt($i);
+            if ($b < 48 || $b > 57) {
+                break; // 非数字终止（"8080abc" 取前缀 8080）
+            }
+            $port = $port * 10 + ($b - 48);
+            if ($port > 65535) {
+                error("Http\\Client: port out of range in URL: " + $url);
+            }
+        }
+        return $port;
     }
 
     /**

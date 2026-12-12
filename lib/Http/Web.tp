@@ -2,6 +2,11 @@ namespace Http;
 
 // 路由表条目（静态表存放：cfun 分发闭包无法捕获实例，经 Web::dispatch 静态访问；
 // 字段名不用 fn——fn 是关键字）
+//
+// 注意：注册期预解析的 segs/names **不能**放本 struct——Route[] 元素按裸值存储
+// （Table::arrayElemFlags：struct 字段级引用计数属后续阶段），堆字段入 struct 数组
+// 在 route() 作用域释放后即悬空/双重释放。它们存于平行静态数组 routeSegs/routeNames
+// （string[][] 走 push_arr 增引用、数组释放递归减引用的完整 RC 通路）。
 struct Route {
     public string $path;
     public fn(Request):Response $handler;
@@ -12,6 +17,10 @@ class Web {
     // 注意：无 ctx 属性——规范 18 章 §6 指针只能活在局部变量，不入属性；
     // mg_context 移交 C 侧全局（http_opt.c 的 ctx_set/get）
     private static ?Route[] $routes = null;  // 路由表（路径 → 处理器）
+    // 预解析平行数组（与 $routes 同下标同步增删，见 Route 注释）：
+    // 段模式路由免每请求重复 split（原先每候选路由 2N 次数组分配）
+    private static ?string[][] $routeSegs = null;  // 每路由 split("/")（通配路由为空数组）
+    private static ?string[][] $routeNames = null; // 每路由 :id 参数名（patternNames 同款）
     private static bool $running = false;    // 单服务进程：run 防重复启动
     private static int $maxBody = 65536;     // 请求体上限（start 时从实例配置同步；dispatch 超限 413）
 
@@ -50,13 +59,33 @@ class Web {
         if (self::$running) {
             error("Http\\Web: route() must be called before start()/run() (worker threads read the route table concurrently)");
         }
+        // 预解析（注册期一次性成本，替代 matchRoute 每请求重复 split）。
+        // 结果入平行静态数组而非 Route 字段——Route[] 元素按裸值存储不持字段
+        // 引用（见 Route 注释），string[][] 才有完整的 push_arr/释放递归 RC。
+        $segs: string[] = [];
+        $names: string[] = [];
+        if (!$path->endsWith("/*")) {
+            $segs = $path->split("/");
+            $names = Web::patternNames($path);
+        }
         $routes = self::$routes;
-        if ($routes != null) {
+        $segsAll = self::$routeSegs;
+        $namesAll = self::$routeNames;
+        if ($routes != null && $segsAll != null && $namesAll != null) {
+            // 三表同下标同步追加（stop() 一起归零，不变式：同生同灭）
             $routes->push(Route{path: $path, handler: $handler});
+            $segsAll->push($segs);
+            $namesAll->push($names);
         } else {
             $fresh:Route[] = [];
             $fresh->push(Route{path: $path, handler: $handler});
             self::$routes = $fresh;
+            $fs:string[][] = [];
+            $fs->push($segs);
+            self::$routeSegs = $fs;
+            $fnames:string[][] = [];
+            $fnames->push($names);
+            self::$routeNames = $fnames;
         }
         return $this;
     }
@@ -102,6 +131,7 @@ class Web {
         $ctx = C_mg_start(null, null, $opts);
         C_tphp_http_options_free($opts);
         if ($ctx == null) {
+            C_mg_exit_library(); // 与上方 init 配对——panic 退出前归还库初始化
             error("Http\\Web: mg_start failed");
         }
         // 上下文移交 C 侧全局（§6：TPHP 侧指针只活在局部）
@@ -134,12 +164,14 @@ class Web {
      */
     private static function dispatch(voidptr $conn): int {
         $routes = self::$routes;
-        if ($routes != null) {
+        $segsAll = self::$routeSegs;
+        $namesAll = self::$routeNames;
+        if ($routes != null && $segsAll != null && $namesAll != null) {
             $ri = *(&RequestInfo)C_mg_get_request_info($conn); // 指针强转 + 解引用 → 镜像结构体值
             $uri = strFromC($ri->request_uri);
             for ($i = 0; $i < $routes->length(); $i++) {
                 $r = $routes[$i];
-                $vals: ?string[] = Web::matchRoute($r->path, $uri);
+                $vals: ?string[] = Web::matchRoute($r, $segsAll[$i], $uri);
                 if ($vals == null) {
                     continue;
                 }
@@ -166,7 +198,15 @@ class Web {
                 }
                 if ($len > 0) {
                     $buf = cAlloc($len + 1); // 零初始化 → 读后 NUL 结尾
-                    C_tphp_http_read_body($conn, $buf, $len);
+                    $got = C_tphp_http_read_body($conn, $buf, $len);
+                    if ($got != $len) {
+                        // 对端提前断开/短读：Content-Length 与实际不符——按畸形请求
+                        // 拒绝，静默截断会让处理器拿到错误数据且无从知晓
+                        cFree($buf);
+                        return Web::writeResponse($conn, new Response(400,
+                            "Bad Request: incomplete request body",
+                            "text/plain; charset=utf-8", []));
+                    }
                     $body = strFromC($buf);
                     cFree($buf);
                 }
@@ -181,21 +221,21 @@ class Web {
                     }
                     C_tphp_http_copy_headers($conn, (voidptr)&$pairs[0], $hn);
                     for ($j = 0; $j < $hn; $j++) {
-                        $hns->push(strFromC($pairs[$j]->name));
+                        // 头名构造期小写化——Request::header 免每查一次 toLower 分配
+                        $hns->push(strFromC($pairs[$j]->name)->toLower());
                         $hvs->push(strFromC($pairs[$j]->value));
                     }
                 }
-                // 路径参数（:id 段声明顺序与捕获值一一对应；$vals 已被上方守卫收窄为非空）
+                // 路径参数（:id 段声明顺序与捕获值一一对应；names 已在注册期预解析
+                // 并存平行数组；$vals 已被上方守卫收窄为非空）
                 $pns: string[] = [];
                 $pvs: string[] = [];
-                $pn = Web::patternNames($r->path);
-                if ($pn->length() > 0) {
-                    for ($pn as $nm) {
-                        $pns->push($nm);
-                    }
-                    for ($vals as $v) {
-                        $pvs->push($v);
-                    }
+                $nmList = $namesAll[$i];
+                for ($nmList as $nm) {
+                    $pns->push($nm);
+                }
+                for ($vals as $v) {
+                    $pvs->push($v);
                 }
                 $handler = $r->handler;
                 $resp = $handler(new Request($m, $uri, $q, $body, $hns, $hvs, $pns, $pvs));
@@ -243,6 +283,8 @@ class Web {
         }
         self::$running = false;
         self::$routes = null; // 放掉路由表持有的闭包（归零后再注册重建新表）
+        self::$routeSegs = null;   // 三表同生同灭（route() 按同下标同步追加）
+        self::$routeNames = null;
     }
 
     public function __destruct(): void {
@@ -251,19 +293,21 @@ class Web {
 
     // ---------------------------------------------------------------- 内部
 
-    /** 路由匹配：精确 → []；尾通配 /pre/* → 前缀命中 → []；段模式 → 捕获值；不匹配 → null */
-    private static function matchRoute(string $pattern, string $uri): ?string[] {
-        if ($pattern == $uri) {
+    /** 路由匹配（段模式用注册期预解析的 $segs——免每请求重复 split；
+     * 通配前缀按请求从 path 推导，仅通配候选各 1 次 substr，代价可忽略）：
+     * 精确 → []；尾通配 → 前缀命中 → []；段模式 → 捕获值；不匹配 → null */
+    private static function matchRoute(Route $r, string[] $segs, string $uri): ?string[] {
+        if ($r->path == $uri) {
             return [];
         }
-        if ($pattern->endsWith("/*")) {
-            $pre = $pattern->substr(0, $pattern->charLength() - 2);
+        if ($r->path->endsWith("/*")) {
+            $pre = $r->path->substr(0, $r->path->charLength() - 2);
             if ($uri == $pre || $uri->startsWith($pre + "/")) {
                 return [];
             }
             return null;
         }
-        $ps = $pattern->split("/");
+        $ps = $segs;
         $us = $uri->split("/");
         if ($ps->length() != $us->length()) {
             return null;
@@ -302,12 +346,20 @@ class Web {
         if ($status == 200) { return "OK"; }
         if ($status == 201) { return "Created"; }
         if ($status == 204) { return "No Content"; }
+        if ($status == 301) { return "Moved Permanently"; }
         if ($status == 302) { return "Found"; }
+        if ($status == 304) { return "Not Modified"; }
         if ($status == 400) { return "Bad Request"; }
+        if ($status == 401) { return "Unauthorized"; }
         if ($status == 403) { return "Forbidden"; }
         if ($status == 404) { return "Not Found"; }
         if ($status == 405) { return "Method Not Allowed"; }
+        if ($status == 409) { return "Conflict"; }
+        if ($status == 422) { return "Unprocessable Entity"; }
+        if ($status == 429) { return "Too Many Requests"; }
         if ($status == 500) { return "Internal Server Error"; }
+        if ($status == 502) { return "Bad Gateway"; }
+        if ($status == 503) { return "Service Unavailable"; }
         return "";
     }
 }

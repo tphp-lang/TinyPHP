@@ -55,9 +55,9 @@ class Request {
      * @return ?string 头值；未出现返回 null
      */
     public function header(string $name): ?string {
-        $key = $name->toLower();
+        $key = $name->toLower(); // 头名在构造时已小写化（dispatch 侧），只转输入一次
         for ($i = 0; $i < $this->headerNames->length(); $i = $i + 1) {
-            if ($this->headerNames[$i]->toLower() == $key) {
+            if ($this->headerNames[$i] == $key) {
                 return $this->headerValues[$i];
             }
         }

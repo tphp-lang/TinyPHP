@@ -8587,7 +8587,8 @@ static const struct {
     {".jpm", 4, "image/jpm"},
     {".jpx", 4, "image/jpx"},
     {".png", 4, "image/png"},
-    {".svg", 4, "image/svg+xml"},
+    {".svg", 4, "image/svg+xml; charset=utf-8"}, /* TinyPHP: 文本型资源补 charset——
+        默认无 charset 时浏览器按系统编码（中文 Windows=GBK）解读 UTF-8 字节 → 静态页乱码 */
     {".tif", 4, "image/tiff"},
     {".tiff", 5, "image/tiff"},
 
@@ -8595,15 +8596,15 @@ static const struct {
     {".wrl", 4, "model/vrml"},
 
     /* text */
-    {".css", 4, "text/css"},
+    {".css", 4, "text/css; charset=utf-8"},
     {".csv", 4, "text/csv"},
-    {".htm", 4, "text/html"},
-    {".html", 5, "text/html"},
+    {".htm", 4, "text/html; charset=utf-8"},
+    {".html", 5, "text/html; charset=utf-8"},
     {".sgm", 4, "text/sgml"},
     {".shtm", 5, "text/html"},
     {".shtml", 6, "text/html"},
-    {".txt", 4, "text/plain"},
-    {".xml", 4, "text/xml"},
+    {".txt", 4, "text/plain; charset=utf-8"},
+    {".xml", 4, "text/xml; charset=utf-8"},
 
     /* video */
     {".mov", 4, "video/quicktime"},
