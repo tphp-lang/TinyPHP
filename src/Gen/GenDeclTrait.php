@@ -1116,6 +1116,11 @@ trait GenDeclTrait
         if ($this->table->isArray($type)) {
             return 'if (' . $path . ') tphp_arr_unref(' . $path . ');';
         }
+        // 可空数组（?T[]）：字段同为裸 Array*（NULL=null），unref 与非空同款——
+        // 不认此分支会落兜底 object_unref（数组非对象，RC 打不到 → 每实例泄漏）
+        if ($this->table->isNullable($type) && $this->table->isArray($this->table->nullableElemOf($type))) {
+            return 'if (' . $path . ') tphp_arr_unref(' . $path . ');';
+        }
         if ($this->table->isInterface($type)) {
             return 'if (' . $path . '.obj) tphp_object_unref(' . $path . '.obj);';
         }
@@ -1141,6 +1146,10 @@ trait GenDeclTrait
             return 'tphp_opt_str_ref(' . $path . ');';
         }
         if ($this->table->isArray($type)) {
+            return 'if (' . $path . ') tphp_arr_ref(' . $path . ');';
+        }
+        // 可空数组（?T[]）：与 unref 侧对称——否则落兜底 object_ref 打错 RC
+        if ($this->table->isNullable($type) && $this->table->isArray($this->table->nullableElemOf($type))) {
             return 'if (' . $path . ') tphp_arr_ref(' . $path . ');';
         }
         if ($this->table->isInterface($type)) {

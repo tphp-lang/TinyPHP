@@ -7,7 +7,7 @@ class Response {
         public int $status = 200,                            // 状态码
         public string $body = "",                            // 响应体
         public string $content_type = "text/plain; charset=utf-8", // Content-Type
-        public string[] $headers,                            // 额外响应头（"Name: value" 原样行，逐行追加；无则传 []）
+        public ?string[] $headers = null,                      // 额外响应头（"Name: value" 原样行，逐行追加；缺省 null 即无）
     ) {
     }
 

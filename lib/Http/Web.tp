@@ -215,9 +215,12 @@ class Web {
         $head = "HTTP/1.1 " + strval($resp->status) + " " + Web::statusText($resp->status) + "\r\n"
             + "Content-Type: " + $resp->content_type + "\r\n"
             + "Content-Length: " + strval($resp->body->length()) + "\r\n";
-        for ($resp->headers as $h) {
-            $h = $h->replace("\r", " ")->replace("\n", " ");
-            $head = $head + $h + "\r\n";
+        $extra = $resp->headers; // 可空属性先落局部再判空（规范 14 章）
+        if ($extra != null) {
+            for ($extra as $h) {
+                $h = $h->replace("\r", " ")->replace("\n", " ");
+                $head = $head + $h + "\r\n";
+            }
         }
         $head = $head + "\r\n";
         $full = $head + $resp->body;
