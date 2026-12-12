@@ -11,7 +11,7 @@
 // 7.0
 // true
 // age = 18
-// 0.3.1
+// 0.3.2
 
 // 阶段 8 冒烟：printf（编译期格式校验）与类型转换内置（规范 04 章）
 
@@ -32,5 +32,5 @@ function main(): void
 
     $age = 18;
     println("age = " + strval($age));   // age = 18
-    println(TPHP_VERSION);              // 0.3.1（规范 07 章预定义常量）
+    println(TPHP_VERSION);              // 0.3.2（规范 07 章预定义常量）
 }

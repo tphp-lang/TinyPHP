@@ -129,8 +129,8 @@ final class Builder
         $noMain = $this->pref->noMain || $this->pref->shared;
         $cSource = (new Gen($table, $errors, $noMain, $this->pref->memStats, $includes, $this->pref->os))->generate($files);
 
-        // 输出路径：可执行文件默认当前目录（根目录）；C 源码默认放 build/ 目录。
-        // -o 显式指定输出路径时，C 源码与产物同目录。
+        // 输出路径：可执行文件默认当前目录（根目录）；C 源码放产物同目录，
+        // 但产物在当前目录时收进 build/——根目录只留产物，不散落中间文件。
         // 命名用入口文件（含全局 function main 的文件；`.` 展开等场景下与参数顺序无关）。
         $base = pathinfo($this->pref->inputs[$entryIndex ?? 0], PATHINFO_FILENAME);
         if ($this->pref->shared) {
@@ -146,7 +146,7 @@ final class Builder
         }
         $exeDir = dirname($exePath);
         $exeName = pathinfo($exePath, PATHINFO_FILENAME);
-        $cDir = $this->pref->output !== null ? $exeDir : ($exeDir === '.' ? 'build' : $exeDir . '/build');
+        $cDir = $exeDir === '.' ? 'build' : $exeDir;
         $cPath = ($cDir === '.' ? '' : $cDir . '/') . $exeName . '.c';
 
         $dir = dirname($cPath);
