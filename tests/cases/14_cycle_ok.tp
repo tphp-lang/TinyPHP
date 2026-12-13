@@ -1,0 +1,30 @@
+// 编译零警告的两种形态：单向赋值（类型图不成环）与 weak<T> 互指（弱边不入图、
+// weak 字段写入不产生强引用）
+// expect-no-warning:
+// expect:
+// ok
+
+class A {
+    public ?B $b = null;
+}
+class B {
+    public ?string $note = null;
+}
+class W1 {
+    public weak<W2> $w;
+}
+class W2 {
+    public ?W1 $owner = null;
+}
+
+function main(): void
+{
+    $a = new A();
+    $b = new B();
+    $a->b = $b; // 单向：A→B，B 无对象字段——不同 SCC
+    $w1 = new W1();
+    $w2 = new W2();
+    $w1->w = $w2; // weak 字段写入——跳过（不计数）
+    $w2->owner = $w1; // W2→W1 强边，但 W1 无到 W2 的强边——不同 SCC
+    println("ok");
+}

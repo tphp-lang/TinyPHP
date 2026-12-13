@@ -1,0 +1,24 @@
+// ?T 可空不断环——可空只是可能为 null，存了就持强引用；类型互达仍警告
+// （断环手段只有 weak<T>，规范 14 章）
+// expect-warning: use weak<T> to break the cycle
+// expect:
+// ok
+
+class N1 {
+    public ?N2 $x = null;
+}
+class N2 {
+    public ?N1 $y = null;
+}
+
+function main(): void
+{
+    $p = new N1();
+    $q = new N2();
+    $p->x = $q;
+    $q->y = $p;
+    // 运行时断环保 leaks=0（警告在赋值点已给出）
+    $p->x = null;
+    $q->y = null;
+    println("ok");
+}

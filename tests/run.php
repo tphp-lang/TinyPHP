@@ -33,7 +33,7 @@ foreach (glob($casesDir . '/*.tp') ?: [] as $file) {
     if ($filter !== null && !str_contains($name, $filter)) {
         continue;
     }
-    $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file), 'expectWarning' => extractExpectWarning($file)];
+    $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file), 'expectWarning' => extractExpectWarning($file), 'expectNoWarning' => extractExpectNoWarning($file)];
 }
 
 /** 递归收集目录下全部 .tp 文件（多文件用例输入）。 @return list<string> */
@@ -67,7 +67,23 @@ foreach (glob($casesDir . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
         'expectError' => extractExpectError($main),
         'expectPanic' => extractExpectPanic($main),
         'expectWarning' => extractExpectWarning($main),
+        'expectNoWarning' => extractExpectNoWarning($main),
     ];
+}
+
+/** 文件头含 `// expect-no-warning:` 时返回 true（编译输出不得出现警告）。 */
+function extractExpectNoWarning(string $file): bool
+{
+    foreach (file($file) ?: [] as $line) {
+        $trim = trim($line);
+        if (str_starts_with($trim, '// expect-no-warning:')) {
+            return true;
+        }
+        if ($trim === '// expect:') {
+            break; // 正常运行用例
+        }
+    }
+    return false;
 }
 
 /** 提取文件头 `// expect-panic: <子串>`（期望运行时 panic：退出码 1）。 */
@@ -187,6 +203,13 @@ foreach ($cases as $name => $case) {
     // 警告用例：编译必须成功且输出含指定警告子串（警告不阻断编译）
     if ($case['expectWarning'] !== null && !str_contains((string) $out, $case['expectWarning'])) {
         echo "FAIL {$name}（警告输出未包含 \"{$case['expectWarning']}\"）\n{$out}\n";
+        $fail++;
+        continue;
+    }
+
+    // 无警告用例：编译输出不得出现任何警告
+    if (!empty($case['expectNoWarning']) && str_contains((string) $out, ': warning:')) {
+        echo "FAIL {$name}（期望无警告，但输出含警告）\n{$out}\n";
         $fail++;
         continue;
     }

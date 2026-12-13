@@ -1,0 +1,22 @@
+// 类型级引用环检测（编译期警告，零运行时）：互指字段赋值点——接收者类型与
+// 右值类型在字段类型图上互相可达（Node 自环 + 双向赋值），warning 不阻断编译
+// expect-warning: use weak<T> to break the cycle
+// expect:
+// ok
+
+class Node {
+    public ?Node $peer = null;
+}
+
+function main(): void
+{
+    $a = new Node();
+    $b = new Node();
+    $a->peer = $b;
+    $b->peer = $a;
+    // 运行时断环保 leaks=0——警告在赋值点已给出（类型级可达即警告，
+    // 与是否实际泄漏无关）；真实不清理的环就是 leaks=2
+    $a->peer = null;
+    $b->peer = null;
+    println("ok");
+}

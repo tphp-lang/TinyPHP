@@ -1,0 +1,19 @@
+// 继承展开回归：字段声明类型为 Base 时存入的可能是子类实例——子类新增字段
+// 参与环（Base→子类边 + 子类出边含祖先字段，两条边规则共同覆盖）
+// expect-warning: use weak<T> to break the cycle
+// expect:
+// ok
+
+class Base {
+    public ?Base $chief = null;
+}
+class Sub extends Base {
+}
+
+function main(): void
+{
+    $base = new Base();
+    $sub = new Sub();
+    $base->chief = $sub; // Base 与 Sub 同 SCC（Base→Sub 子类边 / Sub→Base 继承字段）
+    println("ok");
+}

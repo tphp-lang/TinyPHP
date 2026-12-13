@@ -1635,6 +1635,7 @@ trait CheckExprTrait
                 if (!$this->checkArrayLitAgainst($e->value, $this->table->arrayElemOf($targetType))) {
                     $e->value->type = $targetType;
                 }
+                $this->warnCycle($target, $e->value, $targetType, $targetType);
             } else {
                 $prevExpected = $this->jsonExpected;
                 // 赋值位期望类型（Json::decode 单态推导用；非赋值/无类型目标为 null）
@@ -1642,6 +1643,7 @@ trait CheckExprTrait
                 $vt = $this->checkExpr($e->value);
                 $this->jsonExpected = $prevExpected;
                 $this->warnSelfCycle($target, $e->value);
+                $this->warnCycle($target, $e->value, $vt, $targetType);
                 // 借用生命周期（规范 18 章 §6）：指针/句柄不得存入对象属性、struct 字段、数组元素
                 if ($this->table->isBarePtr($vt) || ($this->table->isNullable($vt) && $this->table->isBarePtr($this->table->nullableElemOf($vt)))) {
                     if ($target instanceof PropFetch || $target instanceof IndexExpr) {

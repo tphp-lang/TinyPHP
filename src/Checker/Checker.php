@@ -111,6 +111,8 @@ final class Checker
             // 库模式（--no-main）不生成 main()，不要求入口
             $this->validateEntry($entryPath);
         }
+        // 类型级引用环检测：类表（collect*）已完整，先建图供 checkBodies 内赋值点查询
+        $this->buildCycleGraph();
         $this->checkBodies($files);
         // 调用图环检测：收敛深度保护标记（Gen 据此决定 enter/leave 插桩）
         $this->table->markDepthGuards();
@@ -451,6 +453,336 @@ final class Checker
                 $value->pos,
             );
         }
+    }
+
+    // ------------------------------------------------------------------ 类型级引用环检测
+    //
+    // 纯编译期、零运行时（TODO 2026-12-12 方案 + 继承/接口展开规则）：
+    // 类表构建字段类型图 → Tarjan SCC → 赋值点对「接收者类型 ↔ 右值类型」
+    // 互相可达时告警。规则：?T 仍是强边（可空不断环）、weak<T> 不入边、
+    // T[] 取元素、字段类型展开到其子类/实现类（存入的可能是子类实例）、
+    // 子类出边含祖先字段。是 warning 不是 error——类型可达 ≠ 运行时必然成环
+    // （控制流可能单向、赋值后可断开），硬禁会误伤合法代码。
+
+    /** @var array<int, array<int, string>> 类型码 → [目标类型码 → 字段名]（BFS 环路径文案用） */
+    private array $cyEdges = [];
+
+    /** @var array<int, int> 类型码 → SCC id */
+    private array $cyScc = [];
+
+    /** @var array<int, int> SCC id → 成员数 */
+    private array $cySccSize = [];
+
+    /** @var array<int, bool> SCC id → 是否含自环（A 字段类型为 A） */
+    private array $cySelfLoop = [];
+
+    /** @var array<int, array<int, true>> 接口类型码 → 实现类码集（字段接口展开 + 可能类集查询用） */
+    private array $cyImplOf = [];
+
+    /** @var array<int, int> Tarjan：类型码 → 搜索序号 */
+    private array $cyIdx = [];
+
+    /** @var array<int, int> Tarjan：类型码 → lowlink */
+    private array $cyLow = [];
+
+    /** @var array<int, bool> Tarjan：类型码是否在栈上 */
+    private array $cyOnStack = [];
+
+    /** @var list<int> Tarjan：SCC 栈 */
+    private array $cyStack = [];
+
+    private int $cyN = 0;
+
+    private bool $cyReady = false;
+
+    /** 类表完整后建图（check() 在 checkBodies 前调用；sigOnly 双遍幂等——每遍重置）。 */
+    private function buildCycleGraph(): void
+    {
+        $this->cyEdges = [];
+        $this->cyScc = [];
+        $this->cySccSize = [];
+        $this->cySelfLoop = [];
+        $this->cyIdx = [];
+        $this->cyLow = [];
+        $this->cyOnStack = [];
+        $this->cyStack = [];
+        $this->cyN = 0;
+        $this->cyReady = false;
+
+        $classes = $this->table->classes;
+
+        // 接口 → 实现类反查：实现类沿继承链的全部 implements，接口取 extendsClosure
+        $impl = [];
+        foreach ($classes as $cls) {
+            if ($cls->isEnum) {
+                continue;
+            }
+            for ($c = $cls; $c !== null; $c = $c->parent) {
+                foreach ($c->implements as $iface) {
+                    foreach ($iface->extendsClosure() as $ic) {
+                        $impl[$ic->code][$cls->code] = true;
+                    }
+                }
+            }
+        }
+        $this->cyImplOf = $impl;
+
+        // 字段边：每个类沿继承链收集全部字段（子类出边含祖先字段）
+        foreach ($classes as $cls) {
+            if ($cls->isEnum) {
+                continue;
+            }
+            for ($c = $cls; $c !== null; $c = $c->parent) {
+                foreach ($c->props as $prop) {
+                    $this->cycleAddEdges($cls->code, $prop->type, $prop->name, $classes, $impl);
+                }
+            }
+        }
+
+        // Tarjan SCC
+        foreach ($classes as $cls) {
+            if (!$cls->isEnum && !isset($this->cyIdx[$cls->code])) {
+                $this->cycleTarjan($cls->code);
+            }
+        }
+        foreach ($this->cyEdges as $from => $tos) {
+            if (isset($tos[$from])) {
+                $s = $this->cyScc[$from] ?? null;
+                if ($s !== null) {
+                    $this->cySelfLoop[$s] = true;
+                }
+            }
+        }
+        $this->cyReady = true;
+    }
+
+    /** 按字段声明类型加边（剥 ?T / T[]，weak 不入图，接口/子类展开）。 */
+    private function cycleAddEdges(int $from, int $type, string $field, array $classes, array $impl): void
+    {
+        $t = $type;
+        for (;;) {
+            if ($this->table->isWeak($t)) {
+                return; // weak<T> 不计数——无强边
+            }
+            if ($this->table->isNullable($t)) {
+                $t = $this->table->nullableElemOf($t);
+                continue;
+            }
+            if ($this->table->isArray($t)) {
+                $t = $this->table->arrayElemOf($t);
+                continue;
+            }
+            break;
+        }
+        if ($this->table->isInterface($t)) {
+            foreach (array_keys($impl[$t] ?? []) as $icode) {
+                $this->cycleEdge($from, $icode, $field);
+            }
+            return;
+        }
+        $cls = $this->table->classByCode($t);
+        if ($cls === null || $cls->isEnum) {
+            return; // 裸值 / 枚举无字段存储
+        }
+        $this->cycleEdge($from, $t, $field);
+        if ($cls->isStruct) {
+            return; // struct 无子类
+        }
+        foreach ($classes as $sub) {
+            if ($sub->code !== $t && !$sub->isEnum && $sub->isSubclassOf($cls)) {
+                // 存入的可能是子类实例——其新增字段也被间接持有
+                $this->cycleEdge($from, $sub->code, $field);
+            }
+        }
+    }
+
+    private function cycleEdge(int $from, int $to, string $field): void
+    {
+        $this->cyEdges[$from][$to] ??= $field; // 保留首条边（BFS 文案取其字段名）
+    }
+
+    private function cycleTarjan(int $v): void
+    {
+        $this->cyIdx[$v] = $this->cyLow[$v] = $this->cyN++;
+        $this->cyStack[] = $v;
+        $this->cyOnStack[$v] = true;
+        foreach ($this->cyEdges[$v] ?? [] as $w => $_) {
+            if (!isset($this->cyIdx[$w])) {
+                $this->cycleTarjan($w);
+                $this->cyLow[$v] = min($this->cyLow[$v], $this->cyLow[$w]);
+            } elseif ($this->cyOnStack[$w] ?? false) {
+                $this->cyLow[$v] = min($this->cyLow[$v], $this->cyIdx[$w]);
+            }
+        }
+        if ($this->cyLow[$v] === $this->cyIdx[$v]) {
+            $members = [];
+            do {
+                $w = array_pop($this->cyStack);
+                $this->cyOnStack[$w] = false;
+                $members[] = $w;
+            } while ($w !== $v);
+            $id = count($this->cySccSize);
+            $this->cySccSize[$id] = count($members);
+            foreach ($members as $m) {
+                $this->cyScc[$m] = $id;
+            }
+        }
+    }
+
+    /** 类型码 → 运行时可能的类码集（剥壳后：类∪子类 / 接口→实现类；无强引用返回空）。 */
+    private function cyclePossible(int $type): array
+    {
+        $t = $type;
+        for (;;) {
+            if ($this->table->isWeak($t)) {
+                return [];
+            }
+            if ($this->table->isNullable($t)) {
+                $t = $this->table->nullableElemOf($t);
+                continue;
+            }
+            if ($this->table->isArray($t)) {
+                $t = $this->table->arrayElemOf($t);
+                continue;
+            }
+            break;
+        }
+        if ($this->table->isInterface($t)) {
+            return array_map('intval', array_keys($this->cyImplOf[$t] ?? []));
+        }
+        $cls = $this->table->classByCode($t);
+        if ($cls === null || $cls->isEnum) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->table->classes as $sub) {
+            if (!$sub->isEnum && $sub->isSubclassOf($cls)) {
+                $out[] = $sub->code;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * 赋值点告警：接收者类型与右值类型在类型图上互相可达 → 可能形成引用环。
+     * 与 warnSelfCycle 互补：自引用（同变量/双 this）由其负责，本规则查不同变量。
+     */
+    private function warnCycle(Expr $target, Expr $value, int $vt, int $targetType): void
+    {
+        if ($this->sigOnly || !$this->cyReady || !$target instanceof PropFetch) {
+            return; // 签名静默遍不产出诊断；图未就绪/非字段赋值不查
+        }
+        $obj = $target->obj;
+        if (($obj instanceof VarExpr && $value instanceof VarExpr && $obj->name === $value->name)
+            || ($obj instanceof ThisExpr && $value instanceof ThisExpr)) {
+            return; // 与 warnSelfCycle 重叠——由其负责
+        }
+        // 接收者限简单变量 / $this（链式接收者 $a->b->c = 保守跳过，见 memory.md 边界）
+        if ($obj instanceof VarExpr) {
+            $sym = $this->scope->find($obj->name);
+            if ($sym === null) {
+                return;
+            }
+            $rt = $sym->type;
+        } elseif ($obj instanceof ThisExpr) {
+            if ($this->curClass === null) {
+                return;
+            }
+            $rt = $this->curClass->code;
+        } else {
+            return;
+        }
+        if ($this->table->isWeak($targetType)) {
+            return; // weak 字段写入不产生强引用——不查
+        }
+        foreach ($this->cyclePossible($rt) as $r) {
+            foreach ($this->cyclePossible($vt) as $v) {
+                $s = $this->cyScc[$r] ?? -1;
+                if ($s < 0 || $s !== ($this->cyScc[$v] ?? -2)) {
+                    continue;
+                }
+                if (($this->cySccSize[$s] ?? 0) <= 1 && !($this->cySelfLoop[$s] ?? false)) {
+                    continue; // 单成员且无自环——无环
+                }
+                $this->errors->warn(
+                    'field assignment may create a reference cycle (' . $this->cyclePath($r, $v) . '): '
+                    . 'reference counting cannot reclaim cyclic references — use weak<T> to break the cycle '
+                    . '(spec 14; see doc/guide/memory.md)',
+                    $value->pos,
+                );
+                return; // 每个赋值点最多一条
+            }
+        }
+    }
+
+    /** 环路径文案：r →…→ v →…→ r（"A --f--> B --g--> A"）。 */
+    private function cyclePath(int $r, int $v): string
+    {
+        $segs = [];
+        $p1 = $this->cycleBfs($r, $v);
+        if ($p1 === null) {
+            return $this->table->displayName($r);
+        }
+        foreach ($p1 as $e) {
+            $segs[] = $this->table->displayName($e[0]) . ' --' . $e[2] . '--> ' . $this->table->displayName($e[1]);
+        }
+        if ($r !== $v) {
+            $p2 = $this->cycleBfs($v, $r);
+            if ($p2 !== null) {
+                foreach ($p2 as $e) {
+                    $segs[] = $this->table->displayName($e[0]) . ' --' . $e[2] . '--> ' . $this->table->displayName($e[1]);
+                }
+            }
+        }
+        return implode(' ', $segs);
+    }
+
+    /**
+     * BFS 求 s → t 的最短边路径（list<[from, to, field]>）。
+     * s === t 时求非平凡环（先走一步再回到 s）。
+     */
+    private function cycleBfs(int $s, int $t): ?array
+    {
+        if ($s === $t) {
+            foreach ($this->cyEdges[$s] ?? [] as $n => $f) {
+                $p = $this->cycleBfs2($n, $s);
+                if ($p !== null) {
+                    return array_merge([[$s, $n, $f]], $p);
+                }
+            }
+            return null;
+        }
+        return $this->cycleBfs2($s, $t);
+    }
+
+    /** s !== t 的 BFS（前驱回溯得正向边序列）。 */
+    private function cycleBfs2(int $s, int $t): ?array
+    {
+        $prev = [];
+        $seen = [$s => true];
+        $queue = [$s];
+        while ($queue !== []) {
+            $cur = array_shift($queue);
+            if ($cur === $t) {
+                $path = [];
+                $node = $t;
+                while ($node !== $s) {
+                    [$pf, $f] = $prev[$node];
+                    $path[] = [$pf, $node, $f];
+                    $node = $pf;
+                }
+                return array_reverse($path);
+            }
+            foreach ($this->cyEdges[$cur] ?? [] as $n => $f) {
+                if (isset($seen[$n])) {
+                    continue;
+                }
+                $seen[$n] = true;
+                $prev[$n] = [$cur, $f];
+                $queue[] = $n;
+            }
+        }
+        return null;
     }
 
     /** 类沿继承链是否实现某接口。 */
