@@ -127,11 +127,12 @@ final class Table
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit(\TPHP_VERSION),
         );
-        // 路径常量：按编译平台原生写法显示——POSIX 为 /、Windows 为 \ 与盘符
-        // （Paths::root() 内部为 / 风格，仅显示值转原生；编译器内部路径处理不受影响）
-        $sep = DIRECTORY_SEPARATOR;
-        $root = str_replace('/', $sep, \Tphp\Install\Paths::root());
-        $use = str_replace('/', $sep, $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));
+        // 路径常量：按编译机原生写法显示——POSIX 为 /、Windows 为 \ 与盘符
+        // （Paths::root() 内部为 / 风格，仅显示值转原生；编译器内部路径处理不受影响。
+        //  这些是「编译时环境」的事实路径，保持宿主分隔符；运行期分隔符见 PATH_SEP）
+        $hostSep = DIRECTORY_SEPARATOR;
+        $root = str_replace('/', $hostSep, \Tphp\Install\Paths::root());
+        $use = str_replace('/', $hostSep, $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));
         $this->consts['TPHP_ROOT'] = new ConstSymbol(
             'TPHP_ROOT',
             Type::I_STRING,
@@ -140,18 +141,21 @@ final class Table
         $this->consts['TPHP_LIB'] = new ConstSymbol(
             'TPHP_LIB',
             Type::I_STRING,
-            new \Tphp\Ast\expr\StrLit($root . $sep . 'lib'),
+            new \Tphp\Ast\expr\StrLit($root . $hostSep . 'lib'),
         );
         $this->consts['TPHP_USE'] = new ConstSymbol(
             'TPHP_USE',
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit($use),
         );
-        // 路径分隔符：平台特定——POSIX 上为 /，Windows 上为 \
+        // 路径分隔符：跟随编译目标平台——POSIX 为 /、Windows 为 \
+        // （不能取 DIRECTORY_SEPARATOR：那是编译器宿主的分隔符，
+        //  交叉编译会把宿主的 \ 固化进 POSIX 产物，运行期路径拼接全部失配）
+        $targetSep = $this->targetOs === 'windows' ? '\\' : '/';
         $this->consts['PATH_SEP'] = new ConstSymbol(
             'PATH_SEP',
             Type::I_STRING,
-            new \Tphp\Ast\expr\StrLit($sep),
+            new \Tphp\Ast\expr\StrLit($targetSep),
         );
         // 编译目标平台/架构（规范 07 章）：值取 CLI -os/-arch（交叉编译随目标一致），
         // os 标准库（lib/Os 的 userOs/userArch）以此为单一数据源——库内零 C 代码
