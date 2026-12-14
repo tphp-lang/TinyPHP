@@ -299,10 +299,18 @@ static String tphp_err_take(void)
  * （统计由 main 注入的 atexit(tphp_mem_report) 统一打印，覆盖 panic 路径）。 */
 static void tphp_panic_str(String msg)
 {
+#if defined(TPHP_PANIC_HANDLER)
+    fflush(stdout); /* 保证 stdout 先于 stderr 落盘，输出顺序确定 */
+    /* 宿主接管（M1，doc/ops/embedded.md §2.2）：String 消息转 C 串交 handler，不得返回 */
+    TPHP_PANIC_HANDLER(tphp_str_cref(&msg));
+    tphp_str_unref(msg); /* 放掉持有（handler 违约返回也已归还） */
+    for (;;) { }         /* 兜底死循环：防 UB */
+#else
     fflush(stdout); /* 保证 stdout 先于 stderr 落盘，输出顺序确定 */
     fprintf(stderr, "panic: %.*s\n", (int)msg.length, tphp_str_cref(&msg));
     tphp_str_unref(msg);
     exit(1);
+#endif
 }
 
 /* 顶层未处理的错误（panic 风格输出，规范 15 章待定项：格式暂定）。 */

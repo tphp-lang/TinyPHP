@@ -14,6 +14,16 @@
 #include <stdint.h>
 #include <math.h>
 
+/* 分配器注入（M1，doc/ops/embedded.md §2.1）：宿主/编译器可 -D 覆盖。
+ * 默认 = 现行为；TPHP_ALLOC 保持 calloc 的零初始化契约——runtime 依赖
+ * "分配即零值"（对象头、数组、SSO 判定 data=NULL），自定义池必须清零。
+ * 释放点必须与分配宏同源，否则自定义池无法配对。 */
+#ifndef TPHP_ALLOC
+#define TPHP_ALLOC(n)        calloc(1, (n))
+#define TPHP_REALLOC(p, n)   realloc((p), (n))
+#define TPHP_FREE(p)         free((p))
+#endif
+
 /* ---------------------------------------------- 骞跺彂鍩虹璁炬柦锛坈ivetweb 宸ヤ綔绾跨▼骞跺彂鎵ц TPHP 浠ｇ爜锛?*/
 
 /* 绾跨▼灞€閮ㄥ瓨鍌細閿欒閫氶亾 / 閫掑綊娣卞害蹇呴』鎸夌嚎绋嬮殧绂伙紙鍘熴€屽崟绾跨▼銆嶅亣璁惧湪
@@ -22,7 +32,12 @@
  *   POSIX锛圠inux/macOS锛夛細**tcc ELF 涓嶆敮鎸?__thread**锛?.9.27/0.28-mob 瀹炴祴
  *   瑙ｆ瀽鎶ラ敊锛夆€斺€旀敼鐢?pthread_key 鎸夌嚎绋嬮殧绂伙紙瑙佹湰鏂囦欢鏈熬 tphp_tls_state锛?
  *   Cc 瀵?linux 鐩爣缁熶竴琛?-pthread锛夈€?*/
-#if defined(_MSC_VER)
+#if defined(TPHP_NO_TLS)
+/* 单进入变体（M1，doc/ops/embedded.md §2.3）：宿主保证 runtime 单进入
+ * （单线程或多任务串行化）时 TLS 状态退化为普通全局，且不引入 pthread.h
+ * （RTOS/newlib 工具链无 pthread 的硬要求）。 */
+#define TPHP_TLS
+#elif defined(_MSC_VER)
 #define TPHP_TLS __declspec(thread)
 #elif defined(_WIN32)
 #define TPHP_TLS __thread
@@ -125,7 +140,7 @@ static void tphp_state_destructor(void *p)
     if (s->err_flag) {
         tphp_str_unref(s->err_msg); /* 绾跨▼鎸佹湁鐨勬湭鍙栬蛋閿欒 */
     }
-    free(s);
+    TPHP_FREE(s);
 }
 
 static void tphp_state_key_init(void)
@@ -138,13 +153,26 @@ static TphpThreadState *tphp_tls_state(void)
     pthread_once(&tphp_state_once, tphp_state_key_init);
     TphpThreadState *s = (TphpThreadState *)pthread_getspecific(tphp_state_key);
     if (s == NULL) {
-        s = (TphpThreadState *)calloc(1, sizeof(TphpThreadState));
+        s = (TphpThreadState *)TPHP_ALLOC(sizeof(TphpThreadState));
         if (s == NULL) {
             tphp_panic("out of memory");
         }
         pthread_setspecific(tphp_state_key, s);
     }
     return s;
+}
+#elif defined(TPHP_NO_TLS)
+/* 单进入变体（M1，doc/ops/embedded.md §2.3）：TLS 状态退化为普通全局——
+ * 无 pthread、无该路径分配；正确性前提是宿主保证 runtime 单进入。 */
+typedef struct {
+    bool err_flag;      /* 错误槽：error() 轮 raise 置位，err{} take 清位 */
+    String err_msg;     /* 持有的错误消息（引用计数归本槽） */
+    int32_t depth;      /* 递归深度（栈溢出保护） */
+} TphpThreadState;
+static TphpThreadState tphp_state_global;
+static TphpThreadState *tphp_tls_state(void)
+{
+    return &tphp_state_global;
 }
 #endif
 #include "tphp_builtin.h"

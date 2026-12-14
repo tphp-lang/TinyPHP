@@ -25,7 +25,7 @@ static TphpEnvBlock *tphp_env_blocks = NULL;
 /** 分配闭包环境 / 引用盒子（零初始化），登记后于退出统一回收。 */
 static void *tphp_env_alloc(size_t size, void (*dtor)(void *))
 {
-    TphpEnvBlock *b = (TphpEnvBlock *)malloc(sizeof(TphpEnvBlock) + size);
+    TphpEnvBlock *b = (TphpEnvBlock *)TPHP_ALLOC(sizeof(TphpEnvBlock) + size);
     if (b == NULL) {
         tphp_panic("out of memory");
     }
@@ -68,7 +68,7 @@ static void tphp_env_free_all(void)
         if (b->dtor != NULL) {
             b->dtor((char *)b + sizeof(TphpEnvBlock));
         }
-        free(b);
+        TPHP_FREE(b);
         b = next;
     }
     tphp_env_blocks = NULL;

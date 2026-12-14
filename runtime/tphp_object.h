@@ -115,7 +115,7 @@ static bool tphp_instanceof_iface(void *obj, int32_t iface_id)
 
 static void *tphp_object_alloc(size_t size, void *vt, void (*dtor)(void *))
 {
-    TphpObjHead *o = (TphpObjHead *)calloc(1, size);
+    TphpObjHead *o = (TphpObjHead *)TPHP_ALLOC(size);
     if (!o) {
         tphp_panic("out of memory");
     }
@@ -130,7 +130,7 @@ static void *tphp_object_alloc(size_t size, void *vt, void (*dtor)(void *))
  * 生命周期 = 进程（doc/guide/grammar.md 枚举类一节）。 */
 static void *tphp_object_alloc_static(size_t size, void *vt, void (*dtor)(void *))
 {
-    TphpObjHead *o = (TphpObjHead *)calloc(1, size);
+    TphpObjHead *o = (TphpObjHead *)TPHP_ALLOC(size);
     if (!o) {
         tphp_panic("out of memory");
     }
@@ -161,7 +161,7 @@ static void tphp_object_unref(void *obj)
             h->refcount = 0; /* 僵尸态（rc=0）：堆字段已清，等最后一个观察者 drop 时 free */
             return;
         }
-        free(obj);
+        TPHP_FREE(obj);
         tphp_mem_track_object(-1);
     }
 }
@@ -188,7 +188,7 @@ static void tphp_weak_drop(void *obj)
     }
     TphpObjHead *h = (TphpObjHead *)obj;
     if (tphp_atomic_add32(&h->weak_count, -1) == 1 && h->refcount == 0) {
-        free(obj);
+        TPHP_FREE(obj);
         tphp_mem_track_object(-1);
     }
 }
@@ -257,7 +257,7 @@ static void *tphp_c_alloc(int64_t n)
     if (n <= 0) {
         tphp_panic("cAlloc(): size must be > 0");
     }
-    TphpCAllocHead *h = (TphpCAllocHead *)calloc(1, sizeof(TphpCAllocHead) + (size_t)n);
+    TphpCAllocHead *h = (TphpCAllocHead *)TPHP_ALLOC(sizeof(TphpCAllocHead) + (size_t)n);
     if (!h) {
         tphp_panic("out of memory");
     }
@@ -277,7 +277,7 @@ static void tphp_c_free(void *p)
     }
     h->magic = 0; /* 双重 free 在此被拦截 */
     tphp_mem_track_c(-1);
-    free(h);
+    TPHP_FREE(h);
 }
 
 #endif /* TPHP_OBJECT_H */

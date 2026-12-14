@@ -216,6 +216,10 @@ $v = $arr->get(10) or { error("越界了") };   // 合法，error 永不返回
   `error()` 为**编译错误**。`or { error("msg") }` 兜底块内的 `error()` 不受此限：
   它是「失败转 panic」转换器（`!T` 函数内 = 换消息重新失败向上传播；顶层未捕获
   时以该消息 panic，exit 1）。
+- **宿主环境可经 `TPHP_PANIC_HANDLER` 接管 panic**（编译期注入，规范 18 章机制；
+  默认行为不变）：嵌入式/RTOS 宿主定义该宏后，`tphp_panic` 与 `tphp_panic_str`
+  均改走宿主 handler（记日志/复位/喂狗，不得返回——违约返回进兜底死循环），
+  不再 `fprintf + exit`。见 `doc/ops/embedded.md` §2.2。
 - **提示**：在非 `!T` 函数体内直接调用 `error()`（不在 `or` 兜底块内）时，编译器
   给出警告——该失败是硬 panic，调用方无法用 `or` 兜底。若这个失败是预期内、
   希望调用方可处理的，应把返回类型标记为 `!T`（见「`?T` 与 `!T` 怎么选」）。

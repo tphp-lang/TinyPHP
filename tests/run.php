@@ -177,6 +177,20 @@ foreach ($cases as $name => $case) {
     foreach ($case['inputs'] as $input) {
         $cmd .= ' ' . escapeshellarg($input);
     }
+    // 环境注入的编译轨道（M1，doc/ops/embedded.md §5）：TPHP_TEST_CC 换编译器、
+    // TPHP_TEST_CFLAGS 空格拆分逐个透传 --cflag（如 -DTPHP_NO_TLS / -include ...）
+    $ccEnv = getenv('TPHP_TEST_CC');
+    if ($ccEnv !== false && $ccEnv !== '') {
+        $cmd .= ' --cc ' . escapeshellarg($ccEnv);
+    }
+    $cflagsEnv = getenv('TPHP_TEST_CFLAGS');
+    if ($cflagsEnv !== false && trim($cflagsEnv) !== '') {
+        foreach (preg_split('/\s+/', trim($cflagsEnv)) as $flag) {
+            if ($flag !== '') {
+                $cmd .= ' --cflag ' . escapeshellarg($flag);
+            }
+        }
+    }
     $cmd .= ' --mem-stats -o ' . escapeshellarg($exe) . ' 2>&1';
     $out = shell_exec($cmd);
 

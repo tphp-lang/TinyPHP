@@ -1,6 +1,7 @@
 # 嵌入式路线技术清单
 
-> 状态：技术路线图（工程改造清单，非语言规范）。
+> 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）**，
+> 验收脚本 `php tests/embedded.php` 四轨道全绿；M2/M3 按下阶段推进。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -11,8 +12,13 @@
 | 路线 | 目标场景 | 现状 | 前置工作 |
 | ---- | ---- | ---- | ---- |
 | 一：嵌入式 Linux | 树莓派 / 工控板 / 网关 / 边缘小工具 | ✅ **设计目标内，现在就能用**——musl 静态 arm64 ELF 直接上板 | 无（生产建议 `--cc gcc/clang`，见 §1.5） |
-| 二：RTOS / 嵌入宿主 C | FreeRTOS 等带 OS 的 MCU，C 宿主内嵌 TinyPHP 模块 | ⚠️ **方向对路，差 runtime 三块适配**（阶段一三宏 + 阶段二 freestanding 变体） | M1 + M2（§2、§3） |
-| 三：裸机 MCU | STM32 / ESP32 无 OS 裸机 | ❌ **暂不支持**，差距硬性（分配模型、无 libc、exit 无处可退） | M1 + M2 后独立立项（§4） |
+| 二：RTOS / 嵌入宿主 C | FreeRTOS（含 ESP-IDF）等带 OS 的 MCU，C 宿主内嵌 TinyPHP 模块 | ⚠️ **方向对路，差 runtime 三块适配** | **M1 即可起步**（§2）；M2 为去 libc/体积增强（§3），非前置 |
+| 三：裸机 MCU | STM32 等无 OS 裸机（ESP32 经 ESP-IDF 归档二） | ❌ **暂不支持**，差距硬性（分配模型、无 libc、exit 无处可退） | M1 + M2 后独立立项（§4） |
+
+**为什么档二只需 M1**：`arm-none-eabi` 工具链默认 **newlib**——malloc/printf/exit/atexit
+均链接得过，三宏注入（分配接 `heap_4`、panic 接复位、`TPHP_NO_TLS` 去 pthread——newlib
+默认无 pthread，2.3 同为刚需）即可跑通；M2 的 freestanding 是无 newlib 工具链与
+体积/启动时间优化的增强项，不阻塞档二首个可用版本。
 
 **定位声明（应写入对外文档的口径）：**
 
@@ -34,9 +40,9 @@
 | `stdlib.h` | `malloc/calloc/realloc/free`、`exit`、`atexit` | 分配器注入后仅剩 `exit` |
 | `string.h` | `memcpy/memmove/memset/strcmp` 等 | 可自供（几行实现） |
 | `stdbool.h` / `stdint.h` | 基础类型 | C99 自带，无碍 |
-| `math.h` | 数值 builtin（浮点运算） | 编译器内置时无碍；硬浮点目标需确认 |
+| `math.h` | 数值 builtin 头 | **已刻意避免 libm 调用**（`pow` 自实现，见 `tphp_builtin.h:200` 注释"避免引入 libm 依赖"）——头为遗留 include，freestanding 裁剪无碍；硬浮点目标无需 `-lm` |
 
-### 1.2 堆分配点审计（共 8 处，全部可收敛到宏）
+### 1.2 堆分配点审计（共 9 处，全部可收敛到宏）
 
 | 位置 | 调用 | 分配内容 |
 | ---- | ---- | ---- |
@@ -48,6 +54,7 @@
 | `tphp_array.h:44` | `malloc(cap*esz)` | 数组数据区 |
 | `tphp_array.h:69` | `realloc(...)` | 数组扩容 |
 | `tphp_callable.h:28` | `malloc(...)` | 闭包环境块 `TphpEnvBlock` |
+| `prelude.h:141` | `calloc(1, sizeof(TphpThreadState))` | 线程状态（`TPHP_TLS_PTHREAD` 路径按线程懒建；`TPHP_NO_TLS` 变体下消失，与 §2.3 同源） |
 
 另有 `tphp_string.h` 堆串 slot 释放、各处 `free` —— **释放点必须与分配宏同源**，否则自定义池无法配对（§2.1）。
 
@@ -55,15 +62,17 @@
 
 panic 家族三处均固定 `fprintf(stderr) + exit(1)`，**均不可注入**；裸机/RTOS 下 `exit` 无处可退：
 
-- `tphp_panic`（`tphp_string.h:34`）：C 字符串消息版，`"panic: %s\n"` + `exit(1)`。
+- `tphp_panic`（`tphp_string.h:39`，注释自 34 行起）：C 字符串消息版，`"panic: %s\n"` + `exit(1)`。
 - `tphp_panic_str`（`tphp_builtin.h:303`）：String 消息版，先 `fflush(stdout)` 保证输出落盘顺序，再打印、放掉持有、`exit(1)`。
 - `tphp_err_uncaught`（`tphp_builtin.h:309`）：顶层未处理错误，直接委托 `tphp_panic_str`（规范 15 章：输出格式暂定）。
 - 统计链：Gen 在 main 注入 `atexit(tphp_mem_report)`（`--mem-stats` 报告 `leaks=N`）与 `atexit(tphp_env_free_all)`（闭包环境回收）——`exit(1)` 路径同样触发。freestanding 下该链随 `atexit` 一起消失，需由 panic handler 兜底。
 
 ### 1.4 线程 / TLS / 原子（prelude.h）
 
-- `TPHP_TLS` 三分支（prelude.h:26-30）：MSVC `__declspec(thread)` / Win32 `__thread` / POSIX 走 `TPHP_TLS_PTHREAD`（**tcc 的 ELF 目标不支持 `__thread`**，改 `pthread_key`，见文件末尾 `tphp_tls_state`）。
-- `tphp_atomic_add32`（prelude.h:71-97）多分支：GCC 内建原子 → pthread 互斥（tcc ELF）→ **非原子兜底**（exotic 编译器；RC 统计近似，注释明示"丢更新 → 提前 free → use-after-free"风险，仅限单线程兜底成立）。
+- `TPHP_TLS` 三分支（prelude.h:25-33）：MSVC `__declspec(thread)` / Win32 `__thread` / POSIX 走 `TPHP_TLS_PTHREAD`（**tcc 的 ELF 目标不支持 `__thread`**，改 `pthread_key`，见文件末尾 `tphp_tls_state`）。
+- 原子计数**两组同构三分支**（均含非原子兜底）：
+  - `tphp_atomic_add64`（prelude.h:41-58）：内存统计计数器（`__atomic` / 内联 `lock addq` / 朴素 `+=` 兜底）——仅影响统计近似。
+  - `tphp_atomic_add32`（prelude.h:70-99）：**RC 引用计数**（返回旧值）。GCC 内建原子 → pthread 互斥（tcc ELF）→ **非原子兜底**（exotic 编译器；RC 统计近似，注释明示"丢更新 → 提前 free → use-after-free"风险，仅限单线程兜底成立）。
 - 并发现状：Http 库（civetweb 工作线程）并发执行 TPHP 代码——线程设施是**按需启用**的，单线程目标可整体关闭（§2.3 的依据）。
 - lib 层：`lib/Os/c.tp` 等通过 extern 直连 libc（18 章机制）；RTOS 集成时按平台替换或裁剪对应 lib 模块。
 
@@ -87,36 +96,39 @@ panic 家族三处均固定 `fprintf(stderr) + exit(1)`，**均不可注入**；
 
 ### 2.1 分配器注入 `TPHP_ALLOC / TPHP_REALLOC / TPHP_FREE`
 
-**现状**：§1.2 的 8 处分配 + 各释放点直呼 `malloc/calloc/realloc/free`。
+**现状**：§1.2 的 9 处分配 + 各释放点直呼 `malloc/calloc/realloc/free`。
 
 **改造**：
 
 1. prelude.h 顶部加默认定义（编译器/宿主可 `-D` 覆盖）：
 
 ```c
+#include <stdlib.h>    /* 无论是否覆盖 TPHP_ALLOC 都要引入：exit/atexit 等仍依赖 */
 #ifndef TPHP_ALLOC
-#include <stdlib.h>
 #define TPHP_ALLOC(n)        calloc(1, (n))   /* 保持"零初始化"语义不变 */
 #define TPHP_REALLOC(p, n)   realloc((p), (n))
 #define TPHP_FREE(p)         free((p))
 #endif
 ```
 
-2. §1.2 全部 8 处分配点与全部对应释放点改走宏。注意：
+2. §1.2 全部 9 处分配点与全部对应释放点改走宏。注意：
    - `tphp_object.h:260` 的 `TphpCAllocHead` 头记录了块大小，自定义池需尊重它（或提供 `TPHP_USABLE_SIZE` 钩子）；文档写明。
    - 不提供 `realloc` 的池（如简单 bump allocator）在宏包装层实现搬移语义，`TPHP_REALLOC(p, 0)` 的 free 语义要与其对齐。
    - `TPHP_ALLOC` 保持 `calloc` 的**零初始化契约**：runtime 依赖"分配即零值"（对象头、数组、SSO 判定 `data=NULL`），池实现必须清零——这是容易踩的坑，写进接口注释。
 
 **验收（DoD）**：
-- [ ] tcc / gcc / clang 三编译器全量 158 用例不变（含 `--mem-stats` 全绿）。
-- [ ] 新增注入轨道：`-DTPHP_ALLOC=...` 指向测试用计数池，全量用例通过且分配/释放计数配平。
-- [ ] 文档：`memory.md` 增补分配器注入一节。
+- [x] tcc / gcc / clang 三编译器全量用例不变（当前 158；含 `--mem-stats` 全绿）。
+      实测：tcc 158/158；gcc/clang 失败集合 ⊆ 已知环境清单（stash 对照证明与本改造无关，
+      清单见 `tests/embedded.php` D 轨道注释）。
+- [x] 新增注入轨道：计数池经 `-include` 前置注入（`tests/embedded/alloc_pool.h`），
+      用例通过且 `alloc>0` + `leaks=0` 配平（`php tests/embedded.php` A 轨道）。
+- [x] 文档：`memory.md`「宿主注入（嵌入式适配，M1）」一节。
 
 **工作量**：0.5–1 天。
 
 ### 2.2 panic 注入 `TPHP_PANIC_HANDLER`
 
-**现状**：panic 家族三处均固定 `fprintf + exit(1)`——`tphp_panic`（`tphp_string.h:34`）、`tphp_panic_str`（`tphp_builtin.h:303`，含 `fflush(stdout)` 输出保序）、`tphp_err_uncaught`（`tphp_builtin.h:309`，委托 panic_str）。
+**现状**：panic 家族三处均固定 `fprintf + exit(1)`——`tphp_panic`（`tphp_string.h:39`，函数体含 `panic: %s` 注释自 34 行起）、`tphp_panic_str`（`tphp_builtin.h:303`，含 `fflush(stdout)` 输出保序）、`tphp_err_uncaught`（`tphp_builtin.h:309`，委托 panic_str）。
 
 **改造**：
 
@@ -125,7 +137,8 @@ panic 家族三处均固定 `fprintf(stderr) + exit(1)`，**均不可注入**；
 void tphp_panic(const char *msg)
 {
 #if defined(TPHP_PANIC_HANDLER)
-    TPHP_PANIC_HANDLER(msg);           /* 宿主接管：不返回（重启/记日志/喂狗） */
+    TPHP_PANIC_HANDLER(msg);           /* 宿主接管：记日志/复位/喂狗 */
+    for (;;) { }                       /* 兜底死循环：handler 违约返回时防 UB（noreturn 语义） */
 #else
     fprintf(stderr, "panic: %s\n", msg);
     exit(1);                            /* 嵌入式下该路径不可用 → 必须注入 */
@@ -135,11 +148,15 @@ void tphp_panic(const char *msg)
 
 - 注入模式下 `tphp_panic` 与 `tphp_panic_str` 均改走 handler；`atexit(tphp_mem_report)` 统计链不再经由 `exit` 触发，宿主如需统计改在 handler 内调用 `tphp_mem_report()`（导出说明写清）。
 - `tphp_panic_str` 同款处理（String 消息版 panic 也走 handler；`tphp_err_uncaught` 委托 panic_str 自动覆盖）。
+- **handler 不得返回是硬约定**（返回即进兜底死循环——喂狗/复位必须在 handler 内完成）。
 
 **验收（DoD）**：
-- [ ] 默认行为逐字节不变（含 panic 文案 `panic: <msg>`、退出码 1）。
-- [ ] 注入 handler 的测试用例：panic 后宿主状态正确（新增 `expect-panic-hook` 测试轨道或 C 侧单测）。
-- [ ] 规范 15 章补一句"宿主环境可经 `TPHP_PANIC_HANDLER` 接管 panic"。
+- [x] 默认行为逐字节不变（含 panic 文案 `panic: <msg>`、退出码 1）——tcc/gcc/clang
+      全量回归（panic 用例均过）。
+- [x] 注入 handler 的测试用例：`tests/embedded.php` B 轨道双路径覆盖
+      （`06_panic_error` → `tphp_panic_str`、`05_panic_range_max` → `tphp_panic`），
+      断言 handler 标记 + 退出码 42。
+- [x] 规范 15 章已补"宿主环境可经 `TPHP_PANIC_HANDLER` 接管 panic"。
 
 **工作量**：0.5 天。
 
@@ -149,14 +166,16 @@ void tphp_panic(const char *msg)
 
 **改造**：
 
-1. 定义 `TPHP_NO_TLS` 时：错误通道、递归深度等 TLS 状态退化为普通全局变量；`tphp_atomic_add32` 走朴素 `*p += v`（单线程下正确，且不再需要 pthread）。
-2. 该变体**不引入 `pthread.h`**，产物可无 pthread 链接——这是 RTOS/裸机工具链的硬要求。
-3. 编译器侧配套：`Cc` 支持目标级注入 `-DTPHP_NO_TLS`（与 `--cflag` 透传并存；文档写明"多线程 Http 库不可用于该变体"）。
+1. 定义 `TPHP_NO_TLS` 时：错误通道、递归深度等 TLS 状态退化为普通全局变量（`prelude.h:141` 的 `TphpThreadState` 分配随之消失）；`tphp_atomic_add32` 走朴素 `*p += v`（不再需要 pthread）。
+2. 该变体**不引入 `pthread.h`**，产物可无 pthread 链接——这是 RTOS/裸机工具链的硬要求（newlib 默认无 pthread，故对档二同为刚需）。
+3. **正确性前提：宿主保证 runtime「单进入」**——单线程程序天然成立；多任务 RTOS 下宿主侧串行化（§3.2）后同样成立。非单进入场景禁用本变体（RC 计数丢更新 → use-after-free）。
+4. 编译器侧配套：`Cc` 支持目标级注入 `-DTPHP_NO_TLS`（与 `--cflag` 透传并存；文档写明"多线程 Http 库不可用于该变体"）。
 
 **验收（DoD）**：
-- [ ] 单线程变体全量用例通过（普通 Linux + 交叉 arm64）。
-- [ ] 多线程路径（Http 相关用例）回归不受影响。
-- [ ] `doc/guide/memory.md` 注明：非原子兜底仅限 `TPHP_NO_TLS`（原"exotic 编译器"口径收敛）。
+- [x] 单线程变体全量用例通过（普通 Linux + 交叉 arm64）——`tests/embedded.php` C 轨道
+      （`TPHP_TEST_CFLAGS=-DTPHP_NO_TLS` 经 run.php/cross.php 环境注入）。
+- [x] 多线程路径（Http 相关用例）回归不受影响（默认变体 tcc 全量 158 绿）。
+- [x] `doc/guide/memory.md` 已注明：非原子兜底口径收敛为仅限 `TPHP_NO_TLS`。
 
 **工作量**：0.5–1 天。
 
@@ -164,10 +183,10 @@ void tphp_panic(const char *msg)
 
 | 项 | 交付物 | 工作量 |
 | ---- | ---- | ---- |
-| 2.1 | 分配宏 + 8 分配点/全部释放点收敛 + 注入测试轨道 | 0.5–1 天 |
+| 2.1 | 分配宏 + 9 分配点/全部释放点收敛 + 注入测试轨道 | 0.5–1 天 |
 | 2.2 | panic 宏 + 文档 | 0.5 天 |
 | 2.3 | `TPHP_NO_TLS` 单线程变体 + Cc 配套 | 0.5–1 天 |
-| 合计 | runtime freestanding-friendly | **约 2–3 天** |
+| 合计 | runtime freestanding-friendly；**档二（newlib RTOS）即可起步** | **约 2–3 天** |
 
 ---
 
@@ -190,19 +209,22 @@ void tphp_panic(const char *msg)
 
 | 事项 | 约定 |
 | ---- | ---- |
-| 堆 | FreeRTOS `heap_4` 或 newlib arena 接入 `TPHP_ALLOC/TPHP_FREE`；池大小按 `--mem-stats` 实测峰值 × 余量 |
-| 任务 | TinyPHP 代码运行在单任务上下文；如多任务调用，需宿主侧串行化（runtime 未做多核 RTOS 声明） |
-| panic | `TPHP_PANIC_HANDLER` 内记日志 → 复位/喂狗；**不得返回** |
+| 堆 | FreeRTOS `heap_4` 或 newlib arena 接入 `TPHP_ALLOC/TPHP_FREE`（注入宏经宿主编译旗标 `-D` 传递）；池大小按 `--mem-stats` 实测峰值 × 余量 |
+| 任务 | TinyPHP 代码运行在单任务上下文；如多任务调用，需宿主侧串行化（runtime 未做多核 RTOS 声明；`TPHP_NO_TLS` 的「单进入」前提见 §2.3） |
+| 输出 | newlib `printf` 需 retarget（实现 `_write` 钩子 → UART/日志）；panic 输出同路 |
+| panic | `TPHP_PANIC_HANDLER` 内记日志 → 复位/喂狗；**不得返回**（违约返回进兜底死循环，§2.2） |
 | 栈 | 任务栈深度按 `--mem-stats` 递归深度上限与最大局部占用评估；递归上限字段已有 per-thread 跟踪 |
 | 交付形态 | A：`--no-main` 只出 C，宿主 `tp_main()` 拉起；B：`-shared` + `#[export]` 出 `.a/.o` 供固件链接（现有能力，规范 18 章） |
-| 工具链 | `arm-none-eabi-gcc`；链接脚本/启动代码由宿主工程提供 |
+| 工具链 | `arm-none-eabi-gcc`（newlib）；链接脚本/启动代码由宿主工程提供 |
 
 **工作量**：2–3 天（含一个 FreeRTOS 参考工程）。
 
 ### 3.3 QEMU 冒烟进 CI
 
 - `tests/embedded/`：最小用例集（hello、panic-hook、分配器注入计数）。
-- CI 增轨道：`qemu-system-arm` 跑 FreeRTOS POSIX 移植或 armvirt；产物只验可运行 + 输出匹配，不追求外设覆盖。
+- CI 轨道分两层：
+  - **本机进程级**（无 qemu）：FreeRTOS POSIX 移植直接在 CI 宿主跑参考工程——最快反馈。
+  - **qemu 系统级**：`qemu-system-arm` + armvirt/最小 boot 跑 freestanding 产物（FreeRTOS 需其 qemu board 移植）；产物只验可运行 + 输出匹配，不追求外设覆盖。
 - 矩阵扩展现有 `test.yml`：`embedded-qemu` 独立 job，失败不阻塞主矩阵（初期标记 allow-fail，稳定后转门禁）。
 
 **工作量**：2–3 天。
@@ -215,6 +237,7 @@ void tphp_panic(const char *msg)
 ### 3.5 M2 汇总
 
 交付：freestanding 头 + Gen freestanding 目标 + FreeRTOS 参考工程 + QEMU CI 轨道 + 体积 baseline。**约 1.5–2 周**。
+定位：**档二的去 libc/体积增强**（无 newlib 工具链、启动时间与 flash 优化）与档三前置——档二首个可用版本不依赖本阶段（见 §0）。
 
 ---
 
@@ -237,10 +260,11 @@ void tphp_panic(const char *msg)
 
 | 轨道 | 内容 | 阶段 |
 | ---- | ---- | ---- |
-| 现有 158 用例 | 三宏默认值下全绿（回归基线） | M1 |
-| 分配器注入轨道 | 计数池 + 配平断言 | M1 |
-| panic-hook 轨道 | 注入 handler 的宿主测试 | M1 |
-| 单线程变体轨道 | `TPHP_NO_TLS` 全量回归 | M1 |
+| 现有用例 | 三宏默认值下全绿（回归基线，当前 158） | M1 ✅ |
+| 分配器注入轨道 | 计数池 + 配平断言（`embedded.php` A） | M1 ✅ |
+| panic-hook 轨道 | 注入 handler 的宿主测试，双 panic 路径（`embedded.php` B） | M1 ✅ |
+| 单线程变体轨道 | `TPHP_NO_TLS` 全量 + 交叉（`embedded.php` C） | M1 ✅ |
+| 三编译器轨道 | gcc / clang 全量，失败 ⊆ 已知环境清单（`embedded.php` D） | M1 ✅ |
 | embedded-qemu | freestanding 最小集冒烟 | M2 |
 | 体积跟踪 | baseline 随版本记录 | M2 起持续 |
 
@@ -250,8 +274,8 @@ void tphp_panic(const char *msg)
 
 | 里程碑 | 内容 | 工作量 | 完成定义（DoD） |
 | ---- | ---- | ---- | ---- |
-| M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档 |
-| M2 | freestanding 变体 + FreeRTOS 参考工程 + QEMU CI | 1.5–2 周 | QEMU 冒烟绿 + 体积 baseline 建立 |
+| M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** |
+| M2 | freestanding 变体 + FreeRTOS 参考工程 + QEMU CI | 1.5–2 周 | QEMU 冒烟绿 + 体积 baseline 建立（档二增强 / 档三前置） |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）

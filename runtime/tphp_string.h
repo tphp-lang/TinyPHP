@@ -33,11 +33,17 @@ typedef struct {
 
 static void tphp_panic(const char *msg)
 {
+#if defined(TPHP_PANIC_HANDLER)
+    /* 宿主接管（M1，doc/ops/embedded.md §2.2）：记日志/复位/喂狗，不得返回 */
+    TPHP_PANIC_HANDLER(msg);
+    for (;;) { } /* 兜底死循环：handler 违约返回时防 UB */
+#else
     /* 统一 panic 风格（规范 15 章：panic: <msg> + exit(1)，与 tphp_err_uncaught 一致）。
      * exit 会执行 main 注入的 atexit(tphp_mem_report)——panic 路径同样打印
      * --mem-stats 统计（且晚于 atexit(tphp_env_free_all)，计数含环境回收）。 */
     fprintf(stderr, "panic: %s\n", msg);
     exit(1);
+#endif
 }
 
 /* ------------------------------------------------- 内存统计（--mem-stats） */
@@ -75,7 +81,7 @@ static void tphp_str_unref(String s)
     if (tphp_atomic_add32(rc, -1) != 1) {
         return; /* 旧值≠1 → 减完仍 >0，有人持有 */
     }
-    free((char *)rc);
+    TPHP_FREE((char *)rc);
     tphp_atomic_add64(&tphp_mem_str_frees, 1);
 }
 
@@ -133,7 +139,7 @@ static String tphp_str_alloc(int32_t length)
         s.u.local[length] = '\0';
         return s;
     }
-    char *p = (char *)malloc((size_t)TPHP_STR_HDR + (size_t)length + 1u);
+    char *p = (char *)TPHP_ALLOC((size_t)TPHP_STR_HDR + (size_t)length + 1u);
     if (!p) {
         tphp_panic("out of memory");
     }

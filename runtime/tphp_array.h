@@ -31,7 +31,7 @@ static void tphp_arr_unref(Array *a);
 
 static Array *tphp_arr_new(int32_t element_size, int32_t capacity, int32_t elem_flags)
 {
-    Array *a = (Array *)malloc(sizeof(Array));
+    Array *a = (Array *)TPHP_ALLOC(sizeof(Array));
     if (!a) {
         tphp_panic("out of memory");
     }
@@ -41,7 +41,7 @@ static Array *tphp_arr_new(int32_t element_size, int32_t capacity, int32_t elem_
     a->element_size = element_size;
     a->elem_flags = elem_flags;
     a->frozen = 0;
-    a->data = malloc((size_t)a->capacity * (size_t)element_size);
+    a->data = TPHP_ALLOC((size_t)a->capacity * (size_t)a->element_size);
     if (!a->data) {
         tphp_panic("out of memory");
     }
@@ -66,7 +66,7 @@ static Array *tphp_arr_grow(Array *a, int32_t needed)
     if (cap < needed) {
         cap = needed;
     }
-    void *d = realloc(a->data, (size_t)cap * (size_t)a->element_size);
+    void *d = TPHP_REALLOC(a->data, (size_t)cap * (size_t)a->element_size);
     if (!d) {
         tphp_panic("out of memory");
     }
@@ -351,8 +351,8 @@ static void tphp_arr_unref(Array *a)
                 tphp_str_unref(items[i]);
             }
         }
-        free(a->data);
-        free(a);
+        TPHP_FREE(a->data);
+        TPHP_FREE(a);
         tphp_mem_track_array(-1);
     }
 }

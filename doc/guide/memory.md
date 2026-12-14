@@ -95,3 +95,22 @@ civetweb 工作线程并发执行 TPHP 代码时，runtime 的并发安全边界
   gcc-clang `__atomic`；其余编译器后备非原子，并发下统计近似）
 - **仍需调用方自律**：静态成员 / 引用捕获变量的并发写是数据竞争（无锁原语，
   见 `doc/modules/Http.md` 限制）；引用循环需 `weak<T>`（本节「已知例外」）
+
+### 宿主注入（嵌入式适配，M1）
+
+三个编译期注入点（默认值 = 现行为逐字节不变；详见 `doc/ops/embedded.md` §2）：
+
+- **分配器 `TPHP_ALLOC / TPHP_REALLOC / TPHP_FREE`**：宿主编译时 `-D` 覆盖即可把
+  全部堆分配（9 处分配点 + 全部释放点）接入自定义池（FreeRTOS `heap_4`、静态池等）。
+  池必须遵守两条契约：`TPHP_ALLOC` 保持 **calloc 零初始化**（runtime 依赖分配即
+  零值）；**释放必须与分配同源**（配对否则自定义池错乱）。注入轨道
+  `php tests/embedded.php` 用计数池验证覆盖与配平。
+- **panic 接管 `TPHP_PANIC_HANDLER`**：宿主接管 panic（记日志/复位/喂狗），
+  **不得返回**（违约返回进兜底死循环）；`tphp_panic`（C 串）与 `tphp_panic_str`
+  （String）双路径均走 handler，`--mem-stats` 统计链不再经 `exit` 触发、
+  需要时在 handler 内调用 `tphp_mem_report()`。
+- **单进入变体 `TPHP_NO_TLS`**：TLS 状态退化为普通全局、不引入 pthread（RTOS
+  工具链无 pthread 的硬要求）。正确性前提是**宿主保证 runtime 单进入**——
+  单线程天然成立，多任务 RTOS 侧串行化后同样成立；非单进入场景禁用
+  （RC 计数丢更新 → use-after-free）。该变体下 RC 计数走非原子兜底——
+  **非原子兜底口径收敛为仅限 `TPHP_NO_TLS`**（并发多线程宿主不得使用）。

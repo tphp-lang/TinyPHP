@@ -30,8 +30,21 @@ foreach ($targets as $name => $t) {
     $out = $root . '/build/' . $t['expect'];
     $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
         . ' ' . escapeshellarg($root . '/tests/cases/01_syntax.tp')
-        . ' -os ' . $t['os'] . ' -arch ' . $t['arch']
-        . ' -o ' . escapeshellarg($out) . ' 2>&1';
+        . ' -os ' . $t['os'] . ' -arch ' . $t['arch'];
+    // 环境注入的编译轨道（同 run.php：TPHP_TEST_CFLAGS / TPHP_TEST_CC 透传）
+    $ccEnv = getenv('TPHP_TEST_CC');
+    if ($ccEnv !== false && $ccEnv !== '') {
+        $cmd .= ' --cc ' . escapeshellarg($ccEnv);
+    }
+    $cflagsEnv = getenv('TPHP_TEST_CFLAGS');
+    if ($cflagsEnv !== false && trim($cflagsEnv) !== '') {
+        foreach (preg_split('/\s+/', trim($cflagsEnv)) as $flag) {
+            if ($flag !== '') {
+                $cmd .= ' --cflag ' . escapeshellarg($flag);
+            }
+        }
+    }
+    $cmd .= ' -o ' . escapeshellarg($out) . ' 2>&1';
     shell_exec($cmd);
 
     if (!is_file($out)) {
