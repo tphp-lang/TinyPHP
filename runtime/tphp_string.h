@@ -599,4 +599,153 @@ static bool tphp_str_contains(String hay, String needle){
     return false;
 }
 
+/* ------------------------------------------------------------------
+ * 预定义路径常量的运行期取值（规范 07 章）
+ *
+ * 编译产物不再绑定编译机路径：
+ *   TPHP_USE  → 可执行文件所在目录（部署根视角），获取失败回退编译期入口目录
+ *   TPHP_ROOT → 环境变量 TPHP，未设置回退编译期安装根
+ *   TPHP_LIB  → TPHP_ROOT + PATH_SEP + "lib"（与 PATH_SEP 同一目标平台分隔符），
+ *               TPHP_ROOT 回退时整体回退编译期字面量
+ *
+ * 实现约束：静态缓冲 + tphp_str_lit 包装（is_lit 永不释放、零堆分配），
+ * 不参与 mem-stats 泄漏统计；首次调用由 main 在主线程预热，工作线程只读缓存。
+ * ------------------------------------------------------------------ */
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
+#include <unistd.h>
+#endif
+
+static String tphp_path_cache(String compiled, int32_t n, char *buf)
+{
+    if (n <= 0) {
+        return compiled;
+    }
+    /* 截去最后一段文件名 → 所在目录（兼容 / 与 \ 分隔符；根目录保留分隔符） */
+    char *last = NULL;
+    for (char *p = buf; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') {
+            last = p;
+        }
+    }
+    if (last == NULL) {
+        return compiled;
+    }
+    if (last == buf) {
+        last[1] = '\0';
+    } else {
+        *last = '\0';
+    }
+    return tphp_str_lit(buf, (int32_t)strlen(buf));
+}
+
+/** TPHP_USE：exe 所在目录优先，失败回退编译期入口目录。 */
+static String tphp_use_dir(String compiled)
+{
+    static char buf[1024];
+    static String cached;
+    static int ready = 0;
+    if (ready) {
+        return cached;
+    }
+    int32_t n = 0;
+#if defined(_WIN32)
+    {
+        DWORD len = GetModuleFileNameA(NULL, buf, (DWORD)sizeof(buf));
+        if (len > 0 && len < (DWORD)sizeof(buf)) {
+            n = (int32_t)len;
+        }
+    }
+#elif defined(__APPLE__)
+    {
+        uint32_t size = (uint32_t)sizeof(buf);
+        if (_NSGetExecutablePath(buf, &size) == 0) {
+            n = (int32_t)strlen(buf);
+        }
+    }
+#else
+    {
+        ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+        if (len > 0) {
+            buf[len] = '\0';
+            n = (int32_t)len;
+        }
+    }
+#endif
+    cached = tphp_path_cache(compiled, n, buf);
+    ready = 1;
+    return cached;
+}
+
+/** TPHP_ROOT：环境变量 TPHP 优先，未设置回退编译期安装根。 */
+static String tphp_root_dir(String compiled)
+{
+    static char buf[1024];
+    static String cached;
+    static int ready = 0;
+    if (ready) {
+        return cached;
+    }
+    const char *env = getenv("TPHP");
+    int32_t n = 0;
+    if (env != NULL && env[0] != '\0') {
+        size_t len = strlen(env);
+        if (len < sizeof(buf)) {
+            memcpy(buf, env, len + 1);
+            n = (int32_t)len;
+        }
+    }
+    if (n > 0) {
+        cached = tphp_str_lit(buf, n);
+    } else {
+        cached = compiled;
+    }
+    ready = 1;
+    return cached;
+}
+
+/** TPHP_LIB：TPHP_ROOT（运行期语义）+ PATH_SEP + "lib"；TPHP_ROOT 回退时整体回退编译期字面量。 */
+static String tphp_lib_dir(String compiled)
+{
+    static char buf[1024 + 8];
+    static String cached;
+    static int ready = 0;
+    if (ready) {
+        return cached;
+    }
+    const char *env = getenv("TPHP");
+    int32_t n = 0;
+    if (env != NULL && env[0] != '\0') {
+        size_t len = strlen(env);
+        if (len < 1024) {
+            memcpy(buf, env, len + 1);
+#if defined(_WIN32)
+            if (env[len - 1] != '\\') {
+                buf[len] = '\\';
+                buf[len + 1] = '\0';
+                len++;
+            }
+#else
+            if (env[len - 1] != '/') {
+                buf[len] = '/';
+                buf[len + 1] = '\0';
+                len++;
+            }
+#endif
+            memcpy(buf + len, "lib", 4);
+            n = (int32_t)(len + 3);
+            cached = tphp_str_lit(buf, n);
+        }
+    }
+    if (n <= 0) {
+        cached = compiled;
+    }
+    ready = 1;
+    return cached;
+}
+
 #endif /* TPHP_STRING_H */

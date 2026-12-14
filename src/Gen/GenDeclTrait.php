@@ -164,6 +164,21 @@ trait GenDeclTrait
             if ($collectArray(Names::constMacro($const->name), Names::mangle($const->name), $const)) {
                 continue;
             }
+            // 运行期语义的预定义路径常量（规范 07 章）：编译期字面量作回退参数，
+            // 引用点经运行时函数求值（详见 runtime tphp_use_dir / tphp_root_dir / tphp_lib_dir）
+            if (in_array($const->name, ['TPHP_USE', 'TPHP_ROOT', 'TPHP_LIB'], true)
+                && $const->value instanceof \Tphp\Ast\expr\StrLit) {
+                $this->w('#define ' . Names::constMacro($const->name) . '_COMPILED '
+                    . $this->genExpr($const->value));
+                $fn = match ($const->name) {
+                    'TPHP_USE' => 'tphp_use_dir',
+                    'TPHP_ROOT' => 'tphp_root_dir',
+                    default => 'tphp_lib_dir',
+                };
+                $this->w('#define ' . Names::constMacro($const->name) . ' '
+                    . $fn . '(' . Names::constMacro($const->name) . '_COMPILED)');
+                continue;
+            }
             $this->w('#define ' . Names::constMacro($const->name) . ' '
                 . ($const->value !== null ? $this->genExpr($const->value) : $this->zeroValue($const->type)));
         }
@@ -1215,6 +1230,12 @@ trait GenDeclTrait
         }
         $this->w('int main(void)');
         $this->w('{');
+        // 运行期路径常量（TPHP_USE/TPHP_ROOT/TPHP_LIB）主线程预热：Http 工作线程只读缓存
+        foreach (['TPHP_USE', 'TPHP_ROOT', 'TPHP_LIB'] as $pathConst) {
+            if (isset($this->table->consts[$pathConst])) {
+                $this->w('    (void)' . Names::constMacro($pathConst) . ';');
+            }
+        }
         // 闭包环境/引用盒子的回收必须先于内存统计（析构会递减捕获的堆引用）
         $this->w('    atexit(tphp_env_free_all);');
         if ($this->hasArrayConsts) {

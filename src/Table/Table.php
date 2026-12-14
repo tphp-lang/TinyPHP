@@ -127,9 +127,9 @@ final class Table
             Type::I_STRING,
             new \Tphp\Ast\expr\StrLit(\TPHP_VERSION),
         );
-        // 路径常量：按编译机原生写法显示——POSIX 为 /、Windows 为 \ 与盘符
-        // （Paths::root() 内部为 / 风格，仅显示值转原生；编译器内部路径处理不受影响。
-        //  这些是「编译时环境」的事实路径，保持宿主分隔符；运行期分隔符见 PATH_SEP）
+        // 路径常量：编译期取宿主真实值（Gen 会为 TPHP_USE/TPHP_ROOT/TPHP_LIB 生成
+        // 运行期取值包装——exe 所在目录 / 环境变量 TPHP，编译期字面量仅作回退，
+        // 详见 runtime tphp_string.h 与规范 07 章）；显示按宿主原生写法
         $hostSep = DIRECTORY_SEPARATOR;
         $root = str_replace('/', $hostSep, \Tphp\Install\Paths::root());
         $use = str_replace('/', $hostSep, $this->useDir !== '' ? $this->useDir : (getcwd() ?: '.'));

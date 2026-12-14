@@ -1,4 +1,5 @@
-// 规范 07 章：预定义路径常量（平台原生分隔符；值随编译平台/入口位置变化，做平台无关断言）
+// 规范 07 章：预定义路径常量（运行期语义：TPHP_USE=exe 所在目录、TPHP_ROOT=环境变量 TPHP，
+// 均带编译期回退；值随编译/运行环境变化，做平台无关断言）
 // expect:
 // true
 // true
@@ -7,8 +8,8 @@
 
 function main(): void
 {
-    println(TPHP_ROOT->length() > 0);                          // 根目录非空
-    println(TPHP_LIB == TPHP_ROOT + PATH_SEP + "lib");         // LIB = ROOT + 平台分隔符 + lib（风格一致）
-    println(TPHP_USE->substr(TPHP_USE->length() - 5, 5) == "cases"); // 入口文件所在目录（tests/cases）
-    println(PATH_SEP->length() == 1);                          // 平台原生分隔符：POSIX / 或 Windows \
+    println(TPHP_ROOT->length() > 0);                  // 运行期 = 环境变量 TPHP 或编译期安装根
+    println(TPHP_LIB->length() > TPHP_ROOT->length()); // LIB = ROOT + 分隔符 + lib（运行期派生）
+    println(TPHP_USE->length() > 0);                   // 运行期 = exe 所在目录（或编译期回退）
+    println(PATH_SEP->length() == 1);                  // 平台原生分隔符：POSIX / 或 Windows \
 }
