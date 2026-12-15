@@ -1,7 +1,7 @@
 // 规范 18 章 §4：#if 编译器名条件（tcc/gcc/clang 经 #elseif 链互斥门控附加 .c 源）、
 // 指令行行尾 ; 可选（不污染 flag 词）、{TPHP_USE} 占位符替换为入口文件所在目录
 // expect:
-// MODE=TCC
+// MODE={CC}
 // AUX=7
 
 #if tcc {

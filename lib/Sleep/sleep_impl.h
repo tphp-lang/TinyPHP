@@ -9,10 +9,17 @@
 #define SLEEP_IMPL_H
 
 #if defined(_WIN32)
+/* windows.h 已可见时其 winbase.h 已声明 Sleep（dllimport + DWORD）——
+ * 跳过重复声明避免 dllimport 冲突警告（DWORD == unsigned long，等价；
+ * 未可见时保留手工声明，仍免把 windows.h 拉进编译） */
 #if defined(_WIN64)
+#if !defined(_WINDOWS_)
 void Sleep(unsigned long ms); /* x64：唯一调用约定，无需 stdcall 标注 */
+#endif
 #else
+#if !defined(_WINDOWS_)
 void __stdcall Sleep(unsigned long ms);
+#endif
 #endif
 static void sleep_ms(long long ms)
 {

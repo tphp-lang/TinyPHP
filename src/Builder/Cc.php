@@ -82,6 +82,13 @@ final class Cc
     private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null): array
     {
         $cmd = [$pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc];
+        if ($pref->cc !== 'tcc') {
+            // GCC 14 把 -Wincompatible-pointer-types 升为 error；生成 C 的两类
+            // 指针形式不合法经设计保证安全（vtable 前缀布局的子类→父类指针复用、
+            // cfun 签名与 libc 原型的 const 差异——18 章 cfun 无 const 修饰且 ABI
+            // 一致），tcc 主线同宽松——gcc/clang 轨道对齐 tcc，不作阻断
+            $cmd[] = '-Wno-incompatible-pointer-types';
+        }
         if ($pref->os === 'freestanding') {
             // M2 §3.1：freestanding 变体——免 libc 头假设（自供内存函数/输出钩子）；
             // arm-none-eabi + rdimon（semihosting）：_write/_exit 直通 QEMU -semihosting 控制台。

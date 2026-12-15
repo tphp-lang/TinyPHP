@@ -148,15 +148,15 @@ report('C NO_TLS 交叉编译', str_contains($out, '0 失败') && !str_contains(
 putenv('TPHP_TEST_CFLAGS'); // 清除
 
 // ---- D：三编译器全量（tcc 为 run.php 默认基线；此处补 gcc / clang） ----
-// 已知环境/用例固有失败白名单——均经 stash 对照验证与 M1 runtime 改动无关：
-//   14_cycle_*        生成 C 在 gcc/clang 下的编译警告（tcc 基线全绿；遗留项）
-//   18_cinterop_qsort gcc 编译失败（环境固有）
-//   18_cinterop_if_cc 用例硬编码期望 TCC——换编译器轨道下必然失败
-//   http_*            Msys2 clang64 的 lld 链接 civetweb 缺 clock_gettime64（环境固有）
+// gcc 已清零（2026-12-15：Cc 对 gcc/clang 加 -Wno-incompatible-pointer-types——
+//   GCC14 将其升为 error，而生成 C 的子类→父类指针与 cfun const 差异经设计保证
+//   安全；sleep_impl.h 加 _WINDOWS_ guard 消 dllimport 警告；if_cc 用例 expect
+//   改 {CC} 占位符随轨道动态化）。
+// clang 仅剩 Msys2 clang64 环境固有：lld 链接 civetweb 缺 clock_gettime64
+//   （ucrt64 时钟 API 与 import lib 不匹配，升级 MSYS2 包可解，非项目代码）。
 $knownFail = [
-    'gcc' => ['14_cycle_inherit_warn', '14_cycle_ok', '18_cinterop_qsort', '18_cinterop_if_cc'],
-    'clang' => ['14_cycle_inherit_warn', '14_cycle_ok', '18_cinterop_qsort', '18_cinterop_if_cc',
-        'http_edge', 'http_ext', 'http_init', 'http_panic_route_late', 'http_route',
+    'gcc' => [],
+    'clang' => ['http_edge', 'http_ext', 'http_init', 'http_panic_route_late', 'http_route',
         'http_server', 'http_stress', 'http_web'],
 ];
 foreach (['gcc', 'clang'] as $cc) {

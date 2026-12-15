@@ -259,11 +259,14 @@ foreach ($cases as $name => $case) {
         $lines = explode("\n", str_replace("\r\n", "\n", $s));
         return implode("\n", array_map(static fn ($l) => rtrim($l), $lines));
     };
-    if ($normalize($actual) === $normalize($case['expected'])) {
+    // {CC} 占位符：当前编译器轨道名（TPHP_TEST_CC env，缺省 tcc）——
+    // 编译器探测用例（18_cinterop_if_cc）的 expect 随轨道动态化
+    $expected = str_replace('{CC}', strtoupper((string) (getenv('TPHP_TEST_CC') ?: 'tcc')), $case['expected']);
+    if ($normalize($actual) === $normalize($expected)) {
         echo "PASS {$name}\n";
         $pass++;
     } else {
-        echo "FAIL {$name}\n--- 期望 ---\n{$case['expected']}--- 实际 ---\n{$actual}\n";
+        echo "FAIL {$name}\n--- 期望 ---\n{$expected}--- 实际 ---\n{$actual}\n";
         $fail++;
     }
 }
