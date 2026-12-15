@@ -1,9 +1,9 @@
 # 嵌入式路线技术清单
 
 > 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）；
-> M2 §3.1 freestanding 变体已落地（2026-12-15）**——hello + 纯计算用例
-> `-os freestanding -arch arm` 经 arm-none-eabi + QEMU vexpress-a9 实测通过；
-> §3.2-3.4（FreeRTOS 约定 / QEMU CI 轨道 / 体积 baseline）按序推进。
+> M2 §3.1 freestanding 变体、§3.2 宿主约定固化、§3.3 QEMU 轨道化（E 轨道 +
+> CI embedded job，allow-fail）、§3.4 体积 baseline 已落地（2026-12-15）**——
+> 余：FreeRTOS 参考工程（§3.2）、CI 转门禁与体积跟踪常态化（§3.3/3.4）。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -242,17 +242,40 @@ void tphp_panic(const char *msg)
 
 ### 3.2 宿主集成约定（FreeRTOS 为例，写进文档供移植复用）
 
+**注入宏速查（M1/M2 已落地接口，宿主编译旗标 `-D` 传递）**：
+
+```c
+/* 堆：接 FreeRTOS heap_4（必须零初始化——M1 分配合同；释放点与分配同源） */
+#define TPHP_ALLOC(n)        pvPortMalloc(n)      /* 调用前 memset 0 或选零初始化 API */
+#define TPHP_REALLOC(p, n)   tphp_host_realloc(p, n)  /* 池不支持时新拷贝（M2 §3.1 记录 4 同款） */
+#define TPHP_FREE(p)         vPortFree(p)
+#define TPHP_HEAP_SIZE       (32 * 1024)          /* 未注入分配器时的静态池上限 */
+
+/* panic：记日志 → 复位/喂狗；不得返回（违约进兜底死循环） */
+#define TPHP_PANIC_HANDLER(msg)  host_panic(msg)
+
+/* 输出：UART retarget（semihosting/_write 之外的宿主底座） */
+#define TPHP_PUTS(fd, p, n)  uart_write((fd), (p), (n))
+
+/* 睡眠：RTOS 时基（默认空实现，M2 §3.1 记录 6） */
+#define TPHP_SLEEP_MS(ms)    vTaskDelay(pdMS_TO_TICKS(ms))
+```
+
 | 事项 | 约定 |
 | ---- | ---- |
 | 堆 | FreeRTOS `heap_4` 或 newlib arena 接入 `TPHP_ALLOC/TPHP_FREE`（注入宏经宿主编译旗标 `-D` 传递）；池大小按 `--mem-stats` 实测峰值 × 余量 |
 | 任务 | TinyPHP 代码运行在单任务上下文；如多任务调用，需宿主侧串行化（runtime 未做多核 RTOS 声明；`TPHP_NO_TLS` 的「单进入」前提见 §2.3） |
-| 输出 | newlib `printf` 需 retarget（实现 `_write` 钩子 → UART/日志）；panic 输出同路 |
+| 输出 | newlib `printf` 需 retarget（实现 `_write` 钩子 → UART/日志）；panic 输出同路；freestanding 变体直接注入 `TPHP_PUTS` |
 | panic | `TPHP_PANIC_HANDLER` 内记日志 → 复位/喂狗；**不得返回**（违约返回进兜底死循环，§2.2） |
 | 栈 | 任务栈深度按 `--mem-stats` 递归深度上限与最大局部占用评估；递归上限字段已有 per-thread 跟踪 |
-| 交付形态 | A：`--no-main` 只出 C，宿主 `tp_main()` 拉起；B：`-shared` + `#[export]` 出 `.a/.o` 供固件链接（现有能力，规范 18 章） |
-| 工具链 | `arm-none-eabi-gcc`（newlib）；链接脚本/启动代码由宿主工程提供 |
+| 交付形态 | A：`--no-main` 只出 C，宿主 `tp_main()` 拉起；B：`-shared` + `#[export]` 出 `.a/.o` 供固件链接（现有能力，规范 18 章）；C：`-os freestanding -arch arm` 整程序 ELF（M2 §3.1，QEMU 冒烟同款） |
+| 工具链 | `arm-none-eabi-gcc`（newlib）；链接脚本/启动代码由宿主工程提供（`-Wl,-Ttext=`/`-T` 按板级 RAM，§3.1 记录 5 的 QEMU 地址坑同理） |
+| 睡眠 | `TPHP_SLEEP_MS` 注入 RTOS 时基；未注入时 sleep 为空操作（不忙等） |
 
-**工作量**：2–3 天（含一个 FreeRTOS 参考工程）。
+**参考工程（FreeRTOS 最小板级工程，跑通 tp_main + 注入四宏）**：待做——
+本节先固化约定与注入示例，工程随 §3.3 QEMU 轨道稳定后一并落地。
+
+**工作量**：文档约定已固化（本节）；参考工程 2–3 天。
 
 ### 3.3 QEMU 冒烟进 CI
 
@@ -264,10 +287,28 @@ void tphp_panic(const char *msg)
 
 **工作量**：2–3 天。
 
-### 3.4 体积预算实测（数据驱动，不拍脑袋）
+### 3.4 体积预算实测（数据驱动，不拍脑袋）✅ baseline 已建（2026-12-15）
 
-- 采集 baseline：最小集（hello）与 Os/Json 子集的 `.text+.rodata+.data` 体积、RSS 峰值；随版本跟踪记录进本文档。
-- 参照系（公开常识数据，仅作量级参照）：Lua 解释器核心百 KB 量级；TinyPHP 为 AOT + RC，体积大概率高于此——flash 预算紧的目标提前掂量，不冒进承诺。
+**实测**（arm-none-eabi-gcc 14.2 / `-ffreestanding -O2`，`arm-none-eabi-size`，
+freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算集即当前全集）：
+
+| 用例 | text | data | bss | 静态占用 dec | 说明 |
+| ---- | ---- | ---- | ---- | ---- | ---- |
+| hello（echo/strval） | 19084 | 1700 | 265328 | 286112 | |
+| calc（递归/数组/循环） | 14780 | 1700 | 265360 | 281840 | |
+
+- **text 15–19KB**：生成代码 + runtime 全 static inline + mini 格式化——对照
+  Lua 解释器核心百 KB 量级，AOT 形态明显更瘦（量级参照，非同条件对比）。
+- **bss ≈ 265KB 被静态池主导**（`TPHP_HEAP_SIZE` 默认 256KB + 全局状态）——
+  flash 预算紧张的目标 `-DTPHP_HEAP_SIZE` 按 `--mem-stats` 实测峰值收缩。
+- **data 1.7KB**（常量/初始化全局）。
+- RSS：guest 侧运行占用 = 映像 + 任务栈（QEMU 宿主进程 RSS 含模拟器开销，
+  对 flash/RAM 预算不具参考性，不记录）。
+- 随版本跟踪：改 runtime/Gen 后重跑 `arm-none-eabi-size` 对照本表。
+
+**原参照系条目**（保留）：Lua 解释器核心百 KB 量级；TinyPHP 为 AOT + RC，
+体积大概率高于此——flash 预算紧的目标提前掂量，不冒进承诺。（实测修正：
+最小集实际低于该参照，但 Os/Json 子集接入后会增长——待 §3.1 子集扩展后补测。）
 
 ### 3.5 M2 汇总
 
@@ -301,8 +342,8 @@ void tphp_panic(const char *msg)
 | 单线程变体轨道 | `TPHP_NO_TLS` 全量 + 交叉（`embedded.php` C） | M1 ✅ |
 | 三编译器轨道 | gcc / clang 全量，失败 ⊆ 已知环境清单（`embedded.php` D） | M1 ✅ |
 | freestanding 本机冒烟 | hello + 纯计算 → arm-none-eabi → QEMU vexpress-a9（§3.1 实测记录） | M2 ✅ |
-| embedded-qemu | 进 `embedded.php` 轨道化 + CI 独立 job（失败不阻塞主矩阵） | M2 待做 |
-| 体积跟踪 | baseline 随版本记录 | M2 起持续 |
+| embedded-qemu | `embedded.php` E 轨道（工具链缺失 SKIP）+ CI `embedded` job（allow-fail，§3.3） | M2 ✅ |
+| 体积跟踪 | baseline 已建（§3.4 实测表）；改 runtime/Gen 后重跑 size 对照 | M2 ✅（常态化待 CI） |
 
 ---
 
@@ -312,7 +353,7 @@ void tphp_panic(const char *msg)
 | ---- | ---- | ---- | ---- |
 | M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
 | M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
-| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | QEMU 冒烟绿 + 体积 baseline 建立（档二增强 / 档三前置） |
+| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/轨道/baseline ✅；余参考工程与 CI 转门禁 |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）

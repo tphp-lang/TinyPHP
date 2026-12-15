@@ -8,6 +8,8 @@ declare(strict_types=1);
  *   B panic 注入钩子（-include panic_hook.h，tphp_panic 与 tphp_panic_str 双路径）
  *   C TPHP_NO_TLS 单线程变体（本机全量 + 交叉编译，经 THP_TEST_CFLAGS 环境注入）
  *   D 三编译器全量（tcc 为默认基线，此处补 gcc / clang，经 TPHP_TEST_CC 注入）
+ *   E freestanding QEMU 冒烟（M2 §3.1/§3.3：arm-none-eabi + qemu-system-arm，
+ *     工具链缺失时 SKIP——宿主未装不误伤）
  *
  * 用法：php tests/embedded.php
  */
@@ -32,6 +34,64 @@ function report(string $name, bool $ok, string $detail = ''): void
         echo "FAIL {$name}\n{$detail}\n";
         $fail++;
     }
+}
+
+/** 环境缺失的轨道：输出 SKIP，不计入 pass/fail。 */
+function reportSkip(string $name, string $why): void
+{
+    echo "SKIP {$name}（{$why}）\n";
+}
+
+/** 宿主是否有某可执行文件（where / command -v）。 */
+function hasBin(string $bin): bool
+{
+    $cmd = (PHP_OS_FAMILY === 'Windows' ? 'where ' : 'command -v ') . $bin . ' 2>&1';
+    $lines = [];
+    $code = 0;
+    exec($cmd, $lines, $code);
+    return $code === 0;
+}
+
+/** 跨平台带超时运行（QEMU 跑飞时不能挂死测试架；Windows 无 timeout 命令）。 @return array{0:string,1:int} [输出, 退出码] */
+function runTimeout(string $cmd, int $sec): array
+{
+    $desc = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $proc = proc_open($cmd, $desc, $pipes);
+    if (!is_resource($proc)) {
+        return ['', -1];
+    }
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $out = '';
+    $deadline = microtime(true) + $sec;
+    $exit = -1;
+    while (true) {
+        $r = [$pipes[1], $pipes[2]];
+        $w = null;
+        $e = null;
+        if (@stream_select($r, $w, $e, 0, 200000) > 0) {
+            foreach ($r as $s) {
+                $out .= (string) stream_get_contents($s);
+            }
+        }
+        $st = proc_get_status($proc);
+        if (!$st['running']) {
+            $exit = $st['exitcode'];
+            break;
+        }
+        if (microtime(true) > $deadline) {
+            proc_terminate($proc, 9);
+            $out .= "\n[timeout {$sec}s]";
+            $exit = 124;
+            break;
+        }
+    }
+    foreach ($pipes as $p) {
+        $out .= (string) stream_get_contents($p);
+        fclose($p);
+    }
+    proc_close($proc);
+    return [$out, $exit];
 }
 
 @mkdir($root . '/build/embedded', 0777, true);
@@ -110,6 +170,41 @@ foreach (['gcc', 'clang'] as $cc) {
     report("D {$cc} 全量（失败⊆已知环境清单）",
         $unexpected === [],
         '意外失败: ' . implode(', ', $unexpected) . "\n" . ($missed !== [] ? '白名单未复现: ' . implode(', ', $missed) . "\n" : '') . $out);
+}
+
+// ---- E：freestanding QEMU 冒烟（M2 §3.1/§3.3）：编译 + QEMU 运行断言输出 ----
+// 工具链（arm-none-eabi-gcc / qemu-system-arm）缺失时 SKIP；QEMU 命令与
+// 板级参数（vexpress-a9 / semihosting）见 embedded.md §3.1 实现记录 5。
+$expectations = [
+    'hello' => ['hello freestanding', '6 * 7 = 42', 'float = 3.5'],
+    'calc' => ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9'],
+];
+if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
+    reportSkip('E freestanding QEMU 冒烟', 'arm-none-eabi-gcc / qemu-system-arm 未安装');
+} else {
+    foreach ($expectations as $name => $expects) {
+        $elf = $root . '/build/embedded/fs_' . $name . '.elf';
+        @unlink($elf);
+        $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
+            . ' ' . escapeshellarg($root . '/tests/embedded/' . $name . '.tp')
+            . ' -os freestanding -arch arm -o ' . escapeshellarg($elf) . ' 2>&1';
+        $out = sh($cmd);
+        if (!is_file($elf)) {
+            report("E qemu {$name}（编译失败）", false, $out);
+            continue;
+        }
+        $qemu = 'qemu-system-arm -M vexpress-a9 -kernel ' . escapeshellarg($elf)
+            . ' -semihosting -nographic -audio none';
+        [$run, $code] = runTimeout($qemu, 30);
+        $missing = [];
+        foreach ($expects as $exp) {
+            if (!str_contains($run, $exp)) {
+                $missing[] = $exp;
+            }
+        }
+        $ok = $missing === [] && $code === 0;
+        report("E qemu {$name}", $ok, "exit={$code} 缺失: " . implode(' | ', $missing) . "\n{$run}");
+    }
 }
 
 echo "\n{$pass} 通过, {$fail} 失败\n";
