@@ -207,5 +207,27 @@ if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
     }
 }
 
+// ---- F：FreeRTOS 参考工程冒烟（M2 §3.2）：build.sh 构建 + QEMU mps2-an385 断言 ----
+// 依赖 build/freertos/Kernel（FreeRTOS-Kernel 浅克隆）+ arm 工具链，缺则 SKIP。
+$freertosExpect = [
+    'hello' => ['hello freestanding', '6 * 7 = 42', 'float = 3.5'],
+    'calc' => ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9'],
+];
+if (PHP_OS_FAMILY === 'Windows' || !hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')
+    || !is_dir($root . '/build/freertos/Kernel/include')) {
+    reportSkip('F FreeRTOS 参考工程', 'POSIX + arm 工具链 + build/freertos/Kernel 缺失');
+} else {
+    foreach ($freertosExpect as $name => $expects) {
+        $out = sh('sh ' . escapeshellarg($root . '/tests/embedded/freertos/build.sh') . ' ' . $name . ' 2>&1');
+        $missing = [];
+        foreach ($expects as $exp) {
+            if (!str_contains($out, $exp)) {
+                $missing[] = $exp;
+            }
+        }
+        report("F freertos {$name}", $missing === [], '缺失: ' . implode(' | ', $missing) . "\n{$out}");
+    }
+}
+
 echo "\n{$pass} 通过, {$fail} 失败\n";
 exit($fail === 0 ? 0 : 1);

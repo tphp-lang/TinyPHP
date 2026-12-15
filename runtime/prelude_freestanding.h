@@ -603,28 +603,20 @@ static void *tphp_fs_realloc(void *p, size_t n)
 #define TPHP_TLS
 #endif
 
-/* ================================================================ 原子（与 prelude.h 同构）
- * 统计计数（64 位）与 RC 引用计数（32 位，返回旧值）。
- * gcc/clang（arm-none-eabi 同为 __GNUC__）：__atomic 内建——32 位整数
- * 原子在 armv7/m3+ 上为内联指令，无需 libatomic。 */
+/* ================================================================ 计数（与 prelude.h 同构，单进入简化）
+ * freestanding 恒 TPHP_NO_TLS（单进入，§2.3）——无并发，统计/RC 计数直接
+ * 朴素增减（prelude.h 非原子兜底同款语义）。不走 __atomic：Cortex-M 等目标
+ * 对 64 位原子无内联（落 libatomic，newlib 工具链不存在——M3 链接实测）。 */
 static inline void tphp_atomic_add64(int64_t *p, long long v)
 {
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
-    __atomic_add_fetch(p, v, __ATOMIC_RELAXED);
-#else
-    *p += v; /* 非原子兜底：单进入变体下无并发 */
-#endif
+    *p += v;
 }
 
 static inline int32_t tphp_atomic_add32(int32_t *p, int32_t v)
 {
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
-    return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL);
-#else
     int32_t old = *p;
-    *p += v; /* 单进入（TPHP_NO_TLS）下无并发，朴素增减成立 */
+    *p += v;
     return old;
-#endif
 }
 
 /* ================================================================ 共享 runtime 头

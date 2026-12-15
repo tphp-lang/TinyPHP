@@ -1,9 +1,10 @@
 # 嵌入式路线技术清单
 
 > 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）；
-> M2 §3.1 freestanding 变体、§3.2 宿主约定固化、§3.3 QEMU 轨道化（E 轨道 +
-> CI embedded job，allow-fail）、§3.4 体积 baseline 已落地（2026-12-15）**——
-> 余：FreeRTOS 参考工程（§3.2）、CI 转门禁与体积跟踪常态化（§3.3/3.4）。
+> M2 §3.1 freestanding 变体、§3.2 宿主约定 + FreeRTOS 参考工程、§3.3 QEMU
+> 轨道化（E/F 轨道 + CI embedded job，allow-fail）、§3.4 体积 baseline
+> 已落地（2026-12-15）**——余：CI 转门禁与体积跟踪常态化（§3.3/3.4）、
+> M2 之后的 QEMU CI 稳定性观察。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -272,10 +273,23 @@ void tphp_panic(const char *msg)
 | 工具链 | `arm-none-eabi-gcc`（newlib）；链接脚本/启动代码由宿主工程提供（`-Wl,-Ttext=`/`-T` 按板级 RAM，§3.1 记录 5 的 QEMU 地址坑同理） |
 | 睡眠 | `TPHP_SLEEP_MS` 注入 RTOS 时基；未注入时 sleep 为空操作（不忙等） |
 
-**参考工程（FreeRTOS 最小板级工程，跑通 tp_main + 注入四宏）**：待做——
-本节先固化约定与注入示例，工程随 §3.3 QEMU 轨道稳定后一并落地。
+**参考工程 ✅ 已落地（2026-12-15）**：`tests/embedded/freertos/`
+（`startup_cm3.s` + `mps2_cm3.ld` + `FreeRTOSConfig.h` + `main.c` +
+`host_hooks.h` + `build.sh`）——mps2-an385（QEMU）跑通**交付形态 A**：
+`--no-main --emit-c` 生成 C 经 `-include host_hooks.h` 注入四宏，FreeRTOS
+任务拉起 `tphp_main()`。实测 hello/calc 两用例 UART 输出全对（heap_4 带头
+分配器覆盖数组 realloc 路径；单进入下 TPHP 任务串行）。
 
-**工作量**：文档约定已固化（本节）；参考工程 2–3 天。
+- 用法：内核按需浅克隆 `git clone --depth 1 https://github.com/FreeRTOS/FreeRTOS-Kernel.git build/freertos/Kernel`
+  （不进仓库）→ `sh tests/embedded/freertos/build.sh [hello|calc]` 一键构建+运行；
+  `embedded.php` F 轨道断言（Kernel/工具链缺失 SKIP，Windows 宿主天然 SKIP）。
+- 踩坑（后续板级移植复用）：① CMSDK UART **CTRL 在 0x08（非 0x10）**，
+  TXEN 不开则 DATA 写被硬件丢弃；STATE.TXFULL=bit1（PL011 才是 bit5）；
+  ② Cortex-M3 无 64 位原子内联、newlib 无 libatomic——freestanding 单进入
+  下计数已改朴素增减（`prelude_freestanding.h`，§2.3 语义）；
+  ③ `-nostartfiles` + 自带向量表（免 newlib crt0 抢 main）。
+
+**工作量**：约定与注入示例已固化（本节）；参考工程已落地（上）。
 
 ### 3.3 QEMU 冒烟进 CI
 
@@ -343,6 +357,7 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 | 三编译器轨道 | gcc / clang 全量，失败 ⊆ 已知环境清单（`embedded.php` D） | M1 ✅ |
 | freestanding 本机冒烟 | hello + 纯计算 → arm-none-eabi → QEMU vexpress-a9（§3.1 实测记录） | M2 ✅ |
 | embedded-qemu | `embedded.php` E 轨道（工具链缺失 SKIP）+ CI `embedded` job（allow-fail，§3.3） | M2 ✅ |
+| FreeRTOS 参考工程 | `tests/embedded/freertos/`（mps2-an385，hello/calc 实测）+ F 轨道断言（§3.2） | M2 ✅ |
 | 体积跟踪 | baseline 已建（§3.4 实测表）；改 runtime/Gen 后重跑 size 对照 | M2 ✅（常态化待 CI） |
 
 ---
@@ -353,7 +368,7 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 | ---- | ---- | ---- | ---- |
 | M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
 | M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
-| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/轨道/baseline ✅；余参考工程与 CI 转门禁 |
+| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline ✅；余 CI 转门禁与体积常态化 |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）
