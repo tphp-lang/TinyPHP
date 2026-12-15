@@ -311,10 +311,18 @@ function main(): void
     println($ents->length() == 3 && $has1 && $has2 ? "listdir-ok" : "listdir-bad");
 
     // ---- chmod / isReadable / isWritable ----
+    // mode 语义两平台不同（chmod 文档：调用方按 TPHP_OS 分支）——
+    // POSIX 128=0o200 只写无读（fopen("rb") 失败 → isReadable=false，
+    // CI 非 root 实测 chmod-bad；本地 root 容器 access 恒真曾掩盖）；
+    // Windows 只认 _S_IWRITE(128)/_S_IREAD(256) 两态。
     $pf = $d1 + "/x1.txt";
-    chmod($pf, 128); // Windows _S_IWRITE=128 → 可写；POSIX 0200 属主写
+    if (TPHP_OS == "windows") {
+        chmod($pf, 128); // _S_IWRITE → 可写可读
+    } else {
+        chmod($pf, 420); // 0644 常规可读写
+    }
     println(isReadable($pf) && isWritable($pf) ? "chmod-ok" : "chmod-bad");
-    chmod($pf, 256); // Windows _S_IREAD=256 → 只读；POSIX 0400 属主读
+    chmod($pf, 256); // Windows _S_IREAD=只读；POSIX 0400 属主读
     println(!isWritable($pf) ? "chmod-ro-ok" : "chmod-ro-bad");
     chmod($pf, 420); // 恢复常规（0644 / 可写）——避免只读文件阻碍末尾清理
     println(!isReadable("no_such_file_12345") && !isWritable("no_such_file_12345")

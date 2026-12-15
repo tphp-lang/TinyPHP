@@ -45,10 +45,10 @@ foreach ($targets as $name => $t) {
         }
     }
     $cmd .= ' -o ' . escapeshellarg($out) . ' 2>&1';
-    shell_exec($cmd);
+    $log = (string) shell_exec($cmd);
 
     if (!is_file($out)) {
-        echo "FAIL {$name}（编译失败）\n";
+        echo "FAIL {$name}（编译失败）\n{$log}\n"; /* 带编译错误详情——CI 诊断用 */
         $fail++;
         continue;
     }
