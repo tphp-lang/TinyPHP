@@ -41,12 +41,12 @@ env:
   PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
 
 jobs:
-  # 嵌入式验收（doc/ops/embedded.md §3.3/§5）：M1 三宏四轨道 + M2 freestanding QEMU 冒烟。
-  # 独立 job、初期 continue-on-error（allow-fail 不阻塞主矩阵——稳定后转门禁）。
+  # 嵌入式验收（doc/ops/embedded.md §3.3/§3.4/§5）：M1 三宏四轨道 +
+  # M2 freestanding QEMU（E）+ FreeRTOS 参考工程（F）+ 体积跟踪（size_check）。
+  # 门禁 job（allow-fail 已于 2026-12-15 转正——本地容器同栈全绿后启用）。
   embedded:
-    name: "embedded · M1 四轨道 + M2 QEMU"
+    name: "embedded · M1 四轨道 + M2 QEMU/FreeRTOS/体积"
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -70,6 +70,12 @@ jobs:
           unzip -q build/tcc.zip -d .
           chmod +x tcc/* 2>/dev/null || true
 
+      - name: 拉取 FreeRTOS-Kernel（F 轨道依赖，不进仓库）
+        shell: bash
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/FreeRTOS/FreeRTOS-Kernel.git build/freertos/Kernel
+
       - name: 安装编译器与 QEMU（gcc/clang 预装情况不一，缺则补）
         shell: bash
         run: |
@@ -83,10 +89,14 @@ jobs:
           [ "$ok" = 1 ] || { echo "FAIL: apt-get update failed 3 times"; exit 1; }
           sudo apt-get install -y clang gcc-arm-none-eabi qemu-system-arm
 
-      - name: embedded.php 全轨道（A 分配器 / B panic / C NO_TLS / D gcc+clang / E QEMU）
+      - name: embedded.php 全轨道（A 分配器 / B panic / C NO_TLS / D gcc+clang / E QEMU / F FreeRTOS）
         shell: bash
         run: |
           "$PHP_BIN" tests/embedded.php
+
+      - name: 体积跟踪（size_check 对比 baseline，text 回归 >10% 失败）
+        shell: bash
+        run: sh tests/embedded/size_check.sh
 
   test:
     name: "${{ matrix.target }} · ${{ matrix.variant }}"

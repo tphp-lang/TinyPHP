@@ -1,10 +1,10 @@
 # 嵌入式路线技术清单
 
 > 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）；
-> M2 §3.1 freestanding 变体、§3.2 宿主约定 + FreeRTOS 参考工程、§3.3 QEMU
-> 轨道化（E/F 轨道 + CI embedded job，allow-fail）、§3.4 体积 baseline
-> 已落地（2026-12-15）**——余：CI 转门禁与体积跟踪常态化（§3.3/3.4）、
-> M2 之后的 QEMU CI 稳定性观察。
+> M2 全部落地（2026-12-15）**：§3.1 freestanding 变体、§3.2 宿主约定 +
+> FreeRTOS 参考工程、§3.3 QEMU 轨道化 + **CI embedded job 转门禁**、
+> §3.4 体积 baseline + **size_check 门禁常态化**——余 FreeRTOS POSIX
+> 本机轨道（可选优化）与 M3 裸机（远期独立立项）。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -291,15 +291,16 @@ void tphp_panic(const char *msg)
 
 **工作量**：约定与注入示例已固化（本节）；参考工程已落地（上）。
 
-### 3.3 QEMU 冒烟进 CI
+### 3.3 QEMU 冒烟进 CI ✅ 已落地并转门禁（2026-12-15）
 
-- `tests/embedded/`：最小用例集（hello、panic-hook、分配器注入计数）。
+- `tests/embedded/`：最小用例集（hello/calc、panic-hook、分配器注入计数）。
 - CI 轨道分两层：
-  - **本机进程级**（无 qemu）：FreeRTOS POSIX 移植直接在 CI 宿主跑参考工程——最快反馈。
-  - **qemu 系统级**：`qemu-system-arm` + armvirt/最小 boot 跑 freestanding 产物（FreeRTOS 需其 qemu board 移植）；产物只验可运行 + 输出匹配，不追求外设覆盖。
-- 矩阵扩展现有 `test.yml`：`embedded-qemu` 独立 job，失败不阻塞主矩阵（初期标记 allow-fail，稳定后转门禁）。
+  - **本机进程级**（无 qemu）：FreeRTOS POSIX 移植直接在 CI 宿主跑参考工程——最快反馈。（**待做**：当前参考工程走 qemu 层）
+  - **qemu 系统级** ✅：`embedded` job（test.yml）——apt 装 `gcc-arm-none-eabi + qemu-system-arm + clang`，浅克隆 FreeRTOS-Kernel，跑 `embedded.php` A–F 全轨道 + `size_check.sh` 体积门禁。
+- **门禁状态**：`embedded` job 已从 allow-fail **转正为门禁**（去掉 `continue-on-error`，失败阻塞主流程）——转正依据：本地 Debian 同栈（php 容器 + 同版本 apt 工具链）全绿，与 runner 环境同源。
+- 产物断言只验可运行 + 输出匹配，不追求外设覆盖。
 
-**工作量**：2–3 天。
+**工作量**：已落地（2026-12-15）；余 FreeRTOS POSIX 本机轨道（可选优化）。
 
 ### 3.4 体积预算实测（数据驱动，不拍脑袋）✅ baseline 已建（2026-12-15）
 
@@ -308,8 +309,8 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 
 | 用例 | text | data | bss | 静态占用 dec | 说明 |
 | ---- | ---- | ---- | ---- | ---- | ---- |
-| hello（echo/strval） | 19084 | 1700 | 265328 | 286112 | |
-| calc（递归/数组/循环） | 14780 | 1700 | 265360 | 281840 | |
+| hello（echo/strval） | 18956 | 1700 | 265328 | 285984 | 同日按单进入朴素计数复测（原 19084） |
+| calc（递归/数组/循环） | 14332 | 1700 | 265360 | 281392 | 同上（原 14780，原子改朴素 -3%） |
 
 - **text 15–19KB**：生成代码 + runtime 全 static inline + mini 格式化——对照
   Lua 解释器核心百 KB 量级，AOT 形态明显更瘦（量级参照，非同条件对比）。
@@ -319,6 +320,17 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 - RSS：guest 侧运行占用 = 映像 + 任务栈（QEMU 宿主进程 RSS 含模拟器开销，
   对 flash/RAM 预算不具参考性，不记录）。
 - 随版本跟踪：改 runtime/Gen 后重跑 `arm-none-eabi-size` 对照本表。
+
+**常态化门禁（2026-12-15 接入 CI）**：
+
+- `tests/embedded/size_baseline.tsv`（入仓）：用例 text/data/bss 基线数值；
+- `tests/embedded/size_check.sh`：freestanding 编译 hello/calc → size →
+  与 baseline 对比——**text 增长 >10%（`SIZE_TEXT_TOLERANCE` 可调）即失败**；
+  新用例未录 baseline 仅警告；data/bss 只打印不设门禁（`TPHP_HEAP_SIZE`
+  等配置影响）。
+- **有意增长的更新流程**：功能导致的 text 增长确认后，把 tsv 对应行改为
+  新实测值并随功能同一提交入库（本文件上表同步更新）。
+- 接入点：test.yml `embedded` job 末步（与 A–F 轨道同 job 同环境）。
 
 **原参照系条目**（保留）：Lua 解释器核心百 KB 量级；TinyPHP 为 AOT + RC，
 体积大概率高于此——flash 预算紧的目标提前掂量，不冒进承诺。（实测修正：
@@ -356,9 +368,9 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 | 单线程变体轨道 | `TPHP_NO_TLS` 全量 + 交叉（`embedded.php` C） | M1 ✅ |
 | 三编译器轨道 | gcc / clang 全量，失败 ⊆ 已知环境清单（`embedded.php` D） | M1 ✅ |
 | freestanding 本机冒烟 | hello + 纯计算 → arm-none-eabi → QEMU vexpress-a9（§3.1 实测记录） | M2 ✅ |
-| embedded-qemu | `embedded.php` E 轨道（工具链缺失 SKIP）+ CI `embedded` job（allow-fail，§3.3） | M2 ✅ |
+| embedded-qemu | `embedded.php` E 轨道（工具链缺失 SKIP）+ CI `embedded` job（已转门禁，§3.3） | M2 ✅ |
 | FreeRTOS 参考工程 | `tests/embedded/freertos/`（mps2-an385，hello/calc 实测）+ F 轨道断言（§3.2） | M2 ✅ |
-| 体积跟踪 | baseline 已建（§3.4 实测表）；改 runtime/Gen 后重跑 size 对照 | M2 ✅（常态化待 CI） |
+| 体积跟踪 | baseline 入仓 + `size_check.sh`（text 回归 >10% 失败）接入 CI embedded job（§3.4） | M2 ✅ |
 
 ---
 
@@ -368,7 +380,7 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 | ---- | ---- | ---- | ---- |
 | M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
 | M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
-| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline ✅；余 CI 转门禁与体积常态化 |
+| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline + CI 门禁 + size 门禁 ✅（余 POSIX 本机轨道可选优化） |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）
