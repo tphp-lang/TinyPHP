@@ -116,6 +116,18 @@ foreach (['05_closure', 'json_decode'] as $name) {
     report("A alloc-pool {$name}", $ok, $run);
 }
 
+// ---- A2：分级分配器单测（M3a DoD——宿主 gcc 直跑，bare-metal-rfc.md §6） ----
+$pt = $root . '/build/embedded/pool_test.exe';
+@unlink($pt);
+$out = sh('gcc -Wall -Wextra -o ' . escapeshellarg($pt) . ' '
+    . escapeshellarg('tests/embedded/pool_test.c') . ' 2>&1');
+if (!is_file($pt)) {
+    report('A2 pool-unit（编译失败）', false, $out);
+} else {
+    $run = (string) shell_exec(escapeshellarg($pt) . ' 2>&1');
+    report('A2 pool-unit', str_contains($run, 'pool_test OK'), $run);
+}
+
 // ---- B：panic 注入钩子（两条 panic 路径） ----
 // 06_panic_error → error() → tphp_err_uncaught → tphp_panic_str（String 版）
 // 05_panic_range_max → 数组越界 → tphp_panic（C 串版）

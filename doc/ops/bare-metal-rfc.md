@@ -1,8 +1,13 @@
 # RFC：M3 裸机 MCU 支持（碎片化安全的静态池分配模型）
 
-> 状态：**立项评审稿**（对应 [embedded.md](embedded.md) §4，M1/M2 已落地后的"另立 RFC"）。
-> 前置已备：M1 三宏注入（`TPHP_ALLOC/REALLOC/FREE`、`TPHP_PANIC_HANDLER`、`TPHP_NO_TLS`）、
-> M2 freestanding 变体（`-os freestanding -arch arm`、QEMU vexpress-a9 冒烟、printf 族替身、
+> 状态：**已立项，M3a 分配器已落地（2026-12-15）**——分级空闲链表实现于
+> `runtime/tphp_pool.h`（替换 freestanding bump 池），宿主单测
+> `tests/embedded/pool_test.c` 全绿（零初始化/LIFO/同级合并/尾部链式回退/
+> realloc 四形态/大块/满池 panic/double-free panic），接入 `embedded.php`
+> A2 轨道；freestanding 生成 C 语法冒烟过。余 M3b 长跑验证、M3c 板级样板、
+> M3d CI（下表）。
+> 前置已备：M1 三宏注入（`TPHP_ALLOC/REALLOC/FREE`、`TPHP_PANIC_HANDLER`、
+> `TPHP_NO_TLS`）、M2 freestanding 变体（`-os freestanding -arch arm`、QEMU vexpress-a9 冒烟、printf 族替身、
 > `TPHP_PUTS` 输出底座、退出链改造）——本 RFC 不重复其设计，只解决裸机**独有**的差距。
 > 实测依据：embedded.md §3.4 体积 baseline（text 15–19KB / bss 265KB / data 1.7KB）、
 > §3.2 FreeRTOS 参考工程（mps2-an385 启动样板与链接脚本）。
@@ -113,10 +118,10 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 
 | 阶段 | 内容 | 工作量 | DoD |
 | ---- | ---- | ---- | ---- |
-| M3a 分配器 | 方案 C 实现（`prelude_freestanding.h` 分配分支替换 bump）+ 统计钩子 + 单测（分配/释放/合并/realloc 语义） | 3–5 天 | 单测全绿；A 轨道计数池断言在裸机形态等价通过 |
+| M3a 分配器 ✅ | 方案 C 实现（`tphp_pool.h`：分级 freelist + 水位线 + 同级合并 + `prevFree/last` 尾部链式回退 + 统计钩子）+ 宿主单测 | 3–5 天 | [x] 单测全绿（`pool_test` 9 组断言）+ A2 轨道入库；freestanding 生成 C 语法冒烟过 |
 | M3b 长跑验证 | 长跑循环用例（QEMU）+ 尺寸直方图脚本 + §3.3 准入门槛数据表 | 2–3 天 | ≥10⁵ 循环水位线/碎片率达标，数据入档 embedded.md §3.4 同款表格 |
 | M3c 板级样板 | 通用启动/链接模板（自参考工程提炼）+ RTT 输出注入示例 | 2–3 天 | QEMU 裸机形态（非 semihosting 可选）hello/calc + panic 路径验证 |
-| M3d CI | embedded job 扩 G 轨道（裸机形态冒烟 + 体积门禁复用 size_check） | 1–2 天 | 门禁绿 |
+| M3d CI | embedded job 扩 G 轨道（裸机形态冒烟 + 体积门禁复用 size_check） | 1–2 天 | 门禁绿（**注意**：分配器代码并入 text——若 size_check 触发 >10% 阈值，按 §3.4"有意增长"流程更新 baseline） |
 | 合计 | | **约 2 周** | **立项评审数据齐 + 全轨道绿** |
 
 **评审准入数据包**（本 RFC 的验收物）：§3 方案对比结论 + §3.3 门槛实测（M3b 后补）

@@ -18,9 +18,9 @@
  *   - 退出链（atexit：环境回收/常量解冻/mem-stats 报告）不注册——Gen 侧
  *     改为 main 末尾直接调用；panic 路径（handler 不返回）下统计不打印，
  *     宿主如需统计在 handler 内自行调用 tphp_mem_report()；
- *   - 分配器默认静态池 bump（零 libc 依赖、free 为 no-op——池内对象活到
- *     池复位），正式路径是宿主 -D 注入真分配器（FreeRTOS heap_4 等，
- *     M1 分配合同见 prelude.h 顶部）。
+ *   - 分配器（M3a）：分级空闲链表真分配器（tphp_pool.h）——真 free +
+ *     同级合并 + 尾部回退，RC 长驻可用；池满 panic。宿主 -D TPHP_ALLOC
+ *     可整体注入（FreeRTOS heap_4 等，M1 分配合同见 prelude.h 顶部）。
  */
 #ifndef TPHP_PRELUDE_FREESTANDING_H
 #define TPHP_PRELUDE_FREESTANDING_H
@@ -541,54 +541,13 @@ static void tphp_fs_default_panic(const char *msg)
 
 /* ================================================================ 分配器
  * M1 分配合同（prelude.h 顶部）：零初始化契约、释放点与分配宏同源。
- * freestanding 默认 = 静态池 bump（零 libc 依赖；free 为 no-op——池内
- * 对象活到池复位，池满 panic）。正式路径：宿主 -D 注入真分配器
- * （FreeRTOS heap_4 / newlib arena，见 embedded.md §3.2）。 */
+ * M3a 起为分级空闲链表真分配器（tphp_pool.h，bare-metal-rfc.md §3.2）——
+ * RC 长驻可用：真 free + 同级相邻合并 + 尾部回退 + 贴尾回收；池满 panic
+ * （堆耗尽 = panic 口径，rfc §5.3）。统计钩子 tphp_pool_peak / free_n[]
+ * 供 M3b 长跑碎片度量。宿主 -D TPHP_ALLOC 仍可整体覆盖（FreeRTOS
+ * heap_4 等注入路径，embedded.md §3.2）。 */
 #ifndef TPHP_ALLOC
-#ifndef TPHP_HEAP_SIZE
-#define TPHP_HEAP_SIZE (256 * 1024) /* 静态池默认 256KB；-D 调整 */
-#endif
-static unsigned char tphp_fs_heap[TPHP_HEAP_SIZE];
-static size_t tphp_fs_heap_used = 0;
-
-/* 块头 16 字节存用户大小（realloc 保留旧数据需要；头不暴露给用户区，
- * 返回指针恒 16 字节对齐——对象/数组/字符串 slot 布局不受影响） */
-#define TPHP_FS_HDR 16u
-
-static void *tphp_fs_alloc(size_t n)
-{
-    n = (n + 15u) & ~(size_t)15u; /* 16 字节对齐 */
-    if (n == 0) {
-        n = 16;
-    }
-    if (tphp_fs_heap_used + TPHP_FS_HDR + n > sizeof(tphp_fs_heap)) {
-        tphp_panic("out of memory: freestanding heap exhausted"); /* 池满 = panic（§4.3 口径） */
-    }
-    unsigned char *base = tphp_fs_heap + tphp_fs_heap_used;
-    tphp_fs_heap_used += TPHP_FS_HDR + n;
-    *(size_t *)base = n;                      /* 头：用户大小 */
-    tphp_fs_memset(base + TPHP_FS_HDR, 0, n); /* 零初始化契约 */
-    return base + TPHP_FS_HDR;
-}
-
-static void *tphp_fs_realloc(void *p, size_t n)
-{
-    if (p == NULL) {
-        return tphp_fs_alloc(n);
-    }
-    /* bump 池无原地扩容：新块 + 拷旧数据（旧块弃置到池复位——短生命周期
-     * 场景可接受；长驻宿主应注入带 free 的分配器）。旧大小从块头读，
-     * 拷 min(旧, n)——数组扩容（旧 < 新）与缩容（旧 > 新）均保数据。 */
-    size_t old = *(size_t *)((unsigned char *)p - TPHP_FS_HDR);
-    void *q = tphp_fs_alloc(n);
-    size_t cpy = old < n ? old : n;
-    tphp_fs_memcpy(q, p, cpy);
-    return q;
-}
-
-#define TPHP_ALLOC(n)        tphp_fs_alloc((size_t)(n))
-#define TPHP_REALLOC(p, n)   tphp_fs_realloc((p), (size_t)(n))
-#define TPHP_FREE(p)         ((void)(p)) /* bump 不回收；真释放由注入分配器提供 */
+#include "tphp_pool.h"
 #endif /* !TPHP_ALLOC */
 
 /* ================================================================ TLS（强制单进入）
