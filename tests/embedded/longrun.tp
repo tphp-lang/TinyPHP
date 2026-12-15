@@ -1,0 +1,33 @@
+// M3b QEMU 长跑（集成验证，bare-metal-rfc.md §6 M3b）：混合分配/释放循环——
+// freestanding 形态下复用有效（不耗尽池）+ 零泄漏（退出链 mem-report）。
+// 准入门槛的 10⁵ 轮数据由宿主 pool_longrun 提供（embedded.php A3 轨道）；
+// 本用例轮数按 QEMU 模拟速度收敛（30s timeout 内），做端到端集成断言。
+// expect:
+// longrun done
+
+class LNode {
+    public ?LNode $next = null;
+    public int $v = 0;
+}
+
+function main(): void
+{
+    $keep: LNode[] = [];
+    for ($i = 0; $i < 20000; $i++) {
+        $n = new LNode(); // 短命对象（轮内丢弃 → 下轮复用）
+        $n->v = $i;
+        if ($i % 100 == 0) {
+            $keep->push(new LNode()); // 每 100 轮存一个（存活集）
+        }
+        if ($i % 2000 == 1999) {
+            $keep = []; // 批量释放（容器清空）
+        }
+        if ($i % 500 == 0) {
+            $arr: int[] = []; // 数组增长路径（realloc）
+            for ($j = 0; $j < 50; $j++) {
+                $arr->push($j * $j);
+            }
+        }
+    }
+    println("longrun done");
+}

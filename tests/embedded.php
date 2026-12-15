@@ -128,6 +128,22 @@ if (!is_file($pt)) {
     report('A2 pool-unit', str_contains($run, 'pool_test OK'), $run);
 }
 
+// ---- A3：分级分配器长跑准入（M3b——10⁵ 轮双轨，bare-metal-rfc.md §3.3） ----
+// A 轨道真实类型分布：容量放大 ≤300% + 水位线中点冻结 + 完全归零（判据）；
+// B 轨道均匀随机最坏：仅记录（64KB 临界负载，容量公式/拆分重构依据）。
+$pl = $root . '/build/embedded/pool_longrun.exe';
+@unlink($pl);
+$out = sh('gcc -Wall -Wextra -O2 -o ' . escapeshellarg($pl) . ' '
+    . escapeshellarg('tests/embedded/pool_longrun.c') . ' 2>&1');
+if (!is_file($pl)) {
+    report('A3 pool-longrun（编译失败）', false, $out);
+} else {
+    $run = (string) shell_exec(escapeshellarg($pl) . ' 2>&1');
+    report('A3 pool-longrun',
+        str_contains($run, 'A(真实类型分布) OK') && str_contains($run, 'used_end=0'),
+        $run);
+}
+
 // ---- B：panic 注入钩子（两条 panic 路径） ----
 // 06_panic_error → error() → tphp_err_uncaught → tphp_panic_str（String 版）
 // 05_panic_range_max → 数组越界 → tphp_panic（C 串版）
@@ -190,6 +206,8 @@ foreach (['gcc', 'clang'] as $cc) {
 $expectations = [
     'hello' => ['hello freestanding', '6 * 7 = 42', 'float = 3.5'],
     'calc' => ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9'],
+    // M3b 长跑（集成）：复用有效（跑完不耗尽）+ 退出链零泄漏
+    'longrun' => ['longrun done', 'leaks=0'],
 ];
 if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
     reportSkip('E freestanding QEMU 冒烟', 'arm-none-eabi-gcc / qemu-system-arm 未安装');
