@@ -120,7 +120,7 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 | ---- | ---- | ---- | ---- |
 | M3a 分配器 ✅ | 方案 C 实现（`tphp_pool.h`：分级 freelist + 水位线 + 同级合并 + `prevFree/last` 尾部链式回退 + 统计钩子）+ 宿主单测 | 3–5 天 | [x] 单测全绿（`pool_test` 9 组断言）+ A2 轨道入库；freestanding 生成 C 语法冒烟过 |
 | M3b 长跑验证 ✅ | 双轨 10⁵ 轮长跑（`pool_longrun.c` A3 轨道）+ 尺寸直方图脚本（`size_hist.php`）+ 门槛数据入档 embedded.md §3.4b | 2–3 天 | [x] A 真实分布 PASS（放大 247%≤300%、中点冻结 0%、归零）；B 最坏负载记录（308%、+7.6% 爬升）；QEMU 集成长跑用例入 E 轨道 |
-| M3c 板级样板 | 通用启动/链接模板（自参考工程提炼）+ RTT 输出注入示例 | 2–3 天 | QEMU 裸机形态（非 semihosting 可选）hello/calc + panic 路径验证 |
+| M3c 板级样板 ✅ | 通用启动/链接模板（`tests/embedded/board/`：startup_vexpress.s + board.ld + board_uart.h + board_main.c，自参考工程提炼）+ UART/RTT 注入示例 + panic 用例 | 2–3 天 | [x] 模板落地（池独立段 TPHP_HEAP 进链接脚本）；clang 编译级验证过；QEMU 裸机形态（无 semihosting）hello/calc + panic 走 G 轨道（工具链缺失 SKIP，CI 真跑） |
 | M3d CI | embedded job 扩 G 轨道（裸机形态冒烟 + 体积门禁复用 size_check） | 1–2 天 | 门禁绿（**注意**：分配器代码并入 text——若 size_check 触发 >10% 阈值，按 §3.4"有意增长"流程更新 baseline） |
 | 合计 | | **约 2 周** | **立项评审数据齐 + 全轨道绿** |
 

@@ -373,6 +373,9 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 前置：M1 + M2 完成（均已落地）。差距为硬性，暂不排期，仅记录方案方向：
 **RFC 已立**——见 [bare-metal-rfc.md](bare-metal-rfc.md)（碎片化安全的静态池分配模型：
 方案对比/池配置推导/启动链接约定/阶段拆分，M1/M2 实测数据为评审依据）。
+**进度**：M3a 分配器 ✅（tphp_pool.h，2026-12-15）、M3b 长跑准入 ✅（§3.4b 数据）、
+M3c 板级样板 ✅（`tests/embedded/board/` 自含启动/链接/UART 注入三件套 + G 轨道，
+池独立段 TPHP_HEAP）——余 M3d CI G 轨道随 embedded job 验证。
 
 1. **无堆分配模型**：BSS 静态池 + 水位线分配器（`TPHP_ALLOC` 注入即位）；**碎片化**是 RC 长驻的真正风险，需评估段式池/尺寸分级池——这是本阶段的核心设计题，不解决不上裸机。
 2. 启动代码与链接脚本约定：`.text/.data/.bss` 布局、向量表、堆池段（`TPHP_HEAP_SECTION`）。

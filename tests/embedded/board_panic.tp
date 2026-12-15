@@ -1,0 +1,11 @@
+// M3c 裸机 panic 路径验证：数组越界 → tphp_panic → TPHP_PANIC_HANDLER
+// → board_panic UART 输出 "panic: ..." → 永不返回（启动停机循环兜底）。
+// G 轨道断言输出含 panic 串（死循环无退出码——不要求正常退出）。
+// expect:
+// （本用例不入 run.php——仅 G 轨道消费；占位保持头格式一致）
+
+function main(): void
+{
+    $a: int[] = [1, 2, 3];
+    println(strval($a[10])); /* 越界 panic（规范 16 章：panic 无需 !T） */
+}

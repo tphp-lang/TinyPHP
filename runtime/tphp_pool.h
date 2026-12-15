@@ -55,8 +55,12 @@ typedef struct {
     void *bk;
 } TphpPoolNode; /* 空闲块载荷头（最小载荷 16B ≥ 两指针：arm32 8B / arm64 16B） */
 
-/* 池本体：16 对齐——块头 16B + 载荷 2^n 保证块内指针恒 16 对齐 */
-static _Alignas(16) unsigned char tphp_pool_heap[TPHP_HEAP_SIZE];
+/* 池本体：16 对齐——块头 16B + 载荷 2^n 保证块内指针恒 16 对齐。
+ * 独立段 TPHP_HEAP（RFC §4 堆池段约定）：板级链接脚本可将池隔离审视
+ * （board/board.ld 收入该段）；无脚本匹配时按目标默认归并 .bss（宿主单测/
+ * 常规链接零影响）。 */
+static _Alignas(16) unsigned char tphp_pool_heap[TPHP_HEAP_SIZE]
+    __attribute__((section("TPHP_HEAP")));
 static size_t tphp_pool_used = 0;                             /* 当前水位线 */
 static size_t tphp_pool_peak = 0;                             /* 水位线峰值 */
 static TphpPoolHdr *tphp_pool_last = NULL;                    /* 水位线前最后切出的块 */
