@@ -13,7 +13,7 @@ use Tphp\Ast\Node;
 final class CondNode extends Node
 {
     /** 条件名白名单（规范 18 章 §4）：平台 / 架构 / C 编译器。 */
-    public const COND_NAMES = ['windows', 'linux', 'darwin', 'x86_64', 'i386', 'arm64', 'tcc', 'gcc', 'clang'];
+    public const COND_NAMES = ['windows', 'linux', 'darwin', 'freestanding', 'x86_64', 'i386', 'arm64', 'tcc', 'gcc', 'clang'];
 
     public function __construct(
         public readonly string $op,            // 'name' | 'not' | 'and' | 'or'

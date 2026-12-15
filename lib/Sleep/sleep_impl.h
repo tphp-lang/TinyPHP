@@ -20,6 +20,17 @@ static void sleep_ms(long long ms)
         Sleep((unsigned long)ms);
     }
 }
+#elif defined(TPHP_FREESTANDING)
+/* freestanding（M2 §3.1）：无 POSIX 时基——newlib 的 nanosleep 声明受
+ * 可见性宏约束（GCC 14 隐式声明即错误）。默认空实现，宿主 -D TPHP_SLEEP_MS
+ * 注入（RTOS vTaskDelay / 忙等时基）。 */
+#ifndef TPHP_SLEEP_MS
+#define TPHP_SLEEP_MS(ms) ((void)(ms))
+#endif
+static void sleep_ms(long long ms)
+{
+    TPHP_SLEEP_MS(ms);
+}
 #else
 #include <time.h>
 #include <errno.h>

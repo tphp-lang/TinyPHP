@@ -1,0 +1,9 @@
+// M2 freestanding 冒烟（doc/ops/embedded.md §3.1）：echo/string/strval 整数路径
+function main(): void
+{
+    println("hello freestanding");
+    $x: int = 6 * 7;
+    println("6 * 7 = " + strval($x));
+    $f: float = 3.5;
+    println("float = " + strval($f));
+}

@@ -1,0 +1,25 @@
+// M2 freestanding 纯计算冒烟：递归/数组（realloc 路径）/循环/strval 多值
+function fib(int $n): int
+{
+    if ($n < 2) {
+        return $n;
+    }
+    return fib($n - 1) + fib($n - 2);
+}
+
+function main(): void
+{
+    $sum: int = 0;
+    $arr: int[] = [];
+    for ($i = 0; $i < 10; $i = $i + 1) {
+        $arr->push($i * $i);
+        $sum = $sum + $i;
+    }
+    println("sum = " + strval($sum));
+    println("fib(20) = " + strval(fib(20)));
+    $squares = "";
+    for ($arr as $v) {
+        $squares = $squares + strval($v) + " ";
+    }
+    println("squares: " + $squares);
+}

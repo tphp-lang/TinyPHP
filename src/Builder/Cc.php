@@ -82,6 +82,23 @@ final class Cc
     private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null): array
     {
         $cmd = [$pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc];
+        if ($pref->os === 'freestanding') {
+            // M2 §3.1：freestanding 变体——免 libc 头假设（自供内存函数/输出钩子）；
+            // arm-none-eabi + rdimon（semihosting）：_write/_exit 直通 QEMU -semihosting 控制台。
+            // -mcpu=cortex-a9：QEMU vexpress 冒烟默认——GCC 默认目标无独占指令，
+            // __atomic 落 libatomic（newlib 无）；按目标板 --cflag -mcpu 覆盖（后者生效）
+            $cmd[] = '-ffreestanding';
+            if (str_contains($pref->cc, 'arm-none-eabi')) {
+                $cmd[] = '--specs=rdimon.specs';
+                if ($pref->arch === 'arm') {
+                    $cmd[] = '-mcpu=cortex-a9';
+                    // 链接地址：arm-none-eabi 默认 0；QEMU vexpress-a9 的 RAM
+                    //（vexpress.highmem）在 0x60000000——QEMU 实现与真实板0x80000000
+                    // 不同，monitor 'info mtree' 实测。实板按链接脚本 -Wl,-Ttext=... 覆盖
+                    $cmd[] = '-Wl,-Ttext=0x60000000';
+                }
+            }
+        }
         if ($pref->shared) {
             $cmd[] = '-shared'; // 动态库（规范 18 章 §7：tcc/gcc/clang 通吃）
         }
@@ -128,6 +145,10 @@ final class Cc
         $hostArch = Pref::normalizeArch(php_uname('m'));
         $suffix = $hostOs === 'windows' ? '.exe' : '';
         $target = $pref->os . '/' . $pref->arch;
+
+        if ($pref->os === 'freestanding') {
+            return self::noTcc($target, $hostOs, 'freestanding targets need arm-none-eabi-gcc or gcc (use --cc)');
+        }
 
         if ($pref->os === 'windows') {
             if ($pref->arch === 'i386') {

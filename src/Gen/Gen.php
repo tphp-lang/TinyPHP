@@ -96,7 +96,11 @@ final class Gen
                 $main = $this->sections['main'];
                 $pos = strpos($main, "\n{");
                 if ($pos !== false) {
-                    $inject = "    tphp_mem_stats_on = true;\n    atexit(tphp_mem_report);\n";
+                    // freestanding 无 atexit：开关照常，报告由 emitMain 在
+                    // main 末尾直接调用（清理之后）
+                    $inject = $this->targetOs === 'freestanding'
+                        ? "    tphp_mem_stats_on = true;\n"
+                        : "    tphp_mem_stats_on = true;\n    atexit(tphp_mem_report);\n";
                     $this->sections['main'] = substr($main, 0, $pos + 3) . $inject . substr($main, $pos + 3);
                 }
             }

@@ -248,7 +248,7 @@ final class Builder
                 }
                 if ($d->kind === 'flag') {
                     // 限定首词（规范 18 章 #flag <os|cc> ...）：平台名或编译器名，不匹配则整行跳过
-                    if (in_array($words[0], ['windows', 'linux', 'darwin'], true)) {
+                    if (in_array($words[0], ['windows', 'linux', 'darwin', 'freestanding'], true)) {
                         if ($words[0] !== $os) {
                             continue;
                         }

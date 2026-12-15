@@ -1,7 +1,9 @@
 # 嵌入式路线技术清单
 
-> 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）**，
-> 验收脚本 `php tests/embedded.php` 四轨道全绿；M2/M3 按下阶段推进。
+> 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）；
+> M2 §3.1 freestanding 变体已落地（2026-12-15）**——hello + 纯计算用例
+> `-os freestanding -arch arm` 经 arm-none-eabi + QEMU vexpress-a9 实测通过；
+> §3.2-3.4（FreeRTOS 约定 / QEMU CI 轨道 / 体积 baseline）按序推进。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -194,16 +196,49 @@ void tphp_panic(const char *msg)
 
 前置：M1 全部落地。
 
-### 3.1 freestanding 变体（`prelude_freestanding.h`）
+### 3.1 freestanding 变体（`prelude_freestanding.h`）✅ 已落地（2026-12-15）
 
 - **独立头而非分支堆叠**：新建 `runtime/prelude_freestanding.h`，免 stdio/stdlib（`memcpy/memset` 等自供），panic 走 `TPHP_PANIC_HANDLER`；主 `prelude.h` 保持现状不动，避免平台分支把主头复杂化。
 - builtin 依赖裁剪：盘点 `tphp_builtin.h` 对 `snprintf/printf` 的依赖（数值/字符串格式化 builtin），改内部实现或标注该变体可用子集。
 - Gen 侧新增目标：`-os freestanding`（配合 `-arch armv7/arm` 等按需）；`Cc` 对接 `arm-none-eabi-gcc` 纯 C 语言标准（无 OS 头）。
 - lib 层：`lib/Os`、`lib/Http` 在该变体下不可用（extern libc / pthread），文档列明可用 lib 子集（Json 基于 yyjson，其 C 源码 freestanding 兼容性需单独评估）。
 
-**验收（DoD）**：hello + 纯计算用例在 freestanding 变体下生成、编译、运行通过（QEMU）。
+**验收（DoD）**：✅ hello + 纯计算用例在 freestanding 变体下生成、编译、运行通过（QEMU）——
+容器实测 `tphp build -os freestanding -arch arm` → arm-none-eabi-gcc →
+`qemu-system-arm -M vexpress-a9 -kernel *.elf -semihosting`：
+`hello freestanding / 6 * 7 = 42 / float = 3.5` 与
+`sum = 45 / fib(20) = 6765 / squares: 0 1 4 9 …` 全对，程序经 semihosting 正常退出。
 
-**工作量**：3–5 天。
+**实现记录（踩坑与决策，后续 §3.2-3.4 复用）**：
+
+1. **输出底座**：`TPHP_PUTS(fd,p,n)` 钩子，默认声明 newlib `_write`（`--specs=rdimon.specs`
+   semihosting → QEMU 控制台）；纯 -nostdlib 宿主 -D 注入。
+2. **printf 族宏替身**（`printf/snprintf/fprintf/fputs/fwrite/putchar/fflush/stdout/stderr`）
+   在 include 共享头**之前**定义——builtin/Gen 生成代码零改动；mini 格式化覆盖
+   `%d %u %lld %llu %g %.14g %s %c %.*s`，浮点为简化实现（截断舍入，常规值够用）。
+3. **panic 接入点 = M1 的 `TPHP_PANIC_HANDLER`**：freestanding 头提供默认 handler
+   （打印 + 永不返回），共享头的 `fprintf/exit` 分支因 handler 已定义不再编译——
+   共享头零改动。**注意 `TPHP_TLS` 必须配套定义为空**（`tphp_builtin.h` 的
+   `static TPHP_TLS String tphp_err_msg` 依赖该宏）。
+4. **分配器默认静态池 bump**（`TPHP_HEAP_SIZE` 默认 256KB，16 字节块头存用户大小供
+   realloc 拷贝旧数据；free = no-op，池满 panic）。正式路径宿主 -D 注入（§3.2）。
+5. **链接参数（QEMU 冒烟默认，`--cflag` 后者覆盖）**：`-mcpu=cortex-a9`
+   （GCC 默认目标无独占指令 → `__atomic` 落 libatomic 链不过）+
+   `-Wl,-Ttext=0x60000000`（**QEMU vexpress-a9 的 RAM 是 `vexpress.highmem`
+   0x60000000**，与真实板 0x80000000 不同——monitor `info mtree` 实测；
+   arm-none-eabi 默认链接地址 0 无内存）。
+6. **库层适配**：`lib/Sleep/sleep_impl.h` 加 `TPHP_FREESTANDING` 分支（无 POSIX 时基，
+   默认空实现 + `-D TPHP_SLEEP_MS` 注入）；路径常量的 `readlink` 改名宏 + 恒失败定义
+   （回退编译期值，语义正确）；`strtol/strtof/strtod`（intval/floatval 路径）经
+   `__has_include(<stdlib.h>)` 取声明（newlib 提供实现——纯 -nostdlib 按子集标注）。
+7. **退出链**：无 `atexit`——Gen 侧 freestanding 分支改为 main 末尾直接调用
+   `tphp_env_free_all → tphp_consts_cleanup → tphp_mem_report`（对应宿主 atexit LIFO
+   顺序）；panic 路径（handler 不返回）不经过此处，宿主 handler 内自行调用统计。
+8. **可用子集（对外口径）**：浮点格式化简化实现；数字解析依赖工具链 stdlib；
+   `lib/Os`、`lib/Http` 不可用；`Json`（yyjson C 源）未评估。
+
+**工作量**：原估 3–5 天；§3.1 实际一个会话完成（QEMU 调试占大头——地址/加载问题
+见记录 5）。
 
 ### 3.2 宿主集成约定（FreeRTOS 为例，写进文档供移植复用）
 
@@ -265,7 +300,8 @@ void tphp_panic(const char *msg)
 | panic-hook 轨道 | 注入 handler 的宿主测试，双 panic 路径（`embedded.php` B） | M1 ✅ |
 | 单线程变体轨道 | `TPHP_NO_TLS` 全量 + 交叉（`embedded.php` C） | M1 ✅ |
 | 三编译器轨道 | gcc / clang 全量，失败 ⊆ 已知环境清单（`embedded.php` D） | M1 ✅ |
-| embedded-qemu | freestanding 最小集冒烟 | M2 |
+| freestanding 本机冒烟 | hello + 纯计算 → arm-none-eabi → QEMU vexpress-a9（§3.1 实测记录） | M2 ✅ |
+| embedded-qemu | 进 `embedded.php` 轨道化 + CI 独立 job（失败不阻塞主矩阵） | M2 待做 |
 | 体积跟踪 | baseline 随版本记录 | M2 起持续 |
 
 ---
@@ -274,8 +310,9 @@ void tphp_panic(const char *msg)
 
 | 里程碑 | 内容 | 工作量 | 完成定义（DoD） |
 | ---- | ---- | ---- | ---- |
-| M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** |
-| M2 | freestanding 变体 + FreeRTOS 参考工程 + QEMU CI | 1.5–2 周 | QEMU 冒烟绿 + 体积 baseline 建立（档二增强 / 档三前置） |
+| M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
+| M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
+| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | QEMU 冒烟绿 + 体积 baseline 建立（档二增强 / 档三前置） |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）

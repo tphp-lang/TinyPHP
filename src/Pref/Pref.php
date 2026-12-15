@@ -22,6 +22,7 @@ final class Pref
     public const TARGETS = [
         'windows' => ['x86_64', 'i386'],
         'linux' => ['x86_64', 'arm64'],
+        'freestanding' => ['arm', 'arm64', 'x86_64'], // 裸机/RTOS（M2 §3.1）：arm = armv7 32 位（newlib 常见目标）
         'darwin' => ['x86_64', 'arm64'],
     ];
 
@@ -168,6 +169,14 @@ final class Pref
             $errors[] = "target {$os} does not support architecture {$arch} (choose " . implode(' / ', self::TARGETS[$os]) . ')';
         }
 
+        // freestanding 目标（M2，doc/ops/embedded.md §3.1）：默认对接
+        // arm-none-eabi-gcc（newlib + semihosting，QEMU 冒烟直通控制台）；
+        // x86_64 验证路径用宿主 gcc。tcc 编不了 bare-metal 目标——默认值
+        // 'tcc'（未显式 --cc）在此自动替换；显式 --cc 优先。
+        if ($os === 'freestanding' && $cc === 'tcc') {
+            $cc = $arch === 'x86_64' ? 'gcc' : 'arm-none-eabi-gcc';
+        }
+
         return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $shared, $cflags, $memStats, $help, $version, $errors);
     }
 
@@ -260,9 +269,9 @@ Options:
     -o <path>     output path (default: current directory <entry filename>[.exe]; C source goes to build/ by default, or next to the output with -o)
     --emit-c      generate C source only, do not invoke the C compiler
     --mem-stats   print memory allocation/free statistics on exit (leaks=N)
-    --cc <name>   C compiler: tcc (default) / gcc / clang
-    -os <name>    target OS: windows / linux / darwin (default darwin on macOS hosts)
-    -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux)
+    --cc <name>   C compiler: tcc (default) / gcc / clang / arm-none-eabi-gcc (freestanding default)
+    -os <name>    target OS: windows / linux / darwin / freestanding (default darwin on macOS hosts)
+    -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux) / arm(freestanding)
     --no-main     do not generate main() (library mode, for firmware/host programs)
     -shared       build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18; --shared alias accepted)
     --cflag <arg> pass arguments through to the C compiler (may be repeated; default -O2, later -O* overrides)
