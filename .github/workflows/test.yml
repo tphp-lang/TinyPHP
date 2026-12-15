@@ -85,7 +85,8 @@ jobs:
 
       - name: embedded.php 全轨道（A 分配器 / B panic / C NO_TLS / D gcc+clang / E QEMU）
         shell: bash
-        run: "$PHP_BIN" tests/embedded.php
+        run: |
+          "$PHP_BIN" tests/embedded.php
 
   test:
     name: "${{ matrix.target }} · ${{ matrix.variant }}"
