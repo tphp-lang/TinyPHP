@@ -21,6 +21,7 @@ $targets = [
 
 $pass = 0;
 $fail = 0;
+$skip = 0;
 $build = $root . '/build/cross';
 if (!is_dir($build)) {
     mkdir($build, 0777, true);
@@ -48,6 +49,13 @@ foreach ($targets as $name => $t) {
     $log = (string) shell_exec($cmd);
 
     if (!is_file($out)) {
+        // 宿主捆绑 TCC 无该目标后端（如 Linux 宿主的 native TCC 出不了 arm64 ELF）
+        // 是环境能力边界、非产品缺陷——SKIP 不计失败；真实编译错误照常 FAIL
+        if (str_contains($log, 'no bundled TCC available')) {
+            echo "SKIP {$name}（宿主捆绑 TCC 无该目标后端）\n";
+            $skip++;
+            continue;
+        }
         echo "FAIL {$name}（编译失败）\n{$log}\n"; /* 带编译错误详情——CI 诊断用 */
         $fail++;
         continue;
@@ -75,5 +83,5 @@ if (str_contains($c, 'int main(')) {
     $pass++;
 }
 
-echo "\n{$pass} 通过, {$fail} 失败\n";
+echo "\n{$pass} 通过, {$fail} 失败" . ($skip > 0 ? ", {$skip} 跳过（宿主无目标后端）" : '') . "\n";
 exit($fail === 0 ? 0 : 1);
