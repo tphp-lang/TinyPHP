@@ -18,8 +18,8 @@
 | 路线 | 目标场景 | 现状 | 前置工作 |
 | ---- | ---- | ---- | ---- |
 | 一：嵌入式 Linux | 树莓派 / 工控板 / 网关 / 边缘小工具 | ✅ **设计目标内，现在就能用**——musl 静态 arm64 ELF 直接上板 | 无（生产建议 `--cc gcc/clang`，见 §1.5） |
-| 二：RTOS / 嵌入宿主 C | FreeRTOS（含 ESP-IDF）等带 OS 的 MCU，C 宿主内嵌 TinyPHP 模块 | ⚠️ **方向对路，差 runtime 三块适配** | **M1 即可起步**（§2）；M2 为去 libc/体积增强（§3），非前置 |
-| 三：裸机 MCU | STM32 等无 OS 裸机（ESP32 经 ESP-IDF 归档二） | ⚠️ **样板已落地（M3a–d）**——分级池分配器 + 板级启动/链接/UART 三件套，vexpress-a9 QEMU 裸机形态全轨道验证；真板移植待用户换板参数 | 板级差异全部收敛 `board.ld`（ORIGIN/LENGTH/UART 注入），runtime 零板级分支（§4） |
+| 二：RTOS / 嵌入宿主 C | FreeRTOS（含 ESP-IDF）等带 OS 的 MCU，C 宿主内嵌 TinyPHP 模块 | ✅ **M1 三宏已落地，参考工程双轨道跑通**——FreeRTOS mps2 QEMU（§3.2）+ POSIX 本机（§3.3） | 无（M1 即可起步）；M2 为去 libc/体积增强（§3） |
+| 三：裸机 MCU | STM32 等无 OS 裸机（ESP32 经 ESP-IDF 归档二） | ✅ **M3a–d 全落地 + 双板预演**——分级池分配器 + 板级样板，vexpress-a9 / mps2-an385 双板 QEMU 裸机全轨道验证；余真板实机（用户侧换板参数） | 板级差异全部收敛 `board.ld`（ORIGIN/LENGTH/UART 注入），runtime 零板级分支（§4） |
 
 **为什么档二只需 M1**：`arm-none-eabi` 工具链默认 **newlib**——malloc/printf/exit/atexit
 均链接得过，三宏注入（分配接 `heap_4`、panic 接复位、`TPHP_NO_TLS` 去 pthread——newlib
@@ -372,10 +372,10 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 
 ---
 
-## 4. M3（阶段三）：裸机 MCU（M3a–d 已落地，真板移植待启）
+## 4. M3（阶段三）：裸机 MCU（M3a–d + 预演收口，余真板实机）
 
-前置：M1 + M2 完成（均已落地）。差距为硬性，暂不排期，仅记录方案方向：
-**RFC 已立**——见 [bare-metal-rfc.md](bare-metal-rfc.md)（碎片化安全的静态池分配模型：
+前置：M1 + M2 完成（均已落地）。**RFC 已立项并全阶段落地**——见
+[bare-metal-rfc.md](bare-metal-rfc.md)（碎片化安全的静态池分配模型：
 方案对比/池配置推导/启动链接约定/阶段拆分，M1/M2 实测数据为评审依据）。
 **进度**：M3a 分配器 ✅（tphp_pool.h，2026-12-15）、M3b 长跑准入 ✅（§3.4b 数据）、
 M3c 板级样板 ✅（`tests/embedded/board/` 自含启动/链接/UART 注入三件套 + G 轨道，
@@ -389,14 +389,18 @@ CMSDK UART / 0x0 单区）换板三参数跑通——`board_mps2` 换板踩坑�
 **FreeRTOS POSIX 本机轨道 ✅**（§3.3 最快反馈层）。
 余：真板实机（用户侧按板级参数换 board.ld + UART）。
 
-1. **无堆分配模型**：BSS 静态池 + 水位线分配器（`TPHP_ALLOC` 注入即位）；**碎片化**是 RC 长驻的真正风险，需评估段式池/尺寸分级池——这是本阶段的核心设计题，不解决不上裸机。
-2. 启动代码与链接脚本约定：`.text/.data/.bss` 布局、向量表、堆池段（`TPHP_HEAP_SECTION`）。
-3. 调试：semihosting / RTT 输出对接 panic 与 println。
-4. **硬限制（对外口径）**：
+**原差距清单逐项收口**：
+
+1. **无堆分配模型** ✅——分级空闲链表池 `runtime/tphp_pool.h`（M3a，替换 freestanding
+   bump）；碎片化风险经 §3.4b 长跑准入实测（A 轨道 247% ≤ 300%、中点冻结、归零）。
+2. 启动代码与链接脚本约定 ✅——`TPHP_HEAP` 独立段 + 板级四件
+   （startup / board.ld / UART 注入 / board_main），双板实测（上「进度」）。
+3. 调试输出 ✅——UART 量产形态（G 轨道）与 semihosting（E 轨道）已落地；
+   RTT 形态留真板移植时接（`board_uart.h` 注释有换法）。
+4. **硬限制（对外口径，不变）**：
    - ISR 上下文禁止进入 TinyPHP 代码（RC 非重入、有锁路径）；
    - hard real-time 不承诺；
    - 堆耗尽 = panic，无 GC 兜底。
-5. 工作量：数周级，需实测数据支撑后另立 RFC。
 
 ---
 
@@ -425,7 +429,7 @@ CMSDK UART / 0x0 单区）换板三参数跑通——`board_mps2` 换板踩坑�
 | M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
 | M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
 | M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline + POSIX 本机轨道 | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline + CI 门禁 + size 门禁 + F posix ✅ |
-| M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
+| M3 | 裸机 MCU（RFC 全阶段） | 数周 | M3a–d 落地：分级池 + 长跑准入 + 板级双板 + CI 门禁 + POSIX 本机轨道 ✅（余真板实机 / 评审终审） |
 
 ## 7. 非目标（明确不做）
 
