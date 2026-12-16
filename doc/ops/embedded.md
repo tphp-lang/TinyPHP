@@ -3,8 +3,10 @@
 > 状态：技术路线图（工程改造清单，非语言规范）。**M1 已落地（2026-12-14）；
 > M2 全部落地（2026-12-15）**：§3.1 freestanding 变体、§3.2 宿主约定 +
 > FreeRTOS 参考工程、§3.3 QEMU 轨道化 + **CI embedded job 转门禁**、
-> §3.4 体积 baseline + **size_check 门禁常态化**——余 FreeRTOS POSIX
-> 本机轨道（可选优化）与 M3 裸机（远期独立立项）。
+> §3.4 体积 baseline + **size_check 门禁常态化**；
+> **M3a–d 裸机阶段落地（2026-12-16，见 §4 与 [bare-metal-rfc.md](bare-metal-rfc.md)）**——
+> 分级分配器 / 长跑准入 / 板级样板 / CI G 轨道。余 FreeRTOS POSIX
+> 本机轨道（可选优化）与真板移植（用户侧换板参数）。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -16,7 +18,7 @@
 | ---- | ---- | ---- | ---- |
 | 一：嵌入式 Linux | 树莓派 / 工控板 / 网关 / 边缘小工具 | ✅ **设计目标内，现在就能用**——musl 静态 arm64 ELF 直接上板 | 无（生产建议 `--cc gcc/clang`，见 §1.5） |
 | 二：RTOS / 嵌入宿主 C | FreeRTOS（含 ESP-IDF）等带 OS 的 MCU，C 宿主内嵌 TinyPHP 模块 | ⚠️ **方向对路，差 runtime 三块适配** | **M1 即可起步**（§2）；M2 为去 libc/体积增强（§3），非前置 |
-| 三：裸机 MCU | STM32 等无 OS 裸机（ESP32 经 ESP-IDF 归档二） | ❌ **暂不支持**，差距硬性（分配模型、无 libc、exit 无处可退） | M1 + M2 后独立立项（§4） |
+| 三：裸机 MCU | STM32 等无 OS 裸机（ESP32 经 ESP-IDF 归档二） | ⚠️ **样板已落地（M3a–d）**——分级池分配器 + 板级启动/链接/UART 三件套，vexpress-a9 QEMU 裸机形态全轨道验证；真板移植待用户换板参数 | 板级差异全部收敛 `board.ld`（ORIGIN/LENGTH/UART 注入），runtime 零板级分支（§4） |
 
 **为什么档二只需 M1**：`arm-none-eabi` 工具链默认 **newlib**——malloc/printf/exit/atexit
 均链接得过，三宏注入（分配接 `heap_4`、panic 接复位、`TPHP_NO_TLS` 去 pthread——newlib
@@ -368,14 +370,16 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 
 ---
 
-## 4. M3（阶段三）：裸机 MCU（远期，独立立项评估）
+## 4. M3（阶段三）：裸机 MCU（M3a–d 已落地，真板移植待启）
 
 前置：M1 + M2 完成（均已落地）。差距为硬性，暂不排期，仅记录方案方向：
 **RFC 已立**——见 [bare-metal-rfc.md](bare-metal-rfc.md)（碎片化安全的静态池分配模型：
 方案对比/池配置推导/启动链接约定/阶段拆分，M1/M2 实测数据为评审依据）。
 **进度**：M3a 分配器 ✅（tphp_pool.h，2026-12-15）、M3b 长跑准入 ✅（§3.4b 数据）、
 M3c 板级样板 ✅（`tests/embedded/board/` 自含启动/链接/UART 注入三件套 + G 轨道，
-池独立段 TPHP_HEAP）——余 M3d CI G 轨道随 embedded job 验证。
+池独立段 TPHP_HEAP）、**M3d CI ✅（2026-12-16）**——G 随 embedded job 门禁
+（18 轨道全绿），size_check 按有意增长更新 baseline（text +5%/+8% 未触阈值）。
+余：真板移植（按板级参数换 board.ld ORIGIN/LENGTH + UART 注入）。
 
 1. **无堆分配模型**：BSS 静态池 + 水位线分配器（`TPHP_ALLOC` 注入即位）；**碎片化**是 RC 长驻的真正风险，需评估段式池/尺寸分级池——这是本阶段的核心设计题，不解决不上裸机。
 2. 启动代码与链接脚本约定：`.text/.data/.bss` 布局、向量表、堆池段（`TPHP_HEAP_SECTION`）。

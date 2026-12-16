@@ -1,8 +1,12 @@
 # freestanding 体积 baseline（arm-none-eabi-size；-ffreestanding -O2，
-# 采集 2026-12-15，arm-none-eabi-gcc 14.2；同日已按单进入朴素计数复测更新）。
-# 列：用例 text data bss。
+# 采集 2026-12-15，arm-none-eabi-gcc 14.2）。列：用例 text data bss。
 # 门禁：tests/embedded/size_check.sh 对比 text，增长超容忍度（默认 10%）失败。
 # 有意增长（新功能/池扩容）时同步更新本文件对应数值——见 doc/ops/embedded.md §3.4。
 # data/bss 仅记录不设门禁（bss 受 TPHP_HEAP_SIZE 等配置影响）。
-hello	18956	1700	265328
-calc	14332	1700	265360
+#
+# 2026-12-16 按 M3a 分级分配器并入复测（有意增长，text +5%/+8% 未触阈值）：
+# data 263844 / bss ~3K —— 池段 TPHP_HEAP 在默认链接脚本下归 data（PROGBITS，
+# 镜像含池初值）；真实烧录以 G 板级形态（board.ld 池独立段）为准，本表
+# data 仅作回归观察，不做 flash 估算依据。
+hello	19992	263844	3272
+calc	15512	263844	3304
