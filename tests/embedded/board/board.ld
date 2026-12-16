@@ -65,6 +65,10 @@ SECTIONS
         . = ALIGN(16);
     } > RAM
 
+    /* newlib sbrk（libnosys）堆起点约定——end 须指向全部 RAM 段之后
+     * （缺则 undefined reference to `end`，实测链接失败） */
+    end = .;
+
     /DISCARD/ :
     {
         *(.comment)

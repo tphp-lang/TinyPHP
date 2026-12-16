@@ -215,9 +215,11 @@ if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
     foreach ($expectations as $name => $expects) {
         $elf = $root . '/build/embedded/fs_' . $name . '.elf';
         @unlink($elf);
+        // longrun 断言含 leaks=0（退出链零泄漏）——须开 --mem-stats 才有报告
+        $memFlag = $name === 'longrun' ? ' --mem-stats' : '';
         $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
             . ' ' . escapeshellarg($root . '/tests/embedded/' . $name . '.tp')
-            . ' -os freestanding -arch arm -o ' . escapeshellarg($elf) . ' 2>&1';
+            . ' -os freestanding -arch arm' . $memFlag . ' -o ' . escapeshellarg($elf) . ' 2>&1';
         $out = sh($cmd);
         if (!is_file($elf)) {
             report("E qemu {$name}（编译失败）", false, $out);
@@ -305,7 +307,9 @@ if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
             . ' ' . escapeshellarg($boardOut . '/startup.o')
             . ' ' . escapeshellarg($boardDir . '/board_main.c')
             . ' ' . escapeshellarg($c)
-            . ' -lgcc -lc 2>&1');
+            . ' -lc -lgcc -lnosys 2>&1'); /* 序：libc 引 libgcc 的 __aeabi_*（倒序则
+                                           * __aeabi_dcmpun undefined）；nosys 末位
+                                           * 补 newlib syscall 桩（_isatty 等） */
         if (!is_file($elf)) {
             report("G board {$name}（链接失败）", false, $out);
             continue;
