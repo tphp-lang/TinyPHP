@@ -297,7 +297,7 @@ void tphp_panic(const char *msg)
 
 - `tests/embedded/`：最小用例集（hello/calc、panic-hook、分配器注入计数）。
 - CI 轨道分两层：
-  - **本机进程级**（无 qemu）：FreeRTOS POSIX 移植直接在 CI 宿主跑参考工程——最快反馈。（**待做**：当前参考工程走 qemu 层）
+  - **本机进程级**（无 qemu）✅：FreeRTOS **POSIX port** 本机轨道——`build_posix.sh`（pthread 调度 + hosted tphp_app 零注入，任务完成即 exit），`embedded.php` F posix 断言（POSIX+gcc+Kernel 缺失 SKIP）——最快反馈层，与 QEMU 板级互补。
   - **qemu 系统级** ✅：`embedded` job（test.yml）——apt 装 `gcc-arm-none-eabi + qemu-system-arm + clang`，浅克隆 FreeRTOS-Kernel，跑 `embedded.php` A–F 全轨道 + `size_check.sh` 体积门禁。
 - **门禁状态**：`embedded` job 已从 allow-fail **转正为门禁**（去掉 `continue-on-error`，失败阻塞主流程）——转正依据：本地 Debian 同栈（php 容器 + 同版本 apt 工具链）全绿，与 runner 环境同源。
 - 产物断言只验可运行 + 输出匹配，不追求外设覆盖。
@@ -379,7 +379,13 @@ freestanding 最小集——Os/Json 在该变体不可用/未评估，纯计算�
 M3c 板级样板 ✅（`tests/embedded/board/` 自含启动/链接/UART 注入三件套 + G 轨道，
 池独立段 TPHP_HEAP）、**M3d CI ✅（2026-12-16）**——G 随 embedded job 门禁
 （18 轨道全绿），size_check 按有意增长更新 baseline（text +5%/+8% 未触阈值）。
-余：真板移植（按板级参数换 board.ld ORIGIN/LENGTH + UART 注入）。
+**真板移植预演 ✅（2026-12-16）**：第二板 `board_mps2/`（mps2-an385：M3 向量表 /
+CMSDK UART / 0x0 单区）换板三参数跑通——`board_mps2` 换板踩坑两则记档：
+① `.thumb_func` 必须紧邻目标标签（GAS 只给其后第一个设 thumb 属性，否则
+`.word Reset_Handler` 存偶地址 → QEMU M 系 boot T=0 按 ARM 态跑飞）；
+② M 系板级 ld 不写 `ENTRY(_start)`（e_entry 带 Thumb 位时 boot 异常）。
+**FreeRTOS POSIX 本机轨道 ✅**（§3.3 最快反馈层）。
+余：真板实机（用户侧按板级参数换 board.ld + UART）。
 
 1. **无堆分配模型**：BSS 静态池 + 水位线分配器（`TPHP_ALLOC` 注入即位）；**碎片化**是 RC 长驻的真正风险，需评估段式池/尺寸分级池——这是本阶段的核心设计题，不解决不上裸机。
 2. 启动代码与链接脚本约定：`.text/.data/.bss` 布局、向量表、堆池段（`TPHP_HEAP_SECTION`）。
@@ -404,6 +410,8 @@ M3c 板级样板 ✅（`tests/embedded/board/` 自含启动/链接/UART 注入�
 | freestanding 本机冒烟 | hello + 纯计算 → arm-none-eabi → QEMU vexpress-a9（§3.1 实测记录） | M2 ✅ |
 | embedded-qemu | `embedded.php` E 轨道（工具链缺失 SKIP）+ CI `embedded` job（已转门禁，§3.3） | M2 ✅ |
 | FreeRTOS 参考工程 | `tests/embedded/freertos/`（mps2-an385，hello/calc 实测）+ F 轨道断言（§3.2） | M2 ✅ |
+| FreeRTOS POSIX 本机轨道 | `build_posix.sh` + F posix 断言——无 QEMU 最快反馈（§3.3） | M2 ✅ |
+| G 板级裸机双板 | vexpress-a9 + **mps2-an385**（M3/CMSDK/0x0 换板三参数实测）× hello/calc/panic（§4） | M3 ✅ |
 | 体积跟踪 | baseline 入仓 + `size_check.sh`（text 回归 >10% 失败）接入 CI embedded job（§3.4） | M2 ✅ |
 
 ---

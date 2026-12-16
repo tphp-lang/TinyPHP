@@ -259,72 +259,95 @@ if (PHP_OS_FAMILY === 'Windows' || !hasBin('arm-none-eabi-gcc') || !hasBin('qemu
         }
         report("F freertos {$name}", $missing === [], '缺失: ' . implode(' | ', $missing) . "\n{$out}");
     }
+    // 本机进程级（§3.3 最快反馈层）：POSIX port 直跑宿主，无 QEMU/交叉依赖
+    $posixExpect = [
+        'hello' => ['hello freestanding', '6 * 7 = 42', 'float = 3.5'],
+        'calc' => ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9'],
+    ];
+    foreach ($posixExpect as $name => $expects) {
+        $out = sh('sh ' . escapeshellarg($root . '/tests/embedded/freertos/build_posix.sh') . ' ' . $name . ' 2>&1');
+        $missing = [];
+        foreach ($expects as $exp) {
+            if (!str_contains($out, $exp)) {
+                $missing[] = $exp;
+            }
+        }
+        report("F posix {$name}", $missing === [], '缺失: ' . implode(' | ', $missing) . "\n{$out}");
+    }
 }
 
 // ---- G：板级裸机样板（M3c——无 semihosting，UART 注入输出；bare-metal-rfc.md §4） ----
-// 自含三件套（tests/embedded/board/：startup_vexpress.s + board.ld +
-// board_uart.h）+ 交付形态 A（board_main.c 拉起 tphp_main）。
+// 双板参数化（真板移植预演：换板 = 板目录 + -mcpu + QEMU 机型三参数，
+// 板目录自含四件 startup/ld/uart/main）。已验：vexpress-a9（A9/PL011/
+// 0x60000000）、mps2-an385（M3/CMSDK/0x0）。
 // 板级语义：main 返回/panic 均停机死循环（无退出通道）→ 只断言 UART 输出串。
 // 工具链缺失 SKIP（同 E/F）。
 if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
     reportSkip('G board bare-metal', 'arm-none-eabi-gcc / qemu-system-arm 未安装');
 } else {
-    $boardDir = $root . '/tests/embedded/board';
-    $boardOut = $root . '/build/embedded/board';
-    @mkdir($boardOut, 0777, true);
+    $boards = [
+        'vexpress' => ['dir' => 'board', 'startup' => 'startup_vexpress.s',
+            'mcpu' => 'cortex-a9', 'qemu' => '-M vexpress-a9 -nographic -audio none'],
+        'mps2' => ['dir' => 'board_mps2', 'startup' => 'startup_cm3.s',
+            'mcpu' => 'cortex-m3', 'qemu' => '-M mps2-an385 -nographic'],
+    ];
     $boardCases = [
         'hello' => ['tests/embedded/hello.tp', ['hello freestanding', '6 * 7 = 42', 'float = 3.5']],
         'calc' => ['tests/embedded/calc.tp', ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9']],
         'panic' => ['tests/embedded/board_panic.tp', ['panic: array index out of bounds']],
     ];
-    foreach ($boardCases as $name => [$entry, $expects]) {
-        $c = $boardOut . "/{$name}.c";
-        $elf = $boardOut . "/{$name}.elf";
-        @unlink($elf);
-        $out = sh(escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
-            . ' ' . escapeshellarg($root . '/' . $entry)
-            . ' -os freestanding -arch arm --no-main -o ' . escapeshellarg($c) . ' 2>&1');
-        if (!is_file($c)) {
-            report("G board {$name}（生成 C 失败）", false, $out);
-            continue;
-        }
-        // 启动文件单独编译（-include 的 C 头不进汇编编译）
-        $out = sh('arm-none-eabi-gcc -mcpu=cortex-a9 -c '
-            . escapeshellarg($boardDir . '/startup_vexpress.s')
-            . ' -o ' . escapeshellarg($boardOut . '/startup.o') . ' 2>&1');
-        if (!is_file($boardOut . '/startup.o')) {
-            report("G board {$name}（启动文件编译失败）", false, $out);
-            continue;
-        }
-        // 链接：自含启动 + 板级脚本 + UART 注入，-nostdlib 免 crt0/semihosting；
-        // -lgcc/-lc 必须在输入文件之后（binutils 顺序约束，Cc.php 同款教训）
-        $out = sh('arm-none-eabi-gcc -ffreestanding -mcpu=cortex-a9 -nostdlib'
-            . ' -T ' . escapeshellarg($boardDir . '/board.ld')
-            . ' -I ' . escapeshellarg($root . '/runtime')
-            . ' -I ' . escapeshellarg($root . '/lib')
-            . ' -include ' . escapeshellarg($boardDir . '/board_uart.h')
-            . ' -o ' . escapeshellarg($elf)
-            . ' ' . escapeshellarg($boardOut . '/startup.o')
-            . ' ' . escapeshellarg($boardDir . '/board_main.c')
-            . ' ' . escapeshellarg($c)
-            . ' -lc -lgcc -lnosys 2>&1'); /* 序：libc 引 libgcc 的 __aeabi_*（倒序则
-                                           * __aeabi_dcmpun undefined）；nosys 末位
-                                           * 补 newlib syscall 桩（_isatty 等） */
-        if (!is_file($elf)) {
-            report("G board {$name}（链接失败）", false, $out);
-            continue;
-        }
-        // QEMU 直跑（无 -semihosting——输出全走 UART 注入）
-        [$run, $code] = runTimeout('qemu-system-arm -M vexpress-a9 -kernel '
-            . escapeshellarg($elf) . ' -nographic -audio none', 10);
-        $missing = [];
-        foreach ($expects as $exp) {
-            if (!str_contains($run, $exp)) {
-                $missing[] = $exp;
+    foreach ($boards as $bname => $b) {
+        $boardDir = $root . '/tests/embedded/' . $b['dir'];
+        $boardOut = $root . '/build/embedded/board_' . $bname;
+        @mkdir($boardOut, 0777, true);
+        foreach ($boardCases as $name => [$entry, $expects]) {
+            $c = $boardOut . "/{$name}.c";
+            $elf = $boardOut . "/{$name}.elf";
+            @unlink($elf);
+            $out = sh(escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
+                . ' ' . escapeshellarg($root . '/' . $entry)
+                . ' -os freestanding -arch arm --no-main -o ' . escapeshellarg($c) . ' 2>&1');
+            if (!is_file($c)) {
+                report("G board {$bname} {$name}（生成 C 失败）", false, $out);
+                continue;
             }
+            // 启动文件单独编译（-include 的 C 头不进汇编编译）
+            $out = sh('arm-none-eabi-gcc -mcpu=' . $b['mcpu'] . ' -c '
+                . escapeshellarg($boardDir . '/' . $b['startup'])
+                . ' -o ' . escapeshellarg($boardOut . '/startup.o') . ' 2>&1');
+            if (!is_file($boardOut . '/startup.o')) {
+                report("G board {$bname} {$name}（启动文件编译失败）", false, $out);
+                continue;
+            }
+            // 链接：自含启动 + 板级脚本 + UART 注入，-nostdlib 免 crt0/semihosting；
+            // -lc/-lgcc/-lnosys 顺序：libc 引 libgcc 的 __aeabi_*（倒序则
+            // __aeabi_dcmpun undefined）；nosys 末位补 newlib syscall 桩（_isatty 等）
+            $out = sh('arm-none-eabi-gcc -ffreestanding -mcpu=' . $b['mcpu'] . ' -nostdlib'
+                . ' -T ' . escapeshellarg($boardDir . '/board.ld')
+                . ' -I ' . escapeshellarg($root . '/runtime')
+                . ' -I ' . escapeshellarg($root . '/lib')
+                . ' -include ' . escapeshellarg($boardDir . '/board_uart.h')
+                . ' -o ' . escapeshellarg($elf)
+                . ' ' . escapeshellarg($boardOut . '/startup.o')
+                . ' ' . escapeshellarg($boardDir . '/board_main.c')
+                . ' ' . escapeshellarg($c)
+                . ' -lc -lgcc -lnosys 2>&1');
+            if (!is_file($elf)) {
+                report("G board {$bname} {$name}（链接失败）", false, $out);
+                continue;
+            }
+            // QEMU 直跑（无 -semihosting——输出全走 UART 注入）
+            [$run, $code] = runTimeout('qemu-system-arm ' . $b['qemu'] . ' -kernel '
+                . escapeshellarg($elf), 10);
+            $missing = [];
+            foreach ($expects as $exp) {
+                if (!str_contains($run, $exp)) {
+                    $missing[] = $exp;
+                }
+            }
+            report("G board {$bname} {$name}", $missing === [],
+                "exit={$code} 缺失: " . implode(' | ', $missing) . "\n{$run}");
         }
-        report("G board {$name}", $missing === [],
-            "exit={$code} 缺失: " . implode(' | ', $missing) . "\n{$run}");
     }
 }
 
