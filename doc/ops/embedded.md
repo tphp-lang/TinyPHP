@@ -5,8 +5,9 @@
 > FreeRTOS 参考工程、§3.3 QEMU 轨道化 + **CI embedded job 转门禁**、
 > §3.4 体积 baseline + **size_check 门禁常态化**；
 > **M3a–d 裸机阶段落地（2026-12-16，见 §4 与 [bare-metal-rfc.md](bare-metal-rfc.md)）**——
-> 分级分配器 / 长跑准入 / 板级样板 / CI G 轨道。余 FreeRTOS POSIX
-> 本机轨道（可选优化）与真板移植（用户侧换板参数）。
+> 分级分配器 / 长跑准入 / 板级样板 / CI G 轨道、真板移植预演（mps2 第二板
+> 换板三参数跑通）与 FreeRTOS POSIX 本机轨道（2026-12-16 收口）。
+> 余：真板实机移植（用户侧换板参数）与评审准入数据包终审。
 > 依据：v0.3.3 工作区（2026-12-14 审计）；文中 runtime 文件与行号以该版本为准，行号仅作定位线索，以符号名为准。
 > 关联文档：[memory.md](../guide/memory.md)（RC 内存模型）、[compiler.md](compiler.md)（编译器旗标）、规范 18 章（C 互操作）。
 
@@ -302,7 +303,8 @@ void tphp_panic(const char *msg)
 - **门禁状态**：`embedded` job 已从 allow-fail **转正为门禁**（去掉 `continue-on-error`，失败阻塞主流程）——转正依据：本地 Debian 同栈（php 容器 + 同版本 apt 工具链）全绿，与 runner 环境同源。
 - 产物断言只验可运行 + 输出匹配，不追求外设覆盖。
 
-**工作量**：已落地（2026-12-15）；余 FreeRTOS POSIX 本机轨道（可选优化）。
+**工作量**：已落地（2026-12-15）；FreeRTOS POSIX 本机轨道已补齐（2026-12-16，
+`build_posix.sh` + F posix 断言入轨道，无 QEMU 最快反馈层）。
 
 ### 3.4 体积预算实测（数据驱动，不拍脑袋）✅ baseline 已建（2026-12-15）
 
@@ -422,7 +424,7 @@ CMSDK UART / 0x0 单区）换板三参数跑通——`board_mps2` 换板踩坑�
 | ---- | ---- | ---- | ---- |
 | M1 | 三宏改造，runtime freestanding-friendly | 2–3 天 | 默认行为零差异 + 注入轨道全绿 + 文档；**档二（newlib RTOS）即可起步** ✅ |
 | M2 §3.1 | freestanding 变体 + `-os freestanding` 目标 | 3–5 天 | hello + 纯计算 QEMU 运行通过 ✅（§3.1 实现记录） |
-| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline + CI 门禁 + size 门禁 ✅（余 POSIX 本机轨道可选优化） |
+| M2 §3.2-3.4 | FreeRTOS 约定 + QEMU CI 轨道 + 体积 baseline + POSIX 本机轨道 | 1.5–2 周（余量） | 约定/参考工程/轨道/baseline + CI 门禁 + size 门禁 + F posix ✅ |
 | M3 | 裸机 MCU | 数周（另立 RFC） | 碎片化方案有数据支撑的立项评审通过 |
 
 ## 7. 非目标（明确不做）
