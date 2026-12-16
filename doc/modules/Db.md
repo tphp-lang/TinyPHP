@@ -3,7 +3,6 @@
 Sqlite 与 Mysql 数据库访问库。`Db\Sqlite` 自带 sqlite3 amalgamation（3.55，
 公有领域）**零外部依赖**，三平台 + 交叉编译开箱即用；`Db\Mysql` 对接系统
 libmysqlclient / MariaDB Connector/C（外部依赖，缺库即显式编译错、不静默降级）。
-分层参照 `lib/Os`（extern 直连 + class 门面）与 `lib/Http`（C payload + 槽表）；
 两后端方法签名平行对齐（鸭子约定，无虚表），共享行对象 `Db\Row`。
 
 **防注入是底线**：全部查询走 prepared statement 参数绑定；`escape()` 仅为迁移
@@ -43,16 +42,15 @@ Db\Mysql\connect;`）。payload 不恒加载：`lib/Db/` 子目录层只有 `use
 | `getInt(int $i): !i64` | error | error | 严格整串解析，非法 → error |
 | `getF64(int $i): !f64` | error | error | 严格数值串解析，非法 → error |
 
-**实现偏差（对照设计稿，如实标注）**：
+语义说明：
 
-- `getNull` 的「缺列 → error」不可表达——规范 04/14 章 `!` 与 `?` 前缀不可组合
-  （`!?string` 为语法错误），「缺列软 raise + NULL 值 null」无法共存于一个签名。
-  定案：缺列与 SQL NULL 同为 `null`，区分缺席用 `has()` 或改用 `get()`（缺列 error）。
-- 边界报错方法均为 `!T` 签名——`error()` 只允许出现在 `!T` 函数体内（规范 15 章，
-  编译强制）。不写 `or` 时失败直接 panic，调用点保持干净（15 章：`!T` 不强制处理）。
-- 数值解析为严格整串语法（`"12x"` → error）；f64 简化实现支持
-  `[+-]? digits [. digits] [e[+-]digits]`（不支持 inf/nan 字面与十六进浮点），
-  常规值够用——强类型绑定通道（bindInt/bindF64/bindBlob）留 P2。
+- 边界报错方法均为 `!T` 签名（`error()` 只允许出现在 `!T` 函数体内，规范 15 章）。
+  不写 `or` 时失败直接 panic，调用点保持干净（15 章：`!T` 不强制处理）。
+- `getNull` 对**缺列与 SQL NULL 同返回 `null`**——规范 `!` 与 `?` 前缀不可组合
+  （04/14 章），「缺列软 raise + NULL 值 null」无法共存于一个签名；区分缺席
+  用 `has()`，或改用 `get()`（缺列 error）。
+- 数值解析为严格整串语法（`"12x"` → error）；f64 支持
+  `[+-]? digits [. digits] [e[+-]digits]`（不支持 inf/nan 字面与十六进浮点）。
 
 ## Db\Sqlite
 
@@ -91,16 +89,14 @@ function connect(string $path): !Connection;
 - 事务：`begin` 重复调用 / `commit|rollback` 无事务 → error；raw SQL 事务
   （`exec("BEGIN")`）是逃生舱，可能与内部 `$inTx` 状态脱钩。
 
-### 构建注记（Windows / tcc）
+### 构建说明
 
-- Windows 一律 `SQLITE_THREADSAFE=0` 单线程构建：tcc 自带 win32 头无 SRWLOCK
-  （Vista+），且连接契约本就单线程——二进制更小更快，语义一致。POSIX 侧保留
-  默认 serialized 构建（`-lpthread`）。
-- tcc 自带 win32 头另缺 `GetTickCount64` 声明与 `__umulh` 内建：经
-  `#flag tcc` 重定向 `GetTickCount`（仅随机种子熵混合一处消费，截断只增熵无害）
-  + `SQLITE_DISABLE_INTRINSIC`（sqlite 官方旋钮，走可移植 128 位乘法）。
-- 编译成本诚实标注：tcc 编译一次 sqlite3.c 约 3–8 秒，每次编译含 Db 的程序都要
-  付（.o 缓存优化留 P2）。
+- Windows 一律 `SQLITE_THREADSAFE=0` 单线程构建（连接契约本就单线程，
+  见「并发边界」）；POSIX 侧保留默认 serialized 构建（`-lpthread`）。
+- tcc 的 win32 头缺 `GetTickCount64` 声明与 `__umulh` 内建，由 `#if tcc`
+  旗标收敛：重定向 `GetTickCount`（仅随机种子熵混合一处消费）+
+  `SQLITE_DISABLE_INTRINSIC`（sqlite 官方旋钮，走可移植 128 位乘法）。
+- 编译成本：tcc 编译一次 sqlite3.c 约 3–8 秒，每次编译含 Db 的程序都要付。
 
 ## Db\Mysql
 
@@ -116,7 +112,7 @@ struct Config {
 
 class Connection {
     public function __construct(Config $config);
-    // 生命周期/exec/query/queryOne/事务与 Sqlite 同签名（对齐矩阵），另加：
+    // 生命周期/exec/query/queryOne/事务与 Sqlite 同签名，另加：
     public function escape(string $s): !string;    // 迁移旧代码保留，优先 prepared
     public function serverInfo(): !string;
 }
@@ -129,8 +125,8 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
   Windows 约定 `vendor/` 目录随包（头与库开发者自放）。
 - 全部查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
   可增长缓冲（截断自动扩容补取，BLOB/长串全量传递）。
-- `lastInsertId` 缓存**非零** insert_id（对齐 Sqlite 连接级语义——MySQL 客户端的
-  `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
+- `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（MySQL 客户端
+  原生 `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
 
 ## 参数绑定与 NULL 语义
 
@@ -139,7 +135,7 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
   复制；mysql MYSQL_TYPE_STRING）。
 - 整数/f64：调用侧 `strval($n)` 转文本绑定（元素类型恒 `?string`，`[0]` 是
   `int[]` 编译错）——SQLite 文本进 INTEGER 亲和列无损，MySQL 由服务端按目标列
-  转换；f64 建议 `"%.17g"` 格式化保证往返精度（强类型绑定通道留 P2）。
+  转换；f64 建议 `"%.17g"` 格式化保证往返精度。
 - 多语句不支持（sqlite 桥接层拒绝尾部非注释残余；mysql_stmt 单语句天然成立）。
 
 ## 错误处理（15 章 `!T` + or{}）
@@ -172,41 +168,25 @@ function main(): void {
 ```
 
 - **`!T` 调用无隐式传播**（15 章）：函数内部调用其他 `!T` 函数必须
-  `or { error(ERR); }` 转换重新失败，否则内部失败直接 panic——库内全部
-  内部调用已按此收口。
+  `or { error(ERR); }` 转换重新失败，否则内部失败直接 panic。
 - 错误路径资源安全：exec/query 失败前 statement 已收尾（finalize / stmt_close）；
   `commit/rollback` 失败不自动回滚，由调用方决定（`rollback() or {}` 兜底）。
 
-## 并发边界（诚实标注）
+## 并发边界
 
 - **Connection 不跨线程共享**（无锁）：Http 多工作线程场景每线程自开连接；
   sqlite Windows 侧为单线程构建，跨线程共享是契约违规。
-- 全局量仅两个：槽表（C 侧，连接数级）与 slot 自增计数——open/close/exec
-  必须发生在单线程；多线程连接注册的原子化留运行时补原子原语后放开（P2）。
-- 事务状态（`$inTx`）是 Connection 实例字段，随「单连接单线程」约定一并约束。
+- open/close/exec 必须发生在单线程（全局量仅槽表与 slot 自增计数两处）；
+  事务状态（`$inTx`）是 Connection 实例字段，随单线程约定一并约束。
 - **忘记 `close()` 的连接由进程退出回收**（C 侧内存不归 RC 统计，`--mem-stats`
-  不覆盖）——TinyPHP 对象 dtor 只释放字段、不能调 C 自定义逻辑，「析构自动关
-  连接」做不到，如实标注。
+  不覆盖）——对象 dtor 只释放字段、不调 C 自定义逻辑，无析构自动关连接。
 
 ## 测试与手验
 
-| 项 | 内容 | 进 CI |
+| 项 | 内容 | CI |
 | ---- | ---- | ---- |
-| `tests/cases/lib_db_sqlite.tp` | `:memory:` 全链路：建表/绑定插入（NULL 元素与 `[]` 两形态）/事务/queryOne/NULL 列/缺列 error/getInt/getF64/lastInsertId/关闭后再操作/journalMode，`// expect:` + `leaks=0` | ✓ |
+| `tests/cases/lib_db_sqlite.tp` | `:memory:` 全链路：建表/绑定插入（NULL 元素与 `[]` 两形态）/事务/queryOne/NULL 列/缺列 error/getInt/getF64/lastInsertId/关闭后再操作/journalMode | ✓ |
 | `tests/cases/lib_db_sqlite_err.tp` | 坏 SQL 未兜底 → `expect-panic:` | ✓ |
 | `tests/cases/lib_db_row.tp` | Row 边界：越界/缺列/NULL 显式语义、严格数值解析非法 → error | ✓ |
-| Mysql 声明面冒烟 | `php main.php tests/manual/db_mysql.tp --emit-c`（不进 C 编译，无需客户端库） | 手动 |
-| Mysql 运行手验 | 需真实 MySQL/MariaDB + 客户端库：`tests/manual/db_mysql.tp`（凭据按本地改）——已在 MariaDB 11.8 端到端实测（建表/绑定/事务/NULL/escape/closed） | ✗（诚实标注） |
-
-## 实现注记（编译器侧）
-
-- **ERR 短名回退**（CheckExprTrait）：命名空间内 `or { error(ERR); }` 此前编译错
-  （裸名被 Ns 限定后找不到块内注入的 `ERR`）——已修，限定名短名回退与全局回退
-  同语义。
-- `(?string)[] $params = []` 参数默认值依赖 defaults-rfc D1（空数组字面量可作
-  参数默认值）；数组字面量实参按形参元素类型上下文定型（`["a", null]`）。
-
-## 路线（P2，按需立项）
-
-强类型绑定通道（`bindInt`/`bindF64`/`bindBlob`）、sqlite 目标 .o 缓存（编译提速）、
-savepoint、`getIntOr(i64 $def)` 变体、多线程连接注册原子化。
+| `tests/manual/db_mysql.tp` | Mysql 声明面冒烟：`php main.php tests/manual/db_mysql.tp --emit-c`（不进 C 编译，无需客户端库） | 手动 |
+| `tests/manual/db_mysql.tp` | Mysql 运行手验：需真实 MySQL/MariaDB + 客户端库（凭据按本地改） | ✗ |
