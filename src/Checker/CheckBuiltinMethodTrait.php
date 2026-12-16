@@ -189,10 +189,10 @@ trait CheckBuiltinMethodTrait
         return true;
     }
 
-    /** 第 $i 个实参须可赋给 $want。 */
+    /** 第 $i 个实参须可赋给 $want（数组字面量实参按 $want 元素类型上下文定型）。 */
     private function bmArg(MethodCall $e, int $i, int $want, string $what): void
     {
-        $at = $this->checkExpr($e->args[$i]);
+        $at = $this->checkExprWith($e->args[$i], $want);
         if ($want !== Type::NONE && !$this->assignableExpr($want, $e->args[$i])) {
             $this->error(
                 "'{$e->name}()' parameter " . ($i + 1) . " must be {$what}: expected "

@@ -1,0 +1,84 @@
+// 带堆字段 struct 的数组字段级 RC（defaults-rfc 遗留收口第 3 项）：
+// 数组元素按值存 struct，字段级引用计数经 Array.elem_ref/elem_dtor 钩子随数组生命周期统一管理。
+// 覆盖：字面量构造 / foreach / push（fresh 与借用）/ 下标覆盖 / insert / pop（move-out）/
+// removeAt / clone / pushAll / map / filter；leaks=0 断言兜底
+// expect:
+// init 2 a 2
+// iter a:1 b:2
+// push 4 c d
+// set 4 zz 3
+// insert 5 yy 1
+// pop 4 d 1
+// remove 3 yy 1
+// clone 4 a 1
+// mapped 3 x x x
+// filtered 1 c
+struct Item
+{
+    public string $name = "n";
+    public int[] $vals = [1];
+}
+
+function main(): void
+{
+    $items: Item[] = [Item{name: "a", vals: [1]}, Item{name: "b", vals: [1, 2]}];
+    println("init " + strval($items->length()) + " " + $items[0]->name + " " + strval($items[1]->vals->length()));
+
+    $acc = "";
+    $first = true;
+    for ($items as $it) {
+        if (!$first) {
+            $acc = $acc + " ";
+        }
+        $acc = $acc + $it->name + ":" + strval($it->vals->length());
+        $first = false;
+    }
+    println("iter " + $acc);
+
+    // push：fresh 字面量与借用变量
+    $items->push(Item{name: "c", vals: [9]});
+    $borrow = Item{name: "d", vals: [4]};
+    $items->push($borrow);
+    println("push " + strval($items->length()) + " " + $items[2]->name + " " + $items[3]->name);
+
+    // 下标覆盖（释放被覆盖槽位的旧引用）
+    $items[1] = Item{name: "zz", vals: [7, 8, 9]};
+    println("set " + strval($items->length()) + " " + $items[1]->name + " " + strval($items[1]->vals->length()));
+
+    // insert
+    $items->insert(1, Item{name: "yy", vals: [6]});
+    println("insert " + strval($items->length()) + " " + $items[1]->name + " " + strval($items[1]->vals->length()));
+
+    // pop（move-out：元素所有权随弹出转移；结果 ?Item 判空收窄）
+    $last = $items->pop();
+    if ($last != null) {
+        println("pop " + strval($items->length()) + " " + $last->name + " " + strval($last->vals->length()));
+    }
+
+    // removeAt（同样 move-out；越界 panic，结果恒非空）
+    $gone = $items->removeAt(1);
+    println("remove " + strval($items->length()) + " " + $gone->name + " " + strval($gone->vals->length()));
+
+    // clone / pushAll（副本与追加各自持引用）
+    $copy = $items->clone();
+    $more: Item[] = [Item{name: "m", vals: [1]}];
+    $copy->pushAll($more);
+    println("clone " + strval($copy->length()) + " " + $copy[0]->name + " " + strval($copy[0]->vals->length()));
+
+    // map（返回带堆字段 struct）/ filter
+    $mapped = $items->map(fn (Item $it): Item => Item{name: "x", vals: [1, 2]});
+    $acc2 = "";
+    $mfirst = true;
+    for ($mapped as $m) {
+        if (!$mfirst) {
+            $acc2 = $acc2 + " ";
+        }
+        $acc2 = $acc2 + $m->name;
+        $mfirst = false;
+    }
+    println("mapped " + strval($mapped->length()) + " " + $acc2);
+    $filtered = $items->filter(fn (Item $it): bool => $it->name == "c");
+    if ($filtered->length() > 0) {
+        println("filtered " + strval($filtered->length()) + " " + $filtered[0]->name);
+    }
+}

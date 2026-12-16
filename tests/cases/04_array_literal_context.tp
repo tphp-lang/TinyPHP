@@ -1,0 +1,105 @@
+// 数组字面量上下文定型（defaults-rfc §6.4 遗留收口）：目标类型已知的位点借期望类型定型
+// 内建方法实参 / return / 箭头闭包 / 三元 / if 表达式 / match / or 兜底 / 可空数组 / 嵌套字面量
+// expect:
+// ps 1
+// g 3 2
+// ret 0 1
+// arrow 123456
+// t1 5 1
+// t2 0
+// ifx yes
+// match 1
+// na 3
+// take 0 -1
+// nn 42
+// or 1 9
+// maybe 0 2
+function show((?string)[] $xs): void
+{
+    println("ps " + strval($xs->length()));
+}
+
+function emptyArr(): int[] { return []; }
+function pair(): (?string)[] { return ["a"]; }
+function mk(bool $ok): !int[] {
+    if (!$ok) {
+        error("no");
+    }
+    return [1];
+}
+function maybe(bool $ok): ?int[] {
+    if ($ok) {
+        return [1, 2];
+    }
+    return null;
+}
+function take(?int[] $xs): int {
+    if ($xs == null) {
+        return -1;
+    }
+    return $xs->length();
+}
+
+function main(): void
+{
+    // 内建方法实参：pushAll 字面量 / 空字面量，push 进嵌套数组
+    $ps: (?string)[] = [];
+    $ps->pushAll(["a"]);
+    $ps->pushAll([]);
+    show($ps);
+
+    $g: int[][] = [];
+    $g->pushAll([]);
+    $g->pushAll([[]]);
+    $g->push([1, 2]);
+    $g->push([3]);
+    println("g " + strval($g->length()) + " " + strval($g[1]->length()));
+
+    // return 位置
+    $e = emptyArr();
+    $p = pair();
+    println("ret " + strval($e->length()) + " " + strval($p->length()));
+
+    // 箭头闭包返回
+    $f = fn(): int[] => [];
+    $a = $f();
+    $a->push(123456);
+    println("arrow " + strval($a[0]));
+
+    // 三元 / if 表达式 / match
+    $c = false;
+    $t1: int[] = $c ? [] : [5];
+    println("t1 " + strval($t1[0]) + " " + strval($t1->length()));
+    $t2: int[] = $c ? [] : [];
+    println("t2 " + strval($t2->length()));
+    $ifx: string[] = if ($c) { [] } else { ["yes"] };
+    println("ifx " + $ifx[0]);
+    $n = 1;
+    $m: string[] = match ($n) {
+        1 => [],
+        else => ["z"],
+    };
+    $m->push("x");
+    println("match " + strval($m->length()));
+
+    // 可空数组：声明 / 传参
+    $na: ?int[] = [];
+    if ($na != null) {
+        $na->push(3);
+        println("na " + strval($na[0]));
+    }
+    println("take " + strval(take([])) + " " + strval(take(null)));
+
+    // 嵌套字面量
+    $nn: int[][] = [[]];
+    $nn[0]->push(42);
+    println("nn " + strval($nn[0][0]));
+
+    // or 兜底
+    $ok = mk(true) or { [] };
+    $bad = mk(false) or { [9] };
+    println("or " + strval($ok[0]) + " " + strval($bad[0]));
+    $r = maybe(false) or { [] };
+    $r2 = maybe(true) or { [] };
+    println("maybe " + strval($r->length()) + " " + strval($r2->length()));
+}

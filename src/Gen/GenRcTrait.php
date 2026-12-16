@@ -41,10 +41,15 @@ trait GenRcTrait
         return $this->table->isHeapType($code);
     }
 
-    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 可空链访问 / 串并接与插值）。 */
+    /** 是否堆值产生式（new / 函数与方法调用 / 静态方法调用 / 数组字面量 / 带堆字段的 struct 字面量 / 可空链访问 / 串并接与插值）。 */
     private function isFreshProducer(Expr $e): bool
     {
         if ($e instanceof NewExpr || $e instanceof ArrayLit) {
+            return $this->isHeapType($e->type);
+        }
+        if ($e instanceof \Tphp\Ast\expr\StructLit) {
+            // 带堆字段的 struct 字面量：字段 move 入值、值本身即自有堆值（同数组字面量）；
+            // 未被列为 fresh 时借用赋值路径会把字面量文本求值两次（rcRefText(&(字面量))）
             return $this->isHeapType($e->type);
         }
         if ($e instanceof BinaryExpr) {
@@ -91,6 +96,16 @@ trait GenRcTrait
         // ?string 值型 tag：堆串计数挂在 v 字段的 slot 头
         if ($this->table->isNullable($t) && $this->table->nullableElemOf($t) === Type::I_STRING) {
             return 'tphp_opt_str_unref(' . $c . ')';
+        }
+        // ?struct 内联 tag（规范 17 章）：ok 守卫的字段级 unref 助手（无堆字段则无操作）
+        if ($this->table->isNullable($t)) {
+            $optElem = $this->table->nullableElemOf($t);
+            if ($this->table->isClass($optElem) && $this->table->classByCode($optElem)?->isStruct) {
+                $optCls = $this->table->classByCode($optElem);
+                return $this->structNeedsRc($optCls)
+                    ? $this->structOptRcHelper($optCls, false) . '(' . $c . ')'
+                    : '(void)0';
+            }
         }
         $t = $this->derefNullable($t);
         if ($t === Type::I_STRING) {
@@ -256,10 +271,17 @@ trait GenRcTrait
         return $this->genExpr($e);
     }
 
-    /** 语句结束：释放全部 hoist 临时。 */
+    /**
+     * 语句结束：释放 hoist 临时。
+     * flushable=false 的临时（struct 字面量字段直塞 move，见 rcHoist）所有权已随值转移，
+     * 不在此释放——否则变量/返回值里的字段指针悬垂（UAF：struct 字面量配数组字面量字段）。
+     */
     private function rcStmtEnd(): void
     {
-        foreach (array_reverse($this->rcStmtReleases) as [$name, $t]) {
+        foreach (array_reverse($this->rcStmtReleases) as [$name, $t, $flush]) {
+            if ($flush === false) {
+                continue;
+            }
             $this->rcUnrefStmt($name, $t);
         }
         $this->rcStmtReleases = [];
@@ -315,6 +337,16 @@ trait GenRcTrait
         if ($this->table->isNullable($t) && $this->table->nullableElemOf($t) === Type::I_STRING) {
             return 'tphp_opt_str_ref(' . $c . ')';
         }
+        // ?struct 内联 tag（规范 17 章）：ok 守卫的字段级 ref 助手（无堆字段则无操作）
+        if ($this->table->isNullable($t)) {
+            $optElem = $this->table->nullableElemOf($t);
+            if ($this->table->isClass($optElem) && $this->table->classByCode($optElem)?->isStruct) {
+                $optCls = $this->table->classByCode($optElem);
+                return $this->structNeedsRc($optCls)
+                    ? $this->structOptRcHelper($optCls, true) . '(' . $c . ')'
+                    : '(void)0';
+            }
+        }
         $t = $this->derefNullable($t);
         if ($t === Type::I_STRING) {
             return 'tphp_str_ref(' . $c . ')'; // 按值 API：左值/右值通吃
@@ -341,6 +373,11 @@ trait GenRcTrait
             $this->w('tphp_opt_str_ref(' . $c . ');');
         } elseif ($this->table->isArray($elem)) {
             $this->w('tphp_arr_ref(' . $c . ');');
+        } elseif ($this->table->isClass($elem) && $this->table->classByCode($elem)?->isStruct) {
+            // 带堆字段的 struct 元素借用转自有：字段级 incref（无堆字段为 no-op）
+            if ($this->structNeedsRc($this->table->classByCode($elem))) {
+                $this->w($this->structRcHelper($this->table->classByCode($elem), true) . '(&(' . $c . '));');
+            }
         } elseif ($this->table->isClass($elem) || $this->table->isInterface($elem)) {
             $this->w('tphp_object_ref(' . $this->rcHeapPath($c, $elem) . ');');
         }

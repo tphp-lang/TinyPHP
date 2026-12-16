@@ -1,0 +1,17 @@
+// Json struct 缺字段路径（defaults-rfc D2）：缺字段取字段默认值（与 class JSON 路径打底一致）
+// expect:
+// tiny 42 guest
+use Json;
+
+struct User
+{
+    public string $name;
+    public int $age = 42;
+    public string $role = "guest";
+}
+
+function main(): void
+{
+    $u: User = Json::decode("{\"name\":\"tiny\"}") or { error(ERR); };
+    println($u->name + " " + strval($u->age) + " " + $u->role);
+}

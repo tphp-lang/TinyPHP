@@ -71,11 +71,15 @@ typedef struct {
     int32_t element_size;
     int32_t elem_flags;     // 0=裸值 1=元素是 Array* 2=元素是对象指针 3=元素是 TphpIface 胖指针（释放嵌套引用用）
     void *data;
+    void (*elem_ref)(void *item);   // 带堆字段的 struct 元素：字段级 incref（编译器创建点写入）
+    void (*elem_dtor)(void *item);  // 同上：字段级 unref（unref/clear/覆盖写/insert 按元素调用）
 } Array;
 ```
 
 引用语义：赋值共享同一底层数组（指针拷贝）；字面量容量按元素个数起（push 倍增）。
-元素为接口/类时释放逐元素 unref；元素为堆字段 struct 时暂不支持（Checker 拒绝）。
+元素为接口/类时释放逐元素 unref；元素为带堆字段的 struct 时经 `elem_ref/elem_dtor`
+钩子逐元素字段级引用计数（push/insert 走借用语义补 incref，pop/removeAt 所有权
+随元素移出）。foreach / map / filter / sort 等容器方法对 struct 元素同样可用。
 
 ## 枚举
 

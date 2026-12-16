@@ -1,0 +1,75 @@
+// 默认值语义（defaults-rfc §6.4 遗留收口）：非空数组字面量默认值
+// 参数 / class 属性 / struct 字段三路径 + 嵌套 + 可空元素；调用点内联与构造打底 RC 配平（leaks=0 断言）
+// expect:
+// show 2
+// show 1
+// sum 6
+// sum 10
+// ports 2 443
+// indep 2 3
+// tag 2 1
+// tag 1 9
+// rows 3
+// grid 2 9
+function show((?string)[] $xs = ["a", null]): void
+{
+    println("show " + strval($xs->length()));
+}
+
+function sum(int[] $xs = [1, 2, 3]): int
+{
+    $t = 0;
+    for ($xs as $x) {
+        $t += $x;
+    }
+    return $t;
+}
+
+function rows(int[][] $m = [[1], [2, 3]]): int
+{
+    $t = 0;
+    for ($m as $r) {
+        $t += $r->length();
+    }
+    return $t;
+}
+
+class Cfg
+{
+    public string $name = "x";
+    public int[] $ports = [80, 443];
+}
+
+struct Tag
+{
+    public string $name = "t";
+    public int[] $ids = [1, 2];
+}
+
+struct Grid
+{
+    public int[][] $g = [[7], [8, 9]];
+}
+
+function main(): void
+{
+    show();
+    show(["z"]);
+    println("sum " + strval(sum()));
+    println("sum " + strval(sum([10])));
+
+    $c = new Cfg();
+    println("ports " + strval($c->ports->length()) + " " + strval($c->ports[1]));
+    $c2 = new Cfg();
+    $c2->ports->push(8080);
+    println("indep " + strval($c->ports->length()) + " " + strval($c2->ports->length()));
+
+    $t: Tag;
+    println("tag " + strval($t->ids->length()) + " " + strval($t->ids[0]));
+    $t2 = Tag{ids: [9]};
+    println("tag " + strval($t2->ids->length()) + " " + strval($t2->ids[0]));
+
+    println("rows " + strval(rows()));
+    $gr: Grid;
+    println("grid " + strval($gr->g->length()) + " " + strval($gr->g[1][1]));
+}

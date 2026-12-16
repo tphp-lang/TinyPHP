@@ -1,0 +1,88 @@
+// 可空 struct（规范 17 章：?T 内联 tag { bool ok; S v }，defaults-rfc 三轮收口第 1 项）：
+// 判空收窄 / or 兜底 / ?-> 空安全 / match null 模式 / 传参与字段存储全链路；leaks=0 断言兜底
+// expect:
+// b=b 9
+// c=a
+// d=fb 1
+// safe1 a
+// safe2 none
+// take a 2
+// take null
+// match was-null
+// cleared
+struct S
+{
+    public string $name = "s";
+    public int $n = 3;
+    public int[] $ids = [1, 2];
+}
+
+function maybe(bool $ok): ?S
+{
+    if ($ok) {
+        return S{name: "a", n: 7, ids: [5, 6]};
+    }
+    return null;
+}
+
+function take(?S $v): void
+{
+    if ($v != null) {
+        println("take " + $v->name + " " + strval($v->ids->length()));
+    } else {
+        println("take null");
+    }
+}
+
+struct Holder
+{
+    public ?S $inner = null;
+    public string $tag = "h";
+}
+
+function main(): void
+{
+    // 声明零值（ok=false）与非空初始化
+    $a: ?S = null;
+    $b: ?S = S{name: "b", n: 9};
+    if ($b != null) {
+        println("b=" + $b->name + " " + strval($b->n));
+    }
+
+    // or 兜底两态
+    $c = maybe(true) or { S{name: "fb", n: 1} };
+    println("c=" + $c->name);
+    $d = maybe(false) or { S{name: "fb", n: 1} };
+    println("d=" + $d->name + " " + strval($d->n));
+
+    // ?-> 空安全成员
+    $x = maybe(true);
+    $n1 = $x?->name;
+    if ($n1 != null) {
+        println("safe1 " + $n1);
+    }
+    $y = maybe(false);
+    $n2 = $y?->name;
+    if ($n2 == null) {
+        println("safe2 none");
+    }
+
+    // 传参
+    take(maybe(true));
+    take(null);
+
+    // match null 模式
+    $m = maybe(false);
+    $r = match ($m) {
+        null => "was-null",
+        else => "got",
+    };
+    println("match " + $r);
+
+    // 赋 null 归零
+    $z: ?S = S{name: "keep"};
+    $z = null;
+    if ($z == null) {
+        println("cleared");
+    }
+}

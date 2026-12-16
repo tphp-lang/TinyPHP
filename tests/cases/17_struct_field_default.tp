@@ -1,0 +1,65 @@
+// 规范 17 章：struct 字段默认值（defaults-rfc D2）——「默认值优先、零值兜底」
+// 四路径一致：声明零值 / 字面量省略 / new 构造打底 / 兜底 return
+// expect:
+// decl [127.0.0.1] 3306 []
+// lit [127.0.0.1] 1 []
+// new [127.0.0.1] 9 []
+// nest [127.0.0.1] 3306 [o]
+// best 7
+// broken 5 [127.0.0.1]
+struct Config
+{
+    public string $host = "127.0.0.1";
+    public int $port = 3306;
+    public string $tag;
+
+    public function __construct(int $port)
+    {
+        $this->port = $port;
+    }
+}
+
+struct Outer
+{
+    public Config $cfg;
+    public string $name = "o";
+}
+
+function make(bool $ok): !Config
+{
+    if (!$ok) {
+        error("boom");
+    }
+    return Config{port: 7};
+}
+
+function broken(): !Config
+{
+    error("boom");
+}
+
+function main(): void
+{
+    // 路径 1：声明零值（无初始化表达式）
+    $a: Config;
+    println("decl [" + $a->host + "] " + strval($a->port) + " [" + $a->tag + "]");
+
+    // 路径 2：字面量省略字段
+    $b = Config{port: 1};
+    println("lit [" + $b->host + "] " + strval($b->port) + " [" + $b->tag + "]");
+
+    // 路径 3：new / 构造器打底（默认值先于构造器体生效）
+    $c = new Config(9);
+    println("new [" + $c->host + "] " + strval($c->port) + " [" + $c->tag + "]");
+
+    // 嵌套 struct 字段递归取默认值
+    $o: Outer;
+    println("nest [" + $o->cfg->host + "] " + strval($o->cfg->port) + " [" + $o->name + "]");
+
+    // 路径 4：!T 正常返回与 or{} 兜底（函数体以 error() 收尾走 fallback return）
+    $d = make(true) or { error("no") };
+    println("best " + strval($d->port));
+
+    $e = broken() or { Config{port: 5} };
+    println("broken " + strval($e->port) + " [" + $e->host + "]");
+}

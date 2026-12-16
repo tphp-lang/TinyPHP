@@ -23,6 +23,11 @@ typedef struct {
     int32_t elem_flags;
     int32_t frozen; /* 只读标记：常量数组为 1，写操作 panic（规范 07 章） */
     void *data;
+    /* 带堆字段的 struct 元素（TPHP_ELEM_RAW + 编译期助手，doc/guide/type.md）：
+     * 编译器在创建点写入两个字段，运行时按元素调用（先于 flags 分支）。
+     * elem_ref = 字段级 incref；elem_dtor = 字段级 unref。 */
+    void (*elem_ref)(void *item);
+    void (*elem_dtor)(void *item);
 } Array;
 
 /* 前置声明：push_* 会引用文件末尾的引用计数函数 */
@@ -41,6 +46,8 @@ static Array *tphp_arr_new(int32_t element_size, int32_t capacity, int32_t elem_
     a->element_size = element_size;
     a->elem_flags = elem_flags;
     a->frozen = 0;
+    a->elem_ref = NULL;
+    a->elem_dtor = NULL;
     a->data = TPHP_ALLOC((size_t)a->capacity * (size_t)a->element_size);
     if (!a->data) {
         tphp_panic("out of memory");
@@ -327,7 +334,12 @@ static void tphp_arr_unref(Array *a)
 {
     /* 原子减：旧值==1 → 减完归零 → 本线程独占释放（丢更新会提前 free → UAF，P1） */
     if (a && tphp_atomic_add32(&a->refcount, -1) == 1) {
-        if (a->elem_flags == TPHP_ELEM_ARRAY) {
+        if (a->elem_dtor) {
+            /* 带堆字段的 struct 元素：逐元素字段级 unref（编译器写入的助手） */
+            for (int32_t i = 0; i < a->length; i++) {
+                a->elem_dtor((char *)a->data + (size_t)i * (size_t)a->element_size);
+            }
+        } else if (a->elem_flags == TPHP_ELEM_ARRAY) {
             Array **items = (Array **)a->data;
             for (int32_t i = 0; i < a->length; i++) {
                 tphp_arr_unref(items[i]);
@@ -444,11 +456,18 @@ static Array *tphp_arr_clone(Array *a)
         return NULL;
     }
     Array *r = tphp_arr_new(a->element_size, a->capacity, a->elem_flags);
+    r->elem_ref = a->elem_ref;
+    r->elem_dtor = a->elem_dtor;
     r->length = a->length;
     if (a->length > 0) {
         memcpy(r->data, a->data, (size_t)a->length * (size_t)a->element_size);
     }
-    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+    if (a->elem_ref) {
+        /* 带堆字段的 struct 元素：副本补字段级 incref（两个数组各自持引用） */
+        for (int32_t i = 0; i < r->length; i++) {
+            r->elem_ref((char *)r->data + (size_t)i * (size_t)r->element_size);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_ARRAY) {
         Array **items = (Array **)r->data;
         for (int32_t i = 0; i < r->length; i++) {
             items[i] = tphp_arr_clone(items[i]);
@@ -491,6 +510,10 @@ static void tphp_arr_reserve(Array *a, int32_t n)
 static void tphp_arr_ref_elem(Array *src, int32_t i)
 {
     void *p = (char *)src->data + (size_t)i * (size_t)src->element_size;
+    if (src->elem_ref) {
+        src->elem_ref(p); /* 带堆字段的 struct 元素：字段级 incref */
+        return;
+    }
     if (src->elem_flags == TPHP_ELEM_ARRAY) {
         tphp_arr_ref(*(Array **)p);
     } else if (src->elem_flags == TPHP_ELEM_OBJECT) {
@@ -542,7 +565,9 @@ static void tphp_arr_insert(Array *a, int32_t i, const void *v)
         (size_t)(a->length - i) * (size_t)a->element_size);
     memcpy((char *)a->data + (size_t)i * (size_t)a->element_size, v, (size_t)a->element_size);
     /* 新元素的引用归插入后的数组所有（调用方传入的是值副本语义） */
-    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+    if (a->elem_ref) {
+        a->elem_ref((void *)v); /* 带堆字段的 struct 元素：字段级 incref */
+    } else if (a->elem_flags == TPHP_ELEM_ARRAY) {
         tphp_arr_ref(*(Array **)v);
     } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
         tphp_object_ref(*(void *const *)v);
@@ -570,7 +595,11 @@ static void tphp_arr_clear(Array *a)
         return;
     }
     tphp_arr_write_check(a);
-    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+    if (a->elem_dtor) {
+        for (int32_t i = 0; i < a->length; i++) {
+            a->elem_dtor((char *)a->data + (size_t)i * (size_t)a->element_size);
+        }
+    } else if (a->elem_flags == TPHP_ELEM_ARRAY) {
         Array **items = (Array **)a->data;
         for (int32_t i = 0; i < a->length; i++) {
             tphp_arr_unref(items[i]);
@@ -593,6 +622,31 @@ static void tphp_arr_clear(Array *a)
         }
     }
     a->length = 0;
+}
+
+/* 释放下标 i 的元素持有的堆引用（覆盖写/弹出槽位用；不动数组长度与字节）。
+ * pop 的槽位所有权随移出转给结果（move-out），故 pop 不调此函数——仅覆盖写场景调用。 */
+static void tphp_arr_release_slot(Array *a, int32_t i)
+{
+    if (!a) {
+        tphp_panic("Accessing an index of a null array");
+    }
+    tphp_arr_bounds(a, i);
+    void *p = (char *)a->data + (size_t)i * (size_t)a->element_size;
+    if (a->elem_dtor) {
+        a->elem_dtor(p);
+        return;
+    }
+    if (a->elem_flags == TPHP_ELEM_ARRAY) {
+        tphp_arr_unref(*(Array **)p);
+    } else if (a->elem_flags == TPHP_ELEM_OBJECT) {
+        tphp_object_unref(*(void **)p);
+    } else if (a->elem_flags == TPHP_ELEM_IFACE) {
+        int32_t stride = a->element_size / (int32_t)sizeof(void *);
+        tphp_object_unref(*(void **)((char *)p + (size_t)(stride - 1) * sizeof(void *)));
+    } else if (a->elem_flags == TPHP_ELEM_STR) {
+        tphp_str_unref(*(String *)p);
+    }
 }
 
 #endif /* TPHP_ARRAY_H */

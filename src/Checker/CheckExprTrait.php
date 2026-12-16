@@ -71,20 +71,43 @@ trait CheckExprTrait
         return isset($this->loadedLibNs['Json']);
     }
 
+    /**
+     * 表达式位的期望类型（数组字面量上下文定型）：由 checkExprWith 设置，
+     * checkExpr 入口消费一次并清空（不向内层传播——被调方实参各自有声明类型作期望）。
+     * 消费方：ArrayLit（按元素类型核对并回填类型）与必须同型的子表达式（三元/if/match 分支、
+     * or 兜底块末表达式、闭包末表达式）。
+     */
+    private int $expectedType = Type::NONE;
+
+    /**
+     * 以期望类型检查表达式（上下文定型入口）。期望类型仅作用于本层表达式及同型子表达式，
+     * 不向运算/调用内部传播。非数组期望类型对普通表达式无影响（等价 checkExpr）。
+     */
+    private function checkExprWith(Expr $e, int $expect): int
+    {
+        $prev = $this->expectedType;
+        $this->expectedType = $expect;
+        $t = $this->checkExpr($e);
+        $this->expectedType = $prev;
+        return $t;
+    }
+
     private function checkExpr(Expr $e): int
     {
         $prev = $this->jsonExpected;
+        $expect = $this->expectedType;
+        $this->expectedType = Type::NONE; // 期望类型只作用于最外层表达式一次
         // 仅 or 表达式与 Json 静态调用向内传递期望类型；其余入口清空（实参/闭包体/运算式天然隔离）
         if (!($e instanceof OrExpr) && !($e instanceof StaticCall && $e->class === 'Json')) {
             $this->jsonExpected = null;
         }
-        $t = $this->doCheckExpr($e);
+        $t = $this->doCheckExpr($e, $expect);
         $e->type = $t;
         $this->jsonExpected = $prev;
         return $t;
     }
 
-    private function doCheckExpr(Expr $e): int
+    private function doCheckExpr(Expr $e, int $expect = Type::NONE): int
     {
         if ($e instanceof IntLit) {
             return Type::I_INT;
@@ -115,7 +138,7 @@ trait CheckExprTrait
             return $this->curFn->ownerClass->code;
         }
         if ($e instanceof ArrayLit) {
-            return $this->checkArrayLit($e);
+            return $this->checkArrayLitWithExpect($e, $expect);
         }
         if ($e instanceof IndexExpr) {
             return $this->checkIndex($e);
@@ -136,9 +159,10 @@ trait CheckExprTrait
             $this->requireBool($e->cond, 'ternary condition');
             // then 分支在条件为真时求值：可据条件中的 instanceof 事实收窄
             $saved = $this->applyFacts($this->narrowFacts($e->cond));
-            $tt = $this->checkExpr($e->then);
+            // 两分支必须同型：外层期望类型传入两分支（数组字面量上下文定型）
+            $tt = $this->checkExprWith($e->then, $expect);
             $this->restoreFacts($saved);
-            $et = $this->checkExpr($e->else);
+            $et = $this->checkExprWith($e->else, $expect);
             $common = $this->commonType($tt, $et);
             if ($common === Type::NONE) {
                 $this->error(
@@ -190,10 +214,10 @@ trait CheckExprTrait
             return $this->checkOr($e);
         }
         if ($e instanceof MatchExpr) {
-            return $this->checkMatch($e);
+            return $this->checkMatch($e, $expect);
         }
         if ($e instanceof IfExpr) {
-            return $this->checkIfExpr($e);
+            return $this->checkIfExpr($e, $expect);
         }
         if ($e instanceof ForExpr) {
             return $this->checkForExpr($e);
@@ -323,7 +347,8 @@ trait CheckExprTrait
         $prevExpected = $this->jsonExpected;
         $this->jsonExpected = null;
         $this->orBlockDepth++;
-        $this->checkStmts($e->block);
+        // 末表达式是兜底值位：按结果类型上下文定型（or { [] } 等数组字面量）
+        $this->checkStmts($e->block, $expectType);
         $this->orBlockDepth--;
         $this->jsonExpected = $prevExpected;
         $this->blockDepth--;
@@ -363,7 +388,7 @@ trait CheckExprTrait
      * match（规范 09 章）：主体求值一次；模式与主体类型核对；
      * 穷尽性编译检查（决策表：无 else 且未覆盖 → 编译错误）。
      */
-    private function checkMatch(MatchExpr $e): int
+    private function checkMatch(MatchExpr $e, int $expect = Type::NONE): int
     {
         $subjT = $this->checkExpr($e->subject);
         $subjClass = $this->table->isClass($subjT) ? $this->table->classByCode($subjT) : null;
@@ -390,11 +415,11 @@ trait CheckExprTrait
                 }
                 $this->checkMatchPattern($p, $subjT, $subjClass, $coveredEnumCases, $coveredBools);
             }
-            // 分支体：子作用域（标签/goto 深度同步 +1）
+            // 分支体：子作用域（标签/goto 深度同步 +1）；末表达式按外层期望类型上下文定型
             $saved = $this->scope;
             $this->scope = new Scope($saved, $saved->fn);
             $this->blockDepth++;
-            $this->checkStmts($arm->body);
+            $this->checkStmts($arm->body, $expect);
             $this->blockDepth--;
             $this->scope = $saved;
             $last = $arm->body !== [] ? $arm->body[count($arm->body) - 1] : null;
@@ -550,14 +575,14 @@ trait CheckExprTrait
     }
 
     /** if 表达式（规范 09 章）：条件 bool；两分支末表达式类型统合。 */
-    private function checkIfExpr(IfExpr $e): int
+    private function checkIfExpr(IfExpr $e, int $expect = Type::NONE): int
     {
         $this->requireBool($e->cond, 'if expression condition');
-        $tt = $this->checkBranchValue($e->then, 'if expression then branch', $e->pos);
+        $tt = $this->checkBranchValue($e->then, 'if expression then branch', $e->pos, $expect);
         if ($e->else === null) {
             return Type::NONE; // Parser 已报错
         }
-        $et = $this->checkBranchValue($e->else, 'if expression else branch', $e->pos);
+        $et = $this->checkBranchValue($e->else, 'if expression else branch', $e->pos, $expect);
         if ($tt === Type::NONE || $et === Type::NONE) {
             return Type::NONE;
         }
@@ -572,13 +597,13 @@ trait CheckExprTrait
         return $common;
     }
 
-    /** 值分支块检查：子作用域 + 末表达式提供值。 */
-    private function checkBranchValue(array $stmts, string $what, ?Pos $pos): int
+    /** 值分支块检查：子作用域 + 末表达式提供值（按 $expect 上下文定型）。 */
+    private function checkBranchValue(array $stmts, string $what, ?Pos $pos, int $expect = Type::NONE): int
     {
         $saved = $this->scope;
         $this->scope = new Scope($saved, $saved->fn);
         $this->blockDepth++;
-        $this->checkStmts($stmts);
+        $this->checkStmts($stmts, $expect);
         $this->blockDepth--;
         $this->scope = $saved;
         $last = $stmts !== [] ? $stmts[count($stmts) - 1] : null;
@@ -815,7 +840,9 @@ trait CheckExprTrait
         $this->curFn = $closureFn;
         $this->closureCtx[] = ['auto' => $e->isArrow, 'scope' => $scope, 'node' => $e, 'containerFn' => $savedFn];
         $this->closureDepth++;
-        $this->checkStmts($e->body);
+        // 箭头闭包末表达式即返回值（tail return）：声明了返回类型时按之上下文定型
+        $bodyExpect = ($e->isArrow && $closureFn->ret !== Type::NONE) ? $closureFn->ret : Type::NONE;
+        $this->checkStmts($e->body, $bodyExpect);
         $this->closureDepth--;
         array_pop($this->closureCtx);
         $this->validateGotos(); // 闭包自身的 goto 校验
@@ -923,7 +950,7 @@ trait CheckExprTrait
             if ($this->table->isCfunType($pt) && $args[$i] instanceof NameExpr) {
                 $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $args[$i]->pos);
             }
-            $at = $this->checkExpr($args[$i]);
+            $at = $this->checkExprWith($args[$i], $pt);
             if ($this->table->isCfunType($pt)) {
                 if ($args[$i] instanceof ClosureExpr) {
                     // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk
@@ -1092,7 +1119,9 @@ trait CheckExprTrait
     private function checkArrayLitAgainst(ArrayLit $e, int $elem): void
     {
         foreach ($e->items as $item) {
-            $t = $this->checkExpr($item);
+            // 元素位同样带期望类型：嵌套数组字面量借元素类型递归定型
+            //（[[]] → 内层 [] 必须定型为内层数组类型，否则 Gen 按裸 I_ARRAY 建错尺寸数组）
+            $t = $this->checkExprWith($item, $elem);
             if (!$this->assignableExpr($elem, $item)) {
                 $this->error(
                     'array element type mismatch: expected ' . $this->table->displayName($elem)
@@ -1101,6 +1130,38 @@ trait CheckExprTrait
                 );
             }
         }
+    }
+
+    /** 类型上下文中的数组类型码：T[] 或可空 ?T[] 的内层数组；非数组上下文返回 Type::NONE。 */
+    private function arrayContextOf(int $type): int
+    {
+        if ($this->table->isArray($type)) {
+            return $type;
+        }
+        if ($this->table->isNullable($type)) {
+            $inner = $this->table->nullableElemOf($type);
+            if ($this->table->isArray($inner)) {
+                return $inner;
+            }
+        }
+        return Type::NONE;
+    }
+
+    /**
+     * 带期望类型的数组字面量检查（上下文定型）：期望为数组 / 可空数组时，字面量借元素
+     * 类型逐元素核对并返回内层数组类型（可空包装由消费侧的 nullableWrap 按声明类型生成）；
+     * 非数组期望退回普通 checkArrayLit（裸 I_ARRAY 交由调用方报类型不匹配）。
+     * 不能退回普通 checkArrayLit：空字面量只得到裸 I_ARRAY、非空字面量得到无元素上下文
+     * 的数组类型，进 Gen 都会按错误元素尺寸/释放标志建数组（sizeof(void) 仅 1 字节）。
+     */
+    private function checkArrayLitWithExpect(ArrayLit $e, int $expect): int
+    {
+        $arrT = $this->arrayContextOf($expect);
+        if ($arrT === Type::NONE) {
+            return $this->checkArrayLit($e);
+        }
+        $this->checkArrayLitAgainst($e, $this->table->arrayElemOf($arrT));
+        return $arrT;
     }
 
     /** instanceof：左侧须为对象；右侧为类/接口并尝试编译期折叠。 */
@@ -1630,17 +1691,17 @@ trait CheckExprTrait
         $targetType = $this->resolveAssignTarget($target, $e->op !== TokenKind::Eq);
 
         if ($e->op === TokenKind::Eq) {
-            if ($e->value instanceof ArrayLit && $this->table->isArray($targetType)) {
-                // 数组字面量借目标元素类型做上下文检查
-                if (!$this->checkArrayLitAgainst($e->value, $this->table->arrayElemOf($targetType))) {
-                    $e->value->type = $targetType;
-                }
+            $arrCtx = $this->arrayContextOf($targetType);
+            if ($e->value instanceof ArrayLit && $arrCtx !== Type::NONE) {
+                // 数组字面量借目标元素类型做上下文检查（含可空数组目标 ?T[] 的内层数组）
+                $this->checkArrayLitAgainst($e->value, $this->table->arrayElemOf($arrCtx));
+                $e->value->type = $arrCtx;
                 $this->warnCycle($target, $e->value, $targetType, $targetType);
             } else {
                 $prevExpected = $this->jsonExpected;
                 // 赋值位期望类型（Json::decode 单态推导用；非赋值/无类型目标为 null）
                 $this->jsonExpected = $targetType !== Type::NONE ? $targetType : null;
-                $vt = $this->checkExpr($e->value);
+                $vt = $this->checkExprWith($e->value, $targetType);
                 $this->jsonExpected = $prevExpected;
                 $this->warnSelfCycle($target, $e->value);
                 $this->warnCycle($target, $e->value, $vt, $targetType);
@@ -2240,7 +2301,7 @@ trait CheckExprTrait
                         $this->adaptNamedFn($args[$i], $param->type, cfun: true);
                     }
                 }
-                $at = $this->checkExpr($args[$i]);
+                $at = $this->checkExprWith($args[$i], $param->type);
                 if ($param->byRef) {
                     // 引用实参必须是可写存储位置（规范 16 章：只能传变量）
                     $a = $args[$i];
@@ -2317,7 +2378,7 @@ trait CheckExprTrait
                 continue;
             }
             $seen[$prop->name] = true;
-            $vt = $this->checkExpr($f['value']);
+            $vt = $this->checkExprWith($f['value'], $prop->type);
             if (!$this->assignableExpr($prop->type, $f['value'])) {
                 $this->error(
                     'struct field type mismatch: expected ' . $this->table->displayName($prop->type)

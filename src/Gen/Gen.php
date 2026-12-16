@@ -56,8 +56,51 @@ final class Gen
     /** 存在数组常量（main 入口注册 atexit 清理用）。 */
     private bool $hasArrayConsts = false;
 
+    /**
+     * 静态属性运行期初始化（C 静态存储只接受常量初始化器：string 的 lit/empty、
+     * 数组构建、struct 零值都是运行期调用）——init 语句在 main 开头执行；
+     * 堆类型静态属性在退出时统一 unref（mem-stats leaks=0 断言依赖）。
+     *
+     * @var list<string>
+     */
+    private array $staticPropInits = [];
+
+    /** @var list<array{string, int}> 需要退出清理的堆类型静态属性（全局名 → 类型码） */
+    private array $staticHeapProps = [];
+
     /** 当前函数是否 !T（mayPanic）——error() 软 raise / 硬 panic 的分派依据。 */
     private bool $curFnMayPanic = false;
+
+    /**
+     * 静态属性初始化是否需要运行期执行（C 静态存储初始化器必须是常量表达式）：
+     * string 的 lit/empty、数组构建、struct 零值（含 string 字段的 tphp_str_empty）都是
+     * 运行期调用；标量字面量、NULL、指针、?标量 tag 的常量字面量可静态初始化。
+     */
+    private function staticPropNeedsRuntime(\Tphp\Table\VarSymbol $prop): bool
+    {
+        $t = $prop->type;
+        if ($this->table->isString($t) || $this->table->isArray($t)) {
+            return true;
+        }
+        if ($this->table->isClass($t)) {
+            return $this->table->classByCode($t)?->isStruct ?? false;
+        }
+        if ($this->table->isNullable($t)) {
+            $elem = $this->table->nullableElemOf($t);
+            if ($elem === Type::I_STRING) {
+                return true; // {true, lit} / {false, empty} 都含运行期调用
+            }
+            if ($this->isRefLike($elem)) {
+                return false; // ?class / ?array / 接口：NULL 常量
+            }
+            if ($this->table->isClass($elem)) {
+                return true; // ?struct：tag 含 struct 值（零值含 tphp_str_empty）
+            }
+            // ?int/?bool/?f64：{true, 字面量} / {false} 均为常量
+            return false;
+        }
+        return false;
+    }
 
     public function __construct(
         private readonly Table $table,
@@ -195,8 +238,89 @@ final class Gen
         return $code;
     }
 
+    /**
+     * 带堆字段 struct 元素的 RC 钩子（Array.elem_dtor/elem_ref 的编译期助手）：
+     * 数组按值存 struct，元素字段级引用计数随数组生命周期统一管理。
+     * 非此类元素返回 null（运行时 flags 分支接管）。
+     *
+     * @return array{dtor: string, ref: string}|null
+     */
+    private function arrayElemRcHooks(int $elem): ?array
+    {
+        if (!$this->table->isClass($elem)) {
+            return null;
+        }
+        $cls = $this->table->classByCode($elem);
+        if ($cls === null || !$cls->isStruct || !$this->structNeedsRc($cls)) {
+            return null;
+        }
+        return ['dtor' => $this->structRcHelper($cls, false), 'ref' => $this->structRcHelper($cls, true)];
+    }
+
+    /** 新数组的钩子赋值语句（跟在 tphp_arr_new 之后；无钩子返回 ''）。 */
+    private function arrayElemHookStmts(string $arrVar, int $elem): string
+    {
+        $hooks = $this->arrayElemRcHooks($elem);
+        if ($hooks === null) {
+            return '';
+        }
+        return $arrVar . '->elem_dtor = (void (*)(void *))' . $hooks['dtor'] . ";\n"
+            . $arrVar . '->elem_ref = (void (*)(void *))' . $hooks['ref'] . ";\n";
+    }
+
+    /** 新数组的钩子赋值行（w() 语句形态；无钩子不输出）。 */
+    private function emitArrayElemHooks(string $arrVar, int $elem): void
+    {
+        $lines = $this->arrayElemHookStmts($arrVar, $elem);
+        if ($lines === '') {
+            return;
+        }
+        foreach (explode("\n", rtrim($lines)) as $line) {
+            $this->w($line);
+        }
+    }
+
+    /**
+     * struct 字段初始化表达式（规范 17 章「默认值优先、零值兜底」）：
+     * 字段有默认值取默认值（与 class 字段默认值语义对齐），无默认值走 trivialZero。
+     * 返回 null = 平凡字段（标量/指针）由 C 零初始化器自动置零，不必写进初始化器。
+     */
+    private function structFieldInit(\Tphp\Table\VarSymbol $prop): ?string
+    {
+        if ($prop->hasDefault && $prop->default !== null) {
+            $init = $this->genExpr($prop->default);
+            // 可空值类型（?string 等 tag 结构）：字面量包成 {ok, v}——裸值不能直接进 tag 结构
+            if ($this->table->isNullable($prop->type)) {
+                $init = $this->nullableWrap($init, $prop->type, $prop->default);
+            }
+            return $init;
+        }
+        return $this->trivialZero($prop->type);
+    }
+
+    /**
+     * struct 初始化表达式（字段逐项写进 C99 指定初始化器）。
+     * withDefaults=true：字段有默认值取默认值、无默认值取零值（规范 17 章）；
+     * withDefaults=false：纯零值（不套默认值）——JSON decode 入口打底用，
+     * 字段默认值由 fill 的 emitPropDefaults 统一写入（避免两次写默认值泄漏数组默认值）。
+     */
+    private function structInitValue(ClassSymbol $class, int $code, bool $withDefaults): string
+    {
+        $parts = [];
+        foreach ($class->props as $prop) {
+            if ($prop->isStatic) {
+                continue;
+            }
+            $z = $withDefaults ? $this->structFieldInit($prop) : $this->trivialZero($prop->type, false);
+            if ($z !== null) {
+                $parts[] = '.' . Names::localVar($prop->name) . ' = ' . $z;
+            }
+        }
+        return '((' . ($this->table->cnames[$code] ?? 'void') . '){ ' . implode(', ', $parts) . ' })';
+    }
+
     /** struct 零值中需要显式初始化的字段返回零表达式；平凡字段（标量/指针）返回 null 自动零。 */
-    private function trivialZero(int $type): ?string
+    private function trivialZero(int $type, bool $withDefaults = true): ?string
     {
         if ($this->table->isString($type)) {
             return 'tphp_str_empty()';
@@ -208,8 +332,11 @@ final class Gen
             }
             return '(tphp_opt_' . $this->optTag($elem) . '){false}';
         }
-        if ($this->table->isClass($type) && $this->table->classByCode($type)?->isStruct) {
-            return $this->zeroValue($type);
+        if ($this->table->isClass($type)) {
+            $cls = $this->table->classByCode($type);
+            if ($cls?->isStruct) {
+                return $this->structInitValue($cls, $type, $withDefaults);
+            }
         }
         return null;
     }
@@ -317,6 +444,27 @@ final class Gen
         return 'printf("' . $fmt . '", ' . $arg . ')';
     }
 
+    /**
+     * 占位零值（不分配堆、不套用 struct 字段默认值）：只用于「随后必然被覆盖或被丢弃」
+     * 的占位初始化（如 or 上下文的短路返回值 `__ov`），避免零值分配后被覆盖泄漏。
+     * 与 zeroValue 的差别：数组返回 NULL（零值语义的空数组需分配）、struct 用纯零初始化；
+     * 其余类型与 zeroValue 相同（string 的空串 SSO/lit 本就不分配）。
+     */
+    private function blankValue(int $code): string
+    {
+        if ($this->table->isArray($code)) {
+            return 'NULL';
+        }
+        if ($this->table->isClass($code)) {
+            $class = $this->table->classByCode($code);
+            if ($class?->isStruct) {
+                return $this->structInitValue($class, $code, false);
+            }
+            return 'NULL';
+        }
+        return $this->zeroValue($code);
+    }
+
     /** 零值表达式（未初始化变量 / 兜底 return）。 */
     private function zeroValue(int $code): string
     {
@@ -338,26 +486,21 @@ final class Gen
             return '(tphp_opt_' . $this->optTag($elem) . '){false}'; // ?T 默认 null
         }
         if ($this->table->isArray($code)) {
-            // 规范 05 章：T[] 默认空数组
+            // 规范 05 章：T[] 默认空数组（带堆字段 struct 元素：挂字段级 RC 钩子）
             $elem = $this->table->arrayElemOf($code);
             $flags = $this->table->arrayElemFlags($code);
-            return 'tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), 0, ' . $flags . ')';
+            $new = 'tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), 0, ' . $flags . ')';
+            $hooks = $this->arrayElemHookStmts('__z', $elem);
+            if ($hooks === '') {
+                return $new;
+            }
+            return '({ Array* __z = ' . $new . "; " . str_replace("\n", '', $hooks) . '__z; })';
         }
         if ($this->table->isClass($code)) {
             $class = $this->table->classByCode($code);
             if ($class?->isStruct) {
-                // struct 零值：非平凡字段逐个给默认（String 需 tphp_str_empty；标量/指针自动零）
-                $parts = [];
-                foreach ($class->props as $prop) {
-                    if ($prop->isStatic) {
-                        continue;
-                    }
-                    $z = $this->trivialZero($prop->type);
-                    if ($z !== null) {
-                        $parts[] = '.' . Names::localVar($prop->name) . ' = ' . $z;
-                    }
-                }
-                return '((' . ($this->table->cnames[$code] ?? 'void') . '){ ' . implode(', ', $parts) . ' })';
+                // struct 初始化值：字段有默认值取默认值、无默认值取零值
+                return $this->structInitValue($class, $code, true);
             }
             return 'NULL';
         }

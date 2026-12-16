@@ -231,8 +231,16 @@ trait GenExprTrait
             $this->indentText() . '    Array* ' . $t . ' = tphp_arr_new(sizeof('
                 . $this->elemCType($elem) . '), ' . count($e->items) . ', ' . $flags . ');',
         ];
+        $hookLines = $this->arrayElemHookStmts($t, $elem);
+        if ($hookLines !== '') {
+            foreach (explode("\n", rtrim($hookLines)) as $hl) {
+                $lines[] = $this->indentText() . '    ' . $hl;
+            }
+        }
         foreach ($e->items as $item) {
-            // 新鲜堆值元素：先入临时（容器 incref 借用，语句尾释放临时）
+            // 新鲜堆值元素：先入临时（容器 incref 借用，语句尾释放临时）；
+            // 带堆字段的 struct 字面量元素经 isFreshProducer 同入临时（容器按裸值存 struct，
+            // 字段级 RC 未支持，见 doc/guide/type.md；语句尾 unref 字段与旧行为一致，不泄漏）
             $itemText = $this->isFreshProducer($item) && $this->isHeapType($item->type)
                 ? $this->rcHoist($item)
                 : $this->genExpr($item);
@@ -268,6 +276,14 @@ trait GenExprTrait
         }
         if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'tphp_arr_push_obj(' . $arr . ', ' . $value . ')';
+        }
+        // 带堆字段的 struct 元素：容器按值存字段拷贝，push 前补字段级 incref（数组持自己的
+        // 引用；fresh 实参的 hoist 临时语句尾释放后余量归数组），与 push_str/push_obj 同型。
+        // 实参文本恒为可取址左值（fresh 已 hoist、借用是变量/字段/元素读）；语句表达式形态
+        // 兼容语句位（genArrayLit/variadic）与表达式位（$r = push(...) 的 map 路径）
+        $pushHooks = $this->arrayElemRcHooks($elem);
+        if ($pushHooks !== null) {
+            return '({ ' . $pushHooks['ref'] . '(&(' . $value . ')); tphp_arr_push_raw(' . $arr . ', &(' . $value . ')); })';
         }
         if ($item !== null && $this->needsIfaceWrap($item, $elem)) {
             // 装箱值是新鲜堆值：入临时、语句尾释放，容器 push 自己会补引用
@@ -532,7 +548,9 @@ trait GenExprTrait
             if ($this->table->isVoid($retType)) {
                 return '({ if (!tphp_err_has()) { ' . $callText . '; } })';
             }
-            return '({ ' . $this->cType($retType) . ' __ov = ' . $this->zeroValue($retType)
+            // 占位用 blankValue（不分配）：err 已挂起时短路返回占位值；
+            // 调用成功/失败返回值则覆盖占位——零值若分配（数组/带默认值的 struct）会被覆盖泄漏
+            return '({ ' . $this->cType($retType) . ' __ov = ' . $this->blankValue($retType)
                 . '; if (!tphp_err_has()) { __ov = ' . $callText . '; } __ov; })';
         }
         if ($this->table->isVoid($retType)) {
@@ -611,7 +629,10 @@ trait GenExprTrait
         $callText = $this->genExpr($e->call);
         $this->inOrContext = $savedOrCtx;
 
-        // 生成块体：err 绑定 + 语句 + （值上下文）最后表达式赋给 __r
+        // 结果变量用唯一临时名（rcAssignText 内部临时也叫 __r，避免与外层同名遮蔽）
+        $rv = $this->tmp('or');
+
+        // 生成块体：err 绑定 + 语句 + （值上下文）最后表达式赋给结果变量
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
         $this->sections[$this->cur] = '';
@@ -633,7 +654,10 @@ trait GenExprTrait
                     $this->w($this->genExpr($stmt->expr) . ';');
                     continue;
                 }
-                $this->w('__r = ' . $this->genExpr($stmt->expr) . ';');
+                // 兜底值写入结果变量：经 rcAssignText 释放 call 错误路径带回的旧值
+                //（!T 失败的零值可能持有堆分配，如数组；直接覆盖会泄漏），借用源补引用
+                $rhs = $stmt->expr;
+                $this->w($this->rcAssignText($rv, $ret, $this->genExpr($rhs), $this->isFreshProducer($rhs)) . ';');
             } else {
                 $this->genStmt($stmt);
             }
@@ -650,8 +674,8 @@ trait GenExprTrait
 
         $lines = ['({'];
         if ($valueNeeded) {
-            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' __r;';
-            $lines[] = $this->indentText() . '    __r = ' . $callText . ';';
+            $lines[] = $this->indentText() . '    ' . $this->cType($ret) . ' ' . $rv . ';';
+            $lines[] = $this->indentText() . '    ' . $rv . ' = ' . $callText . ';';
         } else {
             $lines[] = $this->indentText() . '    ' . $callText . ';';
         }
@@ -659,7 +683,7 @@ trait GenExprTrait
         $lines[] = rtrim($blockText, "\n");
         $lines[] = $this->indentText() . '    }';
         if ($valueNeeded) {
-            $lines[] = $this->indentText() . '    __r;';
+            $lines[] = $this->indentText() . '    ' . $rv . ';';
         }
         $lines[] = $this->indentText() . '})';
         return implode("\n", $lines);
@@ -1382,6 +1406,15 @@ trait GenExprTrait
         if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'tphp_arr_set_obj(' . $base . ', ' . $idx . ', ' . $value . ')';
         }
+        // 带堆字段的 struct 元素：新值字段级 incref（借用语义，数组持自己的引用）
+        // + 释放被覆盖槽位的旧引用 + 裸写。先 incref 后 release：自赋值（$a[i] = $a[i]）安全
+        $setHooks = $this->arrayElemRcHooks($elem);
+        if ($setHooks !== null) {
+            $setCt = $this->elemCType($elem);
+            return '({ ' . $setCt . ' __wv = (' . $value . '); ' . $setHooks['ref'] . '(&__wv); '
+                . 'tphp_arr_write_check(' . $base . '); tphp_arr_release_slot(' . $base . ', ' . $idx . '); '
+                . 'tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__wv); })';
+        }
         // 其他标量元素：取地址写入
         $ctype = $this->elemCType($elem);
         return '({ ' . $ctype . ' __wv = (' . $value . '); tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__wv); })';
@@ -1554,11 +1587,19 @@ trait GenExprTrait
             }
             // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）；
             // 数组字面量实参（含空 []）一律 hoist——其 genExpr 产物是自持语句表达式，
-            // 裸内嵌无人释放（实测每实参泄漏一个 slot）
+            // 裸内嵌无人释放（实测每实参泄漏一个 slot）；
+            // 带堆字段的 struct 字面量经 isFreshProducer 同入 hoist（实参按值复制、
+            // 被调方已 incref 字段，调用方这侧副本须在语句尾 unref 字段，否则字段 move 语义下泄漏）
             $argHoist = $arg instanceof \Tphp\Ast\expr\ArrayLit
                 || ($this->isFreshProducer($arg) && $this->isHeapType($arg->type));
+            // 可空形参的 hoist 临时按实参自身类型落（非空值），可空包装交给下方 nullableWrap
+            // ——否则临时被声明成 tag 结构、用非空字面量初始化（?S 收 S{} / ?string 收拼接串）
+            $override = $paramTypes[$i] ?? null;
+            if ($override !== null && $this->table->isNullable($override)) {
+                $override = null;
+            }
             $text = $argHoist
-                ? $this->rcHoist($arg, $paramTypes[$i] ?? null)
+                ? $this->rcHoist($arg, $override)
                 : $this->genExpr($arg);
             if ($paramTypes !== null && isset($paramTypes[$i]) && $this->needsIfaceWrap($arg, $paramTypes[$i])) {
                 $text = $this->genIfaceWrap($arg, $text, $paramTypes[$i]);
@@ -1580,6 +1621,12 @@ trait GenExprTrait
             // 收集数组作为独立语句注入（同 rcHoist 语义）：调用消费它，语句尾释放本份
             $this->w('Array* ' . $arrT . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
                 . ($n - $vi) . ', ' . $flags . ');');
+            $hookLines = $this->arrayElemHookStmts($arrT, $elem);
+            if ($hookLines !== '') {
+                foreach (explode("\n", rtrim($hookLines)) as $hl) {
+                    $this->w($hl);
+                }
+            }
             for ($j = $vi; $j < $n; $j++) {
                 $arg = $args[$j];
                 $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
@@ -1689,7 +1736,7 @@ trait GenExprTrait
         return '({ ' . $struct . ' __s = ' . $this->zeroValue($class->code) . '; ' . $ctorCall . '__s; })';
     }
 
-    /** struct 字面量（规范 17 章）：C99 指定初始化器；未给出的字段取零值。 */
+    /** struct 字面量（规范 17 章）：C99 指定初始化器；未给出的字段取字段默认值，无默认值取零值。 */
     private function genStructLit(StructLit $e): string
     {
         $cls = $this->table->classByCode($e->type);
@@ -1719,7 +1766,7 @@ trait GenExprTrait
                 }
                 $parts[] = '.' . Names::localVar($p->name) . ' = ' . $text;
             } else {
-                $z = $this->trivialZero($p->type);
+                $z = $this->structFieldInit($p);
                 $parts[] = '.' . Names::localVar($p->name) . ' = ' . ($z ?? '0');
             }
         }
@@ -1765,10 +1812,15 @@ trait GenExprTrait
         $elemT = $isWeakRecv
             ? $this->table->weakElemOf($recv->type)
             : $this->table->nullableElemOf($recv->type);
+        // 可空 struct（内联 tag，规范 17 章）：接收者读 .v，判空走 .ok
+        $isOptStruct = !$isWeakRecv
+            && $this->table->isNullable($recv->type)
+            && $this->table->isClass($elemT)
+            && ($this->table->classByCode($elemT)?->isStruct ?? false);
         $o = $this->tmp('o');
 
         // 合成「非空接收者」的内部访问节点（Gen 消费 Checker 回填的 nullSafeInnerType）
-        $fake = new VarExpr($o);
+        $fake = new VarExpr($isOptStruct ? $o . '.v' : $o);
         $fake->type = $elemT;
         $fake->pos = $e->pos;
         $fake->trustedNonNull = true; // 外层已判空，跳过内层冗余空检查
@@ -1786,7 +1838,7 @@ trait GenExprTrait
             ? $o . '.obj == NULL'
             : ($isWeakRecv
                 ? '(!tphp_weak_live(' . $o . '))'
-                : $o . ' == NULL');
+                : ($isOptStruct ? '!(' . $o . ').ok' : $o . ' == NULL'));
         $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
 
         if ($resultT === Type::NONE) {

@@ -1,0 +1,57 @@
+// 默认值语义（defaults-rfc D1）：空数组字面量 [] 可作参数/属性默认值
+// expect:
+// select 1 n=0
+// select 2 n=2
+// select 3 n=1
+// method n=0
+// method n=1
+// tags 1
+// tag x 1
+// 42
+// 7
+function query(string $sql, (?string)[] $params = []): void
+{
+    println($sql + " n=" + strval($params->length()));
+}
+
+class Repo {
+    public string[] $tags = [];
+
+    public function find(string $sql, (?string)[] $params = []): void
+    {
+        println($sql + " n=" + strval($params->length()));
+    }
+}
+
+struct Tag {
+    public string $name = "x";
+    public int[] $ids = [];
+}
+
+function withScalarDefault(int $n = 42): void
+{
+    println(strval($n));
+}
+
+function main(): void
+{
+    // 参数缺省：空数组默认值在调用点内联（RC：临时数组语句尾释放，leaks=0 断言兜底）
+    query("select 1");
+    query("select 2", ["a", null]);   // null 元素 = SQL NULL（(?string)[] 元素可空）
+    query("select 3", ["b"]);
+
+    $r = new Repo();
+    $r->find("method");
+    $r->find("method", ["c"]);
+
+    $r->tags->push("t");
+    println("tags " + strval($r->tags->length()));
+
+    $t:Tag;
+    $t->ids->push(7);
+    println("tag " + $t->name + " " + strval($t->ids->length()));
+
+    // 标量参数默认值回归
+    withScalarDefault();
+    withScalarDefault(7);
+}

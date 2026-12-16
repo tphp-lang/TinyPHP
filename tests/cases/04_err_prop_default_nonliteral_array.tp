@@ -1,0 +1,12 @@
+// 默认值语义：实例属性数组默认值元素必须是字面量
+// expect-error: property default must be a scalar, null, or array literal
+function mk(): int { return 1; }
+
+class Bag
+{
+    public int[] $xs = [mk()];
+}
+
+function main(): void
+{
+}

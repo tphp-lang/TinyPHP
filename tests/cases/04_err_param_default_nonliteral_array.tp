@@ -1,0 +1,9 @@
+// 默认值语义：数组默认值元素必须是字面量（非字面量表达式仍编译错）
+// expect-error: parameter default must be a scalar, null, or array literal
+function f(int[] $xs = [1 + 2]): void
+{
+}
+
+function main(): void
+{
+}

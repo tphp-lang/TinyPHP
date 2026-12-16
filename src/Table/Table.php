@@ -284,14 +284,20 @@ final class Table
         return $code === Type::I_VOIDPTR || $code === Type::I_CHANDLE || $this->isPtr($code);
     }
 
-    /** 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn / 指针族 / weak（规范 14 章 ?T 表示）。 */
+    /**
+     * 引用语义（可空后仍是同一指针）：数组 / 类 / 接口 / fn / 指针族 / weak（规范 14 章 ?T 表示）。
+     * struct 是值类型：可空形式是内联 tag（{ ok, v }），不算引用型（规范 17 章）。
+     */
     public function isRefLike(int $code): bool
     {
         if ($this->isBarePtr($code) || $this->isCfunType($code) || $this->isWeak($code)) {
             return true; // 裸指针/函数指针/弱引用族：?T = 同一指针（NULL 判别），无 tag 结构
         }
         $kind = $this->kindOf($code);
-        return $kind === TypeKind::ArrayOf || $kind === TypeKind::ClassType
+        if ($kind === TypeKind::ClassType) {
+            return !($this->classByCode($code)?->isStruct ?? false);
+        }
+        return $kind === TypeKind::ArrayOf
             || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;
     }
 
@@ -307,8 +313,8 @@ final class Table
             if ($elem === Type::I_STRING) {
                 return true; // ?string 是值型 tag（{ok, v}）：堆串计数挂在 v 的 slot 头
             }
-            if ($this->isRefLike($elem)) {
-                $code = $elem; // 可空引用型：同一指针通路，按元素类型判定
+            if ($this->isRefLike($elem) || ($this->isClass($elem) && $this->classByCode($elem)?->isStruct)) {
+                $code = $elem; // 可空引用型 / ?struct（内联 tag，字段级计数同 struct 本体）
             }
         }
         if ($code === Type::I_STRING) {

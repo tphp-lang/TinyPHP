@@ -28,17 +28,25 @@ use Tphp\Type\Type;
 /** 语句检查：控制流合法性、条件必须 bool、局部变量声明。 */
 trait CheckStmtTrait
 {
-    /** @param list<Stmt> $stmts */
-    private function checkStmts(array $stmts): void
+    /**
+     * @param list<Stmt> $stmts
+     * @param int $lastExprExpect 末条 ExprStmt 的期望类型（值块/兜底块末表达式的上下文定型）；NONE = 无期望
+     */
+    private function checkStmts(array $stmts, int $lastExprExpect = Type::NONE): void
     {
         $afterError = false;
-        foreach ($stmts as $stmt) {
+        $lastIdx = count($stmts) - 1;
+        foreach ($stmts as $i => $stmt) {
             if ($afterError) {
                 // 规范 15 章：error() 之后同一作用域内的代码不可达（每块只提示一次）
                 $this->errors->warn('statements after error() are unreachable', $stmt->pos);
                 $afterError = false;
             }
-            $this->checkStmt($stmt);
+            if ($i === $lastIdx && $lastExprExpect !== Type::NONE && $stmt instanceof ExprStmt) {
+                $this->checkExprWith($stmt->expr, $lastExprExpect);
+            } else {
+                $this->checkStmt($stmt);
+            }
             $afterError = $stmt instanceof ExprStmt
                 && $stmt->expr instanceof \Tphp\Ast\expr\CallExpr
                 && $stmt->expr->never;
@@ -195,7 +203,7 @@ trait CheckStmtTrait
                 $this->checkExpr($s->expr);
                 return;
             }
-            $t = $this->checkExpr($s->expr);
+            $t = $this->checkExprWith($s->expr, $ret);
             if (!$this->assignableExpr($ret, $s->expr)) {
                 $this->error(
                     'return type mismatch: expected ' . $this->table->displayName($ret)
@@ -305,25 +313,19 @@ trait CheckStmtTrait
                 );
             }
             if ($s->init !== null) {
-                if ($s->init instanceof ArrayLit && $this->table->isArray($type)) {
-                    // 数组字面量借目标元素类型做上下文检查
-                    if (!$this->checkArrayLitAgainst($s->init, $this->table->arrayElemOf($type))) {
-                        $s->init->type = $type;
-                    }
-                } else {
-                    $prevExpected = $this->jsonExpected;
-                    // 带类型的声明即赋值位：期望类型供 Json::decode 单态推导（架构行为）
-                    $this->jsonExpected = $type;
-                    $t = $this->checkExpr($s->init);
-                    $this->jsonExpected = $prevExpected;
-                    if (!$this->assignableExpr($type, $s->init)) {
-                        $this->error(
-                            'initialization type mismatch: expected ' . $this->table->displayName($type)
-                            . ', got ' . $this->table->displayName($t)
-                            . $this->narrowHint($type, $t) . $this->nullAssignHint($type, $s->init),
-                            $s->init->pos,
-                        );
-                    }
+                $prevExpected = $this->jsonExpected;
+                // 带类型的声明即赋值位：期望类型供 Json::decode 单态推导（架构行为），
+                // 同时作数组字面量上下文定型（checkExprWith 消费）
+                $this->jsonExpected = $type;
+                $t = $this->checkExprWith($s->init, $type);
+                $this->jsonExpected = $prevExpected;
+                if (!$this->assignableExpr($type, $s->init)) {
+                    $this->error(
+                        'initialization type mismatch: expected ' . $this->table->displayName($type)
+                        . ', got ' . $this->table->displayName($t)
+                        . $this->narrowHint($type, $t) . $this->nullAssignHint($type, $s->init),
+                        $s->init->pos,
+                    );
                 }
             }
             $vs = new VarSymbol($s->name, $type, $s->pos);
@@ -390,42 +392,7 @@ trait CheckStmtTrait
             $this->error('for iteration over arrays with nullable elements is not supported yet', $subject->pos);
             return;
         }
-        $cls = $this->table->isClass($elem) ? $this->table->classByCode($elem) : null;
-        if ($cls !== null && $cls->isStruct && $this->structHasHeapFields($cls)) {
-            // 与 tasks.md 挂账一致：含堆字段 struct 数组的释放语义随阶段 8/9
-            $this->error('for iteration over arrays of struct elements with heap fields is not supported yet', $subject->pos);
-            return;
-        }
         $this->declareLoopVar($s->valName, $elem, $s->pos, $s);
-    }
-
-    /** struct 是否含需要引用计数的堆字段——此处刻意用更窄的容器类判定
-     * （string 字段不触发迭代限制：Gen 侧经字段级 RC 助手处理；全量判定见
-     * Table::structNeedsRc / Table::isHeapType）。 */
-    private function structHasHeapFields(\Tphp\Table\ClassSymbol $class): bool
-    {
-        foreach ($class->props as $prop) {
-            if (!$prop->isStatic && $this->isHeapTypeCode($prop->type)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 堆类型判定（数组/接口/类；struct 递归看字段）。 */
-    private function isHeapTypeCode(int $code): bool
-    {
-        if ($this->table->isArray($code) || $this->table->isInterface($code)) {
-            return true;
-        }
-        if ($this->table->isClass($code)) {
-            $c = $this->table->classByCode($code);
-            if ($c === null) {
-                return false;
-            }
-            return $c->isStruct ? $this->structHasHeapFields($c) : true;
-        }
-        return false;
     }
 
     /** 在循环作用域声明循环变量；引用捕获（盒子提升）与循环副本语义冲突，直接报错。 */

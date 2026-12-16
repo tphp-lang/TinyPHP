@@ -1,0 +1,32 @@
+// 静态属性非标量默认值（defaults-rfc 二轮遗留收口）：
+// C 静态存储只接受常量初始化器——string/数组默认值经 main 开头的运行期 init 写入，
+// 堆值退出时统一 unref（leaks=0 断言依赖）
+// expect:
+// static hello 7
+// xs 2 2
+// indep 3
+// opt null
+// opt lit
+class C
+{
+    public static string $name = "hello";
+    public static int $n = 7;
+    public static int[] $xs = [1, 2];
+    public static ?string $opt = null;
+}
+
+function main(): void
+{
+    println("static " + C::$name + " " + strval(C::$n));
+    println("xs " + strval(C::$xs->length()) + " " + strval(C::$xs[1]));
+    C::$xs->push(3);
+    println("indep " + strval(C::$xs->length()));
+    if (C::$opt == null) {
+        println("opt null");
+    }
+    C::$opt = "lit";
+    $o = C::$opt;
+    if ($o != null) {
+        println("opt " + $o);
+    }
+}

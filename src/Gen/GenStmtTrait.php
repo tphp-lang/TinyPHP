@@ -540,11 +540,11 @@ trait GenStmtTrait
         if ($this->table->isArray($elem)) {
             return 'Array* ' . $val . ' = tphp_arr_get_arr(' . $arr . ', ' . $i . ');';
         }
-        if ($this->table->isClass($elem)) {
+        if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             $struct = Names::classStruct($this->table->className($elem));
             return $struct . '* ' . $val . ' = (' . $struct . '*)tphp_arr_get_obj(' . $arr . ', ' . $i . ');';
         }
-        // 其他标量：按原始字节读取
+        // struct 元素（含带堆字段 struct）：按值读入（借字段引用，rcElemRefStmt 补 incref）
         $ctype = $this->elemCType($elem);
         return $ctype . ' ' . $val . ";\n"
             . $this->indentText() . 'tphp_arr_get_raw(' . $arr . ', ' . $i . ', &' . $val . ');';

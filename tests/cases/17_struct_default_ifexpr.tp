@@ -1,0 +1,23 @@
+// struct 字段默认值（数组）+ 值表达式结果：if 表达式 / match 分支的 struct 字面量
+// 是自有堆值（fresh）——单次求值并移交结果变量，不得被借用路径重复求值（否则数组默认值泄漏）
+// expect:
+// d 2
+// e 2
+struct S
+{
+    public string $name = "s";
+    public int[] $ids = [1, 2];
+}
+
+function main(): void
+{
+    $c = true;
+    $d: S = if ($c) { S{name: "a"} } else { S{name: "b"} };
+    println("d " + strval($d->ids->length()));
+    $n = 1;
+    $e: S = match ($n) {
+        1 => S{name: "m"},
+        else => S{name: "z"},
+    };
+    println("e " + strval($e->ids->length()));
+}

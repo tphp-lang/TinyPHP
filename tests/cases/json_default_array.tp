@@ -1,0 +1,44 @@
+// JSON 缺字段与覆盖路径的数组默认值（defaults-rfc §6.4 遗留收口）：
+// class 走 emitPropDefaults 打底、struct 走纯零打底 + fill 写入默认；字段被 JSON 覆盖时旧数组 unref
+// leaks=0 断言兜底（覆盖前未释放会泄漏）
+// expect:
+// present 3 1
+// missing 2 443
+// s-present 1 7
+// s-missing 2 2
+// struct-only 1
+use Json;
+
+class C
+{
+    public string $name;
+    public int[] $ports = [80, 443];
+}
+
+struct S
+{
+    public string $name = "s";
+    public int[] $ids = [1, 2];
+}
+
+struct Holder
+{
+    public string $tag;
+    public int[] $nums = [5];
+}
+
+function main(): void
+{
+    $a: C = Json::decode("{\"name\":\"a\",\"ports\":[1,2,3]}") or { error(ERR); };
+    println("present " + strval($a->ports->length()) + " " + strval($a->ports[0]));
+    $b: C = Json::decode("{\"name\":\"b\"}") or { error(ERR); };
+    println("missing " + strval($b->ports->length()) + " " + strval($b->ports[1]));
+
+    $sa: S = Json::decode("{\"name\":\"x\",\"ids\":[7]}") or { error(ERR); };
+    println("s-present " + strval($sa->ids->length()) + " " + strval($sa->ids[0]));
+    $sb: S = Json::decode("{\"name\":\"y\"}") or { error(ERR); };
+    println("s-missing " + strval($sb->ids->length()) + " " + strval($sb->ids[1]));
+
+    $h: Holder = Json::decode("{\"tag\":\"t\"}") or { error(ERR); };
+    println("struct-only " + strval($h->nums->length()));
+}

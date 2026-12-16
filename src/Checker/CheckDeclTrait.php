@@ -678,14 +678,15 @@ trait CheckDeclTrait
                 $this->error("interface property '\${$prop->name}' cannot be initialized with an object type (initialization is left to the implementing class)", $pos);
                 return;
             }
-            if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
-                $this->error('interface property default must be a scalar or null literal', $pos);
+            if ($prop->default === null || !$this->isDefaultLiteral($prop->default)) {
+                $this->error('interface property default must be a scalar, null, or array literal', $pos);
                 return;
             }
             if (!$this->literalMatchesType($prop->default, $type)) {
                 $this->error("interface property default type does not match {$this->table->displayName($type)}", $prop->default->pos);
                 return;
             }
+            $this->annotateDefaultType($prop->default, $type);
         }
         $sym->props[$prop->name] = [
             'type' => $type,
@@ -734,13 +735,15 @@ trait CheckDeclTrait
             }
         }
         if ($prop->hasDefault) {
-            if ($prop->default === null || !$this->isLiteralScalar($prop->default)) {
-                $this->error('property default must be a scalar or null literal', $pos);
+            if ($prop->default === null || !$this->isDefaultLiteral($prop->default)) {
+                $this->error('property default must be a scalar, null, or array literal', $pos);
             } elseif (!$this->literalMatchesType($prop->default, $type)) {
                 $this->error(
                     "property default type does not match {$this->table->displayName($type)}",
                     $prop->default->pos,
                 );
+            } else {
+                $this->annotateDefaultType($prop->default, $type);
             }
         }
         $var = new VarSymbol($prop->name, $type, $pos, $prop->vis, $prop->isStatic);
@@ -793,13 +796,15 @@ trait CheckDeclTrait
                 $this->error('parameter type cannot be void', $param->typeRef->pos);
             }
             if ($param->hasDefault) {
-                if ($param->default === null || !$this->isLiteralScalar($param->default)) {
-                    $this->error('parameter default must be a scalar or null literal', $param->typeRef->pos);
+                if ($param->default === null || !$this->isDefaultLiteral($param->default)) {
+                    $this->error('parameter default must be a scalar, null, or array literal', $param->typeRef->pos);
                 } elseif (!$this->literalMatchesType($param->default, $type)) {
                     $this->error(
                         "parameter default type does not match {$this->table->displayName($type)}",
                         $param->typeRef->pos,
                     );
+                } else {
+                    $this->annotateDefaultType($param->default, $type);
                 }
             }
             $sym = new ParamSymbol($type, $param->name, $param->hasDefault, $param->default, $param->typeRef->pos);
@@ -1418,11 +1423,52 @@ trait CheckDeclTrait
         return false;
     }
 
+    /** 属性/参数默认值：标量 / null 字面量，或元素全为字面量的数组字面量（递归）。 */
+    private function isDefaultLiteral(Expr $e): bool
+    {
+        if ($this->isLiteralScalar($e)) {
+            return true;
+        }
+        // 数组字面量默认值：元素须全为字面量（isConstLiteral 递归——非空数组列二期已放开；
+        // 元素类型仍由 literalMatchesType 逐元素核对）
+        return $e instanceof ArrayLit && $this->isConstLiteral($e);
+    }
+
+    /**
+     * 默认值表达式的类型回填（Checker 标注、Gen 纯消费的边界）：
+     * 标量字面量在 Gen 侧不读 type 字段；数组字面量（含嵌套）必须回填声明类型——
+     * genArrayLit 经 arrayElemOf/arrayElemFlags 取元素类型与释放标志，未标注会生成错误 C。
+     * 可空类型（?T[]）回填内层数组类型：可空包装由消费侧（nullableWrap）按声明类型生成。
+     */
+    private function annotateDefaultType(Expr $e, int $type): void
+    {
+        if (!$e instanceof ArrayLit || $type === Type::NONE) {
+            return;
+        }
+        if ($this->table->isNullable($type)) {
+            $type = $this->table->nullableElemOf($type);
+        }
+        if (!$this->table->isArray($type)) {
+            return;
+        }
+        $e->type = $type;
+        $elem = $this->table->arrayElemOf($type);
+        foreach ($e->items as $item) {
+            if ($item instanceof ArrayLit) {
+                $this->annotateDefaultType($item, $elem);
+            }
+        }
+    }
+
     /** 字面量默认值与声明类型是否同族。 */
     private function literalMatchesType(Expr $e, int $type): bool
     {
         if ($type === Type::NONE) {
             return true; // 类型解析已报错
+        }
+        // 可空类型：非 null 字面量按内层类型核对（T 字面量提升为 ?T，与 assignable 一致）
+        if ($this->table->isNullable($type) && !($e instanceof NullLit)) {
+            return $this->literalMatchesType($e, $this->table->nullableElemOf($type));
         }
         // 数组字面量 ↔ 数组类型：逐元素按元素类型核对（空数组恒匹配）
         if ($e instanceof ArrayLit) {

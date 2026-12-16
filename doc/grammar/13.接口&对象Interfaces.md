@@ -111,6 +111,7 @@ $a:InterfaceA = new ImplA("A");   // 合法
 interface Named {
     public string $name = "unnamed";    // 属性契约，带默认值
     public int $id;                     // 属性契约，无默认值
+    public string[] $tags = [];         // 属性契约可以是数组类型（默认值同为字面量规则）
 }
 
 class User implements Named {

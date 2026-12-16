@@ -331,6 +331,12 @@ trait GenDeclTrait
                 $this->w('typedef struct ' . $vt . ' ' . $vt . ';');
             }
             $this->w('');
+            // struct 定义按值依赖排序（字段 T / ?T 内联依赖，环已在 Checker 报错），
+            // 可空 tag typedef 紧随各自定义——后续类定义/vtable 签名才可见
+            foreach ($this->structsInValueDepOrder($classes) as $class) {
+                $this->emitClassStruct($class);
+                $this->emitNullableStructTag($class);
+            }
             foreach ($classes as $class) {
                 if (!$class->isStruct) {
                     $this->emitVtableStruct($class);
@@ -338,7 +344,9 @@ trait GenDeclTrait
             }
             $this->w('');
             foreach ($classes as $class) {
-                $this->emitClassStruct($class);
+                if (!$class->isStruct) {
+                    $this->emitClassStruct($class);
+                }
             }
             $this->emitInterfaceTypedefs();
         }
@@ -350,12 +358,26 @@ trait GenDeclTrait
                     continue;
                 }
                 $global = Names::staticProp($class->name, $prop->name);
-                $init = $prop->hasDefault ? $this->genExpr($prop->default) : $this->zeroValue($prop->type);
-                if ($prop->hasDefault && $this->table->isNullable($prop->type)) {
-                    // 可空值类型默认 null → {false}（NULL 只能给引用型）
-                    $init = $this->nullableWrap($init, $prop->type, $prop->default);
+                if ($this->staticPropNeedsRuntime($prop)) {
+                    // C 静态存储初始化器必须是常量：string lit/empty、数组构建、struct 零值
+                    // 都是运行期调用 → 全局零定义 + main 开头 init 函数赋值（退出时统一 unref）
+                    $init = $prop->hasDefault ? $this->genExpr($prop->default) : $this->zeroValue($prop->type);
+                    if ($prop->hasDefault && $this->table->isNullable($prop->type)) {
+                        $init = $this->nullableWrap($init, $prop->type, $prop->default);
+                    }
+                    $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ';');
+                    $this->staticPropInits[] = $global . ' = ' . $init . ';';
+                } else {
+                    $init = $prop->hasDefault ? $this->genExpr($prop->default) : $this->zeroValue($prop->type);
+                    if ($prop->hasDefault && $this->table->isNullable($prop->type)) {
+                        // 可空值类型默认 null → {false}（NULL 只能给引用型）
+                        $init = $this->nullableWrap($init, $prop->type, $prop->default);
+                    }
+                    $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ' = ' . $init . ';');
                 }
-                $this->w('static ' . $this->cType($prop->type) . ' ' . $global . ' = ' . $init . ';');
+                if ($this->isHeapType($prop->type)) {
+                    $this->staticHeapProps[] = [$global, $prop->type];
+                }
             }
         }
         // 类型元信息：祖先类 id 链（含自身）+ 接口 id 集（struct 供装箱 vtable 用，规范 17 章）
@@ -1149,6 +1171,17 @@ trait GenDeclTrait
             }
             return '';
         }
+        // 可空 struct（内联 tag）：ok 守卫的字段级计数助手
+        if ($this->table->isNullable($type)) {
+            $elem = $this->table->nullableElemOf($type);
+            if ($this->table->isClass($elem) && $this->table->classByCode($elem)?->isStruct) {
+                $cls = $this->table->classByCode($elem);
+                if ($this->structNeedsRc($cls)) {
+                    return $this->structOptRcHelper($cls, false) . '(' . $path . ');';
+                }
+                return '';
+            }
+        }
         return 'if (' . $path . ') tphp_object_unref(' . $path . ');';
     }
 
@@ -1180,6 +1213,17 @@ trait GenDeclTrait
             }
             return '';
         }
+        // 可空 struct（内联 tag）：ok 守卫的字段级计数助手
+        if ($this->table->isNullable($type)) {
+            $elem = $this->table->nullableElemOf($type);
+            if ($this->table->isClass($elem) && $this->table->classByCode($elem)?->isStruct) {
+                $cls = $this->table->classByCode($elem);
+                if ($this->structNeedsRc($cls)) {
+                    return $this->structOptRcHelper($cls, true) . '(' . $path . ');';
+                }
+                return '';
+            }
+        }
         return 'if (' . $path . ') tphp_object_ref(' . $path . ');';
     }
 
@@ -1187,6 +1231,81 @@ trait GenDeclTrait
     public function structRcHelper(ClassSymbol $class, bool $ref): string
     {
         return ($ref ? 'tphp_rc_ref_' : 'tphp_rc_unref_') . Names::mangle($class->name);
+    }
+
+    /** 可空 struct 内联 tag 的引用计数助手名（tag 整体传值，内部按 .ok 守卫）。 */
+    public function structOptRcHelper(ClassSymbol $class, bool $ref): string
+    {
+        return ($ref ? 'tphp_rc_opt_ref_' : 'tphp_rc_opt_unref_') . Names::mangle($class->name);
+    }
+
+    /**
+     * 可空 struct 的内联 tag typedef（规范 17 章：?Point = { bool ok; Point v; }）。
+     * 含堆字段的 struct 另生成 opt ref/unref 助手：tag 按值传参，内部只在 ok 时
+     * 调字段级助手（null 侧 .v 零值不动，避免对零值 String 做 unref）。
+     */
+    private function emitNullableStructTag(ClassSymbol $class): void
+    {
+        if (!$class->isStruct) {
+            return;
+        }
+        $tag = 'tphp_opt_' . $this->optTag($class->code);
+        $this->w('typedef struct { bool ok; ' . $this->cType($class->code) . ' v; } ' . $tag . ';');
+        if ($this->structNeedsRc($class)) {
+            $this->w('static void ' . $this->structOptRcHelper($class, true) . '(' . $tag . ' p)');
+            $this->w('{');
+            $this->w('    if (p.ok) { ' . $this->structRcHelper($class, true) . '(&p.v); }');
+            $this->w('}');
+            $this->w('static void ' . $this->structOptRcHelper($class, false) . '(' . $tag . ' p)');
+            $this->w('{');
+            $this->w('    if (p.ok) { ' . $this->structRcHelper($class, false) . '(&p.v); }');
+            $this->w('}');
+            $this->w('');
+        }
+    }
+
+    /**
+     * struct 定义序：按字段（T / ?T）值依赖拓扑排序（环已在 Checker 报错）。
+     * 数组字段是堆指针（元素布局运行期决定），不构成定义依赖。
+     */
+    private function structsInValueDepOrder(array $classes): array
+    {
+        $structs = [];
+        foreach ($classes as $c) {
+            if ($c->isStruct) {
+                $structs[$c->code] = $c;
+            }
+        }
+        $out = [];
+        $state = [];
+        $visit = function (ClassSymbol $c) use (&$visit, &$out, &$state, $structs): void {
+            if (($state[$c->code] ?? 0) !== 0) {
+                return;
+            }
+            $state[$c->code] = 1;
+            foreach ($c->props as $prop) {
+                if ($prop->isStatic) {
+                    continue;
+                }
+                $t = $prop->type;
+                if ($this->table->isNullable($t)) {
+                    $t = $this->table->nullableElemOf($t);
+                }
+                if (!$this->table->isClass($t)) {
+                    continue;
+                }
+                $dep = $structs[$t] ?? null;
+                if ($dep !== null) {
+                    $visit($dep);
+                }
+            }
+            $state[$c->code] = 2;
+            $out[] = $c;
+        };
+        foreach ($structs as $c) {
+            $visit($c);
+        }
+        return $out;
     }
 
     /** struct 是否含需要引用计数的堆字段（单一判定在 Table::structNeedsRc）。 */
@@ -1222,6 +1341,7 @@ trait GenDeclTrait
     /** C 入口包装：调用全局 function main（编译为 tphp_main）。规范入口不带参数。 */
     private function emitMain(): void
     {
+        $this->emitStaticPropHelpers();
         $this->begin('main');
         $fn = $this->table->fns['main'] ?? null;
         if ($fn === null) {
@@ -1234,6 +1354,9 @@ trait GenDeclTrait
         }
         $this->w('int main(void)');
         $this->w('{');
+        if ($this->staticPropInits !== []) {
+            $this->w('    tphp_static_props_init();');
+        }
         // 运行期路径常量（TPHP_USE/TPHP_ROOT/TPHP_LIB）主线程预热：Http 工作线程只读缓存
         foreach (['TPHP_USE', 'TPHP_ROOT', 'TPHP_LIB'] as $pathConst) {
             if (isset($this->table->consts[$pathConst])) {
@@ -1246,6 +1369,9 @@ trait GenDeclTrait
             // 返回）不经过此处，宿主 handler 内自行调用 tphp_mem_report()
             $this->w('    ' . $this->fnName('main') . '();');
             $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
+            if ($this->staticHeapProps !== []) {
+                $this->w('    tphp_static_props_cleanup();');
+            }
             $this->w('    tphp_env_free_all();');
             if ($this->hasArrayConsts) {
                 $this->w('    tphp_consts_cleanup();');
@@ -1263,9 +1389,50 @@ trait GenDeclTrait
             // 常量数组进程期存活：退出时解冻并释放（mem-stats leaks=0 断言依赖）
             $this->w('    atexit(tphp_consts_cleanup);');
         }
+        if ($this->staticHeapProps !== []) {
+            // 静态属性持有的堆值退出时释放（LIFO：先于 consts/env 清理与统计执行）
+            $this->w('    atexit(tphp_static_props_cleanup);');
+        }
         $this->w('    ' . $this->fnName('main') . '();');
         $this->w('    if (tphp_err_has()) { tphp_err_uncaught(tphp_err_take()); }');
         $this->w('    return 0;');
         $this->w('}');
+    }
+
+    /**
+     * 静态属性的运行期 init / 退出清理函数（helpers 段）。
+     * init 在 main 开头调用（任何静态属性读取之前）；cleanup 经 atexit 在
+     * consts/env 清理之前 unref 静态属性持有的堆值（mem-stats leaks=0 依赖）。
+     */
+    private function emitStaticPropHelpers(): void
+    {
+        if ($this->staticPropInits === [] && $this->staticHeapProps === []) {
+            return;
+        }
+        $saved = $this->cur;
+        $this->begin('helpers');
+        if ($this->staticPropInits !== []) {
+            $this->w('/* ---- 静态属性运行期初始化（C 静态存储只接受常量初始化器） ---- */');
+            $this->w('static void tphp_static_props_init(void)');
+            $this->w('{');
+            foreach ($this->staticPropInits as $stmt) {
+                $this->w('    ' . $stmt);
+            }
+            $this->w('}');
+            $this->w('');
+        }
+        if ($this->staticHeapProps !== []) {
+            $this->w('static void tphp_static_props_cleanup(void)');
+            $this->w('{');
+            foreach ($this->staticHeapProps as [$global, $type]) {
+                $stmt = $this->fieldUnrefStmt($global, $type);
+                if ($stmt !== '') {
+                    $this->w('    ' . $stmt);
+                }
+            }
+            $this->w('}');
+            $this->w('');
+        }
+        $this->begin($saved);
     }
 }

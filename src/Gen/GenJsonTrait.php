@@ -286,7 +286,9 @@ trait GenJsonTrait
         $this->w('{');
         $this->indent = 1;
         // 属性默认值打底（含继承；param 名 self 复用 emitPropDefaults）：JSON 缺失字段保留默认，
-        // 缺失且无默认值已被 chk 拦截——fill 只覆盖 JSON 存在的字段
+        // 缺失且无默认值已被 chk 拦截——fill 只覆盖 JSON 存在的字段。
+        // struct decode 入口用纯零值（structInitValue(..., withDefaults=false)）打底，
+        // 默认值统一由此处写入——避免 zeroValue 已写默认再被覆盖导致数组默认值泄漏。
         $savedReleases = $this->rcStmtReleases;
         $this->rcStmtReleases = [];
         $this->emitPropDefaults($cls);
@@ -334,6 +336,7 @@ trait GenJsonTrait
             $elem = $this->table->nullableElemOf($type);
             $this->w('if (yyjson_is_null(' . $v . ')) {');
             $this->indent++;
+            $this->jsonReleaseDest($type, $dest);
             $this->w($dest . ' = ' . $this->zeroValue($type) . ';');
             $this->indent--;
             $this->w('} else {');
@@ -358,12 +361,15 @@ trait GenJsonTrait
             $this->w('size_t ' . $n . ' = yyjson_arr_size(' . $v . ');');
             $this->w('Array *' . $a . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), (int32_t)'
                 . $n . ', ' . $this->table->arrayElemFlags($type) . ');');
+            $this->emitArrayElemHooks($a, $elem);
             $this->w('for (size_t ' . $i . ' = 0; ' . $i . ' < ' . $n . '; ' . $i . '++) {');
             $this->indent++;
             $this->w('yyjson_val *' . $e . ' = yyjson_arr_get(' . $v . ', ' . $i . ');');
             $this->jsonPushElem($elem, $a, $e);
             $this->indent--;
             $this->w('}');
+            // 覆盖前释放旧值：字段默认数组（emitPropDefaults/zeroValue 打底产生的堆持有）被 JSON 覆盖时须 unref
+            $this->jsonReleaseDest($type, $dest);
             $this->w($dest . ' = ' . $a . ';');
             return;
         }
@@ -390,6 +396,20 @@ trait GenJsonTrait
         if ($this->table->isFloatLike($type)) {
             $cast = $type === Type::I_FLOAT ? '(float)' : '';
             $this->w($dest . ' = ' . $cast . 'yyjson_get_num(' . $v . ');');
+        }
+    }
+
+    /**
+     * JSON 覆盖目标槽前释放旧值持有的堆引用：数组默认值打底后字段被 JSON 覆盖，
+     * 旧数组必须 unref 否则泄漏（槽未打底为 NULL 时 unref 是 no-op）。
+     */
+    private function jsonReleaseDest(int $type, string $dest): void
+    {
+        if ($this->table->isNullable($type)) {
+            $type = $this->table->nullableElemOf($type);
+        }
+        if ($this->table->isArray($type)) {
+            $this->w('tphp_arr_unref(' . $dest . ');');
         }
     }
 
@@ -439,9 +459,18 @@ trait GenJsonTrait
             if ($this->table->classByCode($elem)?->isStruct) {
                 $sv = $this->tmp('sv');
                 $ct = $this->cType($elem);
-                $this->w($ct . ' ' . $sv . ' = ' . $this->zeroValue($elem) . ';');
+                // 纯零打底（默认值由紧随其后的 fill 的 emitPropDefaults 写入，不重复打底）
+                $this->w($ct . ' ' . $sv . ' = ' . $this->structInitValue($this->table->classByCode($elem), $elem, false) . ';');
                 $this->w('tphp_json_fill_' . $elem . '(' . $e . ', &' . $sv . ');');
+                // push 走借用语义（数组补字段级 incref），随后放掉临时本份（与 push_str 同型）
+                $pushHooks = $this->arrayElemRcHooks($elem);
+                if ($pushHooks !== null) {
+                    $this->w($pushHooks['ref'] . '(&' . $sv . ');');
+                }
                 $this->w('tphp_arr_push_raw(' . $a . ', &' . $sv . ');');
+                if ($pushHooks !== null) {
+                    $this->w($pushHooks['dtor'] . '(&' . $sv . ');');
+                }
             } else {
                 $sv = $this->tmp('sv');
                 $ct = $this->cType($elem);
@@ -518,7 +547,9 @@ trait GenJsonTrait
         $this->w('static ' . $cT . ' tphp_json_decode_' . $t . '(const char *b, int32_t len)');
         $this->w('{');
         $this->indent = 1;
-        $this->w($cT . ' out = ' . ($isStruct ? $this->zeroValue($t) : 'NULL') . ';');
+        // struct 打底用纯零值（不套字段默认值）：默认值由 fill 的 emitPropDefaults 写入
+        //（若此处先写默认数组、fill 再覆盖 → 旧数组无人释放而泄漏）
+        $this->w($cT . ' out = ' . ($isStruct ? $this->structInitValue($cls, $t, false) : 'NULL') . ';');
         $this->w('yyjson_read_err __je;');
         $this->w('yyjson_doc *__jd = yyjson_read_opts((char *)b, (size_t)len, 0, NULL, &__je);');
         $this->w('if (!__jd) {');

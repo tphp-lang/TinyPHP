@@ -192,9 +192,8 @@ function connect(string $path): !Connection;
 namespace Db\Mysql;
 
 /** 连接配置（17 章值语义 struct，纯传参）
- *  字段默认值不写 `= expr`：struct 字段默认值当前编译器不生效（实测
- *  2026-12-16——零值恒为空/0，class 同款写法生效，属编译器缺陷 §12-7）；
- *  缺省补值统一放 connect() 工厂（值语义改副本，见下）。 */
+ *  注：struct 字段默认值缺陷已由 defaults-rfc D2 修复（2026-12-16，§12-7 已解），
+ *  现在可直接写 `= expr`；当前仍按本稿定案把缺省补值统一放 connect() 工厂（值语义改副本）。 */
 struct Config {
     public string $host;       // 缺省 "127.0.0.1"（connect() 判空补）
     public int $port;          // 缺省 3306（判 0 补）
@@ -240,11 +239,11 @@ function connect(Config $config): !Connection;
   | `?string[] $params = null` | 编译过，但元素类型非空——`["a", null]` 编译错，**表达不了 SQL NULL** |
   | `?((?string)[])` / `?(?string)[]` | 解析错（`?` 后不接受 `(` 分组） |
   | `(?string)[] $params = null` | 类型错（数组不可空，null 装不进） |
-  | `(?string)[] $params = []` | 类型对，但 `parameter default must be a scalar or null literal`——**空数组字面量不许作参数默认值** |
+  | `(?string)[] $params = []` | ~~类型对，但 `parameter default must be a scalar or null literal`~~ **已解**（defaults-rfc D1，2026-12-16）：空数组字面量可作参数/属性默认值；数组字面量实参（`["a"]`、`["a", null]`）按形参元素类型上下文定型 |
 
-  定案 `(?string)[] $params = []` **依赖编译器放开 `[]` 作参数默认值**
-  （白名单一行级扩展，列 §13 P0 前置）；零依赖降级 = 省略默认值、调用点
-  显式传 `[]`——API 形状不变，仅无参调用变啰嗦。
+  定案 `(?string)[] $params = []` 的编译器前置**已落地**（defaults-rfc D1，
+  2026-12-16）——`[]` 默认可省略，数组字面量实参可按形参元素类型传
+  （`["a"]` / `["a", null]` 均通过，调用位上下文定型为同批修复）。
 - 整数/f64：调用侧 `strval($n)` 转文本绑定，或直接写字面量（`["0"]`——元素类型
   恒为 string，`[0]` 是 `int[]` 编译错，实测）——SQLite 文本进 INTEGER 亲和列无损
   （64 位整数全量保留），MySQL 由服务端按目标列类型转换；f64 同理（建议
@@ -386,13 +385,13 @@ function main(): void {
 5. **`Db\Row` 归属**：放 `lib/Db/Row.tp`（`namespace Db`，任一后端激活自动可用），
    还是在两后端各自复制一份避免 `Db` 中间层？——倾向前者，中间层 `Db` 命名空间
    也为将来 `Db\Pool`、`Db\Conn` 接口留位；
-6. **参数默认值编译器前置（P0 依赖，§6）**：放开 `[]` 空数组字面量作参数默认值
-   （当前白名单仅 scalar/null）。一行级扩展，但属编译器改动——评审确认排期；
-   降级方案（不改编译器）已备：省略默认值 + 调用点显式 `[]`；
-7. **struct 字段默认值不生效（编译器缺陷，Db 之外的通用问题）**：实测
-   2026-12-16——`public string $host = "127.0.0.1"` 在 struct 上语法通过但零值
-   恒为空/0（class 同款生效）。本稿已绕开（Config 缺省收敛 connect() 判空补），
-   修复与否另行立项；
+6. **参数默认值编译器前置（P0 依赖，§6）**：~~放开 `[]` 空数组字面量作参数默认值~~
+   **已解**（defaults-rfc D1，2026-12-16）：参数/属性/接口属性默认值接受 `[]`，
+   数组字面量实参按形参元素类型上下文定型；§6 探针用例落 `tests/cases/04_param_default_empty_array.tp`；
+7. **struct 字段默认值不生效（编译器缺陷，Db 之外的通用问题）**：~~实测 2026-12-16~~
+   **已修**（defaults-rfc D2，2026-12-16）：`zeroValue` + `genStructLit` 接通字段默认值
+   （默认值优先、零值兜底，四路径一致），用例 `tests/cases/17_struct_field_default.tp`。
+   本稿 Config 的 connect() 判空补缺省仍保留（不依赖隐式默认）；
 8. **编译器类型显示歧义（顺带发现）**：`?string[]` 一词两义（`?(string[])` 数组
    可空 vs `(?string)[]` 元素可空），实测类型错信息出现 `expected ?string[],
    got ?string[]`——不阻塞本库，报编译器侧改进。
@@ -401,7 +400,7 @@ function main(): void {
 
 | 阶段 | 内容 | 验收 |
 | ---- | ---- | ---- |
-| P0 前置 | 编译器放开 `[]` 作参数默认值（§12-6；跳过则用降级形态） | 本稿 §6 探针用例过 |
+| P0 前置 | 编译器放开 `[]` 作参数默认值（§12-6；跳过则用降级形态） ✅ 已完成（defaults-rfc D1，2026-12-16） | 本稿 §6 探针用例过 |
 | P0 | 槽表 C 助手（符号分后端，§4）+ Sqlite：Connection 生命周期/exec/query/queryOne/Row/事务 | `lib_db_sqlite.tp` 全绿 + 158 用例零回归 |
 | P1 | Mysql：Config/Connection 全套对齐 + escape + compat 头 + connect() 判空补缺省（§5.2） | 本地（有 server）手验 + 编译冒烟 |
 | P2 | 强类型绑定通道（bindInt/bindF64/bindBlob）、sqlite .o 缓存、savepoint、`getIntOr` 变体 | 按需立项 |

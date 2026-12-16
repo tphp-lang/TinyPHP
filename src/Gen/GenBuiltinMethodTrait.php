@@ -609,6 +609,15 @@ trait GenBuiltinMethodTrait
         if ($this->table->isClass($elem) && !$this->table->classByCode($elem)?->isStruct) {
             return 'tphp_arr_set_obj(' . $a . ', ' . $i . ', ' . $v . ')';
         }
+        // 带堆字段的 struct 元素：新值 incref（借用语义）+ 释放被覆盖槽位 + 裸写
+        // （先 incref 后 release：排序移位时源槽与目标槽自交换安全）
+        $setHooks = $this->arrayElemRcHooks($elem);
+        if ($setHooks !== null) {
+            $setCt = $this->elemCType($elem);
+            return '({ ' . $setCt . ' __wv = (' . $v . '); ' . $setHooks['ref'] . '(&__wv); '
+                . 'tphp_arr_write_check(' . $a . '); tphp_arr_release_slot(' . $a . ', ' . $i . '); '
+                . 'tphp_arr_set_raw(' . $a . ', ' . $i . ', &__wv); })';
+        }
         $ctype = $this->elemCType($elem);
         return '({ ' . $ctype . ' __wv = (' . $v . '); tphp_arr_set_raw(' . $a . ', ' . $i . ', &__wv); })';
     }
@@ -772,15 +781,14 @@ trait GenBuiltinMethodTrait
                 $get = $this->bmGet($a, '(' . $len . ' - 1)', $elem);
                 $cond = '(' . $len . ' > 0)';
                 $ct = $this->cType($e->type);
+                // 元素所有权随弹出移出（move-out）：槽位引用转移给结果，不做 incref、
+                // 也不释放槽位（length-- 后该槽位不再归属数组，push 会覆盖重写）
                 $body = '({ ' . $ct . ' __r = ' . $this->zeroValue($e->type) . '; '
                     . 'if (' . $cond . ') { ';
                 if ($this->isRefLike($this->table->nullableElemOf($e->type))) {
-                    $body .= '__r = ' . $get . '; ' . $this->rcRefText('__r', $this->derefNullable($elem)) . '; ';
+                    $body .= '__r = ' . $get . '; ';
                 } else {
                     $body .= '__r.ok = true; __r.v = ' . $get . '; ';
-                    if ($this->isHeapType($elem)) {
-                        $body .= $this->rcRefText('__r.v', $this->derefNullable($elem)) . '; ';
-                    }
                 }
                 return $body . $a . '->length--; } __r; })';
 
@@ -846,6 +854,7 @@ trait GenBuiltinMethodTrait
                 $r = $this->tmp('rs');
                 $this->w('Array* ' . $r . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
                     . ($len . ' > 4 ? ' . $len . ' : 4') . ', ' . $this->table->arrayElemFlags($arrT) . ');');
+                $this->emitArrayElemHooks($r, $elem);
                 $this->w('for (int32_t i = ' . $s . '; i < ' . $endV . '; i++) { tphp_arr_push_elem(' . $r . ', ' . $a . ', i); }');
                 return $r;
 
@@ -859,6 +868,7 @@ trait GenBuiltinMethodTrait
                 $r = $this->tmp('rv');
                 $this->w('Array* ' . $r . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
                     . ($len . ' > 4 ? ' . $len . ' : 4') . ', ' . $this->table->arrayElemFlags($arrT) . ');');
+                $this->emitArrayElemHooks($r, $elem);
                 $this->w('for (int32_t i = ' . $len . ' - 1; i >= 0; i--) { tphp_arr_push_elem(' . $r . ', ' . $a . ', i); }');
                 return $r;
 
@@ -943,10 +953,24 @@ trait GenBuiltinMethodTrait
             $keyAt = fn (string $idx): string => $this->bmGet($r, $idx, $elem);
             $keySet = null;
         }
-        // 插入排序：键与元素同步移位（元素先存 __ev，避免移位覆盖）
+        // 插入排序：键与元素同步移位（元素先存 __ev，避免移位覆盖）。
+        // __ev 是槽位借用的字节副本：堆元素（堆串/带堆字段 struct）须持自己的引用，
+        // 否则移位覆盖释放源槽后 __ev 悬垂（写入即 UAF）
+        $evRef = '';
+        $evUnref = '';
+        if ($isStr) {
+            $evRef = 'tphp_str_ref(__ev); ';
+            $evUnref = 'tphp_str_unref(__ev); ';
+        } else {
+            $evHooks = $this->arrayElemRcHooks($elem);
+            if ($evHooks !== null) {
+                $evRef = $evHooks['ref'] . '(&__ev); ';
+                $evUnref = $evHooks['dtor'] . '(&__ev); ';
+            }
+        }
         $this->w('for (int32_t i = 1; i < ' . $len . '; i++) {');
         $this->w('    int32_t __ik = ' . $keyAt('i') . ';');
-        $this->w('    ' . $ct . ' __ev = ' . $this->bmGet($r, 'i', $elem) . ';');
+        $this->w('    ' . $ct . ' __ev = ' . $this->bmGet($r, 'i', $elem) . '; ' . $evRef);
         $this->w('    int32_t __j = i - 1;');
         $cmp = $isStr && $e->name !== 'sortBy'
             ? '(tphp_str_cmp(' . $keyAt('__j') . ', __ev) > 0)'
@@ -961,7 +985,7 @@ trait GenBuiltinMethodTrait
         if ($keySet !== null) {
             $this->w('    ' . $keySet('__j + 1', '__ik') . ';');
         }
-        $this->w('    ' . $this->bmSet($r, '__j + 1', $elem, '__ev') . ';');
+        $this->w('    ' . $this->bmSet($r, '__j + 1', $elem, '__ev') . '; ' . $evUnref);
         $this->w('}');
         if ($k !== null) {
             $this->rcStmtReleases[] = [$k, $this->table->arrayOf(Type::I_INT)];
@@ -981,6 +1005,7 @@ trait GenBuiltinMethodTrait
                 $r = $this->tmp('mp');
                 $this->w('Array* ' . $r . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($u) . '), '
                     . ($len . ' > 4 ? ' . $len . ' : 4') . ', ' . $this->table->arrayElemFlags($this->table->arrayOf($u)) . ');');
+                $this->emitArrayElemHooks($r, $u);
                 $uct = $this->elemCType($u);
                 $this->w('for (int32_t i = 0; i < ' . $len . '; i++) {');
                 $this->w('    ' . $uct . ' __t = ' . $invoke($this->bmGet($a, 'i', $elem)) . ';');
@@ -995,6 +1020,7 @@ trait GenBuiltinMethodTrait
                 $r = $this->tmp('ft');
                 $this->w('Array* ' . $r . ' = tphp_arr_new((int32_t)sizeof(' . $this->elemCType($elem) . '), '
                     . ($len . ' > 4 ? ' . $len . ' : 4') . ', ' . $this->table->arrayElemFlags($arrT) . ');');
+                $this->emitArrayElemHooks($r, $elem);
                 $this->w('for (int32_t i = 0; i < ' . $len . '; i++) {');
                 $this->w('    if (' . $invoke($this->bmGet($a, 'i', $elem)) . ') { tphp_arr_push_elem(' . $r . ', ' . $a . ', i); }');
                 $this->w('}');

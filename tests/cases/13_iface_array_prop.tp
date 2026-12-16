@@ -1,0 +1,34 @@
+// 接口属性契约支持数组类型（defaults-rfc 遗留收口第 4 项）：parser 按「类型后跟 $var」
+// 分派属性 / 按「类型后跟 NAME」分派常量，数组等复合类型不再被误判为常量。
+// 实现类未声明时按契约合成、沿用接口默认值（数组默认值为运行期 init 写入）。
+// expect:
+// iface 1 default 3
+// after 2
+// both 1 x 1
+interface Tagged
+{
+    public string[] $tags = ["default"];
+    public int[] $ids;
+}
+
+class Impl implements Tagged
+{
+    public int[] $ids = [1, 2, 3];
+}
+
+class Both implements Tagged
+{
+    public string[] $tags = ["x"];
+    public int[] $ids = [7];
+}
+
+function main(): void
+{
+    $i = new Impl();
+    println("iface " + strval($i->tags->length()) + " " + $i->tags[0] + " " + strval($i->ids->length()));
+    $i->tags->push("x");
+    println("after " + strval($i->tags->length()));
+
+    $b = new Both();
+    println("both " + strval($b->tags->length()) + " " + $b->tags[0] + " " + strval($b->ids->length()));
+}

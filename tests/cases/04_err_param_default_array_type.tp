@@ -1,0 +1,9 @@
+// 默认值语义（defaults-rfc D1 边界）：空数组默认值与声明类型做类型核对（非数组类型拒绝）
+// expect-error: parameter default type does not match int
+function f(int $n = []): void
+{
+}
+
+function main(): void
+{
+}

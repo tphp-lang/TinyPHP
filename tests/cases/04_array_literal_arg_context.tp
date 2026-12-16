@@ -1,0 +1,38 @@
+// 数组字面量实参的上下文类型检查（defaults-rfc 核验补充，D1 调用位前置）：
+// 实参字面量借形参元素类型定型——空字面量 [] 不再以裸 I_ARRAY 进 Gen（元素尺寸错误），
+// 元素可空形参 (?string)[] 接受 ["a"] / ["a", null]
+// expect:
+// sum 3
+// fill 123456
+// n=1
+// n=2
+function sum(int[] $xs): int
+{
+    $t = 0;
+    for ($xs as $x) {
+        $t += $x;
+    }
+    return $t;
+}
+
+function fill(int[] $xs): int
+{
+    $xs->push(123456);
+    return $xs[0];
+}
+
+function show((?string)[] $ps): void
+{
+    println("n=" + strval($ps->length()));
+}
+
+function main(): void
+{
+    println("sum " + strval(sum([1, 2])));
+
+    // 空数组实参：按形参元素类型建数组（此前 element_size=sizeof(void) → 写入破坏）
+    println("fill " + strval(fill([])));
+
+    show(["a"]);
+    show(["a", null]);
+}

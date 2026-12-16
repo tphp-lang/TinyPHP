@@ -113,6 +113,8 @@ final class Checker
         }
         // 类型级引用环检测：类表（collect*）已完整，先建图供 checkBodies 内赋值点查询
         $this->buildCycleGraph();
+        // 规范 17 章：struct 按值互包含（含可空字段——内联 tag 不引入指针）＝无限大小
+        $this->checkStructValueCycles();
         $this->checkBodies($files);
         // 调用图环检测：收敛深度保护标记（Gen 据此决定 enter/leave 插桩）
         $this->table->markDepthGuards();
@@ -494,6 +496,70 @@ final class Checker
     private int $cyN = 0;
 
     private bool $cyReady = false;
+
+    /**
+     * 规范 17 章：struct 按值包含自身 / 互相包含（含可空字段——?T 内联 tag 不引入指针）
+     * = 无限大小，编译错误。数组字段是堆指针（元素布局运行期决定），不构成按值边；
+     * 类字段是引用，同样不入图。
+     */
+    private function checkStructValueCycles(): void
+    {
+        $state = []; // code => 0 未访 / 1 在栈 / 2 完成
+        $reported = [];
+        $visit = function (int $code) use (&$visit, &$state, &$reported): void {
+            $state[$code] = 1;
+            $cls = $this->table->classByCode($code);
+            if ($cls === null) {
+                $state[$code] = 2;
+                return;
+            }
+            foreach ($cls->props as $prop) {
+                if ($prop->isStatic) {
+                    continue;
+                }
+                $t = $prop->type;
+                if ($this->table->isNullable($t)) {
+                    $t = $this->table->nullableElemOf($t);
+                }
+                if (!$this->table->isClass($t)) {
+                    continue;
+                }
+                $dep = $this->table->classByCode($t);
+                if ($dep === null || !$dep->isStruct) {
+                    continue;
+                }
+                if (($state[$t] ?? 0) === 1) {
+                    $key = $t . ':' . $prop->name . ':' . $prop->pos?->line;
+                    if (!isset($reported[$key])) {
+                        $reported[$key] = true;
+                        if ($t === $code) {
+                            $this->error(
+                                "struct field \${$prop->name} cannot contain its own type by value"
+                                . ' (nullable ?T is an inline tag, still infinite size, spec 17)',
+                                $prop->pos,
+                            );
+                        } else {
+                            $this->error(
+                                "struct '{$cls->name}' and struct '{$dep->name}' contain each other by value"
+                                . ' (indirect recursion has infinite size, spec 17)',
+                                $prop->pos,
+                            );
+                        }
+                    }
+                    continue;
+                }
+                if (($state[$t] ?? 0) === 0) {
+                    $visit($t);
+                }
+            }
+            $state[$code] = 2;
+        };
+        foreach ($this->table->classes as $cls) {
+            if ($cls->isStruct && ($state[$cls->code] ?? 0) === 0) {
+                $visit($cls->code);
+            }
+        }
+    }
 
     /** 类表完整后建图（check() 在 checkBodies 前调用；sigOnly 双遍幂等——每遍重置）。 */
     private function buildCycleGraph(): void

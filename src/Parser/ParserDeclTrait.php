@@ -312,25 +312,6 @@ trait ParserDeclTrait
                 continue;
             }
 
-            // 属性契约（规范 13 章）：type $name [= 默认值];
-            if (($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
-                && $this->peekKindAt(1) === TokenKind::Var
-            ) {
-                $typeRef = $this->parseTypeRef();
-                $pnameTok = $this->expect(TokenKind::Var, 'property name');
-                $hasDefault = false;
-                $default = null;
-                if ($this->match(TokenKind::Eq)) {
-                    $hasDefault = true;
-                    $default = $this->parseExpr();
-                }
-                $this->expect(TokenKind::Semicolon, "';'");
-                $prop = new ClassProp('public', false, $typeRef, substr($pnameTok->lit, 1), $hasDefault, $default);
-                $prop->pos = $typeRef->pos;
-                $props[] = $prop;
-                continue;
-            }
-
             // 常量（规范 13 章）：public NAME = 值;（槽位同 12 章，类型/const 可省）
             $typeRef = null;
             if ($this->is(TokenKind::KwConst)) {
@@ -349,8 +330,25 @@ trait ParserDeclTrait
                 continue;
             }
             if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                // 先解析类型（可为数组等复合类型），再按下一个 token 分派：
+                //   $name → 属性契约（type $name [= 默认值];）
+                //   NAME  → 常量（[const] type NAME [= 值];）
                 $typeRef = $this->parseTypeRef();
                 $this->match(TokenKind::KwConst);
+                if ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
+                    $pnameTok = $this->expect(TokenKind::Var, 'property name');
+                    $hasDefault = false;
+                    $default = null;
+                    if ($this->match(TokenKind::Eq)) {
+                        $hasDefault = true;
+                        $default = $this->parseExpr();
+                    }
+                    $this->expect(TokenKind::Semicolon, "';'");
+                    $prop = new ClassProp('public', false, $typeRef, substr($pnameTok->lit, 1), $hasDefault, $default);
+                    $prop->pos = $typeRef->pos;
+                    $props[] = $prop;
+                    continue;
+                }
                 if ($this->is(TokenKind::Ident)) {
                     $consts[] = $this->parseClassConstRest('public', $typeRef);
                     continue;
