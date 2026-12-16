@@ -36,6 +36,9 @@ extern fn C_tphp_db_mysql_insert_id(?C_MYSQL $db): i64;
 extern fn C_tphp_db_mysql_escape(?C_MYSQL $db, voidptr $src, int $srclen, voidptr $dst, int $dstcap): int;
 
 // ---- prepared statement（句柄 = 桥接层包装体，绑定/取行缓冲在 C 侧） ----
+// 无参语句走文本协议通道（MySQL 的 PS 协议不支持 START TRANSACTION 等命令）；
+// 带参恒走 prepared（防注入底线）
+extern fn C_tphp_db_mysql_query_text(?C_MYSQL $db, voidptr $sql, int $len): ?C_MYSQL_STMT;
 extern fn C_tphp_db_mysql_stmt_prepare(?C_MYSQL $db, voidptr $sql, int $len): ?C_MYSQL_STMT;
 extern fn C_tphp_db_mysql_stmt_bind_text(?C_MYSQL_STMT $s, int $idx, voidptr $text, int $len): int;
 extern fn C_tphp_db_mysql_stmt_bind_null(?C_MYSQL_STMT $s, int $idx): int;

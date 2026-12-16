@@ -12,8 +12,8 @@ use Db\Row;
 
 function main(): void
 {
-    // 凭据按本地账号修改（手验默认：tphp/tphp @ 127.0.0.1/tphp_smoke）
-    $cfg = Config{host: "127.0.0.1", port: 3306, user: "tphp", password: "tphp",
+    // 凭据按本地账号修改（默认：root/root @ 127.0.0.1/tphp_smoke）
+    $cfg = Config{host: "127.0.0.1", port: 3306, user: "root", password: "root",
                   db: "tphp_smoke", charset: ""};
     $db = connect($cfg) or {
         println("connect failed: " + ERR);

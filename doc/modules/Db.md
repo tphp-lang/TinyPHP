@@ -122,9 +122,12 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
 
 - 依赖：Linux `default-libmysqlclient-dev`（`#pkgconfig mysqlclient`；MariaDB
   Connector/C 用户改 `libmariadb` 或 `--cflag` 覆盖）；macOS Homebrew 前缀；
-  Windows 约定 `vendor/` 目录随包（头与库开发者自放）。
-- 全部查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
-  可增长缓冲（截断自动扩容补取，BLOB/长串全量传递）。
+  Windows 约定 `vendor/` 目录随包——`vendor/include`（mysql.h 及配套头）+
+  `vendor/lib/libmysql.dll`（tcc 直连 DLL 生成导入）；**运行时** `libmysql.dll`
+  及其依赖（VC 运行库、旧版 MySQL 的 `libeay32/ssleay32`）需在 exe 旁或 PATH。
+- 带参查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
+  可增长缓冲（截断自动扩容补取，BLOB/长串全量传递）。无参语句走文本协议
+  （见「参数绑定与 NULL 语义」）。
 - `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（MySQL 客户端
   原生 `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
 
@@ -133,10 +136,14 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
 - `$params` 类型 `(?string)[] $params = []`：空数组 = 无绑定（可省略）；元素
   `null` = SQL NULL；非空元素按**文本绑定**（sqlite 带 len + SQLITE_TRANSIENT
   复制；mysql MYSQL_TYPE_STRING）。
+- **无参语句走文本协议，带参恒走 prepared**：事务控制（`START TRANSACTION`）
+  等命令在 MySQL 的 prepared statement 协议不支持（MariaDB 支持，存在平台差异），
+  且 `SHOW` 等命令受限——无参 = 无注入面，文本协议与 prepared 同等安全且支持
+  全部命令；只要带参数绑定就必须走 prepared（防注入底线）。
 - 整数/f64：调用侧 `strval($n)` 转文本绑定（元素类型恒 `?string`，`[0]` 是
   `int[]` 编译错）——SQLite 文本进 INTEGER 亲和列无损，MySQL 由服务端按目标列
   转换；f64 建议 `"%.17g"` 格式化保证往返精度。
-- 多语句不支持（sqlite 桥接层拒绝尾部非注释残余；mysql_stmt 单语句天然成立）。
+- 多语句不支持（sqlite 桥接层拒绝尾部非注释残余；mysql 单语句天然成立）。
 
 ## 错误处理（15 章 `!T` + or{}）
 

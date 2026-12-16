@@ -38,3 +38,4 @@ composer.lock
 
 # phar 构建产物
 *.phar
+lib/Db/Mysql/vendor/

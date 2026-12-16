@@ -80,6 +80,20 @@ class Connection {
     public function exec(string $sql, (?string)[] $params = []): !i64 {
         $this->ensure() or { error(ERR); };
         $h = C_tphp_db_mysql_slot_get($this->slot);
+        if ($params->length() == 0) {
+            // 无参 → 文本协议（事务控制等命令在 MySQL 的 PS 协议不支持；无参无注入面）
+            $st = C_tphp_db_mysql_query_text($h, cStr($sql), $sql->length());
+            if ($st == null) {
+                error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+            }
+            $this->affected = (i64)C_tphp_db_mysql_stmt_affected_rows($st);
+            $iid = (i64)C_tphp_db_mysql_insert_id($h);
+            if ($iid != 0) {
+                $this->lastId = $iid;
+            }
+            C_tphp_db_mysql_stmt_close($st);
+            return $this->affected;
+        }
         $st = C_tphp_db_mysql_stmt_prepare($h, cStr($sql), $sql->length());
         if ($st == null) {
             error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
@@ -106,18 +120,27 @@ class Connection {
     public function query(string $sql, (?string)[] $params = []): !Db\Row[] {
         $this->ensure() or { error(ERR); };
         $h = C_tphp_db_mysql_slot_get($this->slot);
-        $st = C_tphp_db_mysql_stmt_prepare($h, cStr($sql), $sql->length());
-        if ($st == null) {
-            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
-        }
-        if ($this->bindAll($st, $params) != 0) {
-            C_tphp_db_mysql_stmt_close($st);
-            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
-        }
-        if (C_tphp_db_mysql_stmt_execute($st) != 0) {
-            $msg = strFromC(C_tphp_db_mysql_last_error());
-            C_tphp_db_mysql_stmt_close($st);
-            error("Db\\Mysql: " + $msg);
+        $st:?C_MYSQL_STMT = null;
+        if ($params->length() == 0) {
+            // 无参 → 文本协议（SHOW 等命令在 MySQL 的 PS 协议受限；无参无注入面）
+            $st = C_tphp_db_mysql_query_text($h, cStr($sql), $sql->length());
+            if ($st == null) {
+                error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+            }
+        } else {
+            $st = C_tphp_db_mysql_stmt_prepare($h, cStr($sql), $sql->length());
+            if ($st == null) {
+                error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+            }
+            if ($this->bindAll($st, $params) != 0) {
+                C_tphp_db_mysql_stmt_close($st);
+                error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+            }
+            if (C_tphp_db_mysql_stmt_execute($st) != 0) {
+                $msg = strFromC(C_tphp_db_mysql_last_error());
+                C_tphp_db_mysql_stmt_close($st);
+                error("Db\\Mysql: " + $msg);
+            }
         }
         $rows: Db\Row[] = [];
         for (true) {

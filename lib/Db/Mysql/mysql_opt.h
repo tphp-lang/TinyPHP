@@ -21,9 +21,14 @@ void *tphp_db_mysql_open(const char *host, int port, const char *user,
                         const char *pass, const char *db, const char *charset);
 void tphp_db_mysql_close(void *db);
 
-/* ---- prepared statement（句柄 = 本层包装体，含输入绑定与取行缓冲） ----
+/* prepared statement（句柄 = 本层包装体，含输入绑定与取行缓冲） ----
  * 语句句柄只活 TPHP 局部变量（18 章 §6）；close 释放包装体与 stmt。 */
 typedef struct tphp_db_mysql_stmt tphp_db_mysql_stmt;
+
+/* 文本协议通道（无参语句专用）：事务控制（START TRANSACTION）等命令在 MySQL 的
+ * prepared statement 协议不支持（MariaDB 支持，平台差异）——无参 = 无注入面，
+ * 文本协议与 prepared 同等安全且支持全部命令。返回包装体与 stmt 通道同接口。 */
+tphp_db_mysql_stmt *tphp_db_mysql_query_text(void *db, const char *sql, int len);
 
 tphp_db_mysql_stmt *tphp_db_mysql_stmt_prepare(void *db, const char *sql, int len);
 int  tphp_db_mysql_stmt_bind_text(tphp_db_mysql_stmt *s, int idx, const char *text, int len);

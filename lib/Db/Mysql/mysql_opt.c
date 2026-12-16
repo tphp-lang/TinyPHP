@@ -98,6 +98,13 @@ int64_t tphp_db_mysql_insert_id(void *db)
  * buffer 指针指向 TPHP 实参字符串的数据区，调用方约定 bind 与 execute 之间 $params 存活）。
  * 输出侧：逐列可增长缓冲 + bind_result/fetch/截断补取。 */
 struct tphp_db_mysql_stmt {
+    /* text 模式（query_text）与 prepared 模式共用取行接口 */
+    int text_mode;
+    MYSQL *db;             /* text 模式：affected_rows 来源 */
+    MYSQL_RES *tres;       /* text 模式：结果集 */
+    MYSQL_ROW trow;        /* text 模式：当前行 */
+    unsigned long *tlens;  /* text 模式：当前行长 */
+    /* prepared 模式 */
     MYSQL_STMT *stmt;
     MYSQL_RES *meta;
     unsigned int ncol;
@@ -115,6 +122,37 @@ struct tphp_db_mysql_stmt {
     char *nul;
     char *trunc;
 };
+
+/* ---- 文本协议通道（无参语句：事务控制/SHOW/管理命令；见头文件注释） ---- */
+tphp_db_mysql_stmt *tphp_db_mysql_query_text(void *db, const char *sql, int len)
+{
+    if (mysql_real_query((MYSQL *)db, sql, (unsigned long)len) != 0) {
+        snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "%s", mysql_error((MYSQL *)db));
+        return NULL;
+    }
+    tphp_db_mysql_stmt *w = (tphp_db_mysql_stmt *)calloc(1, sizeof(tphp_db_mysql_stmt));
+    if (!w) {
+        snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "out of memory");
+        return NULL;
+    }
+    w->text_mode = 1;
+    w->db = (MYSQL *)db;
+    w->tres = mysql_store_result((MYSQL *)db);
+    if (w->tres) {
+        MYSQL_FIELD *fields = mysql_fetch_fields(w->tres);
+        w->ncol = mysql_num_fields(w->tres);
+        w->names = (char **)calloc(w->ncol, sizeof(char *));
+        if (!w->names) {
+            tphp_db_mysql_stmt_close(w);
+            snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "out of memory");
+            return NULL;
+        }
+        for (unsigned int i = 0; i < w->ncol; i++) {
+            w->names[i] = fields[i].name;
+        }
+    }
+    return w;
+}
 
 tphp_db_mysql_stmt *tphp_db_mysql_stmt_prepare(void *db, const char *sql, int len)
 {
@@ -255,6 +293,21 @@ int tphp_db_mysql_stmt_fetch_row(tphp_db_mysql_stmt *s)
     if (!s) {
         return -1;
     }
+    if (s->text_mode) {
+        if (s->tres == NULL) {
+            return 0;
+        }
+        s->trow = mysql_fetch_row(s->tres);
+        if (s->trow == NULL) {
+            if (mysql_errno(s->db)) {
+                snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "%s", mysql_error(s->db));
+                return -1;
+            }
+            return 0;
+        }
+        s->tlens = mysql_fetch_lengths(s->tres);
+        return 1;
+    }
     if (s->ncol == 0) {
         return 0; /* 非结果集语句 */
     }
@@ -297,7 +350,13 @@ int tphp_db_mysql_stmt_fetch_row(tphp_db_mysql_stmt *s)
 
 char *tphp_db_mysql_stmt_col_text(tphp_db_mysql_stmt *s, int i)
 {
-    if (!s || i < 0 || (unsigned int)i >= s->ncol || s->nul[i]) {
+    if (!s || i < 0 || (unsigned int)i >= s->ncol) {
+        return NULL;
+    }
+    if (s->text_mode) {
+        return s->trow ? s->trow[i] : NULL; /* NULL = SQL NULL（同 prepared 语义） */
+    }
+    if (s->nul[i]) {
         return NULL;
     }
     s->bufs[i][s->lens[i]] = '\0'; /* 保证 NUL 结尾（strFromC 契约；内容仍按 len 语义） */
@@ -309,17 +368,34 @@ int tphp_db_mysql_stmt_col_len(tphp_db_mysql_stmt *s, int i)
     if (!s || i < 0 || (unsigned int)i >= s->ncol) {
         return 0;
     }
+    if (s->text_mode) {
+        return s->trow && s->tlens ? (int)s->tlens[i] : 0;
+    }
     return (int)s->lens[i];
 }
 
 int64_t tphp_db_mysql_stmt_affected_rows(tphp_db_mysql_stmt *s)
 {
-    return s ? (int64_t)mysql_stmt_affected_rows(s->stmt) : 0;
+    if (!s) {
+        return 0;
+    }
+    if (s->text_mode) {
+        return (int64_t)mysql_affected_rows(s->db);
+    }
+    return (int64_t)mysql_stmt_affected_rows(s->stmt);
 }
 
 void tphp_db_mysql_stmt_close(tphp_db_mysql_stmt *s)
 {
     if (!s) {
+        return;
+    }
+    if (s->text_mode) {
+        if (s->tres) {
+            mysql_free_result(s->tres); /* tlens 指向 RES 内部，随结果集释放 */
+        }
+        free(s->names);
+        free(s);
         return;
     }
     if (s->meta) {
