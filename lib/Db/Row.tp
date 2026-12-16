@@ -1,0 +1,301 @@
+namespace Db;
+
+// 共享行对象（任一后端激活即随 lib/Db/ 载入）。
+// 为什么是 class 不是 struct：Row 含 string[] 堆字段，「元素为堆字段 struct 的数组」
+// 被 Checker 拒绝——query(): !Row[] 要求 Row 走对象 RC 通路（设计稿 §7）。
+// 边界语义：越界/缺列显式 error() 不静默（getNull 例外，见下）。
+// 数值解析：严格整串语法（getInt/getF64 非法 → error）；f64 为常规值够用的
+// 简化实现（不支持 inf/nan 字面），强类型绑定通道留 P2。
+class Row {
+
+    private string[] $cols = [];
+    private string[] $vals = [];
+    private bool[] $nulls = [];
+
+    /** 后端填充行数据（按列序追加；$val 在 $isNull 时忽略） */
+    public function add(string $name, string $val, bool $isNull): void {
+        $this->cols->push($name);
+        $this->vals->push($val);
+        $this->nulls->push($isNull);
+    }
+
+    // ---- 列元信息 ----
+
+    /** 列数 */
+    public function count(): int {
+        return $this->cols->length();
+    }
+
+    /** 列名（越界 → error） */
+    public function name(int $i): !string {
+        if ($i < 0 || $i >= $this->cols->length()) {
+            error("Db\\Row: column index out of range: " + strval($i));
+        }
+        return $this->cols[$i];
+    }
+
+    /** 列名数组（副本） */
+    public function names(): string[] {
+        $out: string[] = [];
+        for ($i = 0; $i < $this->cols->length(); $i++) {
+            $out->push($this->cols[$i]);
+        }
+        return $out;
+    }
+
+    // ---- 取值（NULL 显式化：边界显式报错不静默） ----
+
+    /** 文本值（越界 → error；NULL → ""，配 isNull 用） */
+    public function val(int $i): !string {
+        if ($i < 0 || $i >= $this->cols->length()) {
+            error("Db\\Row: column index out of range: " + strval($i));
+        }
+        if ($this->nulls[$i]) {
+            return "";
+        }
+        return $this->vals[$i];
+    }
+
+    /** 显式判 NULL（越界 → error） */
+    public function isNull(int $i): !bool {
+        if ($i < 0 || $i >= $this->cols->length()) {
+            error("Db\\Row: column index out of range: " + strval($i));
+        }
+        return $this->nulls[$i];
+    }
+
+    /** 列是否存在（永不失败） */
+    public function has(string $col): bool {
+        for ($i = 0; $i < $this->cols->length(); $i++) {
+            if ($this->cols[$i] == $col) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 按列名取文本值（缺列 → error；NULL → ""，判 NULL 用 getNull/has） */
+    public function get(string $col): !string {
+        for ($i = 0; $i < $this->cols->length(); $i++) {
+            if ($this->cols[$i] == $col) {
+                return $this->val($i) or { error(ERR); };
+            }
+        }
+        error("Db\\Row: no column " + $col);
+    }
+
+    /**
+     * 按列名取可空文本值：NULL 列 → null。
+     * 缺列 → null（与 SQL NULL 同值）——规范 04/14 章 `!` 与 `?` 前缀不可组合，
+     * 「缺列软 raise + NULL 值 null」无法共存于一个签名；区分缺席与 NULL 用 has()
+     * 或改用 get()（缺列 error）。
+     */
+    public function getNull(string $col): ?string {
+        for ($i = 0; $i < $this->cols->length(); $i++) {
+            if ($this->cols[$i] == $col) {
+                if ($this->nulls[$i]) {
+                    return null;
+                }
+                return $this->vals[$i];
+            }
+        }
+        return null;
+    }
+
+    /** 文本转 i64（越界/NULL/非法整串 → error） */
+    public function getInt(int $i): !i64 {
+        if ($i < 0 || $i >= $this->cols->length()) {
+            error("Db\\Row: column index out of range: " + strval($i));
+        }
+        if ($this->nulls[$i]) {
+            error("Db\\Row: column is NULL: " + $this->cols[$i]);
+        }
+        // !T 调用无隐式传播（规范 15 章）：or{error(ERR)} 转换器把内部失败换消息
+        // 重新失败向上传播，否则解析失败直接 panic
+        $v = Row::parseI64($this->vals[$i]) or { error(ERR); };
+        return $v;
+    }
+
+    /** 文本转 f64（越界/NULL/非法数值串 → error） */
+    public function getF64(int $i): !f64 {
+        if ($i < 0 || $i >= $this->cols->length()) {
+            error("Db\\Row: column index out of range: " + strval($i));
+        }
+        if ($this->nulls[$i]) {
+            error("Db\\Row: column is NULL: " + $this->cols[$i]);
+        }
+        $v = Row::parseF64($this->vals[$i]) or { error(ERR); };
+        return $v;
+    }
+
+    // ---- 内部：严格数值解析（整串匹配；负域累积防 i64 溢出） ----
+
+    /** 严格解析 i64：可选 '-' + 1..n 位数字，全程无溢出（负域累积） */
+    private static function parseI64(string $s): !i64 {
+        $n = $s->length();
+        if ($n == 0) {
+            error("Db\\Row: not an integer: " + $s);
+        }
+        $i = 0;
+        $neg = false;
+        $b0 = $s->byteAt(0);
+        if ($b0 == 45) {         // '-'
+            $neg = true;
+            $i = 1;
+        } elseif ($b0 == 43) {   // '+'
+            $i = 1;
+        }
+        if ($i >= $n) {
+            error("Db\\Row: not an integer: " + $s);
+        }
+        // 负域累积（恒 ≤ 0）：每步前置守卫（min/10 与其个位边界，正数侧限 7、
+        // 负数侧限 8——负域最后一步允许到 i64 min），运行时 i64 溢出 panic 不可达
+        $lim = 7;
+        if ($neg) {
+            $lim = 8;
+        }
+        $acc:i64 = 0;
+        for (true) {
+            if ($i >= $n) {
+                break;
+            }
+            $b = $s->byteAt($i);
+            if ($b < 48 || $b > 57) {
+                error("Db\\Row: not an integer: " + $s);
+            }
+            $d:i64 = (i64)($b - 48);
+            if ($acc < (i64)-922337203685477580
+                || ($acc == (i64)-922337203685477580 && $d > (i64)$lim)) {
+                error("Db\\Row: integer out of range: " + $s);
+            }
+            $acc = $acc * 10 - $d;
+            $i = $i + 1;
+        }
+        if ($neg) {
+            return $acc;
+        }
+        return -$acc;
+    }
+
+    /**
+     * 严格解析 f64：[+-]? digits [ '.' digits ] [ (e|E) [+-] digits ]（整串匹配）。
+     * 简化实现：有效数字按 f64 逐位累积 + 十进制指数调整，常规值够用；
+     * 不支持 inf/nan 字面与十六进浮点（P2 强类型绑定通道补齐精度语义）。
+     */
+    private static function parseF64(string $s): !f64 {
+        $n = $s->length();
+        if ($n == 0) {
+            error("Db\\Row: not a number: " + $s);
+        }
+        $i = 0;
+        $b0 = $s->byteAt(0);
+        if ($b0 == 45 || $b0 == 43) {
+            $i = 1;
+        }
+        $intDigits = 0;
+        $fracDigits = 0;
+        $mant:f64 = 0.0;
+        // 整数部分
+        for (true) {
+            if ($i >= $n) {
+                break;
+            }
+            $b = $s->byteAt($i);
+            if ($b < 48 || $b > 57) {
+                break;
+            }
+            $mant = $mant * 10.0 + (f64)($b - 48);
+            $intDigits = $intDigits + 1;
+            $i = $i + 1;
+        }
+        // 小数部分
+        if ($i < $n && $s->byteAt($i) == 46) {   // '.'
+            $i = $i + 1;
+            for (true) {
+                if ($i >= $n) {
+                    break;
+                }
+                $b = $s->byteAt($i);
+                if ($b < 48 || $b > 57) {
+                    break;
+                }
+                $mant = $mant * 10.0 + (f64)($b - 48);
+                $fracDigits = $fracDigits + 1;
+                $i = $i + 1;
+            }
+        }
+        if ($intDigits + $fracDigits == 0) {
+            error("Db\\Row: not a number: " + $s);
+        }
+        // 指数部分
+        $exp = 0;
+        if ($i < $n) {
+            $be = $s->byteAt($i);
+            if ($be == 101 || $be == 69) {   // 'e' / 'E'
+                $i = $i + 1;
+                $eneg = false;
+                if ($i < $n) {
+                    $bs = $s->byteAt($i);
+                    if ($bs == 45) {
+                        $eneg = true;
+                        $i = $i + 1;
+                    } elseif ($bs == 43) {
+                        $i = $i + 1;
+                    }
+                }
+                $expDigits = 0;
+                for (true) {
+                    if ($i >= $n) {
+                        break;
+                    }
+                    $b = $s->byteAt($i);
+                    if ($b < 48 || $b > 57) {
+                        break;
+                    }
+                    $exp = $exp * 10 + ($b - 48);
+                    $expDigits = $expDigits + 1;
+                    if ($exp > 1000) {
+                        error("Db\\Row: not a number: " + $s);
+                    }
+                    $i = $i + 1;
+                }
+                if ($expDigits == 0) {
+                    error("Db\\Row: not a number: " + $s);
+                }
+                if ($eneg) {
+                    $exp = -$exp;
+                }
+            }
+        }
+        if ($i != $n) {
+            error("Db\\Row: not a number: " + $s);
+        }
+        // 组合：mant * 10^(exp - fracDigits)
+        $scale = $exp - $fracDigits;
+        if ($scale > 400 || $scale < -400) {
+            error("Db\\Row: not a number: " + $s);
+        }
+        $pow:f64 = 1.0;
+        $steps = $scale;
+        if ($steps < 0) {
+            $steps = -$steps;
+        }
+        $k = 0;
+        for (true) {
+            if ($k >= $steps) {
+                break;
+            }
+            $pow = $pow * 10.0;
+            $k = $k + 1;
+        }
+        if ($scale >= 0) {
+            $mant = $mant * $pow;
+        } else {
+            $mant = $mant / $pow;
+        }
+        if ($b0 == 45) {
+            return -$mant;
+        }
+        return $mant;
+    }
+}

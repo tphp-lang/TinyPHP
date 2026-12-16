@@ -247,6 +247,16 @@ trait CheckExprTrait
     private function checkName(NameExpr $e): int
     {
         $local = $this->scope->findConst($e->name);
+        if ($local === null && str_contains($e->name, '\\')) {
+            // 命名空间限定名对块内注入常量（or 块的 ERR，规范 15 章）的短名回退：
+            // 裸名在解析期已被 Ns 限定（Ns\ERR），注入键是裸名（ERR）——与下方
+            // 全局回退同语义
+            $short = substr($e->name, strrpos($e->name, '\\') + 1);
+            $local = $this->scope->findConst($short);
+            if ($local !== null) {
+                $e->name = $short;
+            }
+        }
         if ($local !== null) {
             $e->isLocal = true;
             return $local->type;

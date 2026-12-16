@@ -66,6 +66,7 @@ php tests/run.php                        # 全量测试（断言 leaks=0）
 | [doc/guide/type.md](doc/guide/type.md) | 类型系统与 C 层映射 |
 | [doc/guide/closure.md](doc/guide/closure.md) / [function.md](doc/guide/function.md) | 闭包语义 / 内置函数 |
 | [doc/guide/memory.md](doc/guide/memory.md) | 内存安全模型 |
+| [doc/modules/](doc/modules/) | 标准库（Os / Http / Json / Db / Sleep） |
 | [doc/ops/compiler.md](doc/ops/compiler.md) / [release.md](doc/ops/release.md) | CLI 指令 / 打包分发 |
 
 ## 交叉编译

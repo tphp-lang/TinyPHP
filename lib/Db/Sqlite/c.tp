@@ -1,0 +1,46 @@
+namespace Db\Sqlite;
+
+// sqlite3 amalgamation payload + 桥接助手：#include 相对 lib/ 根（-I{TPHP_LIB}）；
+// #flag 引号路径相对本文件目录（规范 18 章 §4）——两者基准不同，勿混写
+#flag "sqlite3/sqlite3.c";
+#flag "sqlite_opt.c";
+#include "Db/Sqlite/sqlite3/sqlite3.h";
+#include "Db/Sqlite/sqlite_opt.h";
+
+// sqlite3 默认 SQLITE_THREADSAFE=1（serialized）走 pthread 互斥；pow 等数学符号在 libm。
+// Windows 一律 SQLITE_THREADSAFE=0 单线程构建：tcc 自带 win32 头无 SRWLOCK（Vista+），
+// 且连接契约本就单线程（设计稿 §10）——二进制更小更快，语义一致
+#if windows {
+    #flag -DSQLITE_THREADSAFE=0;
+    #if tcc {
+        // tcc 自带 win32 头缺 Vista+ 声明与 MSVC 内建（__umulh）：
+        // - GetTickCount64 重定向 GetTickCount——仅随机种子熵混合一处消费（截断只增熵无害）
+        // - DISABLE_INTRINSIC 走可移植 128 位乘法（sqlite 官方旋钮），绕开 __umulh
+        #flag -DGetTickCount64=GetTickCount;
+        #flag -DSQLITE_DISABLE_INTRINSIC;
+    }
+}
+#flag linux -lm -lpthread -ldl;
+#flag darwin -lm;
+
+// ---- 槽表与助手（sqlite_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
+extern fn C_tphp_db_sqlite_slot_set(i64 $id, ?C_sqlite3 $handle): void;
+extern fn C_tphp_db_sqlite_slot_get(i64 $id): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_slot_take(i64 $id): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_last_error(): ?voidptr;
+extern fn C_tphp_db_sqlite_open(voidptr $path, int $busy_timeout_ms): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_prepare(?C_sqlite3 $db, voidptr $sql, int $len): ?C_sqlite3_stmt;
+extern fn C_tphp_db_sqlite_bind_text(?C_sqlite3_stmt $stmt, int $idx, voidptr $text, int $len): int;
+extern fn C_tphp_db_sqlite_bind_null(?C_sqlite3_stmt $stmt, int $idx): int;
+
+// ---- sqlite3 原生接口（签名按 sqlite3.h；句柄只活局部变量，规范 18 章 §6） ----
+extern fn C_sqlite3_step(?C_sqlite3_stmt $stmt): int;
+extern fn C_sqlite3_finalize(?C_sqlite3_stmt $stmt): int;
+extern fn C_sqlite3_column_count(?C_sqlite3_stmt $stmt): int;
+extern fn C_sqlite3_column_name(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
+extern fn C_sqlite3_column_text(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
+extern fn C_sqlite3_column_type(?C_sqlite3_stmt $stmt, int $i): int;
+extern fn C_sqlite3_errmsg(?C_sqlite3 $db): ?voidptr;
+extern fn C_sqlite3_last_insert_rowid(?C_sqlite3 $db): i64;
+extern fn C_sqlite3_changes(?C_sqlite3 $db): int;
+extern fn C_sqlite3_close_v2(?C_sqlite3 $db): int;

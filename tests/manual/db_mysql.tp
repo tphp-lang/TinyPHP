@@ -1,0 +1,59 @@
+// Db\Mysql 声明面冒烟 + 本地手验（设计稿 §11）：
+//   编译冒烟（无服务器/无客户端库也可验声明面语法——不进 C 编译链接）：
+//     php main.php tests/manual/db_mysql.tp --emit-c
+//   本地手验（需 MySQL/MariaDB 服务器 + 客户端库；先建库）：
+//     CREATE DATABASE tphp_smoke;
+//     php main.php tests/manual/db_mysql.tp && ./db_mysql
+// 不进 CI（诚实标注：CI 无真实 server；--emit-c 冒烟视环境接入）。
+use Db\Mysql\Config;
+use Db\Mysql\Connection;
+use function Db\Mysql\connect;
+use Db\Row;
+
+function main(): void
+{
+    // 凭据按本地账号修改（手验默认：tphp/tphp @ 127.0.0.1/tphp_smoke）
+    $cfg = Config{host: "127.0.0.1", port: 3306, user: "tphp", password: "tphp",
+                  db: "tphp_smoke", charset: ""};
+    $db = connect($cfg) or {
+        println("connect failed: " + ERR);
+        return;
+    };
+    println("server=" + ($db->serverInfo() or { error(ERR); }));
+
+    $db->exec("DROP TABLE IF EXISTS user") or { error(ERR); };
+    $db->exec("CREATE TABLE user(id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(64), score DOUBLE)") or { error(ERR); };
+
+    $db->begin() or { error(ERR); };
+    $db->exec("INSERT INTO user(name, score) VALUES(?, ?)", ["alice", "98.5"]) or { error(ERR); };
+    $db->exec("INSERT INTO user(name, score) VALUES(?, ?)", ["bob", "61"]) or { error(ERR); };
+    $db->exec("INSERT INTO user(name, score) VALUES(?, ?)", [null, null]) or { error(ERR); };
+    $db->commit() or { error(ERR); };
+    println("lastid=" + strval($db->lastInsertId()));
+
+    $rows = $db->query("SELECT id, name, score FROM user ORDER BY id") or { error(ERR); };
+    println("count=" + strval($rows->length()));
+    for ($i = 0; $i < $rows->length(); $i++) {
+        $r = $rows[$i];
+        $id = $r->getInt(0) or { error(ERR); };
+        $nm = $r->getNull("name");
+        $nmtxt = "null";
+        if ($nm != null) {
+            $nmtxt = $nm;
+        }
+        println("row" + strval($i) + ": " + strval($id) + " " + $nmtxt);
+    }
+
+    $one = $db->queryOne("SELECT name FROM user WHERE name = ?", ["alice"]) or { error(ERR); };
+    println("one=" + ($one->get("name") or { error(ERR); }));
+
+    // escape：迁移旧代码保留通道
+    $e = $db->escape("a'b\\c") or { error(ERR); };
+    println("esc=" + $e);
+
+    $db->close();
+    $dead = $db->exec("SELECT 1") or {
+        println("closed: " + ERR);
+        (i64)0;
+    };
+}

@@ -1,0 +1,78 @@
+// Db\Row 边界：越界/缺列/NULL 显式语义、数值严格解析（非法 → error）
+// expect:
+// count=3
+// name0=id
+// names=3
+// val2=
+// isNull2=1
+// hasName=1
+// hasMissing=0
+// get=alice
+// getNullNull=
+// getInt=42
+// getF64=-3.5
+// oob: Db\Row: column index out of range: 99
+// nocol: Db\Row: no column missing
+// notint: Db\Row: not an integer: 12x
+// notnum: Db\Row: not a number: 1e
+// nullnum: Db\Row: column is NULL: v
+use Db\Row;
+
+function main(): void
+{
+    $r = new Row();
+    $r->add("id", "42", false);
+    $r->add("name", "alice", false);
+    $r->add("v", "", true);   // SQL NULL
+
+    println("count=" + strval($r->count()));
+    println("name0=" + ($r->name(0) or { error(ERR); }));
+    println("names=" + strval($r->names()->length()));
+    println("val2=" + ($r->val(2) or { error(ERR); }));
+    $isNull2 = $r->isNull(2) or { error(ERR); };
+    println("isNull2=" + strval($isNull2 ? 1 : 0));
+    $hasName = $r->has("name");
+    println("hasName=" + strval($hasName ? 1 : 0));
+    $hasMissing = $r->has("missing");
+    println("hasMissing=" + strval($hasMissing ? 1 : 0));
+    println("get=" + ($r->get("name") or { error(ERR); }));
+    $gn = $r->getNull("v");
+    $gntxt = "";
+    if ($gn != null) {
+        $gntxt = $gn;
+    }
+    println("getNullNull=" + $gntxt);
+    println("getInt=" + strval($r->getInt(0) or { error(ERR); }));
+
+    // 真 f64：负小数
+    $r2 = new Row();
+    $r2->add("x", "-3.5", false);
+    println("getF64=" + strval($r2->getF64(0) or { error(ERR); }));
+
+    // 越界 / 缺列 → 软 raise
+    $a = $r->name(99) or {
+        println("oob: " + ERR);
+        "";
+    };
+    $b = $r->get("missing") or {
+        println("nocol: " + ERR);
+        "";
+    };
+    // 严格数值解析：非法 → 软 raise
+    $r3 = new Row();
+    $r3->add("t", "12x", false);
+    $r3->add("f", "1e", false);
+    $c = $r3->getInt(0) or {
+        println("notint: " + ERR);
+        (i64)0;
+    };
+    $d = $r3->getF64(1) or {
+        println("notnum: " + ERR);
+        0.0;
+    };
+    // NULL 列取数 → 软 raise
+    $e = $r->getInt(2) or {
+        println("nullnum: " + ERR);
+        (i64)0;
+    };
+}

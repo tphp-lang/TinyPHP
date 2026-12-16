@@ -1,0 +1,281 @@
+namespace Db\Mysql;
+
+// MySQL 连接（系统 libmysqlclient / MariaDB Connector/C——外部依赖，缺库即显式编译错）。
+// 句柄生命周期与 Sqlite 同构（设计稿 §4）：MYSQL* 活在 C 侧槽表，本对象只持 i64 $slot；
+// prepared statement 句柄只活局部（绑定/取行缓冲在桥接层包装体，18 章 §6 零违规）。
+// 防注入是底线：全部查询走 mysql_stmt 参数绑定；escape() 仅迁移旧代码保留。
+
+/** 连接配置（17 章值语义 struct，纯传参；缺省补值统一放 connect() 工厂，设计稿 §5.2） */
+struct Config {
+    public string $host;       // 缺省 "127.0.0.1"（connect() 判空补）
+    public int $port;          // 缺省 3306（判 0 补）
+    public string $user;       // 必填
+    public string $password;
+    public string $db;
+    public string $charset;    // 缺省 "utf8mb4"（判空补）；real_connect 前经 mysql_options 设置
+}
+
+class Connection {
+
+    private static i64 $nextId = 1;
+
+    private i64 $slot = 0;
+    private bool $closed = false;
+    private i64 $affected = 0;
+    private i64 $lastId = 0;   // 最近非零 insert_id（对齐 Sqlite 连接级语义——
+                               // mysql_insert_id 仅最近 INSERT/UPDATE 语句后有效）
+
+    public function __construct(
+        private string $host,
+        private int $port,
+        private string $user,
+        private string $password,
+        private string $db,
+        private string $charset,
+    ) {
+    }
+
+    // ---- 生命周期 ----
+
+    /** 打开连接（幂等：已打开直接返回） */
+    public function open(): !void {
+        if ($this->slot != 0) {
+            return;
+        }
+        $h = C_tphp_db_mysql_open(cStr($this->host), $this->port,
+            cStr($this->user), cStr($this->password), cStr($this->db), cStr($this->charset));
+        if ($h == null) {
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        $this->slot = self::$nextId;
+        self::$nextId = self::$nextId + 1;
+        C_tphp_db_mysql_slot_set($this->slot, $h);
+        $this->closed = false;
+    }
+
+    /** 是否已打开 */
+    public function isOpen(): bool {
+        return $this->slot != 0;
+    }
+
+    /** 关闭连接（幂等：未打开为 no-op） */
+    public function close(): void {
+        if ($this->slot == 0) {
+            $this->closed = true;
+            return;
+        }
+        $h = C_tphp_db_mysql_slot_take($this->slot);
+        if ($h != null) {
+            C_tphp_db_mysql_close($h);
+        }
+        $this->slot = 0;
+        $this->closed = true;
+        $this->affected = 0;
+        $this->lastId = 0;
+    }
+
+    // ---- 执行与查询（与 Sqlite 同签名对齐矩阵，设计稿 §5.3） ----
+
+    /** 执行语句（不取结果集），返回受影响行数 */
+    public function exec(string $sql, (?string)[] $params = []): !i64 {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_mysql_slot_get($this->slot);
+        $st = C_tphp_db_mysql_stmt_prepare($h, cStr($sql), $sql->length());
+        if ($st == null) {
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        if ($this->bindAll($st, $params) != 0) {
+            C_tphp_db_mysql_stmt_close($st);
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        if (C_tphp_db_mysql_stmt_execute($st) != 0) {
+            $msg = strFromC(C_tphp_db_mysql_last_error());
+            C_tphp_db_mysql_stmt_close($st);
+            error("Db\\Mysql: " + $msg);
+        }
+        $this->affected = (i64)C_tphp_db_mysql_stmt_affected_rows($st);
+        $iid = (i64)C_tphp_db_mysql_insert_id($h);
+        if ($iid != 0) {
+            $this->lastId = $iid;
+        }
+        C_tphp_db_mysql_stmt_close($st);
+        return $this->affected;
+    }
+
+    /** 查询返回全部行（空数组 = 空结果集） */
+    public function query(string $sql, (?string)[] $params = []): !Db\Row[] {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_mysql_slot_get($this->slot);
+        $st = C_tphp_db_mysql_stmt_prepare($h, cStr($sql), $sql->length());
+        if ($st == null) {
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        if ($this->bindAll($st, $params) != 0) {
+            C_tphp_db_mysql_stmt_close($st);
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        if (C_tphp_db_mysql_stmt_execute($st) != 0) {
+            $msg = strFromC(C_tphp_db_mysql_last_error());
+            C_tphp_db_mysql_stmt_close($st);
+            error("Db\\Mysql: " + $msg);
+        }
+        $rows: Db\Row[] = [];
+        for (true) {
+            $f = C_tphp_db_mysql_stmt_fetch_row($st);
+            if ($f == 0) {
+                break;
+            }
+            if ($f < 0) {
+                $msg = strFromC(C_tphp_db_mysql_last_error());
+                C_tphp_db_mysql_stmt_close($st);
+                error("Db\\Mysql: " + $msg);
+            }
+            $row = new Db\Row();
+            $nc = C_tphp_db_mysql_stmt_num_cols($st);
+            for ($j = 0; $j < $nc; $j++) {
+                $name = strFromC(C_tphp_db_mysql_stmt_col_name($st, $j));
+                $txt = C_tphp_db_mysql_stmt_col_text($st, $j);
+                if ($txt == null) {
+                    // SQL NULL：col_text 返回 NULL 指针（设计稿 §7：两后端 isNull 语义统一）
+                    $row->add($name, "", true);
+                } else {
+                    $row->add($name, strFromC($txt), false);
+                }
+            }
+            $rows->push($row);
+        }
+        C_tphp_db_mysql_stmt_close($st);
+        return $rows;
+    }
+
+    /** 查询单行（无行 → error("no rows")） */
+    public function queryOne(string $sql, (?string)[] $params = []): !Db\Row {
+        $rows = $this->query($sql, $params) or { error(ERR); };
+        if ($rows->length() == 0) {
+            error("Db\\Mysql: no rows");
+        }
+        return $rows[0];
+    }
+
+    // ---- 元信息 ----
+
+    /** 最近一次 INSERT 的 auto_increment id（缓存语义与 Sqlite 对齐；未打开/已关闭 → error） */
+    public function lastInsertId(): !i64 {
+        $this->ensure() or { error(ERR); };
+        return $this->lastId;
+    }
+
+    /** 最近一次 exec 的受影响行数（缓存值，永不失败） */
+    public function affectedRows(): i64 {
+        return $this->affected;
+    }
+
+    // ---- 事务（MySQL 映射 START TRANSACTION） ----
+
+    /** BEGIN */
+    public function begin(): !void {
+        if ($this->inTx) {
+            error("Db\\Mysql: already in transaction");
+        }
+        $this->exec("START TRANSACTION") or { error(ERR); };
+        $this->inTx = true;
+    }
+
+    /** COMMIT */
+    public function commit(): !void {
+        if (!$this->inTx) {
+            error("Db\\Mysql: no transaction");
+        }
+        $this->exec("COMMIT") or { error(ERR); };
+        $this->inTx = false;
+    }
+
+    /** ROLLBACK */
+    public function rollback(): !void {
+        if (!$this->inTx) {
+            error("Db\\Mysql: no transaction");
+        }
+        $this->exec("ROLLBACK") or { error(ERR); };
+        $this->inTx = false;
+    }
+
+    // ---- Mysql 特有 ----
+
+    /**
+     * 转义字符串（mysql_real_escape_string）。迁移旧代码保留——优先 prepared
+     * 参数绑定（设计稿 §6：不做字符串拼接 SQL 的官方通道）。
+     */
+    public function escape(string $s): !string {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_mysql_slot_get($this->slot);
+        $cap = $s->length() * 2 + 1;
+        $buf = cAlloc($cap);
+        $n = C_tphp_db_mysql_escape($h, cStr($s), $s->length(), $buf, $cap);
+        if ($n < 0) {
+            $msg = strFromC(C_tphp_db_mysql_last_error());
+            cFree($buf);
+            error("Db\\Mysql: " + $msg);
+        }
+        $out = strFromC($buf);
+        cFree($buf);
+        return $out;
+    }
+
+    /** 服务器版本串 */
+    public function serverInfo(): !string {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_mysql_slot_get($this->slot);
+        return strFromC(C_mysql_get_server_info($h));
+    }
+
+    // ---- 内部 ----
+
+    private bool $inTx = false;
+
+    /** 惰性 open / 已关闭检查（closed → 软 raise；未开过 → 惰性 open） */
+    private function ensure(): !void {
+        if ($this->slot != 0) {
+            return;
+        }
+        if ($this->closed) {
+            error("Db\\Mysql: connection is closed");
+        }
+        $this->open() or { error(ERR); };
+    }
+
+    /** 逐参数绑定（文本绑定 + NULL 元素；返回桥接层错误码，0 = 成功） */
+    private function bindAll(?C_MYSQL_STMT $st, (?string)[] $params): int {
+        for ($i = 0; $i < $params->length(); $i++) {
+            $p = $params[$i];
+            if ($p != null) {
+                if (C_tphp_db_mysql_stmt_bind_text($st, $i + 1, cStr($p), $p->length()) != 0) {
+                    return -1;
+                }
+            } else {
+                if (C_tphp_db_mysql_stmt_bind_null($st, $i + 1) != 0) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+}
+
+/** 便利工厂：new + 判空补缺省（host/port/charset）+ open，失败软 raise */
+function connect(Config $config): !Connection {
+    $host = $config->host;
+    if ($host == "") {
+        $host = "127.0.0.1";
+    }
+    $port = $config->port;
+    if ($port == 0) {
+        $port = 3306;
+    }
+    $charset = $config->charset;
+    if ($charset == "") {
+        $charset = "utf8mb4";
+    }
+    $c = new Connection($host, $port, $config->user, $config->password, $config->db, $charset);
+    $c->open() or { error(ERR); };
+    return $c;
+}

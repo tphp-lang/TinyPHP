@@ -1,0 +1,94 @@
+// Db\Sqlite :memory: 全链路：建表/绑定插入（NULL 元素与空参 [] 两形态）/事务/
+// queryOne/NULL 列/缺列 error/getInt/getF64/lastInsertId/affectedRows/关闭后再操作
+// expect:
+// rows=1
+// lastid=3
+// count=4
+// row0: 1 alice 98.5 0
+// row1: 2 bob 61.0 0
+// row2: 3 null null 1
+// row3: 4 carol null 1
+// one=alice
+// norows: Db\Sqlite: no rows
+// oob: Db\Row: column index out of range: 99
+// nocol: Db\Row: no column missing
+// closed: Db\Sqlite: connection is closed
+// jm ok
+use Db\Sqlite\Connection;
+use Db\Row;
+
+function main(): void
+{
+    $db = new Connection(":memory:");
+    $db->exec("CREATE TABLE user(id INTEGER PRIMARY KEY, name TEXT, score REAL)") or { error(ERR); };
+
+    // 空参形态（默认 []）：裸 SQL
+    $db->exec("INSERT INTO user(name, score) VALUES('alice', 98.5)") or { error(ERR); };
+    // 绑定形态：文本绑定
+    $db->exec("INSERT INTO user(name, score) VALUES(?, ?)", ["bob", "61"]) or { error(ERR); };
+    // 绑定形态：NULL 元素 = SQL NULL
+    $db->exec("INSERT INTO user(name, score) VALUES(?, ?)", [null, null]) or { error(ERR); };
+    println("rows=" + strval($db->affectedRows()));
+    println("lastid=" + strval($db->lastInsertId()));
+
+    // 显式事务
+    $db->begin() or { error(ERR); };
+    $db->exec("INSERT INTO user(name) VALUES(?)", ["carol"]) or { error(ERR); };
+    $db->commit() or { error(ERR); };
+
+    // 查询：NULL 列 / 数值取用（行格式: id name score nullflag）
+    $rows = $db->query("SELECT id, name, score FROM user ORDER BY id") or { error(ERR); };
+    println("count=" + strval($rows->length()));
+    for ($i = 0; $i < $rows->length(); $i++) {
+        $r = $rows[$i];
+        $idv = $r->getInt(0) or { error(ERR); };
+        $nm = $r->getNull("name");
+        $nmtxt = "null";
+        if ($nm != null) {
+            $nmtxt = $nm;
+        }
+        $scNull = $r->isNull(2) or { error(ERR); };
+        $sctxt = "null";
+        $flag = 1;
+        if (!$scNull) {
+            $sctxt = strval($r->getF64(2) or { error(ERR); });
+            $flag = 0;
+        }
+        println("row" + strval($i) + ": " + strval($idv) + " " + $nmtxt + " " + $sctxt + " " + strval($flag));
+    }
+
+    // queryOne
+    $one = $db->queryOne("SELECT name FROM user WHERE name = ?", ["alice"]) or { error(ERR); };
+    println("one=" + $one->get("name"));
+
+    // queryOne 无行 → 软 raise 兜底（or{} 兜底值必须是 Row 类型，15 章规则 3）
+    $miss = $db->queryOne("SELECT name FROM user WHERE name = ?", ["nobody"]) or {
+        println("norows: " + ERR);
+        new Row();
+    };
+
+    // Row 边界：越界/缺列 → 软 raise
+    $bad = $rows[0]->name(99) or {
+        println("oob: " + ERR);
+        "";
+    };
+    $bad2 = $rows[0]->get("missing") or {
+        println("nocol: " + ERR);
+        "";
+    };
+
+    // 显式关闭后再操作 → 软 raise（与惰性未开区分）
+    $db->close();
+    $closed = $db->exec("SELECT 1") or {
+        println("closed: " + ERR);
+        (i64)0;
+    };
+
+    // journalMode 白名单（wal 对 :memory: 退化为 memory，返回现值非空即通）
+    $db2 = new Connection(":memory:");
+    $m = $db2->journalMode("wal") or { error(ERR); };
+    $db2->close();
+    if ($m != "") {
+        println("jm ok");
+    }
+}

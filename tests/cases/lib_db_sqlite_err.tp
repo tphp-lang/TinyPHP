@@ -1,0 +1,10 @@
+// Db\Sqlite 错误路径：坏 SQL 未兜底 → 运行时 panic（or{} 未捕获的 !T 失败）
+// expect-panic: Db\Sqlite
+use Db\Sqlite\Connection;
+
+function main(): void
+{
+    $db = new Connection(":memory:");
+    // 显式 [] 形态（与省略默认值同义）
+    $db->exec("THIS IS NOT SQL", []);
+}
