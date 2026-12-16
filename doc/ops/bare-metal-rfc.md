@@ -12,7 +12,7 @@
 > 前置已备：M1 三宏注入（`TPHP_ALLOC/REALLOC/FREE`、`TPHP_PANIC_HANDLER`、
 > `TPHP_NO_TLS`）、M2 freestanding 变体（`-os freestanding -arch arm`、QEMU vexpress-a9 冒烟、printf 族替身、
 > `TPHP_PUTS` 输出底座、退出链改造）——本 RFC 不重复其设计，只解决裸机**独有**的差距。
-> 实测依据：embedded.md §3.4 体积 baseline（text 15–19KB / bss 265KB / data 1.7KB）、
+> 实测依据：embedded.md §6 体积预算（text 15–19KB / bss 265KB / data 1.7KB）、
 > §3.2 FreeRTOS 参考工程（mps2-an385 启动样板与链接脚本）。
 > 关联：[memory.md](../guide/memory.md)（RC 模型与宿主注入）、规范 14 章（weak）、18 章（C 互操作）。
 
@@ -38,7 +38,7 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 
 1. **每值堆布局编译期已知**——对象大小 = 其类的字段布局（Gen 单态化为 C struct），
    不存在 C 的 `void*` 尺寸不可知问题；
-2. **分配点全集固定**——就是 M1 审计的 9 处（embedded.md §1.2），尺寸来源只有三类：
+2. **分配点全集固定**——就是 M1 审计的 9 处（embedded.md §2.1），尺寸来源只有三类：
    对象头+类布局、`Array` 结构+数据区（容量可增长）、堆串 slot（长度运行期已知）；
 3. **生成 C 可静态扫描**——对目标程序的生成 C 扫 `tphp_class_*_new(sizeof(...))`
    与数组/串分配点，可离线得出**分配尺寸直方图**（工具：一个脚本，量级估算用）。
@@ -107,14 +107,14 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 | 退出 | 无 `atexit`——main 末尾退出链已由 M2 记录 7 处理；**裸机 main 永不返回**（主循环形态），退出链仅用于可退出的测试形态 |
 | 调试 | semihosting 输出走 QEMU 控制台；真板走 RTT/半主机——GDB + openocd/pyocd 接口不在本 RFC 范围（工具链既有能力） |
 
-## 5. 硬限制（对外口径，与 embedded.md §4.4 一致）
+## 5. 硬限制（对外口径，与 embedded.md §8 一致）
 
 1. **ISR 上下文禁止进入 TinyPHP 代码**——RC 非重入（计数增减非 ISR 安全）、
    单进入前提（`TPHP_NO_TLS` 语义在裸机恒成立，但 ISR 打断主流程即破坏之）；
 2. **hard real-time 不承诺**——RC 的 free 时刻由插桩决定，不在代码作者控制内
-   （soft real-time 定位见 embedded.md §0）；
+   （soft real-time 定位见 embedded.md §1）；
 3. **堆耗尽 = panic**，无 GC 兜底——池按 §3.3 推导配置，运行期余量可观测；
-4. 语言子集沿用 M2 口径（embedded.md §3.1 记录 8）：`lib/Os`/`lib/Http` 不可用、
+4. 语言子集沿用 M2 口径（embedded.md §4 要点 8）：`lib/Os`/`lib/Http` 不可用、
    浮点格式化为简化实现、数字解析依赖工具链 stdlib。
 
 ## 6. 阶段拆分与验收
@@ -122,13 +122,13 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 | 阶段 | 内容 | 工作量 | DoD |
 | ---- | ---- | ---- | ---- |
 | M3a 分配器 ✅ | 方案 C 实现（`tphp_pool.h`：分级 freelist + 水位线 + 同级合并 + `prevFree/last` 尾部链式回退 + 统计钩子）+ 宿主单测 | 3–5 天 | [x] 单测全绿（`pool_test` 9 组断言）+ A2 轨道入库；freestanding 生成 C 语法冒烟过 |
-| M3b 长跑验证 ✅ | 双轨 10⁵ 轮长跑（`pool_longrun.c` A3 轨道）+ 尺寸直方图脚本（`size_hist.php`）+ 门槛数据入档 embedded.md §3.4b | 2–3 天 | [x] A 真实分布 PASS（放大 247%≤300%、中点冻结 0%、归零）；B 最坏负载记录（308%、+7.6% 爬升）；QEMU 集成长跑用例入 E 轨道 |
+| M3b 长跑验证 ✅ | 双轨 10⁵ 轮长跑（`pool_longrun.c` A3 轨道）+ 尺寸直方图脚本（`size_hist.php`）+ 门槛数据入档 embedded.md §5 | 2–3 天 | [x] A 真实分布 PASS（放大 247%≤300%、中点冻结 0%、归零）；B 最坏负载记录（308%、+7.6% 爬升）；QEMU 集成长跑用例入 E 轨道 |
 | M3c 板级样板 ✅ | 通用启动/链接模板（`tests/embedded/board/`：startup_vexpress.s + board.ld + board_uart.h + board_main.c，自参考工程提炼）+ UART/RTT 注入示例 + panic 用例 | 2–3 天 | [x] 模板落地（池独立段 TPHP_HEAP 进链接脚本）；clang 编译级验证过；QEMU 裸机形态（无 semihosting）hello/calc + panic 走 G 轨道（工具链缺失 SKIP，CI 真跑） |
 | M3d CI ✅ | embedded job 扩 G 轨道（裸机形态冒烟 + 体积门禁复用 size_check） | 1–2 天 | [x] G 随 `embedded.php` 入门禁（容器 Debian 同栈 18/0，含 G 裸机无 semihosting 三用例实跑）；size_check 绿——分配器并入 text +5%/+8% 未触阈值，baseline 已按有意增长流程更新（池归 data 说明入 tsv 注释） |
 | 合计 | | **约 2 周** | **立项评审数据齐 + 全轨道绿** |
 
 **评审准入数据包**（本 RFC 的验收物）：§3 方案对比结论 + §3.3 门槛实测（M3b 后补）
-+ 现有体积 baseline（embedded.md §3.4）+ 碎片率度量方法。数据不达标 → 回 §3.1
++ 现有体积 baseline（embedded.md §6）+ 碎片率度量方法。数据不达标 → 回 §3.1
 升级方案 D 重新评审，**不带病开工**。
 
 ## 7. 风险
@@ -142,7 +142,7 @@ QEMU 冒烟用例下够用，但对**长驻裸机程序**是死路：
 
 ## 8. 非目标
 
-- 引用 embedded.md §7 全部条目（hard real-time、多核、解释器、牺牲安全检查）；
+- 引用 embedded.md §8 全部条目（hard real-time、多核、解释器、牺牲安全检查）；
 - 本机内存保护（MPU 分区）——超出分配模型范畴，板级议题；
 - 垃圾回收/压缩——与 AOT+RC 定位冲突（清单既有非目标）。
 
