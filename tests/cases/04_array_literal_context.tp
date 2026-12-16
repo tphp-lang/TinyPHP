@@ -14,6 +14,7 @@
 // nn 42
 // or 1 9
 // maybe 0 2
+// fx 1 2
 function show((?string)[] $xs): void
 {
     println("ps " + strval($xs->length()));
@@ -102,4 +103,8 @@ function main(): void
     $r = maybe(false) or { [] };
     $r2 = maybe(true) or { [] };
     println("maybe " + strval($r->length()) + " " + strval($r2->length()));
+
+    // for 表达式末表达式（堆值结果——结果变量所有权外移，rcScopeTake）
+    $fx = for (0..2 as $i) { [$i]; };
+    println("fx " + strval($fx->length()) + " " + strval($fx[0]));
 }

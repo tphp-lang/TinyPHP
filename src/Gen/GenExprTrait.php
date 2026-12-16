@@ -603,6 +603,9 @@ trait GenExprTrait
         $this->w($this->rcAssignText($rv, $ret, $unwrap, $fresh) . ';');
         $this->indent--;
         $this->w('}');
+        // 结果变量所有权移交块外（块尾 __r; 提取后归调用方）：不 take 则作用域
+        // 退出 unref 先于取值 → 堆值悬垂（Linux 实测 maybe() or {} 读到已释放数组）
+        $this->rcScopeTake($rv);
         $this->rcScopeEnd();
         $chainText = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
@@ -897,6 +900,9 @@ trait GenExprTrait
         $this->forExprTail = $savedTail;
 
         $this->w($fv . ';');
+        // 结果变量所有权移交块外（与 genOrNullExpr 同因：take 后作用域退出不递减，
+        // 否则堆值结果在 __for1; 取值后被 unref → 悬垂）
+        $this->rcScopeTake($fv);
         $this->rcScopeEnd();
         $bodyText = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
