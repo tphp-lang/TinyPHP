@@ -96,7 +96,8 @@ function connect(string $path): !Connection;
 - tcc 的 win32 头缺 `GetTickCount64` 声明与 `__umulh` 内建，由 `#if tcc`
   旗标收敛：重定向 `GetTickCount`（仅随机种子熵混合一处消费）+
   `SQLITE_DISABLE_INTRINSIC`（sqlite 官方旋钮，走可移植 128 位乘法）。
-- 编译成本：tcc 编译一次 sqlite3.c 约 3–8 秒，每次编译含 Db 的程序都要付。
+- 编译成本：sqlite3.c 首次编译约 1–8 秒（按机器/编译器），之后经 `.o` 缓存
+  直接链接复用（用户级 `~/.tinyphp/o-cache/`，机制见 doc/ops/compiler.md）。
 
 ## Db\Mysql
 

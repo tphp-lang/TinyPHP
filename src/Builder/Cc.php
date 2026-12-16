@@ -44,31 +44,23 @@ final class Cc
             }
         }
 
+        // V 式 .o 缓存（vbuild_thirdparty_obj_file 同款思路）：#flag 附加 .c 源
+        // 先编译为缓存对象再链接——首编一次，后续构建直接复用（sqlite3.c 等大件
+        // 3-8s 的每次编译成本消除）。缓存不可用时回退源码直编（行为不变）。
+        $objects = self::buildExtraObjects($pref, $extraSources, array_merge($cflags, $pref->cflags));
+        if ($objects !== null) {
+            $extraSources = $objects;
+        }
+
         $cmd = self::buildCommand($pref, $cFile, $exeFile, $runtimeDir, $cflags, $extraSources, $tcc);
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
         echo "> {$escaped}\n";
 
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-        $proc = proc_open($escaped, $descriptors, $pipes);
-        if (!is_resource($proc)) {
-            fwrite(STDERR, "TinyPHP: cannot start C compiler\n");
-            return null;
-        }
-        fclose($pipes[0]);
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($proc);
-
-        if ($stdout !== '' && $stdout !== false) {
+        [$code, $stdout, $stderr] = self::runCmd($escaped);
+        if ($stdout !== '') {
             echo $stdout;
         }
-        if ($stderr !== '' && $stderr !== false) {
+        if ($stderr !== '') {
             fwrite(STDERR, $stderr);
         }
         if ($code !== 0) {
@@ -76,6 +68,153 @@ final class Cc
             return null;
         }
         return $exeFile;
+    }
+
+    /**
+     * 执行一条编译命令。@return array{int, string, string} [code, stdout, stderr]
+     */
+    private static function runCmd(string $escaped): array
+    {
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $proc = proc_open($escaped, $descriptors, $pipes);
+        if (!is_resource($proc)) {
+            return [127, '', "TinyPHP: cannot start C compiler\n"];
+        }
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        return [$code, $stdout === false ? '' : $stdout, $stderr === false ? '' : $stderr];
+    }
+
+    /**
+     * 把 #flag 附加 .c 源逐个编译为缓存 .o（V 式 thirdparty 对象缓存）。
+     * 缓存键 = 源路径 + 目标 os/arch + 编译器 + 编译旗标；陈旧判定 = 源/头 mtime。
+     * 返回对象路径列表；缓存不可用（目录不可写等）返回 null → 调用方回退源码直编。
+     * @param list<string> $sources @param list<string> $allFlags @return list<string>|null
+     */
+    private static function buildExtraObjects(Pref $pref, array $sources, array $allFlags): ?array
+    {
+        if ($sources === []) {
+            return $sources;
+        }
+        $cacheDir = self::objectCacheDir();
+        $compileFlags = self::compileOnlyFlags($allFlags);
+        $out = [];
+        foreach ($sources as $src) {
+            if (!str_ends_with($src, '.c')) {
+                $out[] = $src;
+                continue;
+            }
+            if ($cacheDir === null) {
+                return null;
+            }
+            $o = self::cachedObject($pref, $src, $compileFlags, $cacheDir);
+            if ($o === null) {
+                return null;
+            }
+            $out[] = $o;
+        }
+        return $out;
+    }
+
+    /** 用户级 .o 缓存目录（~/.tinyphp/o-cache）；不可用返回 null。 */
+    private static function objectCacheDir(): ?string
+    {
+        $home = getenv('XDG_CACHE_HOME');
+        if ($home === false || $home === '') {
+            $home = getenv('USERPROFILE') ?: getenv('HOME');
+        }
+        if ($home === false || $home === '') {
+            return null;
+        }
+        $dir = rtrim($home, '/\\') . '/.tinyphp/o-cache';
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            return null;
+        }
+        return str_replace('\\', '/', $dir);
+    }
+
+    /**
+     * 编译（或复用）单个附加源的缓存 .o。成功返回 .o 路径，失败返回 null。
+     */
+    private static function cachedObject(Pref $pref, string $src, array $compileFlags, string $cacheDir): ?string
+    {
+        $srcAbs = str_replace('\\', '/', realpath($src) ?: $src);
+        $key = sha1($srcAbs . '|' . $pref->os . '/' . $pref->arch . '/' . $pref->cc
+            . '|' . implode(' ', $compileFlags));
+        $o = $cacheDir . '/' . substr($key, 0, 16) . '-' . basename($src, '.c') . '.o';
+
+        // 陈旧判定（V thirdparty_deps_mtime 同款）：源文件与依赖头（源目录树 +
+        // -I 目录）任一新于 .o → 重建；.o.args 记录编译旗标，变更亦重建
+        $argsFile = $o . '.args';
+        $argsSig = implode("\n", array_merge([$pref->cc], $compileFlags));
+        $fresh = is_file($o) && is_file($argsFile)
+            && file_get_contents($argsFile) === $argsSig
+            && filemtime($o) >= self::depsMtime($srcAbs, $compileFlags);
+        if ($fresh) {
+            return $o;
+        }
+
+        $cc = $pref->cc === 'tcc' ? (self::tccBinary($pref) ?? 'tcc') : $pref->cc;
+        $extra = $pref->cc !== 'tcc' ? ['-Wno-incompatible-pointer-types'] : [];
+        $cmd = array_merge([$cc], $extra, $compileFlags, ['-c', $src, '-o', $o]);
+        $escaped = implode(' ', array_map('escapeshellarg', $cmd));
+        [$code, $stdout, $stderr] = self::runCmd($escaped);
+        if ($code !== 0) {
+            fwrite(STDERR, "TinyPHP: building cached object failed for {$src}\n{$stdout}{$stderr}\n");
+            return null;
+        }
+        @file_put_contents($argsFile, $argsSig);
+        return $o;
+    }
+
+    /** 源文件 + 依赖头的最新 mtime（源目录树与 -I 目录下的 *.h）。 */
+    private static function depsMtime(string $srcAbs, array $compileFlags): int
+    {
+        $roots = [dirname($srcAbs)];
+        foreach ($compileFlags as $f) {
+            if (str_starts_with($f, '-I')) {
+                $d = substr($f, 2);
+                if ($d !== '' && is_dir($d)) {
+                    $roots[] = $d;
+                }
+            }
+        }
+        $max = is_file($srcAbs) ? filemtime($srcAbs) : 0;
+        foreach ($roots as $root) {
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            );
+            foreach ($it as $f) {
+                if ($f->isFile() && strtolower($f->getExtension()) === 'h') {
+                    $max = max($max, $f->getMTime());
+                }
+            }
+        }
+        return $max;
+    }
+
+    /** 从旗标集分离出可参与 -c 编译的部分（剔除 -l/-L/-Wl 链接专用旗标）。 @return list<string> */
+    private static function compileOnlyFlags(array $allFlags): array
+    {
+        $out = [];
+        foreach ($allFlags as $flag) {
+            if (str_ends_with($flag, '.c')
+                || str_starts_with($flag, '-l')
+                || str_starts_with($flag, '-L')
+                || str_starts_with($flag, '-Wl,')) {
+                continue;
+            }
+            $out[] = $flag;
+        }
+        return $out;
     }
 
     /** @return list<string> */
