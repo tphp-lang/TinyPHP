@@ -13,6 +13,10 @@ TinyPHP 编译器的发布形态：**单文件 `tphp[.exe]`**（`micro.sfx` + `t
 tphp-<os>-<arch>/
   tphp[.exe]     编译器本体：micro.sfx + tphp.phar 拼接
   runtime/       C 运行时头文件（TCC -I 需要，必须是真文件）
+  lib/           安装库（Os/Http/Json/Db/Sleep，真文件；自动加载按 <根>/lib 定位）
+    o-cache/     **预编译 .o**（打包期预热：yyjson/civetweb/sqlite3 等自包含
+                 C payload 按目标编好随包——用户拿包即免首编；键与安装位置无关，
+                 任意库组合命中；Mysql 的 mysql_opt.c 需用户侧 mysql.h 不预编译）
   tcc/           对应平台的 TCC 包**原样解出**（含交叉编译器，见 TCC.md）
   README.md / LICENSE
 ```

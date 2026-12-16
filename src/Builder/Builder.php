@@ -123,7 +123,7 @@ final class Builder
         if ($dirs === null) {
             return 1;
         }
-        [$includes, $flags, $sources] = $dirs;
+        [$includes, $flags, $sources, $sourceFlags] = $dirs;
 
         // shared（规范 18 章）：不生成 main，产出动态库
         $noMain = $this->pref->noMain || $this->pref->shared;
@@ -172,7 +172,7 @@ final class Builder
         if ($this->loadedLibNs !== []) {
             $flags[] = '-I' . Paths::root() . '/lib';
         }
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources);
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources, $sourceFlags);
         if ($exe === null) {
             return 1;
         }
@@ -211,7 +211,9 @@ final class Builder
      * 带引号的 #flag 路径词与 `.c` 词按声明文件所在目录解析为绝对附加编译源；
      * flag 词支持 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE} 路径占位符（安装根编译期动态，静态文本写不了）。
      * @param list<\Tphp\Ast\File> $files
-     * @return array{list<string>, list<string>, list<string>}|null [includes 原文, flags 参数, 附加 .c 源]；失败返回 null
+     * @return array{list<string>, list<string>, list<string>, array<string, list<string>>}|null
+     *   [includes 原文, flags 参数, 附加 .c 源, 每源「声明文件旗标」映射（.o 缓存按源归属，
+     *   与程序的库组合无关——随包预编译对象才能对任意组合命中）]；失败返回 null
      */
     private function collectDirectives(array $files, string $useDir): ?array
     {
@@ -230,9 +232,12 @@ final class Builder
         $includes = [];
         $flags = [];
         $sources = []; // #flag 携带的 .c 附加编译源（去重）
+        $sourceFlags = []; // 源 → 其声明文件引出的旗标（.o 缓存编译与签名用）
         foreach ($files as $file) {
             // #flag 路径词以声明文件所在目录为基准（安装根动态，静态文本写不了绝对路径）
             $fileDir = dirname(str_replace('\\', '/', $file->path));
+            $fileFlags = []; // 本文件引出的旗标（归属到本文件声明的源）
+            $fileSources = [];
             foreach ($file->directives as $d) {
                 if ($d->cond !== null && !$eval($d->cond)) {
                     continue; // 假分支整块跳过（规范 18 章）
@@ -263,7 +268,7 @@ final class Builder
                         continue;
                     }
                     foreach ($words as $w) {
-                        if (!$this->pushFlagWord($w, $fileDir, $paths, $flags, $sources)) {
+                        if (!$this->pushFlagWord($w, $fileDir, $paths, $fileFlags, $fileSources)) {
                             return null;
                         }
                     }
@@ -282,13 +287,23 @@ final class Builder
                     }
                     foreach (preg_split('/\s+/', trim(implode(' ', $out))) ?: [] as $w) {
                         if ($w !== '') {
-                            $flags[] = $w;
+                            $fileFlags[] = $w;
                         }
                     }
                 }
             }
+            // 归并全局集 + 源旗标归属（同源多声明时首个为准，与 $sources 去重一致）
+            foreach ($fileFlags as $f) {
+                $flags[] = $f;
+            }
+            foreach ($fileSources as $s => $_) {
+                $sources[$s] = true;
+                if (!isset($sourceFlags[$s])) {
+                    $sourceFlags[$s] = $fileFlags;
+                }
+            }
         }
-        return [$includes, $flags, array_keys($sources)];
+        return [$includes, $flags, array_keys($sources), $sourceFlags];
     }
 
     /**

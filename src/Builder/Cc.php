@@ -25,7 +25,7 @@ use Tphp\Pref\Pref;
  */
 final class Cc
 {
-    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = []): ?string
+    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = []): ?string
     {
         $tcc = null;
         if ($pref->cc === 'tcc') {
@@ -45,9 +45,9 @@ final class Cc
         }
 
         // V 式 .o 缓存（vbuild_thirdparty_obj_file 同款思路）：#flag 附加 .c 源
-        // 先编译为缓存对象再链接——首编一次，后续构建直接复用（sqlite3.c 等大件
-        // 3-8s 的每次编译成本消除）。缓存不可用时回退源码直编（行为不变）。
-        $objects = self::buildExtraObjects($pref, $extraSources, array_merge($cflags, $pref->cflags));
+        // 先编译为缓存对象再链接——首编一次，后续构建直接复用；发布包预编译对象
+        // 随 lib/o-cache/ 分发（拿包即免首编）。缓存不可用时回退源码直编（行为不变）。
+        $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags);
         if ($objects !== null) {
             $extraSources = $objects;
         }
@@ -94,28 +94,28 @@ final class Cc
     }
 
     /**
-     * 把 #flag 附加 .c 源逐个编译为缓存 .o（V 式 thirdparty 对象缓存）。
-     * 缓存键 = 源路径 + 目标 os/arch + 编译器 + 编译旗标；陈旧判定 = 源/头 mtime。
+     * 把 #flag 附加 .c 源逐个解析为对象文件（V 式 thirdparty 对象缓存）。
+     * 每源用**其声明文件的旗标**编译（与程序的库组合无关——随包预编译对象才能
+     * 对任意组合命中）；查找顺序：用户缓存 → 包内 lib/o-cache/ → 建到用户缓存。
      * 返回对象路径列表；缓存不可用（目录不可写等）返回 null → 调用方回退源码直编。
-     * @param list<string> $sources @param list<string> $allFlags @return list<string>|null
+     * @param list<string> $sources @param array<string, list<string>> $sourceFlags
+     * @param list<string> $cflags @return list<string>|null
      */
-    private static function buildExtraObjects(Pref $pref, array $sources, array $allFlags): ?array
+    private static function buildExtraObjects(Pref $pref, array $sources, array $sourceFlags, string $runtimeDir, array $cflags): ?array
     {
         if ($sources === []) {
             return $sources;
         }
-        $cacheDir = self::objectCacheDir();
-        $compileFlags = self::compileOnlyFlags($allFlags);
+        // 每源编译旗标 = 公共（lib 根 include + 用户/默认 C 旗标）+ 声明文件旗标
+        $common = array_merge(['-I' . self::normPath(Paths::root() . '/lib')], $pref->cflags);
         $out = [];
         foreach ($sources as $src) {
             if (!str_ends_with($src, '.c')) {
                 $out[] = $src;
                 continue;
             }
-            if ($cacheDir === null) {
-                return null;
-            }
-            $o = self::cachedObject($pref, $src, $compileFlags, $cacheDir);
+            $compileFlags = self::compileOnlyFlags(array_merge($common, $sourceFlags[$src] ?? []));
+            $o = self::resolveObject($pref, $src, $compileFlags);
             if ($o === null) {
                 return null;
             }
@@ -124,44 +124,50 @@ final class Cc
         return $out;
     }
 
-    /** 用户级 .o 缓存目录（~/.tinyphp/o-cache）；不可用返回 null。 */
-    private static function objectCacheDir(): ?string
+    /**
+     * 解析单个源的对象文件：包内预编译（只读）→ 用户缓存 → 编建到用户缓存。
+     * 签名 = 源身份（安装根相对路径）+ 目标 os/arch/编译器 + 旗标（根路径归一）——
+     * 与安装位置无关，随包 .o 才能在用户机器命中。
+     */
+    private static function resolveObject(Pref $pref, string $src, array $compileFlags): ?string
     {
-        $home = getenv('XDG_CACHE_HOME');
-        if ($home === false || $home === '') {
-            $home = getenv('USERPROFILE') ?: getenv('HOME');
+        $root = self::normPath(Paths::root());
+        $srcAbs = self::normPath(realpath($src) ?: $src);
+        $srcId = str_starts_with($srcAbs, $root . '/') ? substr($srcAbs, strlen($root) + 1) : $srcAbs;
+        $sig = str_replace($root, '<ROOT>', implode(' ', $compileFlags));
+        $key = sha1($srcId . '|' . $pref->os . '/' . $pref->arch . '/' . $pref->cc . '|' . $sig);
+        $name = substr($key, 0, 16) . '-' . basename($src, '.c') . '.o';
+
+        $userCache = self::objectCacheDir();
+        $bundled = $root . '/lib/o-cache';
+
+        // 1) 用户缓存（可写，覆盖用户改动/自定义旗标的重建）
+        if ($userCache !== null && self::objectFresh($userCache . '/' . $name, $sig, $srcAbs, $compileFlags)) {
+            return $userCache . '/' . $name;
         }
-        if ($home === false || $home === '') {
+        // 2) 包内预编译对象（随发布包分发，只读——拿包即免首编）
+        if (self::objectFresh($bundled . '/' . $name, $sig, $srcAbs, $compileFlags)) {
+            return $bundled . '/' . $name;
+        }
+        // 3) 建到用户缓存；不可写/失败 → null（调用方回退源码直编）
+        if ($userCache === null) {
             return null;
         }
-        $dir = rtrim($home, '/\\') . '/.tinyphp/o-cache';
-        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
-            return null;
-        }
-        return str_replace('\\', '/', $dir);
+        return self::buildObject($pref, $src, $compileFlags, $userCache . '/' . $name, $sig);
     }
 
-    /**
-     * 编译（或复用）单个附加源的缓存 .o。成功返回 .o 路径，失败返回 null。
-     */
-    private static function cachedObject(Pref $pref, string $src, array $compileFlags, string $cacheDir): ?string
+    /** 对象缓存条目有效性：文件在 + 旗标签名一致 + 不旧于源/依赖头。 */
+    private static function objectFresh(string $o, string $sig, string $srcAbs, array $compileFlags): bool
     {
-        $srcAbs = str_replace('\\', '/', realpath($src) ?: $src);
-        $key = sha1($srcAbs . '|' . $pref->os . '/' . $pref->arch . '/' . $pref->cc
-            . '|' . implode(' ', $compileFlags));
-        $o = $cacheDir . '/' . substr($key, 0, 16) . '-' . basename($src, '.c') . '.o';
-
-        // 陈旧判定（V thirdparty_deps_mtime 同款）：源文件与依赖头（源目录树 +
-        // -I 目录）任一新于 .o → 重建；.o.args 记录编译旗标，变更亦重建
-        $argsFile = $o . '.args';
-        $argsSig = implode("\n", array_merge([$pref->cc], $compileFlags));
-        $fresh = is_file($o) && is_file($argsFile)
-            && file_get_contents($argsFile) === $argsSig
+        return is_file($o)
+            && is_file($o . '.args')
+            && file_get_contents($o . '.args') === $sig
             && filemtime($o) >= self::depsMtime($srcAbs, $compileFlags);
-        if ($fresh) {
-            return $o;
-        }
+    }
 
+    /** 编译单源到目标 .o 并写旗标签名；失败返回 null（已打印错误）。 */
+    private static function buildObject(Pref $pref, string $src, array $compileFlags, string $o, string $sig): ?string
+    {
         $cc = $pref->cc === 'tcc' ? (self::tccBinary($pref) ?? 'tcc') : $pref->cc;
         $extra = $pref->cc !== 'tcc' ? ['-Wno-incompatible-pointer-types'] : [];
         $cmd = array_merge([$cc], $extra, $compileFlags, ['-c', $src, '-o', $o]);
@@ -171,8 +177,33 @@ final class Cc
             fwrite(STDERR, "TinyPHP: building cached object failed for {$src}\n{$stdout}{$stderr}\n");
             return null;
         }
-        @file_put_contents($argsFile, $argsSig);
+        @file_put_contents($o . '.args', $sig);
         return $o;
+    }
+
+    /** 用户级 .o 缓存目录（TPHP_OCACHE 覆盖，默认 ~/.tinyphp/o-cache）；不可用返回 null。 */
+    private static function objectCacheDir(): ?string
+    {
+        $dir = getenv('TPHP_OCACHE');
+        if ($dir === false || $dir === '') {
+            $home = getenv('XDG_CACHE_HOME');
+            if ($home === false || $home === '') {
+                $home = getenv('USERPROFILE') ?: getenv('HOME');
+            }
+            if ($home === false || $home === '') {
+                return null;
+            }
+            $dir = rtrim($home, '/\\') . '/.tinyphp/o-cache';
+        }
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            return null;
+        }
+        return self::normPath($dir);
+    }
+
+    private static function normPath(string $p): string
+    {
+        return str_replace('\\', '/', $p);
     }
 
     /** 源文件 + 依赖头的最新 mtime（源目录树与 -I 目录下的 *.h）。 */
