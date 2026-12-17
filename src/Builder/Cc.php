@@ -106,15 +106,28 @@ final class Cc
         if ($sources === []) {
             return $sources;
         }
-        // 每源编译旗标 = 公共（lib 根 include + 用户/默认 C 旗标）+ 声明文件旗标
-        $common = array_merge(['-I' . self::normPath(Paths::root() . '/lib')], $pref->cflags);
+        // 每源编译旗标 = 公共（runtime/lib 根 include + 用户/默认 C 旗标）+ 声明文件旗标
+        //（runtime 根沿用单命令编译时的 -I runtime；缺它时附加源 #include runtime 头会失败）
+        $common = array_merge([
+            '-I' . self::normPath($runtimeDir),
+            '-I' . self::normPath(Paths::root() . '/lib'),
+        ], $pref->cflags);
+        $globalFlags = self::compileOnlyFlags(array_merge($cflags, $pref->cflags));
+        $libRoot = self::normPath(Paths::root() . '/lib') . '/';
         $out = [];
         foreach ($sources as $src) {
             if (!str_ends_with($src, '.c')) {
                 $out[] = $src;
                 continue;
             }
-            $compileFlags = self::compileOnlyFlags(array_merge($common, $sourceFlags[$src] ?? []));
+            $srcAbs = self::normPath(realpath($src) ?: $src);
+            // 安装库源（可能随包预编译）按声明文件旗标编译——与程序库组合无关，
+            // 缓存键才可跨组合命中；用户附加源沿用旧单命令语义：#flag 汇总全局生效
+            //（跨文件 -I/-D 可见；否则 main.tp 的 -I 对另一文件声明的 .c 不可见）
+            $extra = str_starts_with($srcAbs, $libRoot)
+                ? ($sourceFlags[$src] ?? [])
+                : array_merge($globalFlags, $sourceFlags[$src] ?? []);
+            $compileFlags = self::compileOnlyFlags(array_merge($common, $extra));
             $o = self::resolveObject($pref, $src, $compileFlags);
             if ($o === null) {
                 return null;
@@ -174,7 +187,8 @@ final class Cc
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
         [$code, $stdout, $stderr] = self::runCmd($escaped);
         if ($code !== 0) {
-            fwrite(STDERR, "TinyPHP: building cached object failed for {$src}\n{$stdout}{$stderr}\n");
+            // 静默返回 null → 调用方回退整源直编（真实错误由最终编译命令报告；
+            // 缓存失败但回退成功的组合不该向用户抛一条误导性错误）
             return null;
         }
         @file_put_contents($o . '.args', $sig);
