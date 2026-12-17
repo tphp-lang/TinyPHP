@@ -166,7 +166,10 @@ class Connection {
                     // SQL NULL：col_text 返回 NULL 指针（设计稿 §7：两后端 isNull 语义统一）
                     $row->add($name, "", true);
                 } else {
-                    $row->add($name, strFromC($txt), false);
+                    // 按列长度构造（二进制安全）：含 NUL 字节的 BLOB/TEXT 全量保留，
+                    // 不经 strFromC 的 NUL 结尾截断
+                    $clen = C_tphp_db_mysql_stmt_col_len($st, $j);
+                    $row->add($name, strFromC($txt, $clen), false);
                 }
             }
             $rows->push($row);

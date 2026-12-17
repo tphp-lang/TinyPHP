@@ -4,6 +4,8 @@
 //   本地手验（需 MySQL/MariaDB 服务器 + 客户端库；先建库）：
 //     CREATE DATABASE tphp_smoke;
 //     php main.php tests/manual/db_mysql.tp && ./db_mysql
+//   公开沙箱冒烟（无需自备服务器）：mysql.playground.border0.io:3306
+//     （Tailscale PAM sandbox 公开测试凭据，仅测试用途；本文件不写入凭据）
 // 不进 CI（诚实标注：CI 无真实 server；--emit-c 冒烟视环境接入）。
 use Db\Mysql\Config;
 use Db\Mysql\Connection;
@@ -44,8 +46,16 @@ function main(): void
         println("row" + strval($i) + ": " + strval($id) + " " + $nmtxt);
     }
 
-    $one = $db->queryOne("SELECT name FROM user WHERE name = ?", ["alice"]) or { error(ERR); };
+    // 变量实参（SSO 短串）：MySQL 绑定层曾持借用指针到 bindAll 返回后失效
+    $nameVar = "alice";
+    $one = $db->queryOne("SELECT name FROM user WHERE name = ?", [$nameVar]) or { error(ERR); };
     println("one=" + ($one->get("name") or { error(ERR); }));
+
+    // 二进制列（含嵌入 NUL）：取值按 col_len 经 strFromC(ptr,len) 全量保留
+    $br = $db->queryOne("SELECT x'410042' AS b") or { error(ERR); };
+    $bv = $br->get("b") or { error(ERR); };
+    println("bin=" + strval($bv->length()) + " " + strval($bv->byteAt(0))
+        + "," + strval($bv->byteAt(1)) + "," + strval($bv->byteAt(2)));
 
     // escape：迁移旧代码保留通道
     $e = $db->escape("a'b\\c") or { error(ERR); };

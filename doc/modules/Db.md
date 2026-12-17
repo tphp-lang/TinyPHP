@@ -127,9 +127,9 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
   `vendor/lib/libmysql.dll`（tcc 直连 DLL 生成导入）；**运行时** `libmysql.dll`
   及其依赖（VC 运行库、旧版 MySQL 的 `libeay32/ssleay32`）需在 exe 旁或 PATH。
 - 带参查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
-  可增长缓冲（截断自动扩容补取，长串全量传递；含 NUL 字节的二进制列经
-  `strFromC` 按 NUL 截断——当前文本取值通道限制，桥接层 `col_len` 已保留
-  长度供后续二进制通道使用）。无参语句走文本协议（见「参数绑定与 NULL 语义」）。
+  可增长缓冲（截断自动扩容补取，长串全量传递）；取值按 `(指针, col_len)`
+  经 `strFromC($p, $len)` 构造，含 NUL 字节的二进制列同样完整保留。
+  无参语句走文本协议（见「参数绑定与 NULL 语义」）。
 - `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（MySQL 客户端
   原生 `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
 
@@ -201,3 +201,9 @@ function main(): void {
 | `tests/cases/lib_db_row.tp` | Row 边界：越界/缺列/NULL 显式语义、严格数值解析非法 → error | ✓ |
 | `tests/manual/db_mysql.tp` | Mysql 声明面冒烟：`php main.php tests/manual/db_mysql.tp --emit-c`（不进 C 编译，无需客户端库） | 手动 |
 | `tests/manual/db_mysql.tp` | Mysql 运行手验：需真实 MySQL/MariaDB + 客户端库（凭据按本地改） | ✗ |
+
+公开沙箱手验（2026-12：MySQL 9.7.2，`mysql.playground.border0.io`，Tailscale PAM
+sandbox 公开测试实例）覆盖连接/serverInfo、临时表、事务提交/回滚、NULL 绑定、
+prepared 与文本协议二进制 BLOB（含 NUL 全量）、escape、关闭后软 raise；测试同时
+定位并修复了 SSO 变量实参在 MySQL 输入绑定层悬垂（绑定指针须拷贝持有）。凭据
+以公开文档为准，不入库。

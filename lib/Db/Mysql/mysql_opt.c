@@ -95,8 +95,10 @@ int64_t tphp_db_mysql_insert_id(void *db)
 }
 
 /* ---- prepared statement 包装体 ----
- * 输入侧：inbinds 持有 MYSQL_BIND 数组（要求 execute 前保持有效——本包装体即持有者，
- * buffer 指针指向 TPHP 实参字符串的数据区，调用方约定 bind 与 execute 之间 $params 存活）。
+ * 输入侧：inbinds 持有 MYSQL_BIND 数组（要求 execute 前保持有效——本包装体即持有者）。
+ * bind_text 把文本拷贝进 inbufs（execute 前由包装体持有）：TPHP 字符串多为 SSO，
+ * cStr 借出的内联缓冲随 bindAll 返回即失效，不能直接存指针（公开 MySQL 实测变量参数
+ * 绑定为空/垃圾的根因）；拷贝按 len 保留嵌入 NUL。
  * 输出侧：逐列可增长缓冲 + bind_result/fetch/截断补取。 */
 struct tphp_db_mysql_stmt {
     /* text 模式（query_text）与 prepared 模式共用取行接口 */
@@ -115,6 +117,7 @@ struct tphp_db_mysql_stmt {
     MYSQL_BIND *inbinds;
     unsigned long *inlens;
     char *innul;
+    char **inbufs;          /* 输入参数副本：bind 时拷贝（TPHP SSO 临时缓冲在 bindAll 返回后失效） */
     /* 输出绑定（取行） */
     MYSQL_BIND *outbinds;
     char **bufs;
@@ -179,7 +182,8 @@ tphp_db_mysql_stmt *tphp_db_mysql_stmt_prepare(void *db, const char *sql, int le
         w->inbinds = (MYSQL_BIND *)calloc(w->nin, sizeof(MYSQL_BIND));
         w->inlens = (unsigned long *)calloc(w->nin, sizeof(unsigned long));
         w->innul = (char *)calloc(w->nin, 1);
-        if (!w->inbinds || !w->inlens || !w->innul) {
+        w->inbufs = (char **)calloc(w->nin, sizeof(char *));
+        if (!w->inbinds || !w->inlens || !w->innul || !w->inbufs) {
             tphp_db_mysql_stmt_close(w);
             snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "out of memory");
             return NULL;
@@ -200,10 +204,24 @@ int tphp_db_mysql_stmt_bind_text(tphp_db_mysql_stmt *s, int idx, const char *tex
         return -1;
     }
     unsigned long i = (unsigned long)idx - 1;
+    if (s->inbufs[i]) {
+        free(s->inbufs[i]);
+        s->inbufs[i] = NULL;
+    }
+    char *copy = (char *)malloc((size_t)len + 1);
+    if (!copy) {
+        snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "out of memory");
+        return -1;
+    }
+    if (len > 0 && text != NULL) {
+        memcpy(copy, text, (size_t)len);
+    }
+    copy[len] = '\0';
+    s->inbufs[i] = copy;
     s->innul[i] = 0;
     s->inlens[i] = (unsigned long)len;
     s->inbinds[i].buffer_type = MYSQL_TYPE_STRING;
-    s->inbinds[i].buffer = (void *)text;
+    s->inbinds[i].buffer = (void *)copy;
     s->inbinds[i].buffer_length = (unsigned long)len;
     return 0;
 }
@@ -215,6 +233,10 @@ int tphp_db_mysql_stmt_bind_null(tphp_db_mysql_stmt *s, int idx)
         return -1;
     }
     unsigned long i = (unsigned long)idx - 1;
+    if (s->inbufs[i]) {
+        free(s->inbufs[i]);
+        s->inbufs[i] = NULL;
+    }
     s->innul[i] = 1;
     s->inbinds[i].buffer_type = MYSQL_TYPE_NULL;
     return 0;
@@ -409,6 +431,12 @@ void tphp_db_mysql_stmt_close(tphp_db_mysql_stmt *s)
     if (s->stmt) {
         mysql_stmt_close(s->stmt);
     }
+    if (s->inbufs) {
+        for (unsigned long i = 0; i < s->nin; i++) {
+            free(s->inbufs[i]);
+        }
+    }
+    free(s->inbufs);
     if (s->bufs) {
         for (unsigned int i = 0; i < s->ncol; i++) {
             free(s->bufs[i]);
