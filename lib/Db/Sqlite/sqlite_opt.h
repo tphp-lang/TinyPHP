@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /* ---- 连接槽表（id -> sqlite3*，线性查找；连接数少，O(n) 无所谓） ---- */
-void  tphp_db_sqlite_slot_set(int64_t id, void *handle);  /* 注册（open 后） */
+int   tphp_db_sqlite_slot_set(int64_t id, void *handle);  /* 注册（open 后）；0 = 成功，-1 = 满槽 */
 void *tphp_db_sqlite_slot_get(int64_t id);                /* 取用（无则 NULL） */
 void *tphp_db_sqlite_slot_take(int64_t id);               /* 取出并清槽（close 路径） */
 

@@ -47,9 +47,13 @@ class Connection {
         if ($h == null) {
             error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
         }
-        $this->slot = self::$nextId;
-        self::$nextId = self::$nextId + 1;
-        C_tphp_db_mysql_slot_set($this->slot, $h);
+        $id = self::$nextId;
+        if (C_tphp_db_mysql_slot_set($id, $h) != 0) {
+            C_tphp_db_mysql_close($h);
+            error("Db\\Mysql: " + strFromC(C_tphp_db_mysql_last_error()));
+        }
+        $this->slot = $id;
+        self::$nextId = $id + 1;
         $this->closed = false;
     }
 

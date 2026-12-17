@@ -35,9 +35,14 @@ class Connection {
         if ($h == null) {
             error("Db\\Sqlite: " + strFromC(C_tphp_db_sqlite_last_error()));
         }
-        $this->slot = self::$nextId;
-        self::$nextId = self::$nextId + 1;
-        C_tphp_db_sqlite_slot_set($this->slot, $h);
+        $id = self::$nextId;
+        if (C_tphp_db_sqlite_slot_set($id, $h) != 0) {
+            // 槽表满：归还句柄再软 raise（不得让 slot id 指向不存在的槽）
+            C_sqlite3_close_v2($h);
+            error("Db\\Sqlite: " + strFromC(C_tphp_db_sqlite_last_error()));
+        }
+        $this->slot = $id;
+        self::$nextId = $id + 1;
         $this->closed = false;
     }
 
@@ -74,7 +79,13 @@ class Connection {
         if ($stmt == null) {
             error("Db\\Sqlite: " + strFromC(C_tphp_db_sqlite_last_error()));
         }
-        $this->bindAll($stmt, $params) or { error(ERR); };
+        // 绑定失败也要收尾 statement（文档「错误路径资源安全」）：先 finalize 再
+        // 重新失败，否则 sqlite3_stmt 随错误路径泄漏（C 侧内存不入 mem-stats）
+        $bindErr = $this->bindAll($stmt, $params);
+        if ($bindErr != null) {
+            C_sqlite3_finalize($stmt);
+            error($bindErr);
+        }
         // 逐步到 DONE（exec 丢弃结果行——PRAGMA 等先回行的语句同样收尾干净）
         for (true) {
             $rc = C_sqlite3_step($stmt);
@@ -100,7 +111,11 @@ class Connection {
         if ($stmt == null) {
             error("Db\\Sqlite: " + strFromC(C_tphp_db_sqlite_last_error()));
         }
-        $this->bindAll($stmt, $params) or { error(ERR); };
+        $bindErr = $this->bindAll($stmt, $params);
+        if ($bindErr != null) {
+            C_sqlite3_finalize($stmt);
+            error($bindErr);
+        }
         $rows: Db\Row[] = [];
         for (true) {
             $rc = C_sqlite3_step($stmt);
@@ -224,20 +239,22 @@ class Connection {
         $this->open() or { error(ERR); };
     }
 
-    /** 逐参数绑定（文本绑定 + NULL 元素；绑定失败 → error，stmt 收尾由调用方负责） */
-    private function bindAll(?C_sqlite3_stmt $stmt, (?string)[] $params): !void {
+    /** 逐参数绑定（文本绑定 + NULL 元素）；成功返回 null，失败返回错误消息
+     *  （调用方负责 finalize stmt 后 error——本方法不得自行跳出，否则 stmt 泄漏） */
+    private function bindAll(?C_sqlite3_stmt $stmt, (?string)[] $params): ?string {
         for ($i = 0; $i < $params->length(); $i++) {
             $p = $params[$i];
             if ($p != null) {
                 if (C_tphp_db_sqlite_bind_text($stmt, $i + 1, cStr($p), $p->length()) != 0) {
-                    error("Db\\Sqlite: bind failed at " + strval($i + 1));
+                    return "Db\\Sqlite: bind failed at " + strval($i + 1);
                 }
             } else {
                 if (C_tphp_db_sqlite_bind_null($stmt, $i + 1) != 0) {
-                    error("Db\\Sqlite: bind failed at " + strval($i + 1));
+                    return "Db\\Sqlite: bind failed at " + strval($i + 1);
                 }
             }
         }
+        return null;
     }
 }
 

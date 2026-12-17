@@ -1,0 +1,29 @@
+// Db\Sqlite 连接槽表上限（64）：满槽不得静默注册——软 raise 且句柄已关闭
+// expect:
+// opened=64
+// errs=1
+// Db\Sqlite: connection slot table full
+use Db\Sqlite\Connection;
+
+function keep(string[] $b, string $m): void
+{
+    $b->push($m);
+}
+
+function main(): void
+{
+    $box:string[] = [];
+    $ok = 0;
+    for ($i = 0; $i < 65; $i++) {
+        $c = new Connection(":memory:");
+        $c->open() or { keep($box, ERR); };
+        if ($c->isOpen()) {
+            $ok = $ok + 1;
+        }
+    }
+    println("opened=" + strval($ok));
+    println("errs=" + strval($box->length()));
+    if ($box->length() > 0) {
+        println($box[0]);
+    }
+}

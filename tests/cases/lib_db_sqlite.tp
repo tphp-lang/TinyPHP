@@ -12,6 +12,7 @@
 // norows: Db\Sqlite: no rows
 // oob: Db\Row: column index out of range: 99
 // nocol: Db\Row: no column missing
+// binderr: Db\Sqlite: bind failed at 1
 // closed: Db\Sqlite: connection is closed
 // jm ok
 use Db\Sqlite\Connection;
@@ -76,6 +77,14 @@ function main(): void
         println("nocol: " + ERR);
         "";
     };
+
+    // 绑定失败路径（SQL 占位符不足 → bind at 1）：软 raise 且 statement 已 finalize
+    $db3 = new Connection(":memory:");
+    $bad3 = $db3->query("SELECT 1", ["extra"]) or {
+        println("binderr: " + ERR);
+        [];
+    };
+    $db3->close();
 
     // 显式关闭后再操作 → 软 raise（与惰性未开区分）
     $db->close();

@@ -24,7 +24,7 @@ namespace Db\Sqlite;
 #flag darwin -lm;
 
 // ---- 槽表与助手（sqlite_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
-extern fn C_tphp_db_sqlite_slot_set(i64 $id, ?C_sqlite3 $handle): void;
+extern fn C_tphp_db_sqlite_slot_set(i64 $id, ?C_sqlite3 $handle): int;
 extern fn C_tphp_db_sqlite_slot_get(i64 $id): ?C_sqlite3;
 extern fn C_tphp_db_sqlite_slot_take(i64 $id): ?C_sqlite3;
 extern fn C_tphp_db_sqlite_last_error(): ?voidptr;

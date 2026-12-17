@@ -127,8 +127,9 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
   `vendor/lib/libmysql.dll`（tcc 直连 DLL 生成导入）；**运行时** `libmysql.dll`
   及其依赖（VC 运行库、旧版 MySQL 的 `libeay32/ssleay32`）需在 exe 旁或 PATH。
 - 带参查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
-  可增长缓冲（截断自动扩容补取，BLOB/长串全量传递）。无参语句走文本协议
-  （见「参数绑定与 NULL 语义」）。
+  可增长缓冲（截断自动扩容补取，长串全量传递；含 NUL 字节的二进制列经
+  `strFromC` 按 NUL 截断——当前文本取值通道限制，桥接层 `col_len` 已保留
+  长度供后续二进制通道使用）。无参语句走文本协议（见「参数绑定与 NULL 语义」）。
 - `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（MySQL 客户端
   原生 `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
 
@@ -188,6 +189,8 @@ function main(): void {
   事务状态（`$inTx`）是 Connection 实例字段，随单线程约定一并约束。
 - **忘记 `close()` 的连接由进程退出回收**（C 侧内存不归 RC 统计，`--mem-stats`
   不覆盖）——对象 dtor 只释放字段、不调 C 自定义逻辑，无析构自动关连接。
+- C 侧连接槽表上限 64 个（两后端各自固定表）：满槽时 `open()` 归还句柄并软
+  raise `connection slot table full`（不会留下悬空 slot id）。
 
 ## 测试与手验
 

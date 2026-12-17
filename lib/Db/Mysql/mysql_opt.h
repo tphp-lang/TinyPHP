@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 /* ---- 连接槽表（id -> MYSQL*，线性查找） ---- */
-void  tphp_db_mysql_slot_set(int64_t id, void *handle);
+int   tphp_db_mysql_slot_set(int64_t id, void *handle);   /* 0 = 成功，-1 = 满槽 */
 void *tphp_db_mysql_slot_get(int64_t id);
 void *tphp_db_mysql_slot_take(int64_t id);
 

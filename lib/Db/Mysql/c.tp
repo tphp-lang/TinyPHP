@@ -26,7 +26,7 @@ namespace Db\Mysql;
 }
 
 // ---- 槽表与助手（mysql_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
-extern fn C_tphp_db_mysql_slot_set(i64 $id, ?C_MYSQL $handle): void;
+extern fn C_tphp_db_mysql_slot_set(i64 $id, ?C_MYSQL $handle): int;
 extern fn C_tphp_db_mysql_slot_get(i64 $id): ?C_MYSQL;
 extern fn C_tphp_db_mysql_slot_take(i64 $id): ?C_MYSQL;
 extern fn C_tphp_db_mysql_last_error(): ?voidptr;

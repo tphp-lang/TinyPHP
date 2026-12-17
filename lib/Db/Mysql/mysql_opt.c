@@ -23,16 +23,17 @@ char *tphp_db_mysql_last_error(void)
     return tphp_db_mysql_err;
 }
 
-void tphp_db_mysql_slot_set(int64_t id, void *handle)
+int tphp_db_mysql_slot_set(int64_t id, void *handle)
 {
     for (int i = 0; i < TPHP_DB_MYSQL_SLOT_MAX; i++) {
         if (tphp_db_mysql_slots[i].handle == NULL) {
             tphp_db_mysql_slots[i].id = id;
             tphp_db_mysql_slots[i].handle = handle;
-            return;
+            return 0;
         }
     }
     snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "connection slot table full");
+    return -1;
 }
 
 void *tphp_db_mysql_slot_get(int64_t id)
@@ -250,7 +251,10 @@ int tphp_db_mysql_stmt_execute(tphp_db_mysql_stmt *s)
         }
         for (unsigned int i = 0; i < s->ncol; i++) {
             s->names[i] = fields[i].name;
-            s->caps[i] = 256;
+            // +1：col_text 在数据末尾写 NUL；buffer_length 比容量少 1，
+            // 保证任何长度的数据（含恰满缓冲）都留得下结尾 NUL（原实现 256 字节
+            // 数据时 bufs[256]='\0' 越界写堆，1 字节溢出）
+            s->caps[i] = 257;
             s->bufs[i] = (char *)malloc(s->caps[i]);
             if (!s->bufs[i]) {
                 snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "out of memory");
@@ -258,7 +262,7 @@ int tphp_db_mysql_stmt_execute(tphp_db_mysql_stmt *s)
             }
             s->outbinds[i].buffer_type = MYSQL_TYPE_STRING;
             s->outbinds[i].buffer = s->bufs[i];
-            s->outbinds[i].buffer_length = s->caps[i];
+            s->outbinds[i].buffer_length = s->caps[i] - 1;
             s->outbinds[i].length = &s->lens[i];
             s->outbinds[i].is_null = (void *)&s->nul[i];
             s->outbinds[i].error = (void *)&s->trunc[i];
@@ -322,10 +326,10 @@ int tphp_db_mysql_stmt_fetch_row(tphp_db_mysql_stmt *s)
     /* 截断补取：按实长扩容缓冲后逐列重取（BLOB/长串全量传递） */
     if (rc == MYSQL_DATA_TRUNCATED) {
         for (unsigned int i = 0; i < s->ncol; i++) {
-            if (!s->trunc[i] && s->lens[i] <= s->caps[i]) {
+            if (!s->trunc[i] && s->lens[i] + 1 <= s->caps[i]) {
                 continue;
             }
-            unsigned long need = s->lens[i] + 1;
+            unsigned long need = s->lens[i] + 1; /* 数据长度 + NUL 位 */
             if (need > s->caps[i]) {
                 char *nb = (char *)realloc(s->bufs[i], need);
                 if (!nb) {
@@ -335,8 +339,9 @@ int tphp_db_mysql_stmt_fetch_row(tphp_db_mysql_stmt *s)
                 s->bufs[i] = nb;
                 s->caps[i] = need;
                 s->outbinds[i].buffer = nb;
-                s->outbinds[i].buffer_length = need;
             }
+            // 补取时 buffer_length 设为完整数据长度（NUL 位由 caps 的 +1 预留）
+            s->outbinds[i].buffer_length = s->lens[i];
             s->trunc[i] = 0;
             if (mysql_stmt_fetch_column(s->stmt, &s->outbinds[i], i, 0) != 0) {
                 snprintf(tphp_db_mysql_err, sizeof(tphp_db_mysql_err), "%s",

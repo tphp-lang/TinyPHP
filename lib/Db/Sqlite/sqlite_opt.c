@@ -20,17 +20,18 @@ char *tphp_db_sqlite_last_error(void)
     return tphp_db_sqlite_err;
 }
 
-void tphp_db_sqlite_slot_set(int64_t id, void *handle)
+int tphp_db_sqlite_slot_set(int64_t id, void *handle)
 {
     for (int i = 0; i < TPHP_DB_SQLITE_SLOT_MAX; i++) {
         if (tphp_db_sqlite_slots[i].handle == NULL) {
             tphp_db_sqlite_slots[i].id = id;
             tphp_db_sqlite_slots[i].handle = handle;
-            return;
+            return 0;
         }
     }
-    /* 满槽：不该发生（TPHP 侧 close 必经 take）；静默丢弃会让句柄悬垂，记错误串 */
+    /* 满槽：返回错误由 TPHP 侧关闭句柄并软 raise——静默丢弃会让槽 id 悬空 */
     snprintf(tphp_db_sqlite_err, sizeof(tphp_db_sqlite_err), "connection slot table full");
+    return -1;
 }
 
 void *tphp_db_sqlite_slot_get(int64_t id)
