@@ -2,6 +2,7 @@
 .zcode/
 .workbuddy/
 .trae/
+.screenshots/
 
 # 编辑器
 .vscode
