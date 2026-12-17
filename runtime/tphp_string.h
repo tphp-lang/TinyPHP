@@ -189,6 +189,19 @@ static String tphp_str_from_c(const char *p)
     return tphp_str_copy(p, (int32_t)strlen(p));
 }
 
+/* strFromC(p, len)：按显式长度拷贝（二进制安全，保留嵌入 NUL；规范 18 章 §5）。
+ * 负长度或 NULL 指针 panic。 */
+static String tphp_str_from_c_len(const char *p, int32_t length)
+{
+    if (p == NULL) {
+        tphp_panic("strFromC: null pointer");
+    }
+    if (length < 0) {
+        tphp_panic("strFromC: negative length");
+    }
+    return tphp_str_copy(p, length);
+}
+
 static String tphp_str_concat(String a, String b)
 {
     String s = tphp_str_alloc(a.length + b.length);

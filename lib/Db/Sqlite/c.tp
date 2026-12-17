@@ -39,6 +39,7 @@ extern fn C_sqlite3_finalize(?C_sqlite3_stmt $stmt): int;
 extern fn C_sqlite3_column_count(?C_sqlite3_stmt $stmt): int;
 extern fn C_sqlite3_column_name(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
 extern fn C_sqlite3_column_text(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
+extern fn C_sqlite3_column_bytes(?C_sqlite3_stmt $stmt, int $i): int;
 extern fn C_sqlite3_column_type(?C_sqlite3_stmt $stmt, int $i): int;
 extern fn C_sqlite3_errmsg(?C_sqlite3 $db): ?voidptr;
 extern fn C_sqlite3_last_insert_rowid(?C_sqlite3 $db): i64;

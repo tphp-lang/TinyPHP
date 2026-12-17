@@ -15,7 +15,7 @@
 | `boolval` | `(T $v): bool` | 转 bool |
 | `error` | `(string $msg)` | **仅限 `!T` / `!void` 函数体内** = 软 raise（调用方 `or {}` 捕获）；`or {}` 兜底块内 = 失败转 panic / 换消息重 raise；其他上下文编译错误（规范 15 章） |
 | `cStr` | `(string $s): voidptr` | string → C 指针**借用**（实参限字面量/变量，规范 18 章 §5） |
-| `strFromC` | `(voidptr $p): string` | C 字符串拷贝为 TPHP string（规范 18 章 §5） |
+| `strFromC` | `(voidptr $p[, int $len]): string` | C 字符串拷贝为 TPHP string；给出 `$len` 时按显式字节长度拷贝、二进制安全（规范 18 章 §5） |
 | `cAlloc` | `(int $bytes): voidptr` | C 侧零初始化堆分配，进 leaks 统计（规范 18 章 §5） |
 | `cFree` | `(voidptr $p): void` | 归还 cAlloc 分配；野指针/双重 free panic（规范 18 章 §5） |
 | `TPHP_VERSION` | 常量 | `"0.3.2"` |

@@ -1,0 +1,19 @@
+// Db\Sqlite 二进制列：strFromC(ptr, col_bytes) 保留嵌入 NUL（原 strFromC 按 NUL 截断）
+// expect:
+// len=3
+// bytes=65 0 66
+use Db\Sqlite\Connection;
+
+function main(): void
+{
+    $db = new Connection(":memory:");
+    $db->exec("CREATE TABLE bin(v BLOB)") or { error(ERR); };
+    $db->exec("INSERT INTO bin VALUES(x'410042')") or { error(ERR); };
+    $rows = $db->query("SELECT v FROM bin") or { error(ERR); };
+    $r = $rows[0];
+    $v = $r->get("v") or { error(ERR); };
+    println("len=" + strval($v->length()));
+    println("bytes=" + strval($v->byteAt(0)) + " " + strval($v->byteAt(1))
+        + " " + strval($v->byteAt(2)));
+    $db->close();
+}

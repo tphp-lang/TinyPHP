@@ -1615,6 +1615,11 @@ trait GenExprTrait
             return 'tphp_str_cref(&(' . $this->genExpr($a) . '))';
         }
         if ($e->name === 'strFromC') {
+            if (count($e->args) === 2) {
+                // 显式长度形式：二进制安全（保留嵌入 NUL，规范 18 章 §5）
+                return 'tphp_str_from_c_len(' . $this->genExpr($e->args[0]) . ', (int32_t)('
+                    . $this->genExpr($e->args[1]) . '))';
+            }
             return 'tphp_str_from_c(' . $this->genExpr($e->args[0]) . ')';
         }
         if ($e->name === 'cAlloc') {

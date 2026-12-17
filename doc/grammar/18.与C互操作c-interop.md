@@ -445,8 +445,10 @@ function main(): void
 - **借出的缓冲对 C 侧只读**——字符串不可变、堆缓冲可能被多个副本共享，
   C 侧写入会污染共享副本（字面量在 `.rodata`，写入直接段错误）。
   需要 C 写入的目标用 `&$buf[0]` 借数组（可写），或由 C 分配、`strFromC` 拷回；
-- `strFromC(voidptr $p): string` —— **拷贝**：返回后与 `$p` 的生命周期无关；
-  `$p` 为 `null` 时 panic。
+- `strFromC(voidptr $p): string` / `strFromC(voidptr $p, int $len): string` ——
+  **拷贝**：返回后与 `$p` 的生命周期无关；`$p` 为 `null` 时 panic。给出
+  `$len` 时按显式字节数拷贝（二进制安全，保留嵌入 `\0`），省略时按 NUL
+  结尾遇到 `\0` 截断。
 
 ### 数组桥接
 

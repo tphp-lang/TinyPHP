@@ -134,7 +134,11 @@ class Connection {
                 if (C_sqlite3_column_type($stmt, $j) == Connection::SQLITE_NULL) {
                     $row->add($name, "", true);
                 } else {
-                    $row->add($name, strFromC(C_sqlite3_column_text($stmt, $j)), false);
+                    // 按列字节数构造（二进制安全）：TEXT/BLOB 含 NUL 字节也全量保留
+                    $row->add($name, strFromC(
+                        C_sqlite3_column_text($stmt, $j),
+                        C_sqlite3_column_bytes($stmt, $j)
+                    ), false);
                 }
             }
             $rows->push($row);

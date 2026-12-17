@@ -2202,8 +2202,9 @@ trait CheckExprTrait
         }
         if ($fn->name === 'strFromC') {
             // voidptr/句柄 → string 拷贝（null 时运行时 panic，规范 18 章 §5）
-            if (count($e->args) !== 1) {
-                $this->error('strFromC() takes exactly 1 pointer argument', $e->pos);
+            $argc = count($e->args);
+            if ($argc !== 1 && $argc !== 2) {
+                $this->error('strFromC() takes 1 or 2 arguments (pointer[, length])', $e->pos);
                 foreach ($e->args as $arg) {
                     $this->checkExpr($arg);
                 }
@@ -2215,6 +2216,13 @@ trait CheckExprTrait
                     && in_array($this->table->nullableElemOf($t), [Type::I_VOIDPTR, Type::I_CHANDLE], true));
             if (!$ok) {
                 $this->error('strFromC() expects a pointer (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            if ($argc === 2) {
+                $lt = $this->checkExpr($e->args[1]);
+                if (!isset(Type::INT_TYPES[$lt])) {
+                    $this->error('strFromC() length expects an int (got '
+                        . $this->table->displayName($lt) . ')', $e->args[1]->pos);
+                }
             }
             return Type::I_STRING;
         }

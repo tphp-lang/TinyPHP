@@ -1,0 +1,22 @@
+// 规范 18 章 §5：strFromC 显式长度形式——二进制安全拷贝（保留嵌入 NUL）
+// expect:
+// len=4 4
+// trunc=1
+// bytes=65 0 66 67
+#flag -I{TPHP_USE};
+#include "18_strlen_aux.h";
+#flag "18_strlen_aux.c";
+extern fn C_bin_data(): voidptr;
+extern fn C_bin_len(): int;
+
+function main(): void
+{
+    $p = C_bin_data();
+    $len = C_bin_len();
+    $s = strFromC($p, $len);
+    $t = strFromC($p);
+    println("len=" + strval($s->length()) + " " + strval($len));
+    println("trunc=" + strval($t->length()));
+    println("bytes=" + strval($s->byteAt(0)) + " " + strval($s->byteAt(1))
+        + " " + strval($s->byteAt(2)) + " " + strval($s->byteAt(3)));
+}
