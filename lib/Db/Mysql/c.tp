@@ -8,10 +8,19 @@ namespace Db\Mysql;
 #include "Db/Mysql/mysql_opt.h";
 
 #if windows {
-    // Windows 无包管理器惯例：约定 vendor 目录随包（开发者放入头与库）
+    // Windows vendor 目录（开发者自备；git 与发布包均不带——产物必须零 DLL
+    // 依赖保持单文件独立）。约定**静态库**：
+    //   vendor/include/mysql.h 及配套头
+    //   vendor/lib/libmysql.lib   ← 静态版（MySQL 官方仅发 DLL+导入库，需用
+    //     Connector/C 源码静态构建，或 MariaDB Connector/C 的静态目标；
+    //     DLL 导入库不可用——能链过但产物运行时依赖 libmysql.dll）
+    // 两个静态宏双保险（MySQL/MariaDB 头各自的 dllimport 消除）；缺符号时
+    // 按链接报错补系统库（下列为常见集，系统库不算外部依赖）。
+    #flag -DMYSQL_STATIC -DLIBMARIADB_STATIC;
     #flag -I{TPHP_LIB}/Db/Mysql/vendor/include;
     #flag -L{TPHP_LIB}/Db/Mysql/vendor/lib;
     #flag -llibmysql;
+    #flag -lws2_32 -lshlwapi -lcrypt32 -lsecur32 -lbcrypt -lnetapi32 -luserenv -ladvapi32;
 }
 #elseif darwin {
     // Homebrew 默认前缀；其他安装位置用 --cflag 覆盖
