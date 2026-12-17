@@ -124,14 +124,9 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
 
 - 依赖：Linux `default-libmysqlclient-dev`（`#pkgconfig mysqlclient`；MariaDB
   Connector/C 用户改 `libmariadb` 或 `--cflag` 覆盖）；macOS Homebrew 前缀；
-  Windows 约定 `vendor/` 目录（开发者自备，**git 与发布包均不带**）——
-  `vendor/include`（mysql.h 及配套头）+ `vendor/lib/libmysql.lib` **静态版**。
-  **产物必须零 DLL 依赖（单文件独立）**：静态宏 `MYSQL_STATIC`/`LIBMARIADB_STATIC`
-  已由 c.tp 定义；DLL 导入库（MySQL 官方 Windows 只发这个）不可用——能链过
-  但产物运行时依赖 `libmysql.dll`，违背独立性。静态客户端用 Connector/C 源码
-  构建（MySQL `-DWITH_SSL=system` 静态目标 / MariaDB Connector/C 静态目标）；
-  静态链接的系统库常见集已由 c.tp 带上（ws2_32/shlwapi/crypt32 等，系统库非
-  外部依赖），缺符号按链接报错补 `--cflag -l...`。
+  Windows 约定 `vendor/` 目录随包——`vendor/include`（mysql.h 及配套头）+
+  `vendor/lib/libmysql.dll`（tcc 直连 DLL 生成导入）；**运行时** `libmysql.dll`
+  及其依赖（VC 运行库、旧版 MySQL 的 `libeay32/ssleay32`）需在 exe 旁或 PATH。
 - 带参查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
   可增长缓冲（截断自动扩容补取，长串全量传递）；取值按 `(指针, col_len)`
   经 `strFromC($p, $len)` 构造，含 NUL 字节的二进制列同样完整保留。
