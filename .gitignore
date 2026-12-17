@@ -41,3 +41,6 @@ composer.lock
 *.phar
 lib/Db/Mysql/vendor/
 lib/o-cache/
+# 库源旁的预编译对象（CI 打包预热/本机首编产物，不入库）
+*.o
+*.o.args

@@ -294,10 +294,11 @@ if ($micro !== null) {
     printf("[*] %s（micro.sfx %s + phar %s bytes）\n", $bin, number_format((float) strlen($sfx)), number_format((float) strlen($pharBytes)));
 }
 
-// ---- 预编译 .o 随包分发（V 式 thirdparty 对象缓存，见 doc/ops/compiler.md）----
+// ---- 预编译 .o 随包分发（见 doc/ops/compiler.md 对象缓存）----
 // 用产物本体构建合成程序，把自包含 C payload（yyjson/civetweb/http_opt/sqlite3/
-// sqlite_opt）预编译进 lib/o-cache/——用户拿包即免首编。缓存键 = 源相对路径 +
-// 目标/编译器/归一化旗标（与安装位置无关），用户侧任意库组合均可命中。
+// sqlite_opt）预编译到**各库源旁边**（git 不带走；用户拿包即免首编）。签名 =
+// 源相对路径 + 目标/编译器/归一化旗标（与安装位置无关），用户侧任意库组合
+// 均可命中。产物落点由编译器源旁边规则自然决定（warm 编译器的 root = dist）。
 // Mysql 的 mysql_opt.c 需用户侧 mysql.h，不预编译（首用现编，文件小）。
 if ($micro !== null && is_file($bin)) {
     $warmDir = sys_get_temp_dir() . '/tphp-warm-' . getmypid();
@@ -316,12 +317,10 @@ function main(): void
     new Row();
 }
 TP);
-    putenv('TPHP_OCACHE=' . $dist . '/lib/o-cache');
     $warmCmd = escapeshellarg($bin) . ' build ' . escapeshellarg($warmDir . '/warm.tp')
         . ' -o ' . escapeshellarg($warmDir . '/warm');
     $warmCode = 0;
     passthru($warmCmd, $warmCode);
-    putenv('TPHP_OCACHE'); // 解除覆盖（后续同进程操作不受影响）
     foreach ((array) glob($warmDir . '/*') as $f) {
         is_file($f) && @unlink($f);
     }
@@ -329,7 +328,7 @@ TP);
     if ($warmCode !== 0) {
         fail("随包 .o 预热失败（exit {$warmCode}）");
     }
-    echo "[*] 已预编译随包 .o（lib/o-cache/，用户拿包免首编）\n";
+    echo "[*] 已预编译随包 .o（各库源旁边，用户拿包免首编）\n";
 }
 
 // 中间 phar 用完即删（仅 --dist 自动生成的才删）

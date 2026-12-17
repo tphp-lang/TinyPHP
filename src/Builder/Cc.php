@@ -44,9 +44,10 @@ final class Cc
             }
         }
 
-        // V 式 .o 缓存（vbuild_thirdparty_obj_file 同款思路）：#flag 附加 .c 源
-        // 先编译为缓存对象再链接——首编一次，后续构建直接复用；发布包预编译对象
-        // 随 lib/o-cache/ 分发（拿包即免首编）。缓存不可用时回退源码直编（行为不变）。
+        // .o 缓存（主路径 = 源旁边）：#flag 附加 .c 源先编译为对象再链接——
+        // 首编一次，后续构建直接复用；发布包由打包期预热把 .o 放进各库源旁边
+        //（git 不带走，拿包即免首编）。只读安装目录写不了旁边时回退用户缓存，
+        // 再不可用回退源码直编（行为不变）。
         $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags);
         if ($objects !== null) {
             $extraSources = $objects;
@@ -94,10 +95,10 @@ final class Cc
     }
 
     /**
-     * 把 #flag 附加 .c 源逐个解析为对象文件（V 式 thirdparty 对象缓存）。
+     * 把 #flag 附加 .c 源逐个解析为对象文件。
      * 每源用**其声明文件的旗标**编译（与程序的库组合无关——随包预编译对象才能
-     * 对任意组合命中）；查找顺序：用户缓存 → 包内 lib/o-cache/ → 建到用户缓存。
-     * 返回对象路径列表；缓存不可用（目录不可写等）返回 null → 调用方回退源码直编。
+     * 对任意组合命中）；查找顺序：源旁边 → 用户缓存 → 编到源旁边（写不了回退
+     * 用户缓存）。返回对象路径列表；两处都不可用返回 null → 调用方回退源码直编。
      * @param list<string> $sources @param array<string, list<string>> $sourceFlags
      * @param list<string> $cflags @return list<string>|null
      */
@@ -122,7 +123,7 @@ final class Cc
             }
             $srcAbs = self::normPath(realpath($src) ?: $src);
             // 安装库源（可能随包预编译）按声明文件旗标编译——与程序库组合无关，
-            // 缓存键才可跨组合命中；用户附加源沿用旧单命令语义：#flag 汇总全局生效
+            // 签名才可跨组合命中；用户附加源沿用旧单命令语义：#flag 汇总全局生效
             //（跨文件 -I/-D 可见；否则 main.tp 的 -I 对另一文件声明的 .c 不可见）
             $extra = str_starts_with($srcAbs, $libRoot)
                 ? ($sourceFlags[$src] ?? [])
@@ -138,8 +139,11 @@ final class Cc
     }
 
     /**
-     * 解析单个源的对象文件：包内预编译（只读）→ 用户缓存 → 编建到用户缓存。
-     * 签名 = 源身份（安装根相对路径）+ 目标 os/arch/编译器 + 旗标（根路径归一）——
+     * 解析单个源的对象文件：源旁边（CI 打包预热/本机首编的主路径）→ 用户缓存
+     * （只读安装目录的兜底）→ 编到源旁边（写不了再编到用户缓存）。
+     * 旁边文件名带目标段 `<base>.<os>-<arch>.o`——交叉/多目标产物共存不互踢；
+     * 旗标签名（.o.args）含编译器与归一化旗标，换 --cc/改旗标即重编覆盖旁边。
+     * 签名 = 源身份（安装根相对路径）+ 目标 os/arch/编译器 + 旗标（根路径归一），
      * 与安装位置无关，随包 .o 才能在用户机器命中。
      */
     private static function resolveObject(Pref $pref, string $src, array $compileFlags): ?string
@@ -149,24 +153,32 @@ final class Cc
         $srcId = str_starts_with($srcAbs, $root . '/') ? substr($srcAbs, strlen($root) + 1) : $srcAbs;
         $sig = str_replace($root, '<ROOT>', implode(' ', $compileFlags));
         $key = sha1($srcId . '|' . $pref->os . '/' . $pref->arch . '/' . $pref->cc . '|' . $sig);
-        $name = substr($key, 0, 16) . '-' . basename($src, '.c') . '.o';
-
+        $base = basename($src, '.c');
+        $local = dirname($srcAbs) . '/' . $base . '.' . $pref->os . '-' . $pref->arch . '.o';
         $userCache = self::objectCacheDir();
-        $bundled = $root . '/lib/o-cache';
+        $cached = $userCache === null ? null : $userCache . '/' . substr($key, 0, 16) . '-' . $base . '.o';
 
-        // 1) 用户缓存（可写，覆盖用户改动/自定义旗标的重建）
-        if ($userCache !== null && self::objectFresh($userCache . '/' . $name, $sig, $srcAbs, $compileFlags)) {
-            return $userCache . '/' . $name;
+        // 1) 源旁边（主路径：直观可查、打包预热落点）
+        if (self::objectFresh($local, $sig, $srcAbs, $compileFlags)) {
+            return $local;
         }
-        // 2) 包内预编译对象（随发布包分发，只读——拿包即免首编）
-        if (self::objectFresh($bundled . '/' . $name, $sig, $srcAbs, $compileFlags)) {
-            return $bundled . '/' . $name;
+        // 2) 用户缓存（多旗标组合以 hash 名共存；命中时回填旁边，让预热/首编产物
+        //    落到源旁——只读安装目录回填失败则直接用缓存路径）
+        if ($cached !== null && self::objectFresh($cached, $sig, $srcAbs, $compileFlags)) {
+            if (!is_file($local) && @copy($cached, $local)) {
+                @copy($cached . '.args', $local . '.args');
+                return $local;
+            }
+            return $cached;
         }
-        // 3) 建到用户缓存；不可写/失败 → null（调用方回退源码直编）
-        if ($userCache === null) {
-            return null;
+        // 3) 编到源旁边；写不了（只读安装目录）→ 用户缓存；再失败 → null 直编
+        if (self::buildObject($pref, $src, $compileFlags, $local, $sig) !== null) {
+            return $local;
         }
-        return self::buildObject($pref, $src, $compileFlags, $userCache . '/' . $name, $sig);
+        if ($cached !== null) {
+            return self::buildObject($pref, $src, $compileFlags, $cached, $sig);
+        }
+        return null;
     }
 
     /** 对象缓存条目有效性：文件在 + 旗标签名一致 + 不旧于源/依赖头。 */
