@@ -123,8 +123,7 @@ trait GenExprTrait
             return '(' . $this->genIncDec($e->expr, $e->op, false) . ')';
         }
         if ($e instanceof TernaryExpr) {
-            return '(' . $this->genExpr($e->cond) . ' ? '
-                . $this->genExpr($e->then) . ' : ' . $this->genExpr($e->else) . ')';
+            return $this->genTernary($e);
         }
         if ($e instanceof AssignExpr) {
             return $this->genAssign($e);
@@ -203,9 +202,12 @@ trait GenExprTrait
             $text = is_string($part)
                 ? $this->strLitExpr($part)
                 : $this->toStrExpr($this->genExpr($part), $part->type);
-            // part 语义：lit 免计直入；string 类型 part 是借用（先 incref 提升）；
+            // part 语义：lit 免计直入；string 类型 part 是借用（先 incref 提升）——
+            // 但新鲜产生式（拼接/插值/回调三元等）本身自有，append 直接消费其所有权
+            // （再 incref 会让原持有泄漏：实测 "pre {$a + $b}" 泄漏一条堆串）；
             // 非 string part 经 toStrExpr 产生 owned 新串（直入）
-            $isBorrow = !is_string($part) && $this->table->isString($part->type);
+            $isBorrow = !is_string($part) && $this->table->isString($part->type)
+                && !$this->isFreshProducer($part);
             $arg = $isBorrow ? '(tphp_str_ref(' . $text . '), ' . $text . ')' : $text;
             if ($first) {
                 $lines[] = $this->indentText() . '    ' . $acc . ' = ' . $arg . ';';
@@ -562,6 +564,62 @@ trait GenExprTrait
     }
 
     /**
+     * 三元表达式：两分支按结果类型转换并**自有化**（借用分支经临时 incref，
+     * fresh 分支直接转移所有权）。结果恒为自有堆值——与 isFreshProducer 的
+     * TernaryExpr 判定一致；裸 C 三元会共享借用分支指针（数组实测双重释放）
+     * 或对可空结果漏包装（?string 分支直接给 String 与 NULL → C 编译错）。
+     */
+    private function genTernary(TernaryExpr $e): string
+    {
+        $ret = $e->type;
+        return '(' . $this->genExpr($e->cond) . ' ? '
+            . $this->genValueAs($e->then, $ret) . ' : '
+            . $this->genValueAs($e->else, $ret) . ')';
+    }
+
+    /**
+     * 生成表达式并按目标类型转换（可空提升 / 接口包装 / 类上转型），
+     * 堆结果统一自有化：fresh 产生式直接转移，否则先入临时再 incref。
+     * 供三元分支、if/match/or 值分支等「结果变量类型可能比分支表达式宽」的
+     * 位置统一使用（与 genAssign/genLocalDecl 的转换序列对齐）。
+     */
+    private function genValueAs(Expr $src, int $dstType): string
+    {
+        $text = $this->genExpr($src);
+        if ($src instanceof NullLit) {
+            if ($this->table->isNullable($dstType)) {
+                return $this->nullableWrap($text, $dstType, $src);
+            }
+            if ($this->table->isInterface($dstType)) {
+                return '(TphpIface){0}';
+            }
+            return $text;
+        }
+        if ($this->table->isNullable($dstType)) {
+            $text = $this->nullableWrap($text, $dstType, $src);
+        } elseif ($this->table->isInterface($dstType) && $this->table->isClass($src->type)) {
+            $text = $this->genIfaceWrap($src, $text, $dstType);
+        } elseif ($this->table->isClass($dstType) && $this->table->isClass($src->type)
+            && $dstType !== $src->type) {
+            $text = '(' . $this->cType($dstType) . ')(' . $text . ')';
+        }
+        if (!$this->isHeapType($dstType)) {
+            return $text;
+        }
+        $fresh = $this->isFreshProducer($src) && $this->isHeapType($src->type);
+        if (!$fresh && $this->table->isInterface($dstType) && $this->table->isClass($src->type)
+            && ($this->table->classByCode($src->type)?->isStruct ?? false)) {
+            $fresh = true; // struct → 接口的装箱值本身就是自有堆值
+        }
+        if ($fresh) {
+            return $text;
+        }
+        $tmp = $this->tmp('bv');
+        return '({ ' . $this->cType($dstType) . ' ' . $tmp . ' = ' . $text . '; '
+            . $this->rcRefText($tmp, $dstType) . '; ' . $tmp . '; })';
+    }
+
+    /**
      * 可空兜底（规范 15 章形式一）：左侧求值一次，
      * null → 执行块取兜底值；非 null → 解包（引用型移交指针 / 值型读 .v）。
      * 结果类型 = T（已收窄）；块以跳转终止时不产生值（左侧此时为 null，RC 中性）。
@@ -593,7 +651,7 @@ trait GenExprTrait
         $isNull = $this->isRefLike($elem) ? $nv . ' == NULL' : '!(' . $nv . ').ok';
         $this->w('if (' . $isNull . ') {');
         $this->indent++;
-        $bodyText = $this->captureValueBlock($e->block, $rv);
+        $bodyText = $this->captureValueBlock($e->block, $rv, $ret);
         $this->indent--;
         $this->w($bodyText);
         $this->w('} else {');
@@ -660,7 +718,9 @@ trait GenExprTrait
                 // 兜底值写入结果变量：经 rcAssignText 释放 call 错误路径带回的旧值
                 //（!T 失败的零值可能持有堆分配，如数组；直接覆盖会泄漏），借用源补引用
                 $rhs = $stmt->expr;
-                $this->w($this->rcAssignText($rv, $ret, $this->genExpr($rhs), $this->isFreshProducer($rhs)) . ';');
+                // genValueAs：分支值按结果类型转换并自有化（异常兜底值可能是
+                // 可空/子类/接口分支）；自有值不再补引用，直接转移
+                $this->w($this->rcAssignText($rv, $ret, $this->genValueAs($rhs, $ret), $this->isHeapType($ret)) . ';');
             } else {
                 $this->genStmt($stmt);
             }
@@ -727,6 +787,10 @@ trait GenExprTrait
         // —— 换缓冲：生成 if/else-if 链与分支体（结果变量声明在外层包装中）——
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
+        // 分支体语句会 rcStmtBegin（清空 hoist 释放表）：保存外层临时释放（主体/条件
+        // 文本预生成时登记的），块内临时各自在块内释放，结束后恢复外层表
+        $savedReleases = $this->rcStmtReleases;
+        $this->rcStmtReleases = [];
         $this->sections[$this->cur] = '';
         $this->indent = 2;
         $this->rcScopeBegin('match');
@@ -748,12 +812,13 @@ trait GenExprTrait
             }
             $first = false;
             $this->indent++;
-            $bodyText = $this->captureValueBlock($arm->body, $rv);
+            $bodyText = $this->captureValueBlock($arm->body, $rv, $ret);
             $this->indent--;
             $this->w($bodyText);
             $this->w('}');
         }
         $this->rcScopeEnd();
+        $this->rcStmtReleases = $savedReleases;
         $chainText = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
         $this->indent = $savedIndent;
@@ -831,17 +896,19 @@ trait GenExprTrait
 
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
+        $savedReleases = $this->rcStmtReleases;
+        $this->rcStmtReleases = [];
         $this->sections[$this->cur] = '';
         $this->indent = 2;
         $this->rcScopeBegin('ifexpr');
         $this->w('if (' . $condText . ') {');
         $this->indent++;
-        $thenText = $this->captureValueBlock($e->then, $rv);
+        $thenText = $this->captureValueBlock($e->then, $rv, $ret);
         $this->indent--;
         $this->w($thenText);
         $this->w('} else {');
         $this->indent++;
-        $elseText = $e->else !== null ? $this->captureValueBlock($e->else, $rv) : '';
+        $elseText = $e->else !== null ? $this->captureValueBlock($e->else, $rv, $ret) : '';
         $this->indent--;
         $this->w($elseText);
         $this->w('}');
@@ -849,6 +916,7 @@ trait GenExprTrait
             $this->w($rv . ';');
         }
         $this->rcScopeEnd();
+        $this->rcStmtReleases = $savedReleases;
         $text = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
         $this->indent = $savedIndent;
@@ -883,6 +951,8 @@ trait GenExprTrait
 
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
+        $savedReleases = $this->rcStmtReleases;
+        $this->rcStmtReleases = [];
         $this->sections[$this->cur] = '';
         $this->indent = 2;
         $this->rcScopeBegin('forexpr');
@@ -904,6 +974,7 @@ trait GenExprTrait
         // 否则堆值结果在 __for1; 取值后被 unref → 悬垂）
         $this->rcScopeTake($fv);
         $this->rcScopeEnd();
+        $this->rcStmtReleases = $savedReleases;
         $bodyText = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
         $this->indent = $savedIndent;
@@ -939,10 +1010,12 @@ trait GenExprTrait
      * 末表达式语句改写为对结果变量的赋值（match/if 表达式分支取值）。
      * @param list<Stmt> $stmts
      */
-    private function captureValueBlock(array $stmts, ?string $resultVar): string
+    private function captureValueBlock(array $stmts, ?string $resultVar, int $resultType = Type::NONE): string
     {
         $savedBuf = $this->sections[$this->cur];
         $savedIndent = $this->indent;
+        $savedReleases = $this->rcStmtReleases;
+        $this->rcStmtReleases = [];
         $this->sections[$this->cur] = '';
         $this->indent = 1;
         $this->rcScopeBegin('block');
@@ -958,14 +1031,20 @@ trait GenExprTrait
                 }
                 // 末表达式 → 结果变量；rcStmtBegin/End 保证内嵌 hoist 临时在本块内释放
                 $this->rcStmtBegin();
-                $rhs = $this->genExpr($stmt->expr);
-                $this->w($this->rcAssignText($resultVar, $stmt->expr->type, $rhs, $this->isFreshProducer($stmt->expr)) . ';');
+                $rhs = $this->genValueAs($stmt->expr, $resultType !== Type::NONE ? $resultType : $stmt->expr->type);
+                $this->w($this->rcAssignText(
+                    $resultVar,
+                    $resultType !== Type::NONE ? $resultType : $stmt->expr->type,
+                    $rhs,
+                    $this->isHeapType($resultType !== Type::NONE ? $resultType : $stmt->expr->type),
+                ) . ';');
                 $this->rcStmtEnd();
             } else {
                 $this->genStmt($stmt);
             }
         }
         $this->rcScopeEnd();
+        $this->rcStmtReleases = $savedReleases;
         $out = rtrim($this->sections[$this->cur], "\n");
         $this->sections[$this->cur] = $savedBuf;
         $this->indent = $savedIndent;

@@ -1,0 +1,71 @@
+// 值表达式所有权（04 章）：三元/if/match/for/or/闭包调用结果的自有堆值语义；
+// 三元借用分支必须 incref（否则双重释放），可空结果分支（T 与 null 混用）按结果
+// 类型包装；参数位/语句位的组合表达式不得泄漏；插值中的新鲜串不得重复 incref。
+// expect:
+// tern 2 2
+// ternnull a 2 7
+// ifnull a none
+// matchnull a none
+// arg 1 2 1 1 2 1
+// orstmt ok
+// interp 71 65
+function take(int[] $x): int
+{
+    return $x->length();
+}
+
+function maybe(bool $ok): ?int[]
+{
+    if ($ok) {
+        return [1, 2];
+    }
+    return null;
+}
+
+function main(): void
+{
+    // 三元借用分支 / 新鲜分支（数组）：结果恒自有，不得与原变量共享裸指针
+    $a = [1, 2];
+    $b = true ? $a : [3, 4, 5];
+    $c = false ? $a : [4, 5];
+    println("tern " + strval($b->length()) + " " + strval($c->length()));
+
+    // 可空结果的三元（?string / ?int[] / ?int）：分支按结果类型包装
+    $s:?string = true ? "a" : null;
+    $y:?int[] = true ? [1, 2] : null;
+    $ni:?int = true ? 7 : null;
+    $zz = $y or { [] };
+    println("ternnull " + ($s or { "none" }) + " " + strval($zz->length())
+        + " " + strval($ni or { 0 }));
+
+    // if 表达式可空分支（T 与 null）
+    $ifv:?string = if (true) { "a"; } else { null; };
+    $ifn:?string = if (false) { "a"; } else { null; };
+    println("ifnull " + ($ifv or { "none" }) + " " + ($ifn or { "none" }));
+
+    // match 表达式可空分支
+    $mv:?string = match (1) { 1 => "a", else => null };
+    $mn:?string = match (2) { 1 => "a", else => null };
+    println("matchnull " + ($mv or { "none" }) + " " + ($mn or { "none" }));
+
+    // 组合值表达式作实参（三元/or/match/for/闭包调用/if 表达式）：结果必须自有且释放
+    $inv = fn(int $x): int[] => [$x, $x];
+    println("arg "
+        + strval(take(true ? [1] : [2])) + " "
+        + strval(take(maybe(true) or { [] })) + " "
+        + strval(take(match (1) { 1 => [7], else => [8] })) + " "
+        + strval(take(for (0..2 as $i) { [$i]; })) + " "
+        + strval(take($inv(6))) + " "
+        + strval(take(if (true) { [5]; } else { [6]; })));
+
+    // 语句位丢弃的 or 表达式结果（自有值经语句临时释放）
+    maybe(true) or { [] };
+    println("orstmt ok");
+
+    // 插值：新鲜堆串（拼接 / 三元）直接移交 append 所有权，不额外 incref
+    $long = "abcdefghijklmnopqrstuvwxyz0123456789";
+    $long2 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    $s2 = "pre {$long + $long2} post";
+    $s3 = "v {$long + $long2}!";
+    println("interp " + strval($s2->length()) + " " + strval($s3->length()));
+}

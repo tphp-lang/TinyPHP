@@ -8,10 +8,16 @@ use Tphp\Ast\Expr;
 use Tphp\Ast\expr\ArrayLit;
 use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\CallExpr;
+use Tphp\Ast\expr\ForExpr;
+use Tphp\Ast\expr\IfExpr;
 use Tphp\Ast\expr\InterpStr;
+use Tphp\Ast\expr\InvokeExpr;
+use Tphp\Ast\expr\MatchExpr;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NewExpr;
+use Tphp\Ast\expr\OrExpr;
 use Tphp\Ast\expr\StaticCall;
+use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Table\FnSymbol;
 use Tphp\Table\VarSymbol;
 use Tphp\Type\Type;
@@ -69,6 +75,12 @@ trait GenRcTrait
             return $this->isHeapType($e->type);
         }
         if ($e instanceof StaticCall) {
+            return $this->isHeapType($e->type);
+        }
+        if ($e instanceof OrExpr || $e instanceof TernaryExpr || $e instanceof MatchExpr
+            || $e instanceof IfExpr || $e instanceof ForExpr || $e instanceof InvokeExpr) {
+            // 值表达式控制流 / 闭包调用：结果变量（或分支结果）已持有自有堆值
+            // （分支经 rcAssignText / genValueAs 统一自有化，见 genTernary / captureValueBlock）
             return $this->isHeapType($e->type);
         }
         return false;
