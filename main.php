@@ -78,6 +78,12 @@ if (is_file(__DIR__ . '/vendor/autoload.php')) {
 
 use Tphp\Pref\Pref;
 
+// `pkg` 子命令在编译器参数解析前分发：pkg 的参数是包名/选项而非 .tp 输入，
+// 不进编译流水线（RFC §9.1）。
+if (($argv[1] ?? '') === 'pkg') {
+    exit((new Tphp\Pkg\Cli())->run(array_slice($argv, 2)));
+}
+
 $pref = Pref::parse($argv);
 
 if ($pref->errors !== []) {

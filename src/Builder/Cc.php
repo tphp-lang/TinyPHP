@@ -25,7 +25,7 @@ use Tphp\Pref\Pref;
  */
 final class Cc
 {
-    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = []): ?string
+    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = [], array $libRoots = []): ?string
     {
         $tcc = null;
         if ($pref->cc === 'tcc') {
@@ -48,7 +48,12 @@ final class Cc
         // 首编一次，后续构建直接复用；发布包由打包期预热把 .o 放进各库源旁边
         //（git 不带走，拿包即免首编）。只读安装目录写不了旁边时回退用户缓存，
         // 再不可用回退源码直编（行为不变）。
-        $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags);
+        // $libRoots：库源语义根（安装根 lib/ + 激活包根，RFC §11.4）——包源
+        // 同样按声明文件旗标编译，与程序的库组合无关。
+        if ($libRoots === []) {
+            $libRoots = [Paths::root() . '/lib'];
+        }
+        $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags, $libRoots);
         if ($objects !== null) {
             $extraSources = $objects;
         }
@@ -100,21 +105,23 @@ final class Cc
      * 对任意组合命中）；查找顺序：源旁边 → 用户缓存 → 编到源旁边（写不了回退
      * 用户缓存）。返回对象路径列表；两处都不可用返回 null → 调用方回退源码直编。
      * @param list<string> $sources @param array<string, list<string>> $sourceFlags
-     * @param list<string> $cflags @return list<string>|null
+     * @param list<string> $cflags @param list<string> $libRoots 库源语义根
+     * @return list<string>|null
      */
-    private static function buildExtraObjects(Pref $pref, array $sources, array $sourceFlags, string $runtimeDir, array $cflags): ?array
+    private static function buildExtraObjects(Pref $pref, array $sources, array $sourceFlags, string $runtimeDir, array $cflags, array $libRoots): ?array
     {
         if ($sources === []) {
             return $sources;
         }
-        // 每源编译旗标 = 公共（runtime/lib 根 include + 用户/默认 C 旗标）+ 声明文件旗标
-        //（runtime 根沿用单命令编译时的 -I runtime；缺它时附加源 #include runtime 头会失败）
+        // 每源编译旗标 = 公共（runtime/lib 根 include + 调用方 -I（激活包根）+ 用户/默认 C 旗标）
+        // + 声明文件旗标（runtime 根沿用单命令编译时的 -I runtime；缺它时附加源
+        // #include runtime 头会失败）
         $common = array_merge([
             '-I' . self::normPath($runtimeDir),
             '-I' . self::normPath(Paths::root() . '/lib'),
-        ], $pref->cflags);
+        ], self::includeDirsOf($cflags), $pref->cflags);
         $globalFlags = self::compileOnlyFlags(array_merge($cflags, $pref->cflags));
-        $libRoot = self::normPath(Paths::root() . '/lib') . '/';
+        $libRoots = array_map(fn ($r) => self::normPath($r) . '/', $libRoots);
         $out = [];
         foreach ($sources as $src) {
             if (!str_ends_with($src, '.c')) {
@@ -122,10 +129,17 @@ final class Cc
                 continue;
             }
             $srcAbs = self::normPath(realpath($src) ?: $src);
-            // 安装库源（可能随包预编译）按声明文件旗标编译——与程序库组合无关，
+            // 安装库/包源（可能随包预编译）按声明文件旗标编译——与程序库组合无关，
             // 签名才可跨组合命中；用户附加源沿用旧单命令语义：#flag 汇总全局生效
             //（跨文件 -I/-D 可见；否则 main.tp 的 -I 对另一文件声明的 .c 不可见）
-            $extra = str_starts_with($srcAbs, $libRoot)
+            $isLibSource = false;
+            foreach ($libRoots as $prefix) {
+                if (str_starts_with($srcAbs, $prefix)) {
+                    $isLibSource = true;
+                    break;
+                }
+            }
+            $extra = $isLibSource
                 ? ($sourceFlags[$src] ?? [])
                 : array_merge($globalFlags, $sourceFlags[$src] ?? []);
             $compileFlags = self::compileOnlyFlags(array_merge($common, $extra));
@@ -134,6 +148,18 @@ final class Cc
                 return null;
             }
             $out[] = $o;
+        }
+        return $out;
+    }
+
+    /** 提取旗标列表中的 -I 项（激活包根等，随调用方传入进入每源编译旗标）。 @return list<string> */
+    private static function includeDirsOf(array $flags): array
+    {
+        $out = [];
+        foreach ($flags as $f) {
+            if (str_starts_with($f, '-I')) {
+                $out[] = $f;
+            }
         }
         return $out;
     }

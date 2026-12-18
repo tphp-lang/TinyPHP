@@ -264,6 +264,7 @@ Usage: tphp [command] [file.tp ... | .] [options]
 Commands:
     build         compile to an executable (default)
     run           compile and immediately run the executable (native target only)
+    pkg           package management: pkg init|add|remove|install|update|list (see: tphp pkg help)
 
 Options:
     -o <path>     output path (default: current directory <entry filename>[.exe]; C source goes to build/ by default, or next to the output with -o)

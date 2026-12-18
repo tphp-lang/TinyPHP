@@ -52,7 +52,9 @@ PHP >= 8.4：
 ```bash
 tphp run examples/01_hello.tp            # 编译并立即运行
 tphp build examples/04_class.tp --emit-c # 只生成 C 源码（build/）
+tphp pkg init && tphp pkg add ...        # 项目包管理（file:// registry）
 php tests/run.php                        # 全量测试（断言 leaks=0）
+php tests/pkg.php                        # 包管理端到端测试
 ```
 
 更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)。

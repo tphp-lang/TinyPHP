@@ -43,6 +43,7 @@ tphp run index.tp               # 编译并立即运行
 
 tphp build index.tp config.tp ...   # 多文件（其余 *.tp 免 import 直接可见）
 tphp run .                      # 当前目录递归的全部 *.tp 文件
+tphp pkg init|add|remove|install|update|list   # 项目包管理（见“项目包”节）
 ```
 
 ## 选项
@@ -106,6 +107,31 @@ lib/
   不做静默合并或遮蔽：同 ns 双源下 `use` 永远解析到安装库，用户目录将不可达，
   早失败好过命名遮蔽（类比 Rust crate 名冲突、Python 包遮蔽）
 - 机制属**编译器/工具链行为**（类比 C 的 `-I` 搜索路径），不改变 `use` 语法本身
+
+## 项目包（tphp pkg）
+
+项目级第三方依赖（RFC：[package-manager-rfc.md](package-manager-rfc.md)，v1 已实现）：
+
+```sh
+tphp pkg init                          # 创建 tphp.json（当前目录）
+tphp pkg add acme/math@^0.2.0          # 添加依赖（--registry file:///path/to/registry）
+tphp pkg install --frozen              # 按锁重建 vendor/（CI 首选，不改锁）
+tphp pkg list --tree                   # 查看已安装依赖
+```
+
+- **清单/锁**：`tphp.json` 声明依赖（`require`）、`tphp.lock` 锁定版本/URL/
+  SHA-256（可复现）；包安装到 `vendor/<vendor>/<name>/`，归档根即包根
+- **加载集成**：`use` 查找顺序 = 安装根 `lib/` 优先 → 各包根（查找规则与
+  `lib/` 一致，包根即命名空间根）；激活包根自动进入 `-I` 头文件搜索路径，
+  包内 `.c` payload 走 `.o` 缓存（库源语义）
+- **编译期校验**：清单有依赖但锁缺失/不一致/vendor 缺目录 → 报错并提示
+  `tphp pkg install`；锁内 `engines` 不满足当前编译器 → `[engines]` 错误
+- **冲突检测**：同命名空间目录跨根双源（包间/包 vs `lib/`/包 vs 项目文件）
+  即编译错误（跨根提供者必须唯一）；跨包的父/子段协作（A 提供 `Acme`、
+  B 提供 `Acme/Extra`）合法
+- **无清单项目零变化**：无 `tphp.json` 时编译行为与旧版完全一致
+- HTTPS registry、声明式包构建（`build`）、`.tp` 安装钩子（`scripts`）见 RFC
+  规划（v1 registry 仅 `file://`，安装期零代码执行）
 
 ## Json 基础库
 

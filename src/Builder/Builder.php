@@ -10,6 +10,9 @@ use Tphp\Errors\Errors;
 use Tphp\Gen\Gen;
 use Tphp\Install\Paths;
 use Tphp\Parser\Parser;
+use Tphp\Pkg\Installer;
+use Tphp\Pkg\Lockfile;
+use Tphp\Pkg\Manifest;
 use Tphp\Pref\Pref;
 use Tphp\Table\Table;
 
@@ -26,6 +29,9 @@ final class Builder
 
     /** @var array<string, true> 已加载的安装库 ns（lib/ 相对路径，如 Json）——内建库激活判定与 lib/ 根 -I 用 */
     private array $loadedLibNs = [];
+
+    /** @var array<string, true> 已激活的包根（vendor/<vendor>/<name> 绝对路径）——包根 -I 用（RFC §11.4） */
+    private array $loadedPkgRoots = [];
 
     public function run(): int
     {
@@ -85,11 +91,24 @@ final class Builder
             return $this->report($errors);
         }
 
+        // 项目包解析（RFC §11.1）：入口目录向上找 tphp.json；有清单则校验锁一致性
+        // 与 engines，缺失/不满足给出修复命令。无清单项目零变化。
+        $pkgRoots = [];
+        if (!$this->loadProjectPackages(dirname($entryReal), $pkgRoots)) {
+            return 1;
+        }
+
         $libRoot = Paths::root() . '/lib';
 
         // 安装库 ns 冲突检测（架构行为，见 doc/ops/compiler.md）：
         // 安装库优先——用户公共根下出现与 lib/ 同名的含 .tp 目录即报错（防静默遮蔽）。
         if (!$this->detectLibNsConflict($files, $libRoot)) {
+            return 1;
+        }
+
+        // 包间 / 包 vs 安装库 / 包 vs 用户公共根 的命名空间冲突（RFC §11.3）：
+        // 跨根提供者必须唯一，段级前缀重叠即错误。
+        if (!$this->detectPkgNsConflicts($files, $libRoot, $pkgRoots)) {
             return 1;
         }
 
@@ -102,13 +121,19 @@ final class Builder
         // 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
         // use 指向的 ns 前缀在 <安装根>/lib/ 下有目录 → 并入该目录全部顶层 .tp，
         // 库文件自身的 use 继续入队，迭代至不动点。
-        $libFiles = $this->loadInstallLibs($files, $libRoot, $parser);
+        [$libFiles, $pkgFilesByRoot] = $this->loadInstallLibs($files, $libRoot, $parser, $pkgRoots);
         if ($errors->hasErrors()) {
             return $this->report($errors);
         }
         // 库文件按 lib/ 根独立校验 namespace 映射
         if ($libFiles !== [] && !$this->validateNamespaceMapping($libFiles, $libRoot)) {
             return 1;
+        }
+        // 包文件按各自包根校验 namespace 映射（RFC §11.2：包根即命名空间根）
+        foreach ($pkgFilesByRoot as $pkgRoot => $pkgFiles) {
+            if (!$this->validateNamespaceMapping($pkgFiles, $pkgRoot)) {
+                return 1;
+            }
         }
 
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
@@ -172,7 +197,14 @@ final class Builder
         if ($this->loadedLibNs !== []) {
             $flags[] = '-I' . Paths::root() . '/lib';
         }
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources, $sourceFlags);
+        // 激活包根加入头文件搜索路径：包内 #include 相对包根引用（RFC §11.4）；
+        // 包 .c 源经 collectDirectives 解析为绝对路径，.o 缓存按库源语义（Cc）。
+        foreach (array_keys($this->loadedPkgRoots) as $pkgRoot) {
+            $flags[] = '-I' . $pkgRoot;
+        }
+        // 库源语义根：安装根 lib/ + 激活包根（包 .c 源按声明旗标编译，.o 缓存键归一，RFC §11.4）
+        $libRoots = array_merge([Paths::root() . '/lib'], array_keys($this->loadedPkgRoots));
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources, $sourceFlags, $libRoots);
         if ($exe === null) {
             return 1;
         }
@@ -398,6 +430,117 @@ final class Builder
         return true;
     }
 
+    /**
+     * 项目包解析（RFC §11.1）：从入口目录向上找 tphp.json；找到清单则：
+     * 锁缺失/不一致/vendor 缺目录 → 编译错误 + 修复命令；engines 校验（§7
+     * 三处落地之编译期）。无清单项目零变化。返回激活包根列表
+     * （vendor/<vendor>/<name> 绝对路径，按锁序）。
+     */
+    private function loadProjectPackages(string $startDir, array &$pkgRoots): bool
+    {
+        $dir = rtrim(str_replace('\\', '/', $startDir), '/');
+        $manifestPath = null;
+        while (true) {
+            if (is_file($dir . '/tphp.json')) {
+                $manifestPath = $dir . '/tphp.json';
+                break;
+            }
+            $parent = dirname($dir);
+            if ($parent === $dir) {
+                break;
+            }
+            $dir = $parent;
+        }
+        if ($manifestPath === null) {
+            return true; // 无清单：零变化（RFC §11.6 兼容）
+        }
+        $manifest = null;
+        $err = null;
+        if (!Manifest::load($manifestPath, $manifest, $err)) {
+            fwrite(STDERR, "TinyPHP: {$err}\n");
+            return false;
+        }
+        if ($manifest->require === []) {
+            return true; // 清单存在但无依赖：无包可加载
+        }
+        $projectRoot = $manifest->dir();
+        $lockRes = Lockfile::load($projectRoot, $lock, $err);
+        if ($lockRes === null) {
+            fwrite(STDERR, "TinyPHP: dependencies are not installed or tphp.lock is out of date;"
+                . " run 'tphp pkg install'\n");
+            return false;
+        }
+        if ($lockRes === false) {
+            fwrite(STDERR, "TinyPHP: {$err}\n");
+            return false;
+        }
+        if (($msg = $lock->checkConsistent($manifest)) !== null) {
+            fwrite(STDERR, "TinyPHP: {$msg}\n  run 'tphp pkg install'\n");
+            return false;
+        }
+        if (($msg = $lock->checkEngines(TPHP_VERSION)) !== null) {
+            fwrite(STDERR, "TinyPHP: {$msg}\n");
+            return false;
+        }
+        foreach (array_keys($lock->packages) as $name) {
+            $pkgRoot = $projectRoot . '/vendor/' . $name;
+            if (!is_dir($pkgRoot) || !is_file($pkgRoot . '/tphp.json')) {
+                fwrite(STDERR, "TinyPHP: dependency package directory missing: vendor/{$name}"
+                    . " - run 'tphp pkg install'\n");
+                return false;
+            }
+            $pkgRoots[] = $pkgRoot;
+        }
+        return true;
+    }
+
+    /**
+     * 包命名空间冲突检测（RFC §11.3）：包根间、包根 vs 安装库（保留名）、
+     * 包根 vs 用户公共根——段级前缀重叠即错误（跨根提供者必须唯一）。
+     * lib ↔ 用户目录的冲突保持 detectLibNsConflict 原语义（精确同名）。
+     */
+    private function detectPkgNsConflicts(array $files, string $libRoot, array $pkgRoots): bool
+    {
+        if ($pkgRoots === []) {
+            return true;
+        }
+        $libNs = Installer::scanNsDirs($libRoot);
+        $userRoot = $this->commonRootDir($files);
+        $userNs = Installer::scanNsDirs($userRoot);
+        $checked = []; // 已检查过的包根 → ns 集合
+        foreach ($pkgRoots as $pkgRoot) {
+            $pkgName = basename(dirname($pkgRoot)) . '/' . basename($pkgRoot);
+            $pkgNs = Installer::scanNsDirs($pkgRoot);
+            if ($pkgNs === []) {
+                $checked[$pkgRoot] = $pkgNs;
+                continue;
+            }
+            $hit = Installer::prefixOverlap(array_keys($pkgNs), array_keys($libNs));
+            if ($hit !== null) {
+                fwrite(STDERR, "TinyPHP: namespace conflict: package {$pkgName} provides namespace '{$hit}'"
+                    . " which collides with the install library (lib/{$hit}) - rename the package namespace\n");
+                return false;
+            }
+            $hit = Installer::prefixOverlap(array_keys($pkgNs), array_keys($userNs));
+            if ($hit !== null) {
+                fwrite(STDERR, "TinyPHP: namespace conflict: package {$pkgName} provides namespace '{$hit}'"
+                    . " which collides with the project files - rename the package or your directory\n");
+                return false;
+            }
+            foreach ($checked as $otherRoot => $otherNs) {
+                $otherName = basename(dirname($otherRoot)) . '/' . basename($otherRoot);
+                $hit = Installer::prefixOverlap(array_keys($pkgNs), array_keys($otherNs));
+                if ($hit !== null) {
+                    fwrite(STDERR, "TinyPHP: namespace conflict: namespace '{$hit}' is provided by both"
+                        . " {$pkgName} and {$otherName} (cross-root providers must be unique)\n");
+                    return false;
+                }
+            }
+            $checked[$pkgRoot] = $pkgNs;
+        }
+        return true;
+    }
+
     /** 用户输入的公共根目录（单文件 = 其所在目录；多文件 = 路径公共前缀）。 */
     private function commonRootDir(array $files): string
     {
@@ -428,19 +571,23 @@ final class Builder
 
     /**
      * 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
-     * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在 <安装根>/lib/ 下找目录
+     * 收集已解析文件的 use 全限定名，按 ns 前缀逐段在查找根下找目录
      * （并入其全部顶层 .tp），同前缀的根级单文件 lib/<ns>.tp（无 namespace 的
      * 声明面，如 lib/Json.tp）一并载入；新文件的 use 继续入队——迭代至不动点。
      * 库携带的 C 源/头由库 .tp 的 #flag/#include 显式声明，此处不做隐式收集。
      * 非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
+     * 查找根：安装库 lib/ 优先，其后各项目包根（RFC §11.2）。
      *
      * @param list<\Tphp\Ast\File> $files 就地追加库文件（进入后续校验/检查/生成）
-     * @return list<\Tphp\Ast\File> 追加的库文件（ns 映射校验用）
+     * @param list<string> $pkgRoots 项目包根（vendor/<vendor>/<name> 绝对路径，RFC §11.2）
+     * @return array{0: list<\Tphp\Ast\File>, 1: array<string, list<\Tphp\Ast\File>>}
+     *         [安装库文件, 包根 → 包文件]（各自根校验 ns 映射）
      */
-    private function loadInstallLibs(array &$files, string $libRoot, Parser $parser): array
+    private function loadInstallLibs(array &$files, string $libRoot, Parser $parser, array $pkgRoots = []): array
     {
-        if (!is_dir($libRoot)) {
-            return [];
+        $libRootOk = is_dir($libRoot);
+        if (!$libRootOk && $pkgRoots === []) {
+            return [[], []];
         }
         $queue = [];
         foreach ($files as $f) {
@@ -448,11 +595,13 @@ final class Builder
                 $queue[] = $fq;
             }
         }
-        $loaded = [];      // 已加载的 ns 目录（相对 lib/ 的路径，Mylib/Sub 形态）
+        $loaded = [];      // 已加载的 ns 目录（根路径 + 相对路径，多根不互撞）
         $loadedFiles = []; // 已加载的 .tp 文件（目录内顶层文件与根级单文件 lib/<ns>.tp 共用去重）
         $libFiles = [];
-        // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）
-        $loadTp = function (string $libPath) use (&$queue, &$libFiles, &$files, &$loadedFiles, $parser): bool {
+        $pkgFiles = [];    // 包根 → 载入文件（各自根校验 ns 映射）
+        // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）。
+        // $pkgBase = null 表示安装库根 lib/；否则为包根路径（文件按根归组）。
+        $loadTp = function (string $libPath, ?string $pkgBase) use (&$queue, &$libFiles, &$pkgFiles, &$files, &$loadedFiles, $parser): bool {
             // 去重按 realpath 归一：Windows 大小写不敏感，use 尾段（函数名）与库文件名
             // 同名时（use function Sleep\sleep → lib/Sleep/sleep.tp）字面路径不同而实为同一文件
             $key = realpath($libPath) ?: $libPath;
@@ -466,7 +615,11 @@ final class Builder
                 return false;
             }
             $libFile = $parser->parseFile(str_replace('\\', '/', $libPath), $src);
-            $libFiles[] = $libFile;
+            if ($pkgBase === null) {
+                $libFiles[] = $libFile;
+            } else {
+                $pkgFiles[$pkgBase][] = $libFile;
+            }
             $files[] = $libFile;
             foreach ($libFile->useFq as $next) {
                 $queue[] = $next;
@@ -476,23 +629,35 @@ final class Builder
         // 根级全局标准库（规范 10 章查找顺序 #4）：lib/*.tp 中无 C payload（#flag/#pkgconfig）
         // 的根级文件恒加载——全局函数免 use 直接可用；携带 payload 的根级文件
         // （如 lib/Json.tp）仍由 use 触发（payload 只随激活参与编译链接）。
-        foreach (glob($libRoot . '/*.tp') ?: [] as $rootPath) {
-            $probe = $parser->parseFile(str_replace('\\', '/', $rootPath), (string)file_get_contents($rootPath));
-            $hasPayload = false;
-            foreach ($probe->directives as $d) {
-                if ($d->kind === 'flag' || $d->kind === 'pkgconfig') {
-                    $hasPayload = true;
-                    break;
+        // 包根无恒加载语义（包根顶层不放 .tp，RFC §11.2）。
+        if ($libRootOk) {
+            foreach (glob($libRoot . '/*.tp') ?: [] as $rootPath) {
+                $probe = $parser->parseFile(str_replace('\\', '/', $rootPath), (string)file_get_contents($rootPath));
+                $hasPayload = false;
+                foreach ($probe->directives as $d) {
+                    if ($d->kind === 'flag' || $d->kind === 'pkgconfig') {
+                        $hasPayload = true;
+                        break;
+                    }
                 }
+                if ($hasPayload) {
+                    continue; // use 触发路径再载（loadTp 按 realpath 去重）
+                }
+                if (!$loadTp(str_replace('\\', '/', $rootPath), null)) {
+                    return [$libFiles, $pkgFiles];
+                }
+                // 恒加载库记入激活表：其 #include 需要 -I lib 解析（安装根动态，静态文本写不了）
+                $this->loadedLibNs[basename($rootPath, '.tp')] = true;
             }
-            if ($hasPayload) {
-                continue; // use 触发路径再载（loadTp 按 realpath 去重）
-            }
-            if (!$loadTp(str_replace('\\', '/', $rootPath))) {
-                return $libFiles;
-            }
-            // 恒加载库记入激活表：其 #include 需要 -I lib 解析（安装根动态，静态文本写不了）
-            $this->loadedLibNs[basename($rootPath, '.tp')] = true;
+        }
+        // 查找根：安装库 lib/ 优先，其后各项目包根（RFC §11.2）——
+        // 预检保证跨根命名空间无重叠，use 前缀在首个命中根解析完成。
+        $roots = [];
+        if ($libRootOk) {
+            $roots[] = [$libRoot, null];
+        }
+        foreach ($pkgRoots as $pr) {
+            $roots[] = [$pr, $pr];
         }
         while ($queue !== []) {
             $fq = array_shift($queue);
@@ -501,31 +666,41 @@ final class Builder
             foreach (explode('\\', $fq) as $seg) {
                 $prefix[] = $seg;
                 $nsPath = implode('/', $prefix);
-                $dir = $libRoot . '/' . $nsPath;
-                $rootFile = $libRoot . '/' . $nsPath . '.tp';
-                $dirHit = is_dir($dir);
-                $fileHit = is_file($rootFile);
-                if (!$dirHit && !$fileHit) {
-                    continue;
-                }
-                $this->loadedLibNs[$nsPath] = true;
-                if ($dirHit && !isset($loaded[$nsPath])) {
-                    $loaded[$nsPath] = true;
-                    // C 源/头不再隐式收集：由库 .tp 用 #flag "path.c" / #include 显式声明
-                    // （相对路径按声明文件所在目录解析，安装根动态也无需静态写绝对路径）
-                    foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
-                        if (!$loadTp(str_replace('\\', '/', $libPath))) {
-                            return $libFiles;
+                foreach ($roots as [$baseRoot, $pkgBase]) {
+                    $dir = $baseRoot . '/' . $nsPath;
+                    $rootFile = $baseRoot . '/' . $nsPath . '.tp';
+                    // 目录命中 = 存在且有顶层 .tp：只有子目录的目录不是提供者
+                    //（如 extra 包的 Acme/ 只容纳子段），继续查下一根（RFC §11.2）
+                    $dirHit = is_dir($dir) && glob($dir . '/*.tp') !== [] && glob($dir . '/*.tp') !== false;
+                    $fileHit = is_file($rootFile);
+                    if (!$dirHit && !$fileHit) {
+                        continue;
+                    }
+                    $this->loadedLibNs[$nsPath] = true;
+                    if ($dirHit && !isset($loaded[$baseRoot . '/' . $nsPath])) {
+                        $loaded[$baseRoot . '/' . $nsPath] = true;
+                        // C 源/头不再隐式收集：由库 .tp 用 #flag "path.c" / #include 显式声明
+                        // （相对路径按声明文件所在目录解析，安装根动态也无需静态写绝对路径）
+                        foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
+                            if (!$loadTp(str_replace('\\', '/', $libPath), $pkgBase)) {
+                                return [$libFiles, $pkgFiles];
+                            }
                         }
                     }
-                }
-                // 根级单文件库（lib/<ns>.tp，无 namespace 的声明面，如 lib/Json.tp）
-                if ($fileHit && !$loadTp($rootFile)) {
-                    return $libFiles;
+                    // 根级单文件库（lib/<ns>.tp，无 namespace 的声明面，如 lib/Json.tp；
+                    // 包根下同名单文件同样命中载入，ns 映射由包根校验）
+                    if ($fileHit && !$loadTp($rootFile, $pkgBase)) {
+                        return [$libFiles, $pkgFiles];
+                    }
+                    // 该前缀在此根命中即完成（包根激活记入 -I 列表）
+                    if ($pkgBase !== null) {
+                        $this->loadedPkgRoots[$pkgBase] = true;
+                    }
+                    break;
                 }
             }
         }
-        return $libFiles;
+        return [$libFiles, $pkgFiles];
     }
 
     /**
