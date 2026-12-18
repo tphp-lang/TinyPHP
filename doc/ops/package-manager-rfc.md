@@ -1,7 +1,7 @@
 # RFC：TinyPHP 包管理工具（`tphp pkg`）设计稿
 
-> 状态：**草案（待评审，尚未实现）**  
-> 日期：2026-12-17  
+> 状态：**草案（待评审，尚未实现；2026-12-18 修订补全缺口，决策项见 §19）**  
+> 日期：2026-12-17（2026-12-18 修订：补全缺口；同日二次修订——`scripts` 钩子定为“.tp 脚本载体 + 默认关闭 opt-in”方案，见 §13.2）  
 > 范围：项目级依赖管理、清单与锁文件、静态注册表协议、安装/缓存、编译器对项目包的加载集成。  
 > 关联：[compiler.md](compiler.md)（安装库自动加载/多文件/`#flag` 对象缓存）、
 > [release.md](release.md)（发布包布局）、[grammar 10 章](../grammar/10.命名空间namespace.md)
@@ -51,12 +51,20 @@
 
 - 运行期动态加载/热插拔（与 AOT 模型冲突）；
 - 多版本共存或同一包名的命名空间别名（TPHP 命名空间是全局的；单版本是硬约束）；
-- 预编译二进制分发包（第三方 C payload 一律按源码随包、本地编译；平台/编译器
-  适配交给包内 `#if windows/linux/tcc/...` 与 `#flag` 条件，沿用规范 18 章）；
+- 预编译二进制分发包（第三方 payload 一律按源码随包、本地编译：C 源走 `#flag`
+  收集（§11.4），C++ 走声明式构建（§11.5）；平台/编译器适配交给
+  `#if windows/linux/tcc/...` 与 `#flag` 条件，沿用规范 18 章）；
 - 包管理系统级依赖（`libmysqlclient`、`pkg-config` 等仍由包内 `#pkgconfig` / 用户
   环境负责；manifest 不解析系统包）；
-- 安装期/卸载期脚本（`postinstall` 等）——**有意不做**，见 §12；
+- 命令式生命周期钩子（`scripts.install` 等）**默认不执行**——安装期零代码执行
+  仍是默认行为；仅当用户显式 opt-in（`--scripts` / 配置）后才按 §13.2 受限执行
+  （v1.1 交付；载体为 `.tp` 脚本，非 shell 命令）；构建类需求优先走声明式构建
+  （§11.5，编译期按需）；
 - 私有仓库认证、包签名与发布审核（留接口，见 §8、§16）；
+- `build`/`run` 自动联网安装缺失依赖——依赖缺失只报错并提示显式
+  `tphp pkg install`（§11.1），编译路径保持离线、零副作用；
+- dist-tag（`alpha`/`beta`/`next` 等发布标签，npm 式）——预发布版本 v1 只能显式
+  约束选中，标签机制留 v2（§18）；
 - `path` 依赖、workspace、`require-dev`（列入后续扩展，见 §16）。
 
 ## 3. 总体方案
@@ -168,6 +176,7 @@ JSON（PHP 内置 `json`，不引入新扩展依赖），UTF-8 无 BOM，LF。�
   "version": "0.1.0",
   "description": "An example TinyPHP project",
   "license": "MIT",
+  "engines": { "tphp": "^0.4.0" },
   "require": {
     "acme/http": "^1.2.0",
     "acme/json-extra": ">=0.3.0 <0.5.0"
@@ -184,6 +193,8 @@ JSON（PHP 内置 `json`，不引入新扩展依赖），UTF-8 无 BOM，LF。�
 | `version` | 是 | SemVer `MAJOR.MINOR.PATCH`（可带 `-pre`/`+build`），`pkg init` 默认 `0.1.0` |
 | `description` / `license` / `homepage` / `keywords` | 否 | 元数据，仅用于打包/索引展示 |
 | `require` | 否 | 依赖表 `包名 → 约束串`，缺省 `{}`；键按包名校验，约束见 §6 |
+| `engines` | 否 | 最低编译器版本要求 `{ "tphp": "<约束串>" }`，约束语法同 §6.2。TPHP 语言与检查器行为随版本演进，包可能依赖新特性——当前 `TPHP_VERSION` 不满足时，求解/安装/编译三处均硬错误（对照 Cargo `rust-version` / Composer `php` / npm `engines`）。缺省 = 无要求 |
+| `build` | 否 | 声明式构建要求（v1.1 落地，设计见 §11.5：`cxx` 源列表 / `include` / `cxxflags` / `archive`，现支持 C++）；v1 工具遇到非空 `build` → 报错提示升级 tphp（不静默忽略导致链接期困惑） |
 | `files` | 否（v1.1，§13） | 打包包含清单（相对包根的 glob 数组）；缺省 = 包根全部普通文件（§13 排除表）；v1.1 加入以支持精细白名单，`tphp pack` 与校验按此过滤 |
 
 - 清单只声明**直接依赖**；传递依赖由解析结果写入锁文件。
@@ -228,8 +239,9 @@ comparator := "*"
 
 - **单版本约束**：同一包名全局只会选择一个版本（命名空间排他），所有依赖者声明的
   约束必须同时被该版本满足；不满足即解析失败，不做“多版本并存”。
-- 候选集合：注册表元数据中该包所有版本，满足约束、未被 yank（锁文件已固定的
-  yanked 版本在 `install --frozen` 时允许并警告）。
+- 候选集合：注册表元数据中该包所有版本，满足约束、未被 yank、满足当前编译器的
+  `engines` 要求（锁文件已固定的 yanked 版本在 `install --frozen` 时允许并警告；
+  `engines` 校验的三处落地语义见 §7）。
 - 目标：确定性回溯求解：
   1. 优先选择满足约束的**最高** SemVer 版本（预发布按 §6.1 排除）；
   2. 把该版本 `require` 的约束加入集合，继续求解；
@@ -270,11 +282,13 @@ error: cannot resolve dependencies
       "registry": "https://pkg.example.tinyphp.invalid/v1",
       "url": "https://pkg.example.tinyphp.invalid/v1/archives/acme/http/1.2.3.zip",
       "sha256": "9b1...c7",
+      "engines": { "tphp": "^0.4.0" },
       "require": {
         "acme/core": "^0.4.0"
       }
     }
-  }
+  },
+  "tphp": "0.3.3"
 }
 ```
 
@@ -290,7 +304,15 @@ error: cannot resolve dependencies
   - `registry` / `url`：解析来源与归档下载地址（`url` 允许相对 `registry` 解析后记录
     绝对形式，保证以后换 registry 仍能按锁复现）；
   - `sha256`：归档文件 SHA-256 小写十六进制，下载/缓存命中后必须校验；
-  - `require`：该版本声明的直接依赖约束（用于离线解析与冲突说明）。
+  - `require`：该版本声明的直接依赖约束（用于离线解析与冲突说明）；
+  - `engines`：该版本的最低编译器版本要求（可选，与清单/元数据一致）；
+  - `build`（可选，v1.1）：该版本构建声明的副本（§11.5）——编译期按锁校验声明
+    与包内清单一致，防止 vendor 被手改后构建行为漂移；
+- `tphp`（顶层，可选）：生成该锁的工具版本，仅诊断用，不参与校验；
+- **`engines` 校验三处落地**：求解器筛候选（§6.3）→ 安装落地前（§10.2）→ 编译期
+  读锁校验（§11.1）。任一不满足当前 `TPHP_VERSION` 即 `[engines]` 错误并提示升级
+  编译器或调整约束；`--frozen` 也不例外——锁可复现的前提是工具链也可复现，
+  不静默放行让编译在错误版本上雪崩出成堆语法错。
 - **一致性规则**：
   - `install --frozen`：锁必须存在；根清单的 `require` 每一项都被锁中对应版本满足；
     锁中每个包的 `require` 也被锁中版本满足；否则报错并提示 `tphp pkg install`。
@@ -334,8 +356,10 @@ CDN、内部 HTTP 文件服务）都能当 registry；客户端只做 GET。v1 �
       "size": 12345,
       "url": "v1/archives/acme/http/1.2.3.zip",
       "namespaces": ["Acme\\Http"],
+      "engines": { "tphp": "^0.4.0" },
       "require": { "acme/core": "^0.4.0" },
-      "yanked": false
+      "yanked": false,
+      "deprecated": null
     }
   }
 }
@@ -344,9 +368,14 @@ CDN、内部 HTTP 文件服务）都能当 registry；客户端只做 GET。v1 �
 - `url` 可以是相对 registry 根的路径，也可以绝对 `https://` URL（如 CDN）；客户端
   都要求校验 `sha256`，URL 只是传输位置。
 - 版本元数据在发布后**不可变**（同一版本号不得换内容/sha）；撤包用 `yanked: true`
-  （已有锁仍可安装并提示，新解析不再选它）。
+  （已有锁仍可安装并提示，新解析不再选它）；弃用用可选 `deprecated` 字段
+  （字符串说明，缺省/null = 未弃用）：求解照常选中，`add`/`install` 输出警告并
+  透传说明，生命周期语义见 §13.1。
 - `namespaces` 由打包工具从包目录结构扫描生成（见 §4.3/§13），是安装前冲突预检
   与 `info` 展示的依据；安装解压后再按实际目录扫描复核，不一致视为归档/索引损坏。
+- `engines` 为可选字段（缺省 = 无编译器版本要求），语义与校验时点见 §5/§7；
+- `build`（可选，v1.1）：包构建要求的镜像（§11.5），供 `install` 工具链预检与
+  `info` 展示；求解器不使用该字段；
 - 顶层/字段类型严格校验，未知 `schema` 或缺少必需字段报错；响应体大小设上限
   （例如单 JSON ≤ 2 MiB；归档大小另受下载/解压上限约束）。
 
@@ -380,20 +409,19 @@ CDN、内部 HTTP 文件服务）都能当 registry；客户端只做 GET。v1 �
 
 | 命令 | 作用 |
 | ---- | ---- |
-| `tphp pkg init [--name vendor/name] [--version x.y.z]` | 在当前目录创建 `tphp.json`（最小清单），不覆盖已有文件；打印下一步提示 |
-| `tphp pkg add <name>[@constraint]...` | 添加直接依赖到清单（缺省约束规则见下）；解析、写锁、安装 |
+| `tphp pkg init [--name vendor/name] [--version x.y.z]` | 在当前目录创建 `tphp.json`（最小清单），不覆盖已有文件；打印下一步提示。无 `--name` 时非交互默认 `local/<目录名>`（`local/` vendor 段约定保留给未发布/本地项目），并提示发布前改名 |
+| `tphp pkg add <name>[@constraint]...` | 添加直接依赖到清单（缺省约束规则见下）；解析、写锁、安装。解析默认联网取元数据（缓存过期即刷新）；`--offline` 只允许缓存内已锁定的版本（否则报错）。解析成功后立即做命名空间冲突预检（§10.2 步骤 3 同款），把冲突拦在改清单时而非安装时 |
 | `tphp pkg remove <name>...` | 从清单移除依赖；重新解析/修剪锁与 `vendor/` |
-| `tphp pkg install [--frozen] [--offline]` | 按清单/锁安装（校验并解压到 `vendor/`）；`--frozen` 锁必须与清单一致且不写锁 |
+| `tphp pkg install [--frozen] [--offline]` | 按清单/锁安装（校验并解压到 `vendor/`）；`--frozen` 锁必须与清单一致且不写锁；命中的包若 `deprecated` 输出弃用警告并透传说明（§13.1） |
 | `tphp pkg update [name...]` | 按清单约束重新选择最新可用版本并更新锁/安装；指定包名只升级指定包及其所需传递依赖 |
-| `tphp pkg list [--tree]` | 列出直接/全部依赖及版本（`--tree` 展示依赖树） |
+| `tphp pkg list [--tree] [--json]` | 列出直接/全部依赖及版本（`--tree` 展示依赖树；`--json` 输出机器可读结果，供脚本/CI 消费） |
 | `tphp pkg cache clean` / `tphp pkg cache dir` | 查看/清理用户级包缓存（v1 可先提供 `cache clean`） |
 
 **`add` 的约束写法**：`tphp pkg add acme/http`（省略约束）时，解析 registry 最新稳定
 版本，写入清单 `"^<该版本>"`（即保留兼容主版本范围）；`acme/http@^1.2.0` 原样写入；
 `acme/http@1.2.3` 精确写入。`add` 若解析失败不改动清单/锁。
 
-后续可选（不阻塞 v1）：`search <query>`、`info <name>`（读 index/元数据）、`pack`
-（生成 zip+sha256，v1.1 先做以便测试/本地发布）、`outdated`。
+后续可选（不阻塞 v1）：`validate`（清单/锁/`vendor/` 一致性校验，不联网不安装，供 CI lint——建议提前到 v1.1 与 `pack` 同批）、`why <name>`（打印锁内引用链，解释包为何存在）、`outdated`（对照元数据列可升级项）、`search <query>`、`info <name>`（读 index/元数据）、`pack`（生成 zip+sha256，v1.1 先做以便测试/本地发布）。
 
 ### 9.3 选项与配置优先级
 
@@ -405,6 +433,7 @@ CDN、内部 HTTP 文件服务）都能当 registry；客户端只做 GET。v1 �
 | `--offline` / `TPHP_PKG_OFFLINE=1` | 不发起网络请求；只使用锁文件 + 本地缓存归档；`update` 需元数据缓存命中否则报错（v1 可限定 offline 仅支持已锁定的 install/restore） |
 | `--cache-dir <dir>` / `TPHP_PKG_CACHE` | 缓存目录覆盖（见 §10） |
 | `--verbose` | 输出请求 URL/缓存命中等诊断信息（stderr） |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 网络请求尊重标准代理环境变量（fetch 层实现，micro 打包形态同样生效）；`NO_PROXY` 按 host 匹配豁免；`file://` 与缓存操作不受影响 |
 
 用户配置 `~/.tinyphp/pkg.json`（可选）：`{ "registry": "...", "cache": "..." }`；
 未知字段警告/忽略都可以，但需文档化；项目 `tphp.json` 不能覆盖 registry。
@@ -441,21 +470,31 @@ pkg-cache/
 2. 读取 `tphp.lock`（若存在）；`--frozen` 时做 §7 一致性校验；否则若缺失/不满足
    清单约束则解析（联网取元数据）并生成新锁候选；
 3. 得到安装计划（包名 → 版本/URL/sha256，按包名排序）：预检命名空间冲突
-   （包间 + 与标准库保留命名空间，见 §11.3）；
+   （包间 + 与标准库保留命名空间，见 §11.3）；`add`/`update` 解析成功后复用同一
+   预检（§9.2）；同时按锁/元数据 `engines` 校验当前编译器版本（§7）；带 `build`
+   声明的包做工具链探测（§11.5），缺失输出警告（不阻断安装——编译期按需才硬错）；
 4. 对每个归档：
    - 查缓存 `archives/<sha>.zip`；缺失且非 offline → 下载（限制大小/超时/重定向），
-     校验 sha256；不匹配则删除临时文件并报完整性错误；
-   - 解压到 `vendor/.tphp-tmp-<pid>-<name>/`：逐条目安全检查（§12.2）、大小/数量
-     上限、参数化校验包根 `tphp.json` 的 name/version 与计划一致、扫描
-     namespace 目录并与元数据 `namespaces` 复核；
+     校验 sha256；不匹配则删除临时文件并报完整性错误（若响应带 `Content-Length`
+     还须与元数据 `size` 对账，不一致按损坏处理）；
+   - 解压到 `vendor/.tphp-tmp-<pid>-<name>/`：**归档根即包根**（`tphp.json` 必须位于
+     zip 顶层，缺失或套了额外顶层目录均报错，见 §13）；逐条目安全检查（§12.2）、
+     拒绝可执行/库二进制扩展名（§12.1）、大小/数量上限、参数化校验包根
+     `tphp.json` 的 name/version 与计划一致、扫描 namespace 目录并与元数据
+     `namespaces` 复核；
    - 校验通过后替换 `vendor/<name>/`（先移除旧目录，再 rename；同文件系统内
      原子性最好-effort，失败可由重跑修复）；
 5. 清理不再出现在锁中的旧包目录（`vendor/` 归工具独占；只处理形如
    `vendor/<vendor>/<name>` 且含 `tphp.json` 的目录，未知文件给警告或保留，具体在
    实现时二选一并写入文档）；
-6. 若本次解析产生了新锁 → 原子写 `tphp.lock`（临时文件 + rename）。
+6. 若本次解析产生了新锁 → 原子写 `tphp.lock`（临时文件 + rename）；
+7. **钩子执行（默认跳过）**：包声明 `scripts.install` 且用户 opt-in（§13.2）时，
+   对每个该类包在落位后**编译并运行钩子脚本**（AOT 临时产物、cwd=包根；脚本
+   非零退出/超时 → 回滚该包目录并整体失败）；未 opt-in，或 `--frozen` 未显式
+   `--scripts`，则跳过并输出提示。
 
-- 安装阶段**不执行任何包内代码**（只解压、校验、重命名）。
+- 安装阶段**默认不执行任何包内代码**（只解压、校验、重命名）；唯一例外是包
+  声明 `scripts` 且用户显式 opt-in 的钩子（§13.2）。
 - 安装幂等：相同锁/缓存重跑不做网络请求、不改文件内容（mtime 可不保证不变）。
 - 并发保护：实现时可用 `vendor/.tphp.lock`（独占创建/文件锁）避免两个 `pkg`
   同时写同一项目；至少锁文件/清单都走“临时文件 + rename”，避免半写。
@@ -467,6 +506,8 @@ pkg-cache/
 - 入口文件确定后，向上查找 `tphp.json`（§4.1）；有则读取 `tphp.lock`。
 - 若清单有非空 `require` 而锁缺失/不满足/包目录缺失 → 编译错误并给出修复命令：
   `dependencies are not installed or tphp.lock is out of date; run 'tphp pkg install'`。
+- 锁中各包 `engines` 与当前 `TPHP_VERSION` 比对（§7），不满足 → 编译错误
+  `[engines]` 类，提示升级编译器或调整依赖版本（编译入口拦截，不报成堆语法错）。
 - 锁条目对应的 `vendor/<name>/` 不存在或其中的 `tphp.json` 的 name/version 与锁不符
   → 编译错误（不自动安装、不联网）。
 - 无 `tphp.json`：完全沿用现有逻辑（安装根 `lib/`），保证存量项目与测试零变化。
@@ -523,6 +564,15 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
     不包含绝对安装路径（项目位置迁移仍命中缓存）；
   - 安装根 `runtime/` 与安装根 `lib/` 的 include 仍由公共旗标提供，包根 include
     由激活的包根列表提供（传给 `Cc` 的公共/源旗标）。
+- **包源 `.o` 缓存的存放位置（待评审）**：`.o` 缓存现走“源旁边”，但 `vendor/` 是
+  工具独占的派生目录——§10.2 步骤 4/5 的重装与清理会整树替换 `vendor/<name>/`，
+  源旁边缓存随重装失效，跨项目亦不复用。两个方案：
+  - **A（v1 推荐）**：沿用“源旁边”，缓存随重装失效——实现零新增机制，与安装根
+    `lib` 一致；包 C payload 通常很小，重装后首编代价可接受；`pack`/install 的
+    排除规则必须加 `*.o`（§13），避免缓存产物混入归档或被校验拒绝；
+  - **B（v1.1 评估）**：包源 `.o` 写用户缓存 `pkg-cache/objects/<归一化键>.o`——
+    `vendor/` 保持纯源码、跨项目复用，代价是缓存目录管理与键迁移；
+  v1 取 A，B 留作后续优化（§18）。
 - **运行时路径常量不变**：`TPHP_USE` 仍指入口文件所在目录、`TPHP_LIB`/`TPHP_ROOT`
   仍指编译器安装根；包的 C 头由编译期 `-I` 解决，不引入“运行期包目录”概念
   （产物仍是独立可执行文件）。包若要在运行期读自己的静态资源，属于未来要讨论的
@@ -531,7 +581,85 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 - 编译器生成 C 的 `#line` 路径包含 `vendor/...` 相对/绝对路径不影响运行期；
   构建输出/C 源码位置规则不变。
 
-### 11.5 兼容性检查
+### 11.5 包构建：多语言 payload（C++ 等，v1.1 交付）
+
+包的 payload 不限于 C：作者可随包携带 C++ 源码，由包声明**构建要求**，编译期
+按需构建为中间产物（`.o`/`.a`），TinyPHP 侧经既有 `#flag` 通道链接（规范 18 章：
+`#flag "libs/foo.a"` 引号内非 `.c` 路径直接透传链接，`#flag -L... -l...` 同样
+可用）——**语言侧零扩展**，新增的只是包管理器侧的“构建编排”。
+
+**触发时机（与 §13.2 的分工）**：
+
+- **安装期默认零执行**：`pkg install` 只探测工具链并输出警告/满足度
+  （§10.2 步骤 3），不执行包内任何构建命令；包声明 `scripts` 且用户 opt-in 时
+  例外，见 §13.2；
+- **编译期按需构建**：与 `.c` payload 同模型——包被 `use` 激活且存在构建声明时，
+  在编译流程中执行受限构建（未激活不构建、不占产物体积）；用户运行
+  `tphp build/run` 即主动信任该包源码，信任级别与编译 `.c` 相同（§12.1）。
+
+**声明格式（清单/元数据/锁三处镜像）**：
+
+```json
+{
+  "build": {
+    "cxx": ["src/imgproc.cpp", "src/filter.cpp"],
+    "include": ["include"],
+    "cxxflags": ["-O2", "-std=c++17", "-static-libstdc++", "-static-libgcc"],
+    "archive": "build/libimgproc.a"
+  }
+}
+```
+
+- `cxx`：相对包根的 C++ 源列表（`.cpp/.cc/.cxx/.c++`）；
+- `include`：附加头目录（相对包根，转 `-I`）；
+- `cxxflags`：编译选项，固定数组按字面透传（不做 shell 展开、不支持反引号/
+  命令替换——与规范 18 章 `#flag` 的同一安全立场）；
+- `archive`（可选）：产物归档路径（相对包根，必须落在 `.tphp-build/` 下）——
+  给定则 `ar rcs` 归档为静态库；缺省逐源出 `.o`；
+- 未知字段报错；源/目录路径禁止 `..`、绝对路径、逃逸包根。
+
+包内 `.tp` 侧的引用就是规范 18 章既有写法，例如：
+
+```php
+// vendor/acme/imgproc/Acme/Imgproc/c.tp
+namespace Acme\Imgproc;
+#flag "build/libimgproc.a"   // 声明式构建产物：引号非 .c 路径 → 透传链接
+#flag windows -static-libgcc // 平台限定示例（规范 18 章条件旗标）
+```
+
+**工具链选择与探测**（v1 限定 gcc/clang 系，含 MinGW g++；MSVC 留 §18）：
+
+- 优先级：`CXX` 环境变量 → PATH 上 `c++` → `g++` → `clang++`；探测执行
+  `<cxx> --version`；
+- 交叉编译要求宿主具备目标三元组工具链（如 `CXX=aarch64-linux-gnu-g++`），
+  未配置则编译期显式报错——环境能力边界，与 cross 测试对无后端 TCC 的 SKIP
+  哲学一致；
+- `install` 只探测+警告（§10.2 步骤 3）；编译激活时缺失 → 硬错误，提示安装
+  工具链或改用纯 C 替代包。
+
+**构建执行与缓存**：
+
+- 逐源编译 `<cxx> <cxxflags> -I<include...> -c <src> -o <obj>`；缓存键沿用
+  §11.4 规则并加入 cxx 旗标（包名@版本 + 相对源路径 + 目标 os/arch/compiler +
+  旗标，不含绝对路径）；缓存位置与包源 `.o` 同决策（§11.4 方案 A/B）；
+- 产物全部落在包内派生目录 `vendor/<pkg>/.tphp-build/`——git/`pack`/install
+  校验均排除（§13.3）；重装包 = 整树替换 = 构建缓存随之失效（与方案 A 同理由，
+  可接受）；
+- 新鲜度判定沿用 `Cc` 既有 `.o` 缓存机制（mtime/内容 + 旗标签名）；C++ 头依赖
+  实现时取简（include 扫描或保守全量失效，实现期定案）。
+
+**C++ 运行时链接注意**：g++/clang++ 产物默认动态依赖 `libstdc++/libgcc`，与
+“产物单文件、运行期零依赖”定位冲突——约定 `cxxflags` 携带
+`-static-libstdc++ -static-libgcc`（包作者侧保证，如上方示例），或包内
+`#flag -lstdc++` 显式声明动态依赖并在包文档标注。主链接器兼容性（tcc 直链
+C++ 归档的符号/初始化支持）是已知风险点，实现期在 tcc/gcc/clang 三链接器
+实测后回填本节结论。
+
+**与脚本的本质区别**：只执行固定模板命令（编译/归档），参数全部来自声明数组，
+不做 shell 拼接、不执行任意命令、产物只写 `.tphp-build/`——这是 §13.2 继续
+拒绝命令式钩子的同时，能够接纳构建需求的原因。
+
+### 11.6 兼容性检查
 
 - `Pref::tpFilesRecursive` 已经跳过 `vendor/`、`build/`、隐藏目录：`tphp build .`
   不会把 `vendor/` 下 `.tp` 当显式输入，包只经 `use` 激活，避免重复编译。
@@ -543,10 +671,14 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 
 ### 12.1 信任边界
 
-- **安装期零代码执行**：`pkg` 不运行包内任何脚本、不执行 `composer` 式钩子；只做
+- **安装期默认零代码执行**：`pkg` 默认不运行包内任何脚本、不执行钩子；只做
   HTTP 读取、SHA-256 校验、zip 解压、文件重命名。压缩包内容只会在之后用户运行
   `tphp build` 编译时被读取（`.tp` 源码进入编译器，`.c` 通过 `#flag` 由 C 编译器
-  编译——这属于用户主动信任依赖源码，与标准库/自写代码同级）。
+  编译，C++ 由声明式构建以固定模板编译（§11.5）——均属用户主动编译时的信任，
+  与标准库/自写代码同级；构建是声明式受限模板，不是任意命令执行）。唯一例外：
+  包声明 `scripts` 且用户显式 opt-in 时，安装后按 §13.2 编译并运行 `.tp` 钩子
+  脚本（默认关闭 + 明示 + 锁哈希审计 + CI 硬关；`.tp` 脚本不是沙箱，opt-in
+  即视为信任本机执行）。
 - **完整性**：锁文件固定 SHA-256；下载/缓存命中都校验，哈希不符立即失败且不覆盖
   `vendor/` 现有可用内容（预检/解压暂存后再替换）。索引元数据本身未签名，首次
   解析信任所配置的 registry；锁文件是后续构建的信任锚（提交锁 = 审核升级的
@@ -554,11 +686,17 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 - **传输**：默认 HTTPS（校验证书，不关闭验证）；禁止 HTTPS→HTTP 降级重定向；
   重定向次数上限（如 5）；本地 `file://`/loopback HTTP 仅用于本地/测试；下载
   流式写入临时文件并限制最大大小（如归档 ≤ 64 MiB、解压总大小 ≤ 512 MiB、
-  条目数 ≤ 10000，超限报错；数值可配置但要写入文档）。
+  条目数 ≤ 10000，超限报错；数值可配置但要写入文档）；网络超时/重试内置固定
+  默认值（连接 10 s、请求总超时 120 s、幂等 GET 重试 2 次指数退避），v1 不暴露
+  配置项，超限按网络错误分类报错（§14）；代理尊重标准环境变量（§9.3）。
 - **zip 解析安全**：
   - 拒绝绝对路径、`..`、盘符、NUL、控制字符；入口路径按 `/` 归一并在 Windows
     上检查大小写折叠后的重名冲突（避免不同平台解出不同文件集）；
   - 拒绝符号链接/硬链接/设备/特殊文件/加密条目（如有）；
+  - 拒绝可执行/库二进制扩展名条目（`.exe/.dll/.so/.dylib/.a/.lib/.o/.obj/.com/.sys/.bin`
+    等，大小写不敏感）——与 §2.2“不做预编译二进制分发”对齐：payload 一律随包
+    源码、编译期本地构建/编译（C 见 §11.4，C++ 见 §11.5），构建产物只在本地
+    生成、随 `pack` 排除（§13.3），永不回灌归档；黑名单集合与未来豁免另行 RFC；
   - 只允许常规文件与目录；包根最终 `tphp.json` name/version 必须与计划一致；
   - 解压目标在 `vendor/.tphp-tmp-*` 下，校验全部通过后才替换目标目录。
 - **安装后的校验**：编译时按锁检查必填包目录存在与 `tphp.json` 一致；可选做
@@ -571,12 +709,183 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 - `tphp.lock` 的变更应作为代码审查重点（版本、URL、sha256、新增包）；
 - yanked 仅阻止新解析，不追溯删除已锁定版本（保证可复现构建）。
 
-## 13. 打包与发布（后续阶段，架构预留给 v1.1）
+## 13. 包生命周期与发布（发布侧架构预留给 v1.1）
+
+### 13.1 包生命周期
+
+包状态分 registry 侧与项目侧两条线：`tphp pkg` 只推动项目侧；registry 侧状态由
+发布流程（v1.1 `pack` + 维护者入库，v2 `publish`）与元数据字段表达。
+
+**registry 侧（单个包版本的状态，流转单向不可逆）**：
+
+| 状态 | 载体 | 语义 |
+| ---- | ---- | ---- |
+| published | `packages/<name>.json` 版本条目 | 可被求解选中；元数据发布后不可变（§8.2） |
+| yanked | `"yanked": true` | 撤回（“别再用”）：新求解不再选中；锁内已固定版本仍可 `install --frozen`（警告），不追溯删除（§12.2） |
+| deprecated | `"deprecated": "<说明>"` | 弃用（“有更好替代，仍可用”）：求解照常选中，`add`/`install` 输出警告并透传说明文案 |
+
+- 流转仅 `published → yanked` 与 `published → deprecated`，均不可逆（撤回解除 =
+  发新版本），避免同一版本号状态反复；v1 无 draft/草稿态——发布动作即“维护者
+  把归档放入 §8 布局并更新元数据”，落入即可见，草稿属 v2 `publish` 流程。
+
+**项目侧（依赖在项目里的生命周期阶段）**：
+
+```
+declared   清单 require 声明             （init/add/remove 维护）
+  → resolved    求解完成、写锁           （add/update 触发；冲突/engines 在此拦）
+    → installed   解压校验入 vendor/     （install 触发；冲突预检/sha/engines 在此拦）
+      → activated   编译期 use 命中包根   （C payload 随项目编译，§11.2/§11.4）
+        → removed     remove 修剪锁与 vendor/
+```
+
+- 阶段不是元数据，是流水线：前两段由 `pkg` 工具驱动，`activated` 由编译器驱动
+  （按需加载——未 `use` 的包只占磁盘不进产物）；
+- 任意点失败保持前序状态不变（清单/锁/vendor 各自原子落盘，§10.2/§14），
+  生命周期可随时重入：`vendor/` 删除 = installed 缺失态（锁在时 `install` 原样
+  重建）；锁过时 = 重解析；`removed` 后要恢复就重新 `add`，或回滚清单+锁后
+  `install --frozen`；
+- 升级即 `resolved → installed` 重走（同包名单版本，目录整树替换，§4.2/§10.2）；
+  无“卸载残留”态——`vendor/` 归 `pkg` 工具独占，清理由 §10.2 步骤 5 兜底。
+
+### 13.2 生命周期钩子（scripts）：.tp 脚本、默认关闭、显式 opt-in（v1.1 交付）
+
+npm 式钩子（`scripts.install` 等）是**命令式**能力：安装后执行包作者声明的脚本。
+TinyPHP 接纳它，但载体不是 shell 命令字符串，而是 **`.tp` 脚本**（Cargo `build.rs`
+同款模式：构建脚本用宿主语言写，编译后执行）——用 TPHP 管理 TPHP 的构建，
+跨平台一致、可缓存、审计对象是源文件而非可能混淆拼接的命令行。定位仍是
+**逃生舱**：声明式构建（§11.5）是构建类需求的标准路径，`scripts` 覆盖声明式
+表达不了的场景（cmake/meson 配置型构建、特殊工具链调用、多步混合流程、需要
+逻辑分支的生成流程）。与 npm 的关键差异：**默认关闭**——安装期零代码执行是
+默认行为（§12.1），执行权由用户显式 opt-in 授予，“装了就跑”的供应链攻击面
+被默认挡住。
+
+**字段格式**（清单/元数据/锁三处镜像，同 `build`）：JSON **对象**，事件名 →
+**`.tp` 脚本路径**（包根相对路径，必须 `.tp` 结尾）：
+
+```json
+{
+  "scripts": {
+    "install": "scripts/install.tp"
+  }
+}
+```
+
+> 语法注记：`scripts` 是对象不是数组——`["install": "..."]` 形式非法；值不是
+> `.tp` 结尾同样报 `[manifest]` 错（v1.1 不收 shell 命令字符串形态，理由见本节
+> 末尾与 §17）。
+
+**事件集（v1.1 只有两个，不做自定义事件名）**：
+
+| 事件 | 触发点 | 失败处理 |
+| ---- | ---- | ---- |
+| `install` | 该包解压校验通过、落位 `vendor/<name>/` 之后（§10.2 步骤 7） | 脚本非零退出/超时 → 整次 install 失败，该包目录回滚移除 |
+| `remove` | 该包目录删除之前 | 失败仅警告不阻断（目录本就要删） |
+
+不提供 `pre-install`：目录尚未就位，没有安全且有价值的执行点。
+
+**执行模型**：
+
+1. **编译脚本**：用宿主 `tphp` 把 `vendor/<name>/scripts/install.tp` AOT 编译为
+   临时可执行文件再运行（TinyPHP 无解释器，TCC 编译毫秒级）；编译产物按
+   “脚本源 sha256 + 编译器版本 + 目标”缓存，重装命中不重编；
+2. **脚本是独立编译单元**：可 `use` 标准库与**本包** namespace 目录（包根加入
+   库根——脚本可直接调用包内 `.tp` 代码做代码生成/文件变换）；**不可 use 其他
+   包**（安装无拓扑序，避免鸡生蛋）；脚本文件放包根 `scripts/` 目录——工具
+   约定目录（与 `build/` 同类），不参与命名空间映射与包库扫描，随 `pack`
+   保留分发；
+3. **运行脚本**：cwd = 包根，环境变量注入 `TPHP_PKG_NAME` / `TPHP_PKG_VERSION` /
+   `TPHP_PKG_ROOT` / `TPHP_TARGET_OS`（脚本内做平台分支）；退出码非 0 即失败；
+   超时 120 s；stdout/stderr 实时透传（带包名前缀）；
+4. **接口约定（v1.1）**：输入 = 环境变量 + cwd；输出 = 文件系统副作用
+   （产物约定落包内 `build/`）+ 退出码。脚本构建的库由包内 `.tp` 以静态
+   `#flag "build/libx.a"` 引用（§11.4 既有通道）。stdout 指令协议
+   （`tphp:flag=...` 动态回传编译旗标）留 v2（§18）。
+
+**前置依赖（实施前必须落地）**：脚本要能调用 `g++`/`cmake` 等外部工具，标准库
+需提供**进程执行 API**——当前 `lib/Os` 只有内部 C 桥接（`C_system`/`C_popen`，
+`os.tp` 自用），无公开函数；v1.1 前需封装 `Os\Process`（run/退出码/stdout\nstderr 捕获/超时，`!ProcessResult` 失败编码风格，与 `!T` + `or{}` 一致）。
+桥接已验证可行（os.tp 内部在用），工作量可控；计入 §16 阶段 3.1。
+
+**示例**（对应一行式 C++ 构建；API 名以标准库实际交付为准）：
+
+```php
+// scripts/install.tp —— 独立编译单元，安装后由 tphp pkg 编译并执行（cwd = 包根）
+function main(): void
+{
+    $cxx = Env\get("CXX") or { "g++" }; // 宿主可覆盖工具链
+    Process\run($cxx + " -c -O2 -fPIC src/codec.cpp -o build/codec.o")
+        or { panic("g++ 失败: " + ERR) };
+    Process\run("ar rcs build/libcodec.a build/codec.o")
+        or { panic("ar 失败: " + ERR) };
+    println("libcodec.a 构建完成");
+}
+```
+
+脚本内可写条件分支（按 `TPHP_TARGET_OS` 换参数）、调本包代码生成源文件后再
+编译——这些正是 shell 字符串表达不了/表达得很丑的部分。
+
+**安全模型（默认关闭 + 四层防护）**：
+
+1. **默认关闭**：未 opt-in 时不编译、不执行任何钩子脚本，输出
+   `pkg: <name> declares scripts; re-run with --scripts to execute`；
+2. **执行前明示**：opt-in 后逐包打印脚本路径与源内容摘要，交互终端 y/N 确认
+   （`--yes` 跳过；按“包名@版本 + 脚本源哈希”记忆，脚本变更重新询问）；
+3. **锁哈希审计**：锁内记录该包 `scripts` 脚本源 sha256（§7），锁 diff 审查即见
+   钩子及其变更；
+4. **CI 硬关**：`--frozen` 且未显式 `--scripts` 时跳过钩子并警告——CI 的确定性
+   由锁 + 纯解压结果保证（§15.4）。
+
+诚实边界：**`.tp` 脚本不是沙箱**——图灵完备 + 进程执行能力 = 可产生任意副作用，
+opt-in 语义与执行 shell 命令同级信任；改进点在于审计对象统一为源文件、跨平台
+歧义消失、生态自洽。网络/文件系统隔离留 v2 评估（§19）。
+
+**产物形态与“单文件零依赖”的边界（重要）**：
+
+- **静态库（推荐）**：编译 + `ar rcs build/libx.a ...`，TPHP 侧
+  `#flag "build/libx.a"` 链接——产物仍是单文件零运行期依赖，与 §11.5 声明式
+  产物同性质；
+- **动态库（慎用）**：`-shared` 产出的是**动态库**（`.so`/`.dll`）——
+  **`.a` 是静态库约定，`-shared -o XXX.a` 得到的是名为 .a 的动态库**，链接能过
+  但运行期加载失败且极易误判。链接动态库的产物**运行期必须携带该
+  `.so`/`.dll`**（TinyPHP 无运行期 dlopen 加载机制，动态分发路线不采用，§17），
+  破坏“单文件零依赖”定位——选择此形态的包必须在文档显著声明，工具不额外拦截。
+
+上例（脚本内 `Process\run("g++ -shared -fPIC -O2 src/xxx.cpp -o build/libxxx.so")`）
+产出动态库：TPHP 侧 `#flag -Lbuild -lxxx` 链接后，**分发产物必须随行
+`libxxx.so` 并保证运行期可找到**（rpath/同目录，平台相关）。若目标是静态库，
+脚本内改用编译 + `ar` 两步或声明式 `build`（§11.5，推荐）。
+
+**以下场景仍不需要 scripts，优先声明式/编译期机制**：
+
+| 钩子的典型用途 | TinyPHP 替代 |
+| ---- | ---- |
+| 编译 C/C++ payload（node-gyp 式 build） | C 源走 `#flag "impl.c"`（§11.4）；C++ 走声明式 `build`（§11.5） |
+| 平台/编译器适配 | 包内 `#if windows/linux/tcc/...` 条件旗标（规范 18 章） |
+| 生成代码 / 生成绑定 | 包作者**本地预生成并随包分发**——源码即事实，安装期不生成 |
+| 环境探测 / 写配置文件 | 差异用 `#flag` 编译期条件表达；不做安装期副作用 |
+
+**未采用：shell 命令字符串形态**（`"install": "g++ ..."`，npm 式）——三的理由：
+①跨平台分裂（POSIX `sh` 与 Windows `cmd` 语法/路径/环境变量差异，包作者要维护
+两套）；②审计面差（可混淆、可拼接的命令行，不如源文件可读）；③非生态自洽
+（`.tp` 脚本内一行 `Process\run(...)` 即可执行任意命令，是 shell 形态的严格
+超集，还多出条件逻辑与本包代码复用）。若 v2 评估后仍要加，需与 `.tp` 形态并存
+且值类型可区分（如 `"sh": "..."` 子对象），不再引入裸字符串歧义。
+
+**v1.1 不做**：任意自定义事件、钩子链（钩子触发钩子）、脚本间依赖（脚本只能
+use 标准库 + 本包）、网络/文件系统隔离（opt-in 即视为信任本机执行；隔离执行
+留 v2 评估）。
+
+### 13.3 打包与发布（`pack` v1.1；发布流程 v1 不做）
 
 - `tphp pkg pack [-o dist/<name>-<version>.zip]`：
+  - **归档根即包根**：`tphp.json` 位于 zip 顶层，命名空间目录（`Acme/...`）紧随其下；
+    install 侧按此校验（§10.2），套壳目录视为无效归档；
   - 校验包清单与命名空间目录规则（§4.3）；
   - 打包内容：`tphp.json` + 包根下的全部普通文件（排除 `vendor/`、`build/`、
-    `.git/` 及隐藏文件、`tphp.lock`、`dist/`；若要精细白名单后续加 `files` 字段）；
+    `.git/` 及隐藏文件、`tphp.lock`、`dist/`、`.tphp-build/` 与 `*.o/.a` 等构建
+    产物、`.tphp-tmp-*`；若要精细白名单后续加 `files` 字段）；
+  - 拒绝可执行/库二进制扩展名（§12.1 同款黑名单）；超限预检（归档 ≤ 64 MiB、
+    条目数 ≤ 10000）在打包时就报，不等 install 才失败；
   - 固定 zip 条目排序、固定时间戳（1980-01-01）与权限位，保证同源码产生同归档
     字节（便于内容寻址）；
   - 输出 SHA-256 与大小，可复制到本地 file registry 或交给 registry 维护者发布；
@@ -587,6 +896,10 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 ## 14. 错误与诊断约定
 
 - 错误信息前缀统一 `tphp pkg: error: `；警告 `tphp pkg: warning: `；
+- 错误消息带稳定类别词，格式 `tphp pkg: error: [类别] ...`——v1 类别固定为
+  `manifest` / `resolver` / `lock` / `integrity` / `network` / `extract` / `conflict` /
+  `engines` / `fs` / `usage`，供 CI 与脚本按类别匹配（类别清单随实现扩充需同步
+  本文档）；
 - 解析/清单错误指出文件与 JSON 字段（如 `tphp.json: require.acme/http: invalid version constraint "..."`）；
 - 冲突错误必须带来源：命名空间冲突列出两个根与包名；锁不一致列出哪个约束不满足；
   完整性错误给出期望/实际 SHA-256 与缓存路径；
@@ -620,8 +933,27 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
    输入文件同名 — 均在安装预检或编译期显式失败；
 6. 归档安全/哈希篡改用例失败且不修改现有 `vendor/`；
 7. `--offline` 仅用缓存；无缓存报错；
-8. 兼容用例：无 `tphp.json` 的既有项目行为不变；现有 `tests/run.php`
-   （180）、`tests/cross.php`（5）、`tests/dot.php`（7）保持全绿。
+8. `engines` 用例：包要求 `tphp ^0.4.0` 而当前编译器较低 → `add`/`install` 与
+   编译期均报 `[engines]` 错误并提示升级；元数据缺 `engines` 时无影响；
+9. `deprecated` 用例：元数据带弃用说明 → `add`/`install` 输出警告并透传文案、
+   求解照常选中（§13.1）；缺省时无影响；
+10. 二进制禁令用例：归档含 `.exe`/`.a` 条目 → 安装失败且不落 `vendor/`；
+   `pack` 同样拒绝（§12.1/§13）；
+11. 归档套壳用例：`tphp.json` 不在 zip 顶层（多了一层目录）→ 安装报无效归档；
+12. `pkg validate`（若 v1.1 交付）：清单/锁一致通过；锁缺包/约束不满足/
+   `vendor` 不一致分别报对应类别错误；
+13. 兼容用例：无 `tphp.json` 的既有项目行为不变；现有 `tests/run.php`
+   （180）、`tests/cross.php`（5）、`tests/dot.php`（7）保持全绿；
+14. 包构建用例（v1.1；宿主无 C++ 工具链则整组 SKIP，参照 embedded 轨道哲学）：
+   带 `build.cxx` 的包 → 编译期构建出 `.a` 并经 `#flag` 链接运行成功、二次编译
+   缓存命中；无工具链时 install 警告、激活后编译显式报错；`CXX` 指定交叉 g++
+   走交叉构建；`cxxflags` 注入反引号/命令替换被拒；产物落在 `.tphp-build/` 且
+   `pack` 不包含；
+15. scripts 钩子用例（v1.1）：默认关闭——带 `scripts` 的包安装不编译不执行且
+   输出提示；`--scripts` 脚本编译执行成功（二次安装编译缓存命中）；脚本非零
+   退出 → 包目录回滚、整体退出码非 0；超时杀进程；脚本 `use` 本包代码可运行；
+   `--frozen` 不带 `--scripts` 时跳过并警告；锁记录脚本源哈希、脚本变更后重新
+   确认；`scripts` 写成数组形式 / 值非 `.tp` 结尾 → `[manifest]` 校验错。
 
 ### 15.3 CI
 
@@ -629,14 +961,34 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 - 可选手工冒烟：真实 HTTPS 静态 registry + 公开包，验证 TLS/重定向/缓存；
 - Windows/Linux 至少各跑一遍解压路径与文件名规则（反斜杠/大小写/长路径）。
 
+### 15.4 用户项目 CI 集成（指引；面向使用 `tphp pkg` 的下游项目）
+
+用户项目的典型流水线（伪码，各 CI 同构）：
+
+```yaml
+- run: tphp pkg validate            # v1.1；或用 install --frozen 自带一致性校验
+- run: tphp pkg install --frozen    # 按锁重建 vendor/，不联网改锁
+- run: tphp build src/main.tp
+```
+
+- 缓存加速：把 `TPHP_PKG_CACHE` 指向受 CI 缓存管理的目录（缓存键含锁文件哈希）；
+  离线/受控环境用 `--offline` 强制只走锁 + 缓存；
+- **锁文件 diff 应作为 PR 审查项**（版本、URL、sha256、新增包），CI 可对
+  `tphp.lock` 变更输出提醒；
+- `vendor/` 不入库（`.gitignore`），每次 CI 从锁重建——锁文件的可复现性被真实
+  演练，而不是只停留在纸面；
+- 清单有 `require` 但未安装时，`tphp build` 直接报错并提示 `tphp pkg install`
+  （§11.1），CI 不会在半安装状态下产出产物。
+
 ## 16. 分阶段实施计划
 
 | 阶段 | 内容 | 验收/DoD |
 | ---- | ---- | ---- |
 | 0 | RFC 评审定稿（本文件）补齐未决问题（§18） | 决策点全部拍板 |
 | 1 | 编译器项目根/lock 读取 + 泛化库搜索根 + 冲突检测 + `-I`/对象缓存集成 | 无 `tphp.json` 零回归；手工 fixture `use` 能编译 |
-| 2 | `src/Pkg`: Manifest/Lockfile/SemVer/Resolver/Registry(file)/Cache/Installer + `init/add/remove/install/update/list` | §15 单元/端到端测试通过；180+ 回归全绿 |
-| 3 | HTTPS registry 客户端 + 缓存/离线 + 默认配置文档；`pkg pack` | 本地 file + HTTPS fixture 通过；`pack` 可产可复现 zip |
+| 2 | `src/Pkg`: Manifest/Lockfile/SemVer/Resolver/Registry(file)/Cache/Installer + `init/add/remove/install/update/list` | §15 单元/端到端测试通过；180+ 回归全绿；`compiler.md` 与 README 补 `pkg` 章节 |
+| 3 | HTTPS registry 客户端 + 缓存/离线 + 默认配置文档；`pkg pack`；`pkg validate` | 本地 file + HTTPS fixture 通过；`pack` 可产可复现 zip；新增 `doc/ops/packages.md` 用户指南（清单/锁/CI 集成/FAQ），本 RFC 状态转“已实现（v1）” |
+| 3.1（v1.1） | **前置：`Os\Process` 进程执行 API 落地**；声明式包构建（§11.5）+ `.tp` 钩子（§13.2）：`build`/`scripts` 三处镜像（清单/元数据/锁）+ 工具链探测/预检 + 编译期受限构建与缓存 + 脚本 AOT 编译执行与缓存（默认关/明示/锁哈希/CI 硬关） | §15.2 包构建与 scripts 用例通过（无 C++ 工具链自动 SKIP）；带 C++ payload 的示例包经 `#flag "x.a"` 链接运行成功；默认安装零执行回归 |
 | 4（后续） | `search/info/outdated`、registry 发布流程、签名、私有认证、`path` 依赖、`require-dev` | 另行 RFC |
 
 （v1 交付范围 = 阶段 1–3；`pack` 可按需要提前到阶段 2 以便构造 fixture。）
@@ -652,6 +1004,7 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 | 允许同一包多版本共存（命名空间别名） | TPHP 命名空间是全局的；需改语言类型/符号解析与生成，超出包管理器范围 |
 | 每包独立库根 + `use` 多根查找（本方案） | 改动集中在编译器库根泛化；包内目录规则与标准库一致，迁移/学习成本最低 |
 | 只提供下载脚本、交给用户手动放置 | 无版本/锁/校验/冲突管理，等于没有包管理 |
+| `scripts` 钩子用 shell 命令字符串（npm 式） | 跨平台 shell 分裂（POSIX/`cmd`）、审计面差（可混淆命令行）；`.tp` 脚本内 `Process\run(...)` 是其严格超集且生态自洽（§13.2） |
 
 ## 18. 开放问题与风险
 
@@ -664,7 +1017,9 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
    保证 phar 可用）；需在 micro 实测。无 zip/phar 时明确报错，不静默降级。
 4. **vendor 完整性校验粒度**：v1 编译时只校验包目录存在 + `tphp.json` name/version；
    是否需要在 lock 中记录文件清单哈希、编译前校验（防 vendor 被工程外修改）？
-   —— 可作 v1.1，锁体积与编译耗时需权衡。
+   候选方案：(a) 逐文件 SHA-256 清单（最强，锁体积大）；(b) 包根整树哈希（中等，
+   任一文件变更即失效、定位差）；(c) 每包文件数 + 总字节数启发式（轻量，能挡
+   误删/截断，挡不住等大小篡改）——可作 v1.1，锁体积与编译耗时权衡。
 5. **路径/大小写/长路径**：Windows 大小写不敏感、长路径前缀；需在实现阶段统一
    `normPath`、解压重名检测并测试。
 6. **`path` 依赖 / workspace**：本地开发时如何指向未发布包；v1 可用本地 `file://`
@@ -678,6 +1033,24 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
    自然换键；旧缓存清理策略与 `cache clean` 需文档化。
 10. **锁文件合并冲突**：锁是可读 JSON 但手工解决冲突易错；提供 `pkg install`
     重生成锁的指引即可（v1 不提供专用 merge driver）。
+11. **dist-tag**：`alpha`/`beta`/`next` 等发布标签（npm dist-tag 式）——v1 预发布
+    版本只能显式约束选中；标签需要 registry 协议扩展（tag → 版本映射文档），
+    留 v2。
+12. **包元数据的平台/系统库声明**：可选 `platforms` 展示字段（仅 info 展示，
+    不参与求解）；C payload 平台适配仍由包内 `#if windows/linux/tcc/...` 条件承担
+    （规范 18 章），但交叉编译到 musl 静态 ELF 等无系统库目标时，依赖系统库的包
+    根本不可用——是否在元数据层声明“需要系统库”（§8 的延伸）待 v2 一并考虑。
+13. **命令式构建与其他语言 payload**：`build` v1.1 只覆盖声明式 C++；cmake/meson
+    配置型项目、Rust/Go 等语言 payload 走 `scripts` 逃生舱（§13.2，opt-in）——
+    专用驱动（如 cargo 元数据集成）是否值得逐语言做，看 scripts 实战反馈再定；
+14. **MSVC 与交叉工具链矩阵**：Windows MSVC（cl.exe 参数体系不同）与各目标
+    三元组交叉 g++ 的探测/矩阵是 C++ 构建的主要长尾成本；v1.1 只做 gcc/clang 系，
+    tcc 直链 C++ 归档的兼容性实测结论回填 §11.5。
+15. **scripts stdout 指令协议**：v1.1 脚本产物只走文件系统（包内 `build/` +
+    静态 `#flag`）；脚本动态回传编译旗标/头文件搜索路径的 stdout 指令协议
+    （`tphp:flag=...` / `tphp:include=...`，Cargo 指令同款思路）留 v2；
+16. **钩子脚本能否 use 其他包**：v1.1 禁止（安装无拓扑序、避免鸡生蛋）；若未来
+    引入，需拓扑序安装 + 循环检测，且脚本依赖失败语义复杂化，是否值得待观察。
 
 ## 19. 待评审决策清单
 
@@ -690,6 +1063,23 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 - [ ] 默认 registry 地址与 `~/.tinyphp/pkg.json` 配置格式由谁定/何时填？
 - [ ] 是否需要在 v1 就提供 `tphp pkg pack`（便于内部/测试构造包）？
 - [ ] `vendor/` 中未知文件/手工放置内容的清理策略选哪种（保留 + 警告 vs 全删）？
+- [ ] `engines` 最低编译器版本字段 + 求解/安装/编译三处硬校验是否接受？（§5/§7）
+- [ ] 包源 `.o` 缓存位置 v1 取方案 A（源旁边、重装失效）还是直接上方案 B（用户
+  缓存）？（§11.4）
+- [ ] 归档二进制扩展名黑名单（§12.1）是否接受？集合是否需增减？
+- [ ] 错误类别前缀 `[manifest]` 等稳定词（§14）是否接受（影响 CI 脚本匹配约定）？
+- [ ] `pkg validate` 是否随 `pack` 提前进 v1.1？（§9.2）
+- [ ] 归档根即包根（`tphp.json` 必须在 zip 顶层，§10.2/§13）是否接受？
+- [ ] 包生命周期划分（§13.1：registry 侧 published→yanked/deprecated 单向流转 +
+  项目侧 declared→resolved→installed→activated→removed）是否接受？
+- [x] **已决策（2026-12-18）**：命令式钩子 `scripts` 引入 v1.1——载体为 **`.tp`
+  脚本**（Cargo build.rs 同款，shell 字符串形态不采用，§13.2/§17），默认关闭、
+  显式 opt-in、锁哈希审计、CI 硬关；前置依赖 `Os\Process` API（§16 阶段 3.1）。
+  声明式构建（§11.5）仍是构建类需求的标准路径。随之的 `deprecated` 字段
+  （求解不排除、安装警告）仍待评审；
+- [ ] 声明式包构建（§11.5：`build.cxx` 声明、编译期按需、固定模板执行、产物
+  落 `.tphp-build/`）v1.1 交付是否接受？“安装期零执行、编译期构建”的时机
+  选择是否接受（备选：install 时构建，代价是装了就编 + 破坏零执行红线）？
 
 ---
 
@@ -702,7 +1092,22 @@ Root { path, kind: install | package, label: "lib" | "package acme/http@1.2.3" }
 | `Pref` 目录扫描跳过 `vendor/`、`build/`、隐藏目录 | 直接利用：`tphp build .` 不会把 vendor 当输入 |
 | 安装库优先/命名冲突早失败 | 扩展为跨根唯一提供者；冲突显式报错并带来源 |
 | 库 C payload：`#flag` 相对声明文件、`#include` 经 `-I` 根 | 包根加入 `-I`；`.o` 缓存将包源归入库源语义、键归一化 |
-| 运行期零依赖、单文件产物 | 包只参与编译期；产物不依赖 vendor 目录 |
+| `#flag "x.a"` 引号非 .c 路径直接透传链接（规范 18 章既有） | C++ 声明式构建产物（§11.5）直接复用该通道链接，语言侧零扩展 |
+| 运行期零依赖、单文件产物 | 包只参与编译期；产物不依赖 vendor 目录；钩子产物以静态库链接为推荐形态，动态库形态的运行期代价由 §13.2 显式声明 |
 | 发布包运行期不写安装目录 | 包只写项目 `vendor/` 与用户缓存目录，不写 `<安装根>` |
 | PHP 零新扩展假设（json/phar 已有） | 清单/锁用内置 JSON；zip 复用 ZipArchive/PharData 回退，缺能力显式报错 |
 | 测试 `leaks=0`、180 用例、cross/dot | 无 manifest 项目零变化；包加载不引入运行期分配语义变化 |
+| `TPHP_VERSION` 单一事实来源（`main.php`） | `engines` 校验直接比对当前编译器版本，不引入第二个版本事实 |
+
+内容由AI生成
+
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: b3cb9184-0481-42c4-a715-76c915b1ca32:714e07c2-0b1e-418d-89ee-cc2f5f40bb3d
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: b3cb9184-0481-42c4-a715-76c915b1ca32:714e07c2-0b1e-418d-89ee-cc2f5f40bb3d
+  ReservedCode2: ""
+---
