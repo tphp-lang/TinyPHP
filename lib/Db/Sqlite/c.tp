@@ -22,6 +22,15 @@ namespace Db\Sqlite;
 }
 #flag linux -lm -lpthread -ldl;
 #flag darwin -lm;
+#if darwin {
+    #if tcc {
+        // darwin 随包 tcc 的 arm64 后端对 __int128 支持不完整（__uint128_t
+        // 转换报错，实测 sqlite3Multiply128）——关掉 128 位内建路径走可移植
+        // 拆乘回退（sqlite 官方旋钮，Windows tcc 同款形态）；darwin 用户改用
+        // gcc/clang 编译时不受此限，保留内建性能
+        #flag -DSQLITE_DISABLE_INTRINSIC;
+    }
+}
 
 // ---- 槽表与助手（sqlite_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
 extern fn C_tphp_db_sqlite_slot_set(i64 $id, ?C_sqlite3 $handle): int;
