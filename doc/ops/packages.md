@@ -1,0 +1,97 @@
+# 包管理用户指南（tphp pkg）
+
+> 项目级依赖管理的使用说明（v1）。设计文档：[package-manager-rfc.md](package-manager-rfc.md)
+> （清单/锁/求解/安全模型/生命周期）；编译器集成：[compiler.md](compiler.md)「项目包」节。
+
+## 快速开始
+
+```sh
+tphp pkg init                              # 当前目录创建 tphp.json（无 --name 时默认 local/<目录名>）
+tphp pkg add acme/math                     # 添加依赖（file:// registry），解析 + 写锁 + 安装
+tphp run main.tp                           # use Acme\add; —— 编译器自动加载 vendor/ 下的包
+```
+
+`--registry <url>` 指定 registry（也支持 `TPHP_REGISTRY` 环境变量或
+`~/.tinyphp/pkg.json` 的 `{"registry": "<url>"}`）；本地目录可直接传路径。
+
+## 项目的三个文件
+
+| 文件 | 角色 | 入库 |
+| ---- | ---- | ---- |
+| `tphp.json` | 清单：包名/版本/`require` 依赖声明 | ✅ 提交 |
+| `tphp.lock` | 锁：每包精确版本/URL/SHA-256（可复现构建的依据） | ✅ 提交 |
+| `vendor/` | 安装产物（`vendor/<vendor>/<name>/`） | ❌ ignore，CI 从锁重建 |
+
+## 命令速查
+
+| 命令 | 说明 |
+| ---- | ---- |
+| `pkg init [--name vendor/name]` | 创建最小清单；不覆盖已有文件 |
+| `pkg add <name>[@约束]...` | 添加依赖并解析安装；无约束时缺省 `^<主>.<次>`；解析后立即做命名空间冲突预检 |
+| `pkg remove <name>...` | 移除依赖并重解析（引用它的包一并清理孤儿） |
+| `pkg install [--frozen] [--offline]` | 按锁安装；`--frozen` 锁必须与清单一致且不改锁（CI 首选）；`--offline` 只用缓存 |
+| `pkg update [name...]` | 升级到约束内最新版；点名者升、其余保持锁版本 |
+| `pkg list [--tree] [--json]` | 列出已装依赖（树形 / 机器可读） |
+| `pkg pack [--out <path>]` | 把当前包项目打为可复现 zip 到 `dist/`，输出 SHA-256 |
+| `pkg validate` | 清单/锁/vendor 三方一致性校验（不联网，CI lint） |
+
+约束语法（v1 子集）：`^1.2` / `~1.2` / `=1.2.3` / `>=1.2 <2` / `1.x` / `*` /
+`^1.0 || ^2.0`，空格为与、`||` 为或；预发布版本仅被显式含预发布的约束选中。
+
+## 编写一个包
+
+```
+acme-greet/
+  tphp.json                # {"name":"acme/greet","version":"1.0.0"}
+  Acme/Greet/Hello.tp      # namespace Acme\Greet; —— 目录即命名空间（规范 10 章）
+```
+
+```sh
+cd acme-greet
+tphp pkg pack                             # → dist/acme-greet-1.0.0.zip + sha256
+```
+
+- 包根顶层**只放 `tphp.json` 与目录**，不放 `.tp`（编译会拒绝）；
+- C payload 用 `#flag "src/impl.c"` / `#include "src/impl.h"` 随包声明（规范 18 章），
+  编译器激活包后自动收集，`.o` 缓存按库源语义；
+- **禁止随包携带二进制产物**（`.exe/.dll/.so/.a/.o` 等）——`pack`/install 双向拒绝；
+- 发布：把 zip 与其 SHA-256 交给 registry 维护者入库（v2 有 `pkg publish`）。
+
+## registry 形态
+
+- **本地**：`file:///path/to/registry` 或直接路径——布局
+  `packages/<vendor>/<name>.json`（版本元数据：dist 的 shasum/size/url、
+  namespaces、require、engines、yanked）+ 归档任意可达 URL；
+- **HTTP/HTTPS 静态**：同布局，`https://` 为生产形态；`--verbose` 打印请求
+  URL；尊重 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`；重定向 ≤ 3、元数据
+  ≤ 2 MiB、归档 ≤ 64 MiB、幂等 GET 失败自动重试 2 次。
+
+## CI 集成
+
+```sh
+tphp pkg validate            # 一致性 lint（清单/锁/vendor 三方一致）
+tphp pkg install --frozen    # 按锁重建 vendor/，不联网改锁
+tphp build src/main.tp
+```
+
+缓存加速：`TPHP_PKG_CACHE` 指向受 CI 缓存管理的目录（缓存键含锁文件哈希）；
+锁文件 diff 应作为 PR 审查项（版本/URL/sha 变更一目了然）。
+
+## 故障排查
+
+| 现象 | 类别 | 处理 |
+| ---- | ---- | ---- |
+| `[lock] tphp.lock is out of date with tphp.json` | lock | `tphp pkg update` 或按提示操作 |
+| `[resolver]` + 约束来源链 | resolver | 两包约束冲突——调整版本约束（单版本策略不回溯） |
+| `[engines]` | engines | 包要求更高编译器版本——升级 tphp 或调低依赖版本 |
+| `[integrity] sha256 mismatch` | integrity | registry/网络损坏——重试；持续出现查 registry 数据 |
+| `[conflict] namespace ...` | conflict | 同一命名空间目录由两个根同时提供——包设计冲突，二选一 |
+| `[manifest]` / `[usage]` | manifest/usage | 清单字段或命令参数问题 |
+
+错误前缀统一 `tphp pkg: error: [类别] ...`，CI 可按类别匹配（RFC §14）。
+
+## v1 未包含（ roadmap ）
+
+`publish`（直接发布到 registry）、`why`/`outdated`/`search`/`info`、
+`pkg validate` 的深度校验（vendor 文件哈希）、声明式 `build` 构建与
+`scripts` 钩子（v1.1，需 `Os\Process` API 前置）——见 RFC 分阶段计划。

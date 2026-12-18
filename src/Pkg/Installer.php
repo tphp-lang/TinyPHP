@@ -101,15 +101,39 @@ final class Installer
         $expectedSize = is_int($rec['size'] ?? null) ? $rec['size'] : null;
         $zipPath = null;
         $fromCache = false;
+        $tmpFile = null; // 网络 dist 下载落盘的临时文件（解压成功后清理）
         if ($this->cache !== null && $this->cache->has($sha)) {
             $zipPath = $this->cache->archivePath($sha);
             $fromCache = true;
         }
         if ($zipPath === null) {
-            $local = $reg->resolveDistUrl($rec['url']);
+            // dist 获取：本地路径直读；http(s) URL 下载落临时文件（RFC §10.2）
+            $local = $reg->resolveLocalDist($rec['url']);
             if ($local === null) {
-                $err = "[network] dist URL for {$name}@{$rec['version']} is not file:// (HTTPS download is planned stage 3): {$rec['url']}";
-                return null;
+                $raw = $reg->fetchDist($rec['url'], $err);
+                if ($raw === null) {
+                    return null;
+                }
+                if (strlen($raw) > self::MAX_ARCHIVE_BYTES) {
+                    $err = "[integrity] archive exceeds " . self::MAX_ARCHIVE_BYTES . " bytes limit: {$rec['url']}";
+                    return null;
+                }
+                if (hash('sha256', $raw) !== $sha) {
+                    $err = "[integrity] sha256 mismatch for {$name}@{$rec['version']} (download)"
+                        . " (registry says {$sha})";
+                    return null;
+                }
+                if ($expectedSize !== null && strlen($raw) !== $expectedSize) {
+                    $err = "[integrity] size mismatch for {$name}@{$rec['version']}: {$rec['url']}"
+                        . " (expected {$expectedSize} bytes)";
+                    return null;
+                }
+                $tmpFile = sys_get_temp_dir() . '/tphp-pkg-dl-' . getmypid() . '-' . substr($sha, 0, 16) . '.zip';
+                if (file_put_contents($tmpFile, $raw, LOCK_EX) === false) {
+                    $err = "[fs] cannot persist downloaded archive: {$tmpFile}";
+                    return null;
+                }
+                $local = $tmpFile;
             }
             if (!is_file($local)) {
                 $err = "[network] dist file not found: {$local}";
@@ -220,6 +244,9 @@ final class Installer
                 . ($m->version ?? '(none)') . " but plan is {$name}@{$rec['version']}";
             return null;
         }
+        if ($tmpFile !== null) {
+            @unlink($tmpFile);
+        }
         return $tmpDir;
     }
 
@@ -256,7 +283,7 @@ final class Installer
         return true;
     }
 
-    private static function isBinaryEntry(string $rel): bool
+    public static function isBinaryEntry(string $rel): bool
     {
         $ext = strtolower(strrchr($rel, '.') ?: '');
         return in_array($ext, self::BINARY_EXT, true);
@@ -264,7 +291,7 @@ final class Installer
 
     /**
      * 读取 zip 全部条目（ZipArchive 优先，PharData 回退）。
-     * @return list<array{name:string, size:int, isDir:bool, read:callable}>|null
+     * @return list<array{name:string, size:int, isDir:bool, content:?string}>|null
      */
     private static function readZipEntries(string $zipPath, ?string &$err): ?array
     {

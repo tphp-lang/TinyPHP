@@ -142,8 +142,14 @@ final class Manifest
                 if ($term === '' || $term === '*') {
                     continue;
                 }
-                // 去运算子后应可解析为版本或通配
-                $t = preg_replace('/^(>=|<=|!=|^|~|=|>|<)/', '', $term) ?? $term;
+                // 去运算子后应可解析为版本或通配（两段式按 npm 语义由 satisfies 展开）
+                $t = preg_replace('/^(>=|<=|!=|\^|~|=|>|<)/', '', $term) ?? $term;
+                if (preg_match('/^\d+\.\d+$/', $t) === 1) {
+                    continue;
+                }
+                if (preg_match('/^\d+$/', $t) === 1) {
+                    continue;
+                }
                 if (preg_match('/^(\d+)\.(\*|x)(\.(\*|x))?$/', $t, $m) === 1) {
                     continue;
                 }

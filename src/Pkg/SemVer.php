@@ -172,6 +172,26 @@ final class SemVer
         if ($term === '' || $term === '*') {
             return !str_contains($version, '-');
         }
+        // 两段式规范化（npm/Composer 语义）：^a.b ≡ ^a.b.0（caret 只看首个非零段）、
+        // ~a.b ≡ ~a.b.0、范围运算子补 .0 边界、=a.b 精确 a.b.0、裸 a.b ≡ a.b.x 通配
+        if (preg_match('/^(>=|<=|!=|\^|~|=|>|<)?(\d+)\.(\d+)$/', $term, $mm) === 1) {
+            $op = $mm[1] ?? '';
+            if ($op === '') {
+                return self::matchTerm($version, $mm[2] . '.' . $mm[3] . '.x');
+            }
+            if ($op === '=') {
+                return self::matchTerm($version, '=' . $mm[2] . '.' . $mm[3] . '.0');
+            }
+            return self::matchTerm($version, $op . $mm[2] . '.' . $mm[3] . '.0');
+        }
+        // 单段式规范化：>=2 ≡ >=2.0.0、<2 ≡ <2.0.0、~2 ≡ ~2.0.0；裸 2 ≡ 2.x.x
+        if (preg_match('/^(>=|<=|!=|\^|~|=|>|<)?(\d+)$/', $term, $mm) === 1) {
+            $op = $mm[1] ?? '';
+            if ($op === '' || $op === '=') {
+                return self::matchTerm($version, ($op === '=' ? '=' : '') . $mm[2] . '.x.x');
+            }
+            return self::matchTerm($version, $op . $mm[2] . '.0.0');
+        }
         // 通配：1.x / 1.2.x / 1.2.* / 1.*
         if (preg_match('/^(\d+)\.(\d+|\*|x)\.(\d+|\*|x)$/', $term, $m) === 1
             || preg_match('/^(\d+)\.(\*|x)$/', $term, $m) === 1) {

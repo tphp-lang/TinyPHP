@@ -117,7 +117,12 @@ tphp pkg init                          # 创建 tphp.json（当前目录）
 tphp pkg add acme/math@^0.2.0          # 添加依赖（--registry file:///path/to/registry）
 tphp pkg install --frozen              # 按锁重建 vendor/（CI 首选，不改锁）
 tphp pkg list --tree                   # 查看已安装依赖
+tphp pkg pack                          # 打包当前包项目（可复现 zip + sha256）
+tphp pkg validate                      # 清单/锁/vendor 一致性校验（CI lint）
 ```
+
+registry 支持 file:// 本地与 HTTP/HTTPS 静态布局；用户指南见
+[packages.md](packages.md)。
 
 - **清单/锁**：`tphp.json` 声明依赖（`require`）、`tphp.lock` 锁定版本/URL/
   SHA-256（可复现）；包安装到 `vendor/<vendor>/<name>/`，归档根即包根

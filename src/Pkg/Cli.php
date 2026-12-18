@@ -26,6 +26,8 @@ final class Cli
                 'install' => $this->cmdInstall($rest),
                 'update' => $this->cmdUpdate($rest),
                 'list' => $this->cmdList($rest),
+                'pack' => $this->cmdPack($rest),
+                'validate' => $this->cmdValidate($rest),
                 'help', '--help', '-h' => $this->usage(0),
                 default => $this->failUsage($sub === '' ? 'missing sub-command' : "unknown sub-command: {$sub}"),
             };
@@ -47,9 +49,12 @@ Sub-commands:
     install [--frozen] [--offline]                install from lockfile (frozen = lockfile must match manifest, never rewritten)
     update [name...]                              re-resolve to newest satisfying versions (names: keep others pinned)
     list [--tree] [--json]                        list installed packages from the lockfile
+    pack [--out <path>]                           pack the current package project into a reproducible zip (dist/)
+    validate                                      check manifest/lockfile/vendor consistency (no network, CI lint)
 
 Registry: --registry <url> option > TPHP_REGISTRY env > ~/.tinyphp/pkg.json "registry".
-v1 supports local file:// registries only (HTTPS is planned stage 3).
+Local file:// registries and HTTPS/HTTP static registries are supported.
+Options: --verbose prints request URLs and diagnostics (stderr).
 
 TXT;
         return $code;
@@ -120,6 +125,7 @@ TXT;
     private function openRegistry(?string &$err): ?Registry
     {
         $url = $this->opt('--registry');
+        $verbose = ($this->opts['--verbose'] ?? false) === true;
         if ($url === null) {
             $url = getenv('TPHP_REGISTRY');
             if ($url === false || $url === '') {
@@ -135,10 +141,10 @@ TXT;
         }
         if ($url === null || $url === '') {
             $err = '[usage] no registry configured - use --registry <url>, set TPHP_REGISTRY,'
-                . ' or put {"registry": "<url>"} in ~/.tinyphp/pkg.json (file:// supported in v1)';
+                . ' or put {"registry": "<url>"} in ~/.tinyphp/pkg.json';
             return null;
         }
-        return Registry::open($url, $err);
+        return Registry::open($url, $err, $verbose);
     }
 
     /** 从当前目录向上定位项目根（含 tphp.json 的目录）。 */
@@ -292,6 +298,13 @@ TXT;
         $resolved = Resolver::resolve($newRequire, $reg, $this->currentVersion(), $err);
         if ($resolved === null) {
             return $this->error($err);
+        }
+        // 无约束添加的缺省约束（RFC §9.2）：^<major>.<minor>（与解析结果同左非零段）
+        foreach ($newRequire as $dep => $con) {
+            if ($con === '' && isset($resolved[$dep])
+                && preg_match('/^(\d+)\.(\d+)\./', $resolved[$dep]['version'], $vm) === 1) {
+                $newRequire[$dep] = "^{$vm[1]}.{$vm[2]}";
+            }
         }
         // 写清单（require 更新）+ 锁
         $data = $manifest->data;
@@ -586,5 +599,156 @@ TXT;
             $seen[$name] = true;
             $this->printTree($lock, $rec['require'] ?? [], $indent . '  ', $seen);
         }
+    }
+
+    /**
+     * `tphp pkg pack`（RFC §13.3）：把当前包项目打为可复现 zip（dist/）。
+     * 排除构建产物/隐藏文件/临时目录；拒绝二进制扩展名；顶层散 .tp 拒绝。
+     */
+    private function cmdPack(array $args): int
+    {
+        $rest = [];
+        $err = $this->parseArgs($args, ['--out'], ['--quiet'], $rest);
+        if ($err !== null) {
+            return $this->error($err);
+        }
+        $root = $this->findProjectRoot($err);
+        if ($root === null) {
+            return $this->error($err);
+        }
+        $m = null;
+        if (!Manifest::load($root . '/tphp.json', $m, $err)) {
+            return $this->error($err);
+        }
+        if ($m->version === null) {
+            return $this->error("[manifest] pack requires a version in tphp.json (set \"version\": \"x.y.z\")");
+        }
+
+        // 收集文件（排除集见 §13.3：构建产物/依赖/隐藏/临时）
+        $files = [];
+        $total = 0;
+        $exclDirs = ['vendor', 'build', 'dist', '.git', '.tphp-build'];
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::LEAVES_ONLY
+        );
+        foreach ($it as $f) {
+            $path = str_replace('\\', '/', $f->getPathname());
+            $rel = substr($path, strlen($root) + 1);
+            $segs = explode('/', $rel);
+            $skip = false;
+            foreach ($segs as $seg) {
+                if ($seg === 'tphp.lock' || str_starts_with($seg, '.tphp-tmp-')
+                    || ($seg[0] === '.' && $seg !== '.')) {
+                    $skip = true;
+                    break;
+                }
+            }
+            $base = $segs[0];
+            if (!$skip && (in_array($base, $exclDirs, true) || str_starts_with($base, '.tphp-tmp-'))) {
+                $skip = true;
+            }
+            if ($skip || $f->isDir()) {
+                continue;
+            }
+            // 包根顶层不放 .tp（RFC §11.2：顶层无命名空间语义）
+            if (count($segs) === 1 && str_ends_with($rel, '.tp')) {
+                return $this->error("[manifest] package root must not contain top-level .tp files (RFC 11.2): {$rel}");
+            }
+            if (Installer::isBinaryEntry($rel)) {
+                return $this->error("[integrity] binary artifact entries are not allowed in packages (RFC 12.1): {$rel}");
+            }
+            if ($f->getSize() > Installer::MAX_ENTRY_BYTES) {
+                return $this->error("[integrity] file exceeds " . Installer::MAX_ENTRY_BYTES . " bytes limit: {$rel}");
+            }
+            $content = (string)file_get_contents($path);
+            $files[$rel] = $content;
+            $total += strlen($content);
+            if ($total > Installer::MAX_ARCHIVE_BYTES) {
+                return $this->error('[integrity] package exceeds ' . Installer::MAX_ARCHIVE_BYTES . ' bytes limit');
+            }
+        }
+        $files['tphp.json'] = (string)file_get_contents($root . '/tphp.json');
+        if (count($files) > Installer::MAX_ENTRIES) {
+            return $this->error('[integrity] package exceeds ' . Installer::MAX_ENTRIES . ' entry limit');
+        }
+
+        $zipRel = str_replace('/', '-', $m->name) . '-' . $m->version . '.zip';
+        $out = $this->opt('--out') ?? $root . '/dist/' . $zipRel;
+        $outDir = dirname($out);
+        if (!is_dir($outDir) && !@mkdir($outDir, 0777, true) && !is_dir($outDir)) {
+            return $this->error("[fs] cannot create output directory: {$outDir}");
+        }
+        if (!ZipWriter::write($out, $files, $err)) {
+            return $this->error($err);
+        }
+        echo "packed {$m->name}@{$m->version} -> {$out}\n";
+        echo '  sha256: ' . hash_file('sha256', $out) . "\n";
+        echo '  size: ' . filesize($out) . " bytes\n";
+        echo '  entries: ' . count($files) . "\n";
+        return 0;
+    }
+
+    /**
+     * `tphp pkg validate`（RFC §9.2）：清单/锁/vendor 一致性校验——不联网不安装，
+     * 供 CI lint。错误报对应类别；全部一致输出 OK。
+     */
+    private function cmdValidate(array $args): int
+    {
+        $rest = [];
+        $err = $this->parseArgs($args, [], [], $rest);
+        if ($err !== null) {
+            return $this->error($err);
+        }
+        $root = $this->findProjectRoot($err);
+        if ($root === null) {
+            return $this->error($err);
+        }
+        $m = null;
+        if (!Manifest::load($root . '/tphp.json', $m, $err)) {
+            return $this->error($err);
+        }
+        $lock = null;
+        $lockRes = Lockfile::load($root, $lock, $err);
+        if ($lockRes === false) {
+            return $this->error($err);
+        }
+        if ($lockRes === null) {
+            return $this->error("[lock] tphp.lock missing (run 'tphp pkg install' or 'tphp pkg update')");
+        }
+        $inconsistent = $lock->checkConsistent($m);
+        if ($inconsistent !== null) {
+            return $this->error($inconsistent);
+        }
+        // engines（RFC §7）：锁内包对当前编译器的要求
+        foreach ($lock->packages as $name => $rec) {
+            $eng = $rec['engines']['tphp'] ?? null;
+            if (is_string($eng) && !SemVer::satisfies($this->currentVersion(), $eng)) {
+                return $this->error("[engines] package {$name}@{$rec['version']} requires tphp {$eng},"
+                    . " but current compiler is {$this->currentVersion()}");
+            }
+        }
+        // vendor/ 一致：包目录存在 + 包根清单 name/version 匹配 + 无孤儿
+        $vendor = $root . '/vendor';
+        foreach ($lock->packages as $name => $rec) {
+            $vPath = $vendor . '/' . $name;
+            $vm = null;
+            $ve = null;
+            if (!Manifest::load($vPath . '/tphp.json', $vm, $ve)) {
+                return $this->error("[fs] package {$name} is not installed under vendor/ (run 'tphp pkg install')");
+            }
+            if ($vm->name !== $name || $vm->version !== $rec['version']) {
+                return $this->error("[integrity] vendor/{$name} holds {$vm->name}@" . ($vm->version ?? '(none)')
+                    . " but lock says {$name}@{$rec['version']} (run 'tphp pkg install')");
+            }
+        }
+        foreach (glob($vendor . '/*/*', GLOB_ONLYDIR) ?: [] as $dir) {
+            $rel = str_replace('\\', '/', substr($dir, strlen($vendor) + 1));
+            if (!isset($lock->packages[$rel]) && is_file($dir . '/tphp.json')) {
+                return $this->error("[fs] stale package directory vendor/{$rel} (not in lockfile; run 'tphp pkg install')");
+            }
+        }
+        echo 'OK: ' . count($lock->packages) . " package(s) validated (manifest/lock/vendor consistent).\n";
+        return 0;
     }
 }

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Tphp\Pkg\Registry;
 use Tphp\Pkg\SemVer;
 
 /*
@@ -40,6 +41,63 @@ function runInDir(string $dir, string $cmd): array
     $code = 0;
     @exec($full . ' 2>&1', $out, $code);
     return [implode("\n", $out), $code];
+}
+
+function runInDirT(string $dir, string $cmd, int $secs): array
+{
+    $full = PHP_OS_FAMILY === 'Windows'
+        ? 'cd /d ' . escapeshellarg($dir) . ' && ' . $cmd
+        : 'cd ' . escapeshellarg($dir) . ' && ' . $cmd;
+    $proc = proc_open($full . ' 2>&1', [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return ['', 1];
+    }
+    // Windows 下 stream_set_blocking 对管道无效（fread 会永久阻塞），
+    // 必须用 stream_select 轮询等待可读，超时 watchdog 才有机会执行
+    $out = '';
+    $start = microtime(true);
+    $code = 1;
+    while (true) {
+        $r = [$pipes[1]];
+        $w = null;
+        $e = null;
+        $sel = @stream_select($r, $w, $e, 0, 200000);
+        if ($sel !== false && $sel > 0) {
+            $chunk = fread($pipes[1], 65536);
+            if ($chunk === false || $chunk === '') {
+                // EOF：进程已关闭 stdout
+                $st = proc_get_status($proc);
+                if (!$st['running']) {
+                    $code = $st['exitcode'] ?? 0;
+                    break;
+                }
+            } else {
+                $out .= $chunk;
+            }
+        }
+        $st = proc_get_status($proc);
+        if (!$st['running']) {
+            // 收尾读尽缓冲
+            while (($chunk = fread($pipes[1], 65536)) !== '' && $chunk !== false) {
+                $out .= $chunk;
+            }
+            $code = $st['exitcode'] ?? 0;
+            break;
+        }
+        if (microtime(true) - $start > $secs) {
+            $st2 = proc_get_status($proc);
+            if (PHP_OS_FAMILY === 'Windows' && isset($st2['pid'])) {
+                @exec('taskkill /F /T /PID ' . $st2['pid'] . ' >nul 2>&1');
+            }
+            proc_terminate($proc);
+            $out .= "
+[TIMED-OUT {$secs}s]";
+            break;
+        }
+    }
+    fclose($pipes[1]);
+    proc_close($proc);
+    return [$out, $code];
 }
 
 function rmDirAll(string $dir): void
@@ -100,12 +158,22 @@ $pkgSrc = [
     ],
     'acme/binary' => [
         'tphp.json' => '{"name":"acme/binary","version":"0.1.0"}',
-        'Acme/Bin/Fake.tp' => "namespace Acme\\Bin;\n\nfunction fake(): int\n{\n    return 3;\n}\n",
+        'Acme/Bin/Fake.tp' => "namespace Acme\Bin;
+
+function fake(): int
+{
+    return 3;
+}
+",
         'tool.exe' => "MZ-not-really",
+    ],
+    'demo/http' => [
+        'tphp.json' => '{"name":"demo/http","version":"0.1.0"}',
+        'Demo/Http/Ping.tp' => "namespace Demo\\Http;\n\nfunction ping(): string\n{\n    return \"http-pong\";\n}\n",
     ],
 ];
 
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http'] as $pkg) {
     $versions = $pkg === 'acme/math' ? PKG_TEST_REGISTRY_VERSIONS : ['0.1.0'];
     $versionsMeta = [];
     foreach ($versions as $ver) {
@@ -119,7 +187,11 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
         if ($pkg === 'acme/binary') {
             file_put_contents($srcDir . '/tool.exe', 'MZ-not-really'); // 顶层 .exe 条目
         }
-        $zipPath = $workspace . '/zips/' . str_replace('/', '-', $pkg) . '-' . $ver . '.zip';
+        // demo/http 的 dist URL 是相对 registry 根的形式（T19 验证 HTTP 全链路），
+        // 归档需落在 registry 根下才能被 HTTP registry 提供服务
+        $zipPath = $pkg === 'demo/http'
+            ? $registryDir . '/zips/' . str_replace('/', '-', $pkg) . '-' . $ver . '.zip'
+            : $workspace . '/zips/' . str_replace('/', '-', $pkg) . '-' . $ver . '.zip';
         @mkdir(dirname($zipPath), 0777, true);
         writeZip($zipPath, $srcDir);
         $versionsMeta[$ver] = [
@@ -143,6 +215,10 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
         if ($pkg === 'acme/math') {
             $versionsMeta[$ver]['namespaces'] = ['Acme'];
         }
+        if ($pkg === 'demo/http') {
+            // 相对 dist URL：HTTP registry 根拼接（T19 验证网络下载全链路）
+            $versionsMeta[$ver]['dist']['url'] = 'zips/' . str_replace('/', '-', $pkg) . '-' . $ver . '.zip';
+        }
         if ($pkg === 'acme/binary') {
             $versionsMeta[$ver]['namespaces'] = ['Acme\\Bin'];
         }
@@ -155,7 +231,7 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
 }
 // 修正 acme/math 等包的包名文件名（name 内 '/' 不能进文件名）：统一用 '-' 上面已处理；
 // Registry 按 <name>.json（原样含 /）查找 → 需要建子目录形态文件
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http'] as $pkg) {
     $dash = $registryDir . '/packages/' . str_replace('/', '-', $pkg) . '.json';
     $real = $registryDir . '/packages/' . $pkg . '.json';
     @mkdir(dirname($real), 0777, true);
@@ -173,6 +249,9 @@ $pkgCmd = static fn (string $dir, string $args): string
 
 // ---------------------------------------------------------------- T1 SemVer
 require $root . '/src/Pkg/SemVer.php';
+require $root . '/src/Pkg/Manifest.php';
+require $root . '/src/Pkg/Installer.php';
+require $root . '/src/Pkg/Registry.php';
 ok(SemVer::satisfies('0.1.5', '^0.1.0'), 'semver caret 0.x same-minor');
 ok(!SemVer::satisfies('0.2.0', '^0.1.0'), 'semver caret 0.x next-minor out');
 ok(SemVer::satisfies('0.2.0', '^0.2.0'), 'semver caret 0.x same-minor new');
@@ -297,6 +376,163 @@ function main(): void
 TP);
 [$out, $code] = runInDir($plain, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run hello.tp');
 ok($code === 0 && str_contains($out, 'plain-ok'), 'no-manifest project builds unchanged');
+
+// ---------------------------------------------------------------- T16 pack
+$packProj = $workspace . '/packproj';
+@mkdir($packProj . '/Acme', 0777, true);
+file_put_contents($packProj . '/tphp.json', '{"name":"demo/pk","version":"0.3.0","description":"pack fixture"}');
+file_put_contents($packProj . '/Acme/Pk.tp', "namespace Acme;\n\nfunction pk(): int\n{\n    return 7;\n}\n");
+@mkdir($packProj . '/build', 0777, true);
+file_put_contents($packProj . '/build/artifact.txt', 'should not ship');
+@mkdir($packProj . '/.git', 0777, true);
+file_put_contents($packProj . '/.git/config', 'hidden dir excluded');
+file_put_contents($packProj . '/tphp.lock', '{"version":1,"packages":{},"tphp":"test"}');
+[$out, $code] = runInDir($packProj, $pkgCmd($packProj, 'pack'));
+ok($code === 0 && str_contains($out, 'packed demo/pk@0.3.0') && str_contains($out, 'sha256:'), 'pkg pack exit 0 with sha output');
+$pkZip = $packProj . '/dist/demo-pk-0.3.0.zip';
+ok(is_file($pkZip), 'pack produces dist zip');
+// entries = tphp.json + Acme/Pk.tp（排除 build/.git/隐藏/tphp.lock/dist）
+ok(str_contains($out, 'entries: 2'), 'pack excludes build/.git/hidden/tphp.lock');
+$pkSha1 = hash_file('sha256', $pkZip);
+[$out, $code] = runInDir($packProj, $pkgCmd($packProj, 'pack'));
+ok($code === 0 && hash_file('sha256', $pkZip) === $pkSha1, 'pack is reproducible (same bytes)');
+file_put_contents($packProj . '/stray.tp', "function main(): void\n{\n}\n");
+[$out, $code] = runInDir($packProj, $pkgCmd($packProj, 'pack'));
+ok($code !== 0 && str_contains($out, '[manifest]'), 'pack rejects top-level .tp');
+unlink($packProj . '/stray.tp');
+file_put_contents($packProj . '/Acme/evil.exe', 'MZ');
+[$out, $code] = runInDir($packProj, $pkgCmd($packProj, 'pack'));
+ok($code !== 0 && str_contains($out, '.exe'), 'pack rejects binary artifact');
+unlink($packProj . '/Acme/evil.exe');
+
+// ---------------------------------------------------------------- T17 pack 往返安装
+$pkMeta = [
+    'name' => 'demo/pk',
+    'description' => 'roundtrip fixture (packed by tphp pkg pack)',
+    'versions' => [
+        '0.3.0' => [
+            'version' => '0.3.0',
+            'dist' => [
+                'shasum' => $pkSha1,
+                'size' => filesize($pkZip),
+                'url' => 'file:///' . str_replace('\\', '/', $pkZip),
+            ],
+            'namespaces' => ['Acme'],
+        ],
+    ],
+];
+@mkdir($registryDir . '/packages/demo', 0777, true);
+file_put_contents($registryDir . '/packages/demo/pk.json',
+    json_encode($pkMeta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+$rt = $workspace . '/roundtrip';
+@mkdir($rt, 0777, true);
+[$out, $code] = runInDir($rt, $pkgCmd($rt, 'init --name demo/rt'));
+[$out, $code] = runInDirT($rt, $pkgCmd($rt, 'add demo/pk'), 60);
+ok($code === 0 && is_dir($rt . '/vendor/demo/pk'), 'packed zip installs via registry (roundtrip)');
+file_put_contents($rt . '/main.tp', <<<'TP'
+use function Acme\pk;
+
+function main(): void
+{
+    println("pk=" + strval(pk()));
+}
+TP);
+[$out, $code] = runInDir($rt, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
+ok($code === 0 && str_contains($out, 'pk=7'), 'packed package code compiles and runs');
+
+// ---------------------------------------------------------------- T18 validate
+[$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
+ok($code === 0 && str_contains($out, 'OK: 1 package'), 'validate passes consistent project');
+rmDirAll($project . '/vendor/acme/math');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
+ok($code !== 0 && str_contains($out, '[fs]'), 'validate detects missing vendor package');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'install'));
+ok($code === 0, 'install rebuilds vendor after validate failure');
+@mkdir($project . '/vendor/acme/orphan', 0777, true);
+file_put_contents($project . '/vendor/acme/orphan/tphp.json', '{"name":"acme/orphan","version":"0.1.0"}');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
+ok($code !== 0 && str_contains($out, 'stale'), 'validate detects stale vendor directory');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'install'));
+ok($code === 0 && !is_dir($project . '/vendor/acme/orphan'), 'install prunes stale directory');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
+ok($code === 0, 'validate passes after prune');
+rename($project . '/tphp.lock', $project . '/tphp.lock.bak');
+[$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
+ok($code !== 0 && str_contains($out, '[lock]'), 'validate requires lockfile');
+rename($project . '/tphp.lock.bak', $project . '/tphp.lock');
+
+// ---------------------------------------------------------------- T19 HTTP registry fixture
+// server 端口随机化 + 探测内容校验（防残留 server 抢流量的端口叠加）；
+// 启动失败/污染重试换端口，最终失败则 SKIP（参照 embedded 轨道哲学，测试永不挂死）
+$demoMeta = json_decode((string)file_get_contents($registryDir . '/packages/demo/http.json'), true);
+$demoSha = $demoMeta['versions']['0.1.0']['dist']['shasum'];
+$serverUp = false;
+$proc = false;
+$serverLog = '';
+for ($try = 0; $try < 3 && !$serverUp; $try++) {
+    $port = 21000 + random_int(0, 800);
+    $serverLog = $workspace . '/http-server-' . $try . '.log';
+    $proc = proc_open(
+        escapeshellarg($php) . ' -S 127.0.0.1:' . $port . ' -t ' . escapeshellarg($registryDir),
+        [1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'a']],
+        $pipes,
+    );
+    if (!is_resource($proc)) {
+        continue;
+    }
+    $httpUrl = 'http://127.0.0.1:' . $port;
+    // 就绪检测：轮询元数据 URL，且校验响应来自本轮 fixture（sha 匹配）
+    for ($i = 0; $i < 40; $i++) {
+        $probe = @file_get_contents($httpUrl . '/packages/demo/http.json');
+        if ($probe !== false) {
+            $pm = json_decode((string)$probe, true);
+            if (($pm['versions']['0.1.0']['dist']['shasum'] ?? null) === $demoSha) {
+                $serverUp = true;
+                break;
+            }
+        }
+        usleep(250000);
+    }
+    if (!$serverUp) {
+        $st = proc_get_status($proc);
+        proc_terminate($proc);
+        proc_close($proc);
+        if (PHP_OS_FAMILY === 'Windows' && isset($st['pid'])) {
+            @exec('taskkill /F /T /PID ' . $st['pid'] . ' >nul 2>&1');
+        }
+        $proc = false;
+    }
+}
+if ($serverUp) {
+    $httpProj = $workspace . '/httpproj';
+    @mkdir($httpProj, 0777, true);
+    runInDir($httpProj, $pkgCmd($httpProj, 'init --name demo/httpapp'));
+    $httpCmd = static fn (string $args): string
+        => escapeshellarg($php) . ' ' . escapeshellarg($main) . ' pkg ' . $args . ' --registry ' . escapeshellarg($httpUrl);
+    [$out, $code] = runInDirT($httpProj, $httpCmd('add demo/http'), 60);
+    $httpOk = $code === 0 && is_dir($httpProj . '/vendor/demo/http');
+    if (!$httpOk) {
+        fwrite(STDERR, "T19-DBG exit={$code} out={$out}
+serverlog=" . (string)file_get_contents($serverLog) . "
+");
+    }
+    ok($httpOk, 'http registry: metadata + relative dist url install');
+    // 404 + verbose：进程内直调 Registry（--verbose 时 fetchPackage 向 stderr 打请求 URL，
+    // 输出汇入本测试的 stderr；server 日志为请求发生的权威证据）
+    $reg404 = Registry::open($httpUrl, $e, true);
+    $none = $reg404 === null ? null : $reg404->fetchPackage('demo/none', $e);
+    ok($none === null && str_contains((string)$e, '404'), 'http registry 404 reported (in-process)');
+    $srvLog = (string)file_get_contents($serverLog);
+    ok(str_contains($srvLog, 'GET /packages/demo/none.json'), 'verbose request reached server (server log)');
+    $st = proc_get_status($proc);
+    proc_terminate($proc);
+    proc_close($proc);
+    if (PHP_OS_FAMILY === 'Windows' && isset($st['pid'])) {
+        @exec('taskkill /F /T /PID ' . $st['pid'] . ' >nul 2>&1');
+    }
+} else {
+    ok(true, 'http fixture server skipped (port env unstable)'); // SKIP：不判失败
+}
 
 // ---------------------------------------------------------------- 清理与汇总
 rmDirAll($workspace);

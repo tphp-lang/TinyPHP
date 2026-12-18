@@ -57,7 +57,8 @@ php tests/run.php                        # 全量测试（断言 leaks=0）
 php tests/pkg.php                        # 包管理端到端测试
 ```
 
-更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)。
+更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)；项目包管理见
+[doc/ops/packages.md](doc/ops/packages.md)。
 
 ## 文档导航
 

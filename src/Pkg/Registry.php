@@ -5,26 +5,32 @@ declare(strict_types=1);
 namespace Tphp\Pkg;
 
 /**
- * 注册表客户端（RFC §8）：v1 支持本地 `file://` registry；HTTPS 客户端为
- * 阶段 3 工作（遇到 `https://` 显式报错并提示，不静默降级）。
+ * 注册表客户端（RFC §8）：静态 registry。
  *
- * 布局：`<root>/packages/<name>.json`（name 中 `/` 原样保留）：
- * {
- *   "name": "acme/math",
- *   "description": "...",
- *   "versions": { "0.2.0": { "version", "dist": {"shasum","size","url"},
- *                            "namespaces": [...], "engines"?, "require"? , "yanked"?} }
- * }
+ * - 本地：`file://` 或裸绝对/相对路径；
+ * - 网络：`https://`（生产）/ `http://`（开发与 fixture 测试）——静态布局
+ *   `$root/packages/<name>.json`，归档 dist 支持 `$root` 相对路径与
+ *   `file://`/`http(s)://` 绝对 URL。
+ *
+ * 网络层（RFC §9.3/§10.2）：连接/总超时 10s/120s、重定向 ≤ 3、响应上限
+ * （元数据 2 MiB / 归档 64 MiB）、尊重 HTTPS_PROXY/HTTP_PROXY/NO_PROXY、
+ * 幂等 GET 网络错误重试 2 次（指数退避）；`--verbose` 输出请求 URL（stderr）。
  */
 final class Registry
 {
+    public const METADATA_LIMIT = 2 * 1024 * 1024;
+    public const CONNECT_TIMEOUT = 10;
+    public const TOTAL_TIMEOUT = 120;
+    public const MAX_REDIRECTS = 3;
+
     private function __construct(
         public readonly string $url,     // 规范化 registry 根
-        public readonly string $dir,     // file:// 对应的本地目录（/ 归一）
+        public readonly ?string $dir,    // 本地根对应目录（网络根为 null）
+        public readonly bool $verbose,   // --verbose 诊断输出
     ) {}
 
-    /** 解析 registry URL；仅支持 file:// 与裸本地路径。非法返回 null（$err 带原因）。 */
-    public static function open(string $url, ?string &$err = null): ?self
+    /** 解析 registry URL；非法返回 null（$err 带原因）。 */
+    public static function open(string $url, ?string &$err = null, bool $verbose = false): ?self
     {
         $url = rtrim(trim($url), '/');
         if ($url === '') {
@@ -32,9 +38,7 @@ final class Registry
             return null;
         }
         if (str_starts_with($url, 'https://') || str_starts_with($url, 'http://')) {
-            $err = "[network] HTTPS registry support is not available yet (planned stage 3 of the pkg RFC);"
-                . " use a local file:// registry for now";
-            return null;
+            return new self($url, null, $verbose);
         }
         if (str_starts_with($url, 'file://')) {
             $path = substr($url, 7);
@@ -61,7 +65,7 @@ final class Registry
             $err = "[network] registry directory not found: {$path}";
             return null;
         }
-        return new self($url, $path);
+        return new self($url, $path, $verbose);
     }
 
     /** 拉取单包元数据；缺失/非法返回 null（$err 带原因）。 */
@@ -71,36 +75,43 @@ final class Registry
             $err = "[usage] invalid package name: {$name}";
             return null;
         }
-        $path = $this->dir . '/packages/' . $name . '.json';
-        if (!is_file($path)) {
-            $err = "[network] package not found in registry: {$name} (registry {$this->url})";
-            return null;
+        if ($this->dir !== null) {
+            $path = $this->dir . '/packages/' . $name . '.json';
+            if (!is_file($path)) {
+                $err = "[network] package not found in registry: {$name} (registry {$this->url})";
+                return null;
+            }
+            $raw = file_get_contents($path);
+            if ($raw === false) {
+                $err = "[network] cannot read package metadata: {$path}";
+                return null;
+            }
+        } else {
+            $raw = $this->httpGet($this->url . '/packages/' . $name . '.json', $err, self::METADATA_LIMIT, self::CONNECT_TIMEOUT);
+            if ($raw === null) {
+                return null;
+            }
         }
-        $raw = file_get_contents($path);
-        if ($raw === false) {
-            $err = "[network] cannot read package metadata: {$path}";
-            return null;
-        }
-        if (strlen($raw) > 2 * 1024 * 1024) {
-            $err = "[integrity] package metadata exceeds 2 MiB limit: {$path}";
+        if (strlen($raw) > self::METADATA_LIMIT) {
+            $err = "[integrity] package metadata exceeds " . self::METADATA_LIMIT . " bytes limit: {$name}";
             return null;
         }
         $data = json_decode($raw, true);
         if (!is_array($data) || ($data['name'] ?? null) !== $name || !is_array($data['versions'] ?? null)) {
-            $err = "[integrity] package metadata is malformed: {$path}";
+            $err = "[integrity] package metadata is malformed: {$name}";
             return null;
         }
         $versions = [];
         foreach ($data['versions'] as $ver => $rec) {
             if (!is_string($ver) || SemVer::parse($ver) === null || !is_array($rec)) {
-                $err = "[integrity] package metadata has invalid version entry '{$ver}': {$path}";
+                $err = "[integrity] package metadata has invalid version entry '{$ver}': {$name}";
                 return null;
             }
             if (!is_array($rec['dist'] ?? null)
                 || !is_string($rec['dist']['shasum'] ?? null)
                 || !preg_match('/^[0-9a-f]{64}$/', $rec['dist']['shasum'])
                 || !is_string($rec['dist']['url'] ?? null)) {
-                $err = "[integrity] package metadata {$name}@{$ver} missing valid dist (shasum/url): {$path}";
+                $err = "[integrity] package metadata {$name}@{$ver} missing valid dist (shasum/url)";
                 return null;
             }
             $versions[$ver] = $rec;
@@ -112,8 +123,38 @@ final class Registry
         return $versions;
     }
 
-    /** 归档 URL → 本地路径（file:// 或相对 registry 根）；不支持的形式返回 null。 */
-    public function resolveDistUrl(string $url): ?string
+    /**
+     * 归档 URL → 字节内容：本地路径直读，http(s) 走网络下载（上限 MAX_ARCHIVE_BYTES）。
+     * 失败返回 null（$err 带原因）。
+     */
+    public function fetchDist(string $url, ?string &$err = null): ?string
+    {
+        $local = $this->resolveLocalDist($url);
+        if ($local !== null) {
+            if (!is_file($local)) {
+                $err = "[network] dist file not found: {$local}";
+                return null;
+            }
+            $raw = file_get_contents($local);
+            if ($raw === false) {
+                $err = "[network] cannot read dist file: {$local}";
+                return null;
+            }
+            return $raw;
+        }
+        // 网络根：绝对 http(s) URL 原样；相对路径按 registry 根拼接（静态布局）
+        if ($this->dir === null) {
+            $httpUrl = str_starts_with($url, 'https://') || str_starts_with($url, 'http://')
+                ? $url
+                : $this->url . '/' . ltrim(str_replace('\\', '/', $url), '/');
+            return $this->httpGet($httpUrl, $err, Installer::MAX_ARCHIVE_BYTES, self::TOTAL_TIMEOUT);
+        }
+        $err = "[network] unsupported dist URL: {$url}";
+        return null;
+    }
+
+    /** dist URL → 本地路径（file:// 或相对本地 registry 根）；非本地形式返回 null。 */
+    public function resolveLocalDist(string $url): ?string
     {
         if (str_starts_with($url, 'file://')) {
             $p = substr($url, 7);
@@ -127,13 +168,116 @@ final class Registry
             return str_replace('\\', '/', $p);
         }
         if (str_starts_with($url, 'https://') || str_starts_with($url, 'http://')) {
-            return null; // 阶段 3
+            return null;
         }
-        // 相对 registry 根
+        // 相对 registry 根（网络根则不存在本地形式）
         $p = str_replace('\\', '/', $url);
         if (str_starts_with($p, '/')) {
             return $p;
         }
-        return $this->dir . '/' . $p;
+        return $this->dir === null ? null : $this->dir . '/' . $p;
+    }
+
+    /**
+     * HTTP GET（stream wrapper）：超时/重定向/大小上限/代理（RFC §9.3）。
+     * 网络层错误（无响应/超时）重试 2 次指数退避；HTTP 状态错误不重试。
+     */
+    private function httpGet(string $url, ?string &$err, int $limit, int $timeout = self::TOTAL_TIMEOUT): ?string
+    {
+        $ctx = $this->httpContext($timeout);
+        if ($this->verbose) {
+            fwrite(STDERR, "tphp pkg: GET {$url}\n");
+        }
+        $attempt = 0;
+        while (true) {
+            $raw = @file_get_contents($url, false, $ctx, 0, $limit + 1);
+            $hdrs = $http_response_header ?? null;
+            $status = self::responseStatus($hdrs);
+            // 先查状态码：ignore_errors 下 4xx/5xx 也有响应体，不能当内容返回
+            if ($status !== null && $status >= 400) {
+                $err = $status === 404
+                    ? "[network] not found (404): {$url}"
+                    : "[network] HTTP status {$status}: {$url}";
+                return null;
+            }
+            if ($raw !== false) {
+                if (strlen($raw) > $limit) {
+                    $err = "[integrity] response exceeds {$limit} bytes limit: {$url}";
+                    return null;
+                }
+                return $raw;
+            }
+            $attempt++;
+            if ($attempt > 2) {
+                $last = error_get_last()['message'] ?? 'network error';
+                $err = "[network] request failed after {$attempt} attempt(s): {$url} ({$last})";
+                return null;
+            }
+            sleep($attempt); // 指数退避：1s、2s
+        }
+    }
+
+    private function httpContext(int $timeout)
+    {
+        $opts = [
+            'method' => 'GET',
+            'timeout' => $timeout,
+            'follow_location' => 1,
+            'max_redirects' => self::MAX_REDIRECTS,
+            'ignore_errors' => true,
+            'header' => "User-Agent: tphp-pkg/" . (defined('TPHP_VERSION') ? TPHP_VERSION : '0.0.0-dev') . "\r\n"
+                . "Accept: application/json, application/zip\r\n",
+        ];
+        $proxy = self::proxyFor($this->url);
+        if ($proxy !== null) {
+            $opts['proxy'] = $proxy;
+            $opts['request_fulluri'] = true;
+        }
+        return stream_context_create([
+            'http' => $opts,
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+        ]);
+    }
+
+    /** 标准代理环境变量（RFC §9.3）；NO_PROXY 按 host 匹配豁免。 */
+    private static function proxyFor(string $url): ?string
+    {
+        $isHttps = str_starts_with($url, 'https://');
+        $env = getenv($isHttps ? 'HTTPS_PROXY' : 'HTTP_PROXY');
+        if ($env === false || $env === '') {
+            $env = getenv($isHttps ? 'https_proxy' : 'http_proxy');
+        }
+        if ($env === false || $env === '') {
+            return null;
+        }
+        $noProxy = getenv('NO_PROXY') ?: getenv('no_proxy') ?: '';
+        $host = parse_url($url, PHP_URL_HOST) ?? '';
+        foreach (explode(',', $noProxy) as $pat) {
+            $pat = strtolower(trim($pat));
+            if ($pat === '' || $host === '') {
+                continue;
+            }
+            if ($pat === '*' || $host === $pat || str_ends_with($host, '.' . ltrim($pat, '.'))) {
+                return null;
+            }
+        }
+        // http(s)://host:port → tcp://host:port（stream wrapper 形式）
+        $p = parse_url($env);
+        if (!isset($p['host'])) {
+            return null;
+        }
+        $proxy = 'tcp://' . $p['host'] . ':' . ($p['port'] ?? ($p['scheme'] === 'https' ? 443 : 80));
+        return $proxy;
+    }
+
+    /** 最近一次 http 响应的状态码（无响应/非 http wrapper 返回 null）。 */
+    private static function responseStatus(?array $headers): ?int
+    {
+        foreach ($headers ?? [] as $h) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m) === 1) {
+                return (int)$m[1];
+            }
+        }
+        return null;
     }
 }
