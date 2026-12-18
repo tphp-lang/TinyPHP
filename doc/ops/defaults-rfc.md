@@ -254,18 +254,3 @@ tcc / gcc 双编译器验证。
 
 仍不做：数组类型协变（物理布局不可行）。`Json::encode/decode` 顶层目标仍限
 struct / class（数组顶层是独立能力缺口，未列本 RFC）。
-
----
-
-内容由AI生成
-
----
-AIGC:
-  Label: "1"
-  ContentProducer: 001191340100MA8QP9WJ5400000
-  ProduceID: 36007741-05bc-4aff-999b-025848041b88:3774fd4c-7727-42e0-9d2e-3d574502b6bd
-  ReservedCode1: ""
-  ContentPropagator: 001191340100MA8QP9WJ5400000
-  PropagateID: 36007741-05bc-4aff-999b-025848041b88:3774fd4c-7727-42e0-9d2e-3d574502b6bd
-  ReservedCode2: ""
----

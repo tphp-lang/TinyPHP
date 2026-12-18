@@ -272,18 +272,3 @@ qemu-system-arm + clang`，浅克隆 FreeRTOS-Kernel，跑 A–F 全轨道 + 体
 | tcc ELF TLS | 不支持 `__thread`——POSIX 走 `pthread_key` 路径（prelude 既有分支） |
 | prelude.h BOM | PowerShell `Set-Content` 引入 UTF-8 BOM 会导致 Linux tcc stddef.h 解析错位——保持无 BOM |
 | civetweb 每请求 stat | 文件存在性探测不依赖 document_root（去除仅 +1.5%），vendored 上游不动 |
-
----
-
-内容由AI生成
-
----
-AIGC:
-  Label: "1"
-  ContentProducer: 001191340100MA8QP9WJ5400000
-  ProduceID: 36007741-05bc-4aff-999b-025848041b88:3774fd4c-7727-42e0-9d2e-3d574502b6bd
-  ReservedCode1: ""
-  ContentPropagator: 001191340100MA8QP9WJ5400000
-  PropagateID: 36007741-05bc-4aff-999b-025848041b88:3774fd4c-7727-42e0-9d2e-3d574502b6bd
-  ReservedCode2: ""
----

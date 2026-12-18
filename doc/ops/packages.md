@@ -157,15 +157,3 @@ un()`（进程执行，stdout/stderr 捕获，RFC §13.2）。
 `pkg validate` 的深度校验（vendor 文件哈希）、钩子的 stdout 指令协议
 （动态回传编译旗标）——需要时按开放问题另行立项。
 
-内容由AI生成
-
----
-AIGC:
-  Label: "1"
-  ContentProducer: 001191340100MA8QP9WJ5400000
-  ProduceID: 20951a83-8b64-412b-b1ce-7bc76c3b4fb8:7972a0d5-fb0a-4099-a890-03ab34c6707c
-  ReservedCode1: ""
-  ContentPropagator: 001191340100MA8QP9WJ5400000
-  PropagateID: 20951a83-8b64-412b-b1ce-7bc76c3b4fb8:7972a0d5-fb0a-4099-a890-03ab34c6707c
-  ReservedCode2: ""
----
