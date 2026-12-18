@@ -2,19 +2,53 @@
  * Os\Process 平台桥接（lib/Os/Process.tp #include 进生成代码；static 免符号
  * 冲突，单头文件风格与 Sleep/sleep_impl.h、runtime static-inline 同一哲学）。
  *
- * 两处平台差异收敛于此，.tp 侧零分支：
- *  - 退出码：Windows _pclose 直接返回 exit code；POSIX pclose 返回 wait
- *    status（exit code 在高 8 位），且语言无位运算——由 C 侧 (rc>>8)&0xff
- *    提取（信号终止等 >255 情形按 shell 语义截断为低 8 位）；pclose 自身
- *    失败（-1）原样保留。
- *  - 顺序序号：clock()（time.h，两平台同名）毫秒级 CPU 时间、单线程顺序
- *    调用单调递增——临时文件名后缀免碰撞（TPHP 无模块级可变状态）。
+ * 两层 API 的 C 底座：
+ *  - shell 便捷层（Os\execute）：popen + 临时文件捕获，退出码经
+ *    osproc_exit_code 归一（Windows _pclose 直出；POSIX wait status >> 8，
+ *    语言无位运算由 C 侧提取）；
+ *  - 实体层（Os\Process，无 shell 直执行）：两段式启动——
+ *    osproc_args_reset/push 逐个累积参数（extern 白名单禁 string[]，TPHP 侧
+ *    逐元素 cStr 借用、start 调用栈内消费），osproc_start 拼装平台命令行/
+ *    argv 并 fork/execvp 或 CreateProcess；句柄不回存 TPHP（18 章 §6 指针
+ *    不入属性）——一切以 pid（i64）为键，wait/kill/running 按 pid 重开/探测。
+ *
+ * 输出捕获（实测定案 2026-12-18）：
+ *  - POSIX：子进程 dup2 重定向到调用方给的临时文件，wait 后 TPHP 侧
+ *    readFile 读取（文件在 fork 侧创建，正常工作）；
+ *  - Windows：**父创建文件句柄供子继承的写入在本环境实测失败**（独立
+ *    C 复现：CreateProcess 成功、子写继承句柄 exit=1 无输出——疑似安全
+ *    策略拦截继承写），改走**管道**（与 popen 同机制，实测正常）：stdout/
+ *    stderr 各一对管道，start 存读端（静态单槽）、父关写端；wait 等待期间
+ *    PeekNamedPipe 周期排空（防 >64KB 输出子阻塞死锁），结束后阻塞读至
+ *    EOF 并由 C 侧写入 outF/errF 文件——TPHP 侧 readFile 路径两平台统一。
+ *    静态单槽 ⇒ **同时只允许一个未收割的 Process 实例**（顺序使用约定，
+ *    与临时文件 seq 同款约束；违反 → start 返回 -2 → 软 raise）。
+ *
+ * 平台差异全部收敛于此，.tp 侧零分支：
+ *  - 退出码：见 osproc_exit_code；kill 终止的子进程按 shell 惯例回
+ *    128+signal（POSIX WTERMSIG）；Windows GetExitCodeProcess 原样。
+ *  - 超时：osproc_wait(pid, timeoutMs) 到期自动终止子进程并返回 -2；
+ *    POSIX 为 waitpid(WNOHANG) 轮询（10ms 粒度），Windows 为
+ *    WaitForSingleObject(50ms) 循环 + 管道排空。
+ *  - 顺序序号：clock() 毫秒级单调，临时文件名后缀免碰撞
+ *    （TPHP 无模块级可变状态）。
  */
 #ifndef OSPROC_IMPL_H
 #define OSPROC_IMPL_H
 
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <errno.h>
+#endif
 
 static long long osproc_seq(void)
 {
@@ -30,6 +64,329 @@ static int osproc_exit_code(int rc)
         return -1; /* popen/pclose 自身失败（fork/资源） */
     }
     return (rc >> 8) & 0xff;
+#endif
+}
+
+/* ---- 实体层：参数累积（两段式，见文件头） ----
+ * argv[0] 预留给 file（reset 后 argc=1），push 从 argv[1] 起存。 */
+#define OSPROC_MAX_ARGS 64
+static char *osproc_argv[OSPROC_MAX_ARGS + 2];
+static int osproc_argc = 1;
+
+static void osproc_args_reset(void)
+{
+    osproc_argc = 1;
+}
+
+static void osproc_args_push(const char *s) /* cStr 借用的 char*，start 调用栈内消费 */
+{
+    if (osproc_argc < OSPROC_MAX_ARGS + 1) {
+        osproc_argv[osproc_argc++] = (char *)(size_t)s; /* 存位 execvp 需 char*；语义只读 */
+    }
+}
+
+#if defined(_WIN32)
+/* Windows：管道读端静态单槽 + 输出文件名缓存（start→wait 跨调用持有；
+ * 指针不入 TPHP，见文件头） */
+static HANDLE osproc_rd_out = NULL;
+static HANDLE osproc_rd_err = NULL;
+static char osproc_outF[512];
+static char osproc_errF[512];
+
+/* 追加一个命令行 token：含空白/空串加双引号，内部引号转义，尾部反斜杠
+ * 成对输出（CommandLineToArgvW 反规则的关键 case——含空格目录路径收尾 \） */
+static void osproc_cmdline_append(char *buf, size_t cap, size_t *pos, const char *tok)
+{
+    int need_q = (tok[0] == '\0' || strchr(tok, ' ') != NULL || strchr(tok, '\t') != NULL);
+    int tail_bs = 0;
+    const char *p;
+    if (*pos > 0 && *pos < cap - 1) {
+        buf[(*pos)++] = ' ';
+    }
+    if (need_q && *pos < cap - 1) {
+        buf[(*pos)++] = '"';
+    }
+    for (p = tok; *p != '\0' && *pos < cap - 4; p++) {
+        if (*p == '"') {
+            buf[(*pos)++] = '\\';
+        } else if (*p == '\\') {
+            tail_bs++;
+            buf[(*pos)++] = '\\';
+            continue;
+        } else {
+            tail_bs = 0;
+        }
+        buf[(*pos)++] = *p;
+    }
+    if (need_q && *pos < cap - 3) {
+        while (tail_bs > 0 && *pos < cap - 3) {
+            buf[(*pos)++] = '\\';
+            tail_bs--;
+        }
+        buf[(*pos)++] = '"';
+    }
+}
+
+/* 排空管道可读数据写入文件（Peek 非阻塞，等待期防子进程写满阻塞） */
+static void osproc_drain(HANDLE rd, FILE *f)
+{
+    char buf[4096];
+    DWORD got = 0, avail = 0;
+    while (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+        if (!ReadFile(rd, buf, sizeof(buf), &got, NULL) || got == 0) {
+            break;
+        }
+        if (f != NULL) {
+            fwrite(buf, 1, got, f);
+        }
+    }
+}
+
+/* 阻塞读至 EOF（子进程退出、写端全关后 ReadFile 立即返回） */
+static void osproc_drain_eof(HANDLE rd, FILE *f)
+{
+    char buf[4096];
+    DWORD got = 0;
+    while (ReadFile(rd, buf, sizeof(buf), &got, NULL) && got > 0) {
+        if (f != NULL) {
+            fwrite(buf, 1, got, f);
+        }
+    }
+}
+#endif
+
+/* ---- 实体层：启动（无 shell；输出捕获见文件头） ----
+ * 返回 pid（>0）；-1 = 平台启动失败；-2 = 已有未收割的 Process（单槽忙）。
+ * workdir 空串 = 继承父进程。POSIX exec 失败子进程 _exit(127)（shell 惯例）。 */
+static long long osproc_start(const char *file, const char *outF, const char *errF, const char *workdir)
+{
+#if defined(_WIN32)
+    char cmdline[4096];
+    size_t pos = 0;
+    int i;
+    HANDLE hWrOut = NULL, hWrErr = NULL;
+    SECURITY_ATTRIBUTES sa;
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    BOOL ok;
+
+    if (osproc_rd_out != NULL) {
+        return -2; /* 单槽忙：上一个 Process 尚未 wait 收割 */
+    }
+    osproc_argv[0] = (char *)file;
+    osproc_cmdline_append(cmdline, sizeof(cmdline), &pos, file);
+    for (i = 1; i < osproc_argc; i++) {
+        osproc_cmdline_append(cmdline, sizeof(cmdline), &pos, osproc_argv[i]);
+    }
+    cmdline[pos] = '\0';
+    strncpy(osproc_outF, outF, sizeof(osproc_outF) - 1);
+    osproc_outF[sizeof(osproc_outF) - 1] = '\0';
+    strncpy(osproc_errF, errF, sizeof(osproc_errF) - 1);
+    osproc_errF[sizeof(osproc_errF) - 1] = '\0';
+
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+    if (!CreatePipe(&osproc_rd_out, &hWrOut, &sa, 0) || !CreatePipe(&osproc_rd_err, &hWrErr, &sa, 0)) {
+        if (osproc_rd_out != NULL) {
+            CloseHandle(osproc_rd_out);
+            osproc_rd_out = NULL;
+        }
+        if (hWrOut != NULL) {
+            CloseHandle(hWrOut);
+        }
+        if (osproc_rd_err != NULL) {
+            CloseHandle(osproc_rd_err);
+            osproc_rd_err = NULL;
+        }
+        if (hWrErr != NULL) {
+            CloseHandle(hWrErr);
+        }
+        return -1;
+    }
+    SetHandleInformation(osproc_rd_out, HANDLE_FLAG_INHERIT, 0); /* 读端不可继承 */
+    SetHandleInformation(osproc_rd_err, HANDLE_FLAG_INHERIT, 0);
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE; /* 不弹控制台窗口 */
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = hWrOut;
+    si.hStdError = hWrErr;
+    memset(&pi, 0, sizeof(pi));
+    ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE /* 继承句柄 */, 0, NULL,
+        (workdir != NULL && workdir[0] != '\0') ? workdir : NULL, &si, &pi);
+    CloseHandle(hWrOut); /* 父弃写端——子持副本，读到 EOF */
+    CloseHandle(hWrErr);
+    if (!ok) {
+        CloseHandle(osproc_rd_out);
+        CloseHandle(osproc_rd_err);
+        osproc_rd_out = NULL;
+        osproc_rd_err = NULL;
+        return -1;
+    }
+    {
+        long long pid = (long long)pi.dwProcessId;
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess); /* 不持有句柄——wait/kill 按 pid 重开 */
+        return pid;
+    }
+#else
+    pid_t pid;
+    osproc_argv[0] = (char *)file; /* argv[0] = 程序名（NULL 会致 sh 等行为未定义） */
+    fflush(NULL);
+    pid = fork();
+    if (pid < 0) {
+        return -1;
+    }
+    if (pid == 0) {
+        /* 子进程：重定向到临时文件 → chdir → exec */
+        int fdOut = open(outF, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int fdErr = open(errF, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fdOut >= 0) {
+            dup2(fdOut, 1);
+            close(fdOut);
+        }
+        if (fdErr >= 0) {
+            dup2(fdErr, 2);
+            close(fdErr);
+        }
+        if (workdir != NULL && workdir[0] != '\0') {
+            if (chdir(workdir) != 0) {
+                _exit(127);
+            }
+        }
+        osproc_argv[osproc_argc] = NULL;
+        execvp(file, osproc_argv);
+        _exit(127); /* command not found（shell 惯例） */
+    }
+    return (long long)pid;
+#endif
+}
+
+/* ---- 实体层：等待收割 ----
+ * 0 = 已退出（*exitCode 填好，输出已落盘 outF/errF）；-1 = 平台错误；
+ * -2 = 超时（子进程已终止）。timeoutMs <= 0 = 无限等待。 */
+static int osproc_wait(long long pid, int timeoutMs, int *exitCode)
+{
+#if defined(_WIN32)
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    DWORD code = 0;
+    DWORD waited = 0; /* 50ms 粒度 */
+    FILE *fOut = NULL, *fErr = NULL;
+    DWORD total = (timeoutMs <= 0) ? INFINITE : (DWORD)timeoutMs;
+    if (h == NULL || osproc_rd_out == NULL) {
+        return -1;
+    }
+    fOut = fopen(osproc_outF, "wb");
+    fErr = fopen(osproc_errF, "wb");
+    for (;;) {
+        DWORD slice = (total == INFINITE) ? 50 : ((total - waited < 50) ? (total - waited) : 50);
+        DWORD w = WaitForSingleObject(h, slice);
+        /* 等待期排空：防子进程输出超过管道缓冲（64KB）时写阻塞死锁 */
+        osproc_drain(osproc_rd_out, fOut);
+        osproc_drain(osproc_rd_err, fErr);
+        if (w == WAIT_OBJECT_0) {
+            break;
+        }
+        if (w == WAIT_TIMEOUT && total != INFINITE) {
+            waited += 50;
+            if (waited >= total) {
+                TerminateProcess(h, 1);
+                WaitForSingleObject(h, 5000);
+                osproc_drain(osproc_rd_out, fOut);
+                osproc_drain(osproc_rd_err, fErr);
+                if (fOut) fclose(fOut);
+                if (fErr) fclose(fErr);
+                CloseHandle(osproc_rd_out);
+                CloseHandle(osproc_rd_err);
+                osproc_rd_out = NULL;
+                osproc_rd_err = NULL;
+                CloseHandle(h);
+                return -2;
+            }
+        }
+    }
+    if (!GetExitCodeProcess(h, &code)) {
+        code = (DWORD)-1;
+    }
+    CloseHandle(h);
+    /* 退出后残余读尽至 EOF，落盘 */
+    osproc_drain_eof(osproc_rd_out, fOut);
+    osproc_drain_eof(osproc_rd_err, fErr);
+    if (fOut) fclose(fOut);
+    if (fErr) fclose(fErr);
+    CloseHandle(osproc_rd_out);
+    CloseHandle(osproc_rd_err);
+    osproc_rd_out = NULL;
+    osproc_rd_err = NULL;
+    *exitCode = (int)code;
+    return 0;
+#else
+    int status = 0;
+    long long ticks = 0; /* 10ms 粒度计数 */
+    for (;;) {
+        pid_t r = waitpid((pid_t)pid, &status, WNOHANG);
+        if (r == (pid_t)pid) {
+            if (WIFEXITED(status)) {
+                *exitCode = WEXITSTATUS(status);
+            } else if (WIFSIGNALED(status)) {
+                *exitCode = 128 + WTERMSIG(status); /* shell 惯例 */
+            } else {
+                *exitCode = -1;
+            }
+            return 0;
+        }
+        if (r < 0) {
+            return -1;
+        }
+        if (timeoutMs > 0 && ticks >= (long long)timeoutMs / 10) {
+            kill((pid_t)pid, SIGKILL);
+            waitpid((pid_t)pid, &status, 0); /* 收割，防僵尸 */
+            return -2;
+        }
+        usleep(10000);
+        ticks++;
+    }
+#endif
+}
+
+/* ---- 实体层：终止 / 探测（按 pid，零句柄留存） ---- */
+static int osproc_kill(long long pid)
+{
+#if defined(_WIN32)
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    if (h == NULL) {
+        return -1;
+    }
+    if (!TerminateProcess(h, 1)) {
+        CloseHandle(h);
+        return -1;
+    }
+    CloseHandle(h);
+    return 0;
+#else
+    return kill((pid_t)pid, SIGTERM) == 0 ? 0 : -1;
+#endif
+}
+
+static int osproc_running(long long pid)
+{
+#if defined(_WIN32)
+    HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, (DWORD)pid);
+    DWORD code = 0;
+    if (h == NULL) {
+        return 0;
+    }
+    if (!GetExitCodeProcess(h, &code)) {
+        CloseHandle(h);
+        return 0;
+    }
+    CloseHandle(h);
+    return code == STILL_ACTIVE ? 1 : 0;
+#else
+    return kill((pid_t)pid, 0) == 0 ? 1 : 0;
 #endif
 }
 

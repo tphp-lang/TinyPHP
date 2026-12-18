@@ -362,3 +362,53 @@ function main(): void {
     $f->remove();
 }
 ```
+
+## Process（进程执行，两层结构）
+
+参考 V `vlib/os` 的分层：便捷 shell 层 + 实体生命周期层。
+
+### `execute(cmd): !ProcessResult`——shell 便捷层
+
+`use function Os\execute;` 整串交平台 shell（Windows cmd / POSIX sh，支持
+`&&`、管道、引号），捕获 stdout/stderr/退出码。**命令来自可信来源**——不做
+注入防护（防注入用 `Process` 实体）；无超时（超时用 `Process` 的
+`timeoutMs`）；输出全量载入内存。`ProcessResult{exitCode, out, err}` 两层共用。
+
+### `Process` 类——实体层（无 shell 直执行）
+
+`use Os\Process;` 参数数组逐个直传（`execvp` / `CreateProcess`，PATH 查找、
+不经 shell——**参数含空格/引号由平台命令行规则处理，这是防注入的正确姿势**）。
+
+```php
+$p = new Process("git", ["status", "--short"]);  // 构造仅记配置，无 OS 动作
+$r = $p->run() or { error(ERR); };               // start + wait 一步到位
+
+// 分步：start 后可 kill；wait 未 start 时隐式 start（V 同款）
+$p2 = new Process("sleep", ["30"], "", 500);     // file, args, workDir, timeoutMs
+$p2->start() or { error(ERR); };
+$p2->kill();
+$r2 = $p2->wait() or { error(ERR); };            // 幂等；kill 后务必 wait 收割
+```
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `__construct` | `(string $file, string[] $args = [], string $workDir = "", int $timeoutMs = 0)` | 仅记配置；`""`=继承 cwd，`0`=不超时 |
+| `start()` | `!void` | 启动（非阻塞）；重复启动 / 单槽忙 → error |
+| `wait()` | `!ProcessResult` | 等待收割；未 start 隐式 start；**幂等**；超时 → 终止子进程 + error |
+| `run()` | `!ProcessResult` | `start` + `wait` 一步到位 |
+| `kill()` | `void` | SIGTERM / TerminateProcess；未启动或已收割为 no-op |
+| `pid()` | `i64` | 子进程号（未启动 0） |
+| `isRunning()` | `bool` | start 后、wait 收割前有效；已收割恒 false |
+
+语义与限制（诚实标注）：
+
+- **退出码**：正常 = 平台退出码；被 kill = `128+signal`（shell 惯例）；
+  找不到命令：POSIX 子进程 `127`、Windows 直接 error；
+- **输出捕获**：与 `execute` 同一临时文件路径（`.osproc-<seq>.out/.err`），
+  `wait()` 读取后清理——**顺序调用约定**，多进程并发调用可能文件名碰撞；
+- **单槽约束**：同时只允许一个未收割的 `Process`（输出捕获为进程内静态
+  单槽；违反 → `start` 软 raise）；POSIX `fork` 要求调用方单线程；
+- **Windows 实测注**：输出走管道捕获（父创建文件句柄供子继承的写入在部分
+  安全策略环境下失败——popen 同款机制不受影响）；等待期自动排空管道，
+  输出超过管道缓冲（约 64KB）不阻塞；
+- `wait()` 隐式 start、`kill()` 后必须 `wait()`（POSIX 防僵尸）。

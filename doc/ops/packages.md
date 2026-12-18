@@ -130,8 +130,9 @@ tphp build src/main.tp
   `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
 - 锁记录脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
 - 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；
-- 前置 API：`Os\Process
-un()`（进程执行，stdout/stderr 捕获，RFC §13.2）。
+- 前置 API：`Os\execute`（shell 便捷捕获）与 `Os\Process` 实体
+  （无 shell 直执行 + start/wait/kill/timeoutMs，见 doc/modules/os.md
+  「Process」节，RFC §13.2）。
 
 ## 设计定案速览（原 RFC 评审收口，2026-12-18）
 

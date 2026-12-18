@@ -1,17 +1,27 @@
 namespace Os;
 
-// ---- Os\Process：进程执行（RFC §13.2 前置 API，v1.1）----
+// ---- Os\Process：进程执行（v1.2 两层结构，参考 V vlib/os）----
 //
-// 平台进程 API 无交集（Windows _popen 语义 / POSIX popen+wait status）——
-// 差异收敛于 process_impl.h（static 单头文件，与 Sleep 同一哲学）；popen/
-// pclose 的 extern 复用同 ns 的 c.tp（stdio.h 两平台同名）。POSIX 退出码
- // 提取（wait status >> 8）由 C 侧完成——语言无位运算（规范 18 章）。
+//  - execute()：shell 便捷层——整串交平台 shell（Windows cmd / POSIX sh），
+//    支持 &&、管道、引号；**命令来自可信来源**，本函数不做注入防护；
+//  - Process：实体层——参数数组**无 shell 直执行**（防注入的正确姿势，
+//    execvp/CreateProcess 直查可执行文件），带 start/wait 生命周期、
+//    超时、kill、pid 探测。
+//
+// 平台差异收敛于 process_impl.h（static 单头，与 Sleep 同一哲学）；
+// 句柄不回存 TPHP（18 章 §6 指针不入属性）——一切以 pid（i64）为键。
 #include "Os/process_impl.h"
 extern fn C_osproc_seq(): i64;
 extern fn C_osproc_exit_code(int $rc): int;
+extern fn C_osproc_args_reset(): void;
+extern fn C_osproc_args_push(voidptr $s): void;
+extern fn C_osproc_start(voidptr $file, voidptr $outF, voidptr $errF, voidptr $workdir): i64;
+extern fn C_osproc_wait(i64 $pid, int $timeoutMs, voidptr $exitOut): int;
+extern fn C_osproc_kill(i64 $pid): int;
+extern fn C_osproc_running(i64 $pid): int;
 
 /**
- * 一次命令执行的结果
+ * 一次命令执行的结果（execute 与 Process::wait/run 共用）
  */
 struct ProcessResult
 {
@@ -25,20 +35,17 @@ struct ProcessResult
  *
  * @param string $cmd 命令行（由平台 shell 解释：Windows cmd / POSIX sh，
  *                    支持 &&、管道、引号——**命令来自可信来源**，本函数
- *                    不做 shell 注入防护）
- * @return !ProcessResult 退出码 + 两路输出（out / err）；popen/pclose 自身失败（shell
- *                    无法启动）抛出异常（exitCode = -1 表示 pclose 失败）
+ *                    不做 shell 注入防护；防注入用 Process 实体）
+ * @return !ProcessResult 退出码 + 两路输出（out / err）；popen/pclose 自身失败
+ *                    （shell 无法启动）→ error
  *
  * 实现与限制：
- *  - stdout/stderr 各重定向到 cwd 下临时文件（`.osproc-<seq>.out/.err`，
- *    seq 取 clock() 顺序递增）——同进程顺序执行无碰撞；**多进程并发调用
- *    可能碰撞**（场景：包钩子/构建，均为顺序调用）；
- *  - 无超时（popen 无超时语义）——需要超时的调用方（pkg 钩子执行器）
- *    在上层用进程级超时实现；
- *  - 命令输出全量载入内存（RFC 场景输出规模有限）；
- *  - 信号终止等 wait status 高位情形按 shell 语义截断为低 8 位。
+ *  - stdout/stderr 各重定向到 cwd 下临时文件（`.osproc-<seq>.out/.err`）——
+ *    同进程顺序执行无碰撞；**多进程并发调用可能碰撞**（顺序调用场景无碍）；
+ *  - 无超时——需要超时用 Process 的 timeoutMs；
+ *  - 输出全量载入内存；信号终止按 shell 惯例截断为低 8 位。
  */
-function run(string $cmd): !ProcessResult {
+function execute(string $cmd): !ProcessResult {
     $tag = strval(C_osproc_seq());
     $outF = ".osproc-" + $tag + ".out";
     $errF = ".osproc-" + $tag + ".err";
@@ -53,4 +60,142 @@ function run(string $cmd): !ProcessResult {
     rmFile($outF);
     rmFile($errF);
     return ProcessResult{exitCode: C_osproc_exit_code($rc), out: $outStr, err: $errStr};
+}
+
+/**
+ * 外部进程实体（无 shell 直执行；对齐 V os.Process 的核心子集）。
+ *
+ * 用法：
+ *   $p = new Process("git", ["status", "--short"]);   // 构造不启动
+ *   $r = $p->run() or { error(ERR); };                 // start + wait 一步到位
+ *   // 或分步：$p->start(); ...$p->wait();（start 后可 kill）
+ *
+ * 生命周期与语义：
+ *  - 构造仅记录配置（file/args/workDir/timeoutMs），不产生任何 OS 动作；
+ *    启动前配置通过构造参数一次给定（不可变，避免「启动后改配置」歧义）；
+ *  - `run()` = `start()` + `wait()`；`wait()` 在未 start 时隐式 start（V 同款）；
+ *  - `wait()` 幂等：已收割直接返回缓存结果；
+ *  - 超时（timeoutMs > 0）：`wait()` 到期自动终止子进程 → error 软 raise
+ *    （超时是失败，调用方 or{} 兜底）；
+ *  - `kill()`：SIGTERM / TerminateProcess——**POSIX 下子进程成僵尸直至
+ *    wait() 收割**，kill 后请务必调 wait()（幂等，返回被杀时的退出码）；
+ *  - 退出码：正常 = 平台退出码；被信号终止 = 128+signal（shell 惯例）；
+ *    exec/CreateProcess 找不到命令：POSIX 子进程 127（shell 惯例）、
+ *    Windows 直接 error；
+ *  - 输出经 cwd 下临时文件捕获（同 execute），wait() 读取后清理。
+ */
+class Process
+{
+    private string $file;
+    private string[] $args;
+    private string $workDir;
+    private int $timeoutMs;
+    private i64 $tag = 0;
+    private i64 $pid = 0;
+    private bool $started = false;
+    private bool $done = false;
+    private ProcessResult $result;
+
+    /**
+     * @param string $file 可执行文件（PATH 查找；不经 shell）
+     * @param string[] $args 字面参数逐个直传（含空格/引号由平台命令行规则处理）
+     * @param string $workDir 工作目录（"" = 继承父进程）
+     * @param int $timeoutMs wait() 超时毫秒（0 = 不超时）
+     */
+    public function __construct(string $file, string[] $args = [], string $workDir = "", int $timeoutMs = 0)
+    {
+        $this->file = $file;
+        $this->args = $args;
+        $this->workDir = $workDir;
+        $this->timeoutMs = $timeoutMs;
+    }
+
+    /** 启动子进程（非阻塞）。输出重定向到临时文件；失败 → error。 */
+    public function start(): !void {
+        if ($this->started) {
+            error("Os\\Process: already started");
+        }
+        $this->tag = C_osproc_seq();
+        $outF = ".osproc-" + strval($this->tag) + ".out";
+        $errF = ".osproc-" + strval($this->tag) + ".err";
+        // 两段式传参：extern 白名单禁 string[]——逐元素 cStr 借用，
+        // 在本调用栈内被 osproc_start 消费（18 章 §6 局部中转合法）
+        C_osproc_args_reset();
+        for ($i = 0; $i < $this->args->length(); $i++) {
+            C_osproc_args_push(cStr($this->args[$i]));
+        }
+        $pid = C_osproc_start(cStr($this->file), cStr($outF), cStr($errF), cStr($this->workDir));
+        if ($pid == -2) {
+            // 输出捕获为静态单槽（Windows 管道 / 临时文件 seq 同款顺序约定）
+            error("Os\\Process: another instance is not yet waited");
+        }
+        if ($pid <= 0) {
+            error("Os\\Process: cannot start " + $this->file);
+        }
+        $this->pid = $pid;
+        $this->started = true;
+    }
+
+    /** 等待子进程结束并收割（未 start 则隐式 start）。幂等。超时 → 终止 + error。 */
+    public function wait(): !ProcessResult {
+        if ($this->done) {
+            return $this->result;
+        }
+        if (!$this->started) {
+            // 15 章：!T 调用无隐式传播——失败须 or 转换重新失败（否则 panic）
+            $this->start() or { error(ERR); };
+        }
+        $outF = ".osproc-" + strval($this->tag) + ".out";
+        $errF = ".osproc-" + strval($this->tag) + ".err";
+        $code = 0;
+        // 18 章：extern 签名禁引用参数——出参经 voidptr + 局部取地址（实参位 &）
+        $st = C_osproc_wait($this->pid, $this->timeoutMs, &$code);
+        $outStr = readFile($outF) or { "" };
+        $errStr = readFile($errF) or { "" };
+        // 竞态容忍：start 后立即 kill，子进程可能尚未创建输出文件
+        if (isFile($outF)) {
+            rmFile($outF);
+        }
+        if (isFile($errF)) {
+            rmFile($errF);
+        }
+        if ($st == -2) {
+            error("Os\\Process: timeout after " + strval($this->timeoutMs) + "ms: " + $this->file);
+        }
+        if ($st == -1) {
+            error("Os\\Process: wait failed: " + $this->file);
+        }
+        $this->result = ProcessResult{exitCode: $code, out: $outStr, err: $errStr};
+        $this->done = true;
+        return $this->result;
+    }
+
+    /** start + wait 一步到位。 */
+    public function run(): !ProcessResult {
+        $this->start() or { error(ERR); };
+        $r = $this->wait() or { error(ERR); };
+        return $r;
+    }
+
+    /** 终止子进程（SIGTERM / TerminateProcess）。未启动或已收割为 no-op。
+     *  POSIX 下请随后 wait() 收割（防僵尸）。 */
+    public function kill(): void {
+        if (!$this->started || $this->done) {
+            return;
+        }
+        C_osproc_kill($this->pid);
+    }
+
+    /** 子进程号（未启动为 0）。 */
+    public function pid(): i64 {
+        return $this->pid;
+    }
+
+    /** 子进程是否仍在运行（start 后、wait 收割前有效；已收割恒 false）。 */
+    public function isRunning(): bool {
+        if (!$this->started || $this->done) {
+            return false;
+        }
+        return C_osproc_running($this->pid) == 1;
+    }
 }

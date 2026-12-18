@@ -1,28 +1,69 @@
 // expect:
-// run1=exit:0,stdout:hello
-// run2=exit:7
-// run3=exit:fail,stderr:caught
+// ex1=exit:0,stdout:hello
+// ex2=exit:7
+// ex3=exit:fail,stderr:caught
+// ps1=exit:0,stdout:hello
+// ps2=exit:7
+// ps3=timeout-caught
+// ps4=kill:ok,after:stopped
 
-use function Os\run;
+use function Os\execute;
+use Os\Process;
+use Os\ProcessResult;
 use TPHP_OS;
 
 function main(): void
 {
+    // ---- execute：shell 便捷层（原 run，对齐 V os.execute）----
     // 基本捕获：echo 两平台皆有；stdout 含 hello，退出码 0
-    $r = run("echo hello");
+    $r = execute("echo hello");
     $ok = $r->exitCode == 0 && $r->out->contains("hello");
-    println("run1=exit:" + strval($r->exitCode) + ",stdout:" + ($ok ? "hello" : "miss"));
+    println("ex1=exit:" + strval($r->exitCode) + ",stdout:" + ($ok ? "hello" : "miss"));
 
     // 退出码提取：POSIX wait status >> 8 与 Windows 原样都应得到 7
-    $r2 = run("exit 7");
-    println("run2=exit:" + strval($r2->exitCode));
+    $r2 = execute("exit 7");
+    println("ex2=exit:" + strval($r2->exitCode));
 
-    // stderr 捕获：访问不存在目录——dir/ls 的报错必写 stderr
-    //（错误文本是本地编码/语言相关，断言只用「非空」；stdout 侧 Windows
-    // 会先打卷标头，不做空断言）
+    // stderr 捕获：访问不存在目录——报错必写 stderr（文本本地化，只断言非空）
     $cmd = TPHP_OS == "windows" ? "dir nosuch-dir-xyz" : "ls nosuch-dir-xyz";
-    $r3 = run($cmd);
+    $r3 = execute($cmd);
     $errOk = $r3->err != "";
-    println("run3=exit:" + ($r3->exitCode != 0 ? "fail" : "zero")
+    println("ex3=exit:" + ($r3->exitCode != 0 ? "fail" : "zero")
         + ",stderr:" + ($errOk ? "caught" : "miss"));
+
+    // ---- Process：实体层（无 shell 直执行 + 生命周期）----
+    // 直执行捕获：参数数组逐个直传（POSIX echo / Windows cmd /c echo）
+    $shell = TPHP_OS == "windows" ? "cmd.exe" : "sh";
+    $echoArgs = TPHP_OS == "windows" ? ["/c", "echo", "hello"] : ["-c", "echo hello"];
+    $p1 = new Process($shell, $echoArgs);
+    $r4 = $p1->run() or { error(ERR); };
+    $ok1 = $r4->exitCode == 0 && $r4->out->contains("hello");
+    println("ps1=exit:" + strval($r4->exitCode) + ",stdout:" + ($ok1 ? "hello" : "miss"));
+
+    // 分步 start/wait + 退出码 7（参数含空格——经平台命令行引号规则）
+    $p2 = new Process($shell, TPHP_OS == "windows" ? ["/c", "exit 7"] : ["-c", "exit 7"]);
+    $p2->start() or { error(ERR); };
+    $r5 = $p2->wait() or { error(ERR); };
+    println("ps2=exit:" + strval($r5->exitCode));
+
+    // 超时：timeoutMs=300 打断 30s 长命令 → 子进程被终止、error 软 raise 兜底
+    //（or 兜底须与 !ProcessResult 同型——15 章求值规则 3，println 后给零值）
+    $slow = TPHP_OS == "windows"
+        ? new Process("ping", ["-n", "30", "127.0.0.1"], "", 300)
+        : new Process("sleep", ["30"], "", 300);
+    $slow->run() or {
+        println("ps3=timeout-caught");
+        ProcessResult{exitCode: -2, out: "", err: ""}
+    };
+
+    // kill：start → SIGTERM/TerminateProcess → wait 收割（防僵尸）→ 已停止
+    $victim = TPHP_OS == "windows"
+        ? new Process("ping", ["-n", "30", "127.0.0.1"])
+        : new Process("sleep", ["30"]);
+    $victim->start() or { error(ERR); };
+    $victim->kill();
+    $r6 = $victim->wait() or { error(ERR); };
+    $alive = $victim->isRunning();
+    println("ps4=kill:" + ($r6->exitCode != 0 ? "ok" : "zero")
+        + ",after:" + ($alive ? "running" : "stopped"));
 }
