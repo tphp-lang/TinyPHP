@@ -14,6 +14,15 @@ namespace Http;
 // civetweb 编译期裁剪：不接 TLS 后端（OpenSSL/MbedTLS/GnuTLS 均不引入）
 #flag -DNO_SSL;
 
+// darwin 随包 tcc 定义了 __GNUC__ 却不定义 __GNUC_MINOR__/__GNUC_PATCHLEVEL__，
+// 而 civetweb 的 compiler-info 段在 __GNUC__ 分支里运行时取值这三者——补零值宏
+// 避免 undeclared 编译错（仅影响该信息字符串的展示；Windows 走 MINGW32 分支
+// 不触这段，Linux tcc 自带定义覆盖无害）
+#if darwin {
+    #flag -D__GNUC_MINOR__=0;
+    #flag -D__GNUC_PATCHLEVEL__=0;
+}
+
 #if windows {
     #flag -lws2_32;
 }

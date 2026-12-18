@@ -143,7 +143,7 @@ final class Cc
                 ? ($sourceFlags[$src] ?? [])
                 : array_merge($globalFlags, $sourceFlags[$src] ?? []);
             $compileFlags = self::compileOnlyFlags(array_merge($common, $extra));
-            $o = self::resolveObject($pref, $src, $compileFlags);
+            $o = self::resolveObject($pref, $src, $compileFlags, $ccOverride);
             if ($o === null) {
                 return null;
             }
@@ -172,7 +172,7 @@ final class Cc
      * 签名 = 源身份（安装根相对路径）+ 目标 os/arch/编译器 + 旗标（根路径归一），
      * 与安装位置无关，随包 .o 才能在用户机器命中。
      */
-    private static function resolveObject(Pref $pref, string $src, array $compileFlags): ?string
+    private static function resolveObject(Pref $pref, string $src, array $compileFlags, ?string $ccOverride = null): ?string
     {
         $root = self::normPath(Paths::root());
         $srcAbs = self::normPath(realpath($src) ?: $src);
