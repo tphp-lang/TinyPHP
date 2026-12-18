@@ -170,10 +170,54 @@ function fake(): int
     'demo/http' => [
         'tphp.json' => '{"name":"demo/http","version":"0.1.0"}',
         'Demo/Http/Ping.tp' => "namespace Demo\\Http;\n\nfunction ping(): string\n{\n    return \"http-pong\";\n}\n",
+        ],
+    'demo/native' => [
+        'tphp.json' => '{"name":"demo/native","version":"0.1.0","build":{"cxx":["src/native.cpp"],"include":["include"],"cxxflags":["-O2"],"archive":"libdemo.a"}}',
+        'Demo/Native/Native.tp' => "namespace Demo\Native;\n\n#include \"include/native.h\"\nextern fn C_demo_add(int \$a, int \$b): int;\n#flag \"../../.tphp-build/libdemo.a\"\n\nfunction add10(int \$x): int\n{\n    return C_demo_add(\$x, 10);\n}\n",
+        'include/native.h' => "#pragma once\n\nextern \"C\" int demo_add(int a, int b);\n",
+        'src/native.cpp' => "#include \"native.h\"\n\nextern \"C\" int demo_add(int a, int b)\n{\n    return a * 100 + b;\n}\n",
+    ],
+    'demo/badflags' => [
+        'tphp.json' => '{"name":"demo/badflags","version":"0.1.0","build":{"cxx":["src/x.cpp"],"cxxflags":["-O2","`rm -rf /`"],"archive":"libbad.a"}}',
+        'Demo/Bad/X.tp' => "namespace Demo\Bad;\n\nfunction x(): int\n{\n    return 1;\n}\n",
+    ],
+    'demo/hook' => [
+        'tphp.json' => '{"name":"demo/hook","version":"0.1.0","scripts":{"install":"scripts/install.tp"}}',
+        'scripts/install.tp' => <<<'TPEOF'
+use function Os\mkdir;
+use function Os\write;
+use function Demo\Hook\helper;
+
+function main(): void
+{
+    mkdir("build");
+    write("build/hooked.txt", "hooked-by-install:" + helper());
+    println("hook-ok");
+}
+TPEOF,
+        'Demo/Hook/Helper.tp' => <<<'TPEOF'
+namespace Demo\Hook;
+
+function helper(): string
+{
+    return "from-pkg";
+}
+TPEOF,
+    ],
+    'demo/hookfail' => [
+        'tphp.json' => '{"name":"demo/hookfail","version":"0.1.0","scripts":{"install":"scripts/install.tp"}}',
+        'scripts/install.tp' => <<<'TPEOF'
+use function Os\readFile;
+
+function main(): void
+{
+    readFile("nosuch-hook-boom-xyz");
+}
+TPEOF,
     ],
 ];
 
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail'] as $pkg) {
     $versions = $pkg === 'acme/math' ? PKG_TEST_REGISTRY_VERSIONS : ['0.1.0'];
     $versionsMeta = [];
     foreach ($versions as $ver) {
@@ -231,7 +275,7 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
 }
 // 修正 acme/math 等包的包名文件名（name 内 '/' 不能进文件名）：统一用 '-' 上面已处理；
 // Registry 按 <name>.json（原样含 /）查找 → 需要建子目录形态文件
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail'] as $pkg) {
     $dash = $registryDir . '/packages/' . str_replace('/', '-', $pkg) . '.json';
     $real = $registryDir . '/packages/' . $pkg . '.json';
     @mkdir(dirname($real), 0777, true);
@@ -533,6 +577,88 @@ serverlog=" . (string)file_get_contents($serverLog) . "
 } else {
     ok(true, 'http fixture server skipped (port env unstable)'); // SKIP：不判失败
 }
+
+// ---------------------------------------------------------------- T20 包构建（C++ payload）
+// 工具链探测：宿主无 g++/c++/clang++ 时整组 SKIP（RFC §15.2，参照 embedded 轨道哲学）
+$hasCxx = false;
+foreach (['c++', 'g++', 'clang++'] as $cxxBin) {
+    @exec(escapeshellarg($cxxBin) . ' --version 2>nul', $vOut, $vCode);
+    if ($vCode === 0) {
+        $hasCxx = true;
+        break;
+    }
+    unset($vOut, $vCode);
+}
+// cxxflags 注入拒绝：不依赖工具链（清单校验在 install 落位时参数化执行）；
+// 独立项目——失败残留不污染 native 项目
+$badProj = $workspace . '/badproj';
+@mkdir($badProj, 0777, true);
+runInDir($badProj, $pkgCmd($badProj, 'init --name demo/badapp'));
+[$out, $code] = runInDir($badProj, $pkgCmd($badProj, 'add demo/badflags'));
+ok($code !== 0 && str_contains($out, '[manifest]') && str_contains($out, 'cxxflags'),
+    'build.cxxflags injection rejected at install');
+ok(!is_dir($badProj . '/vendor/demo/badflags'), 'rejected build package not placed in vendor');
+$nativeProj = $workspace . '/nativeproj';
+@mkdir($nativeProj, 0777, true);
+runInDir($nativeProj, $pkgCmd($nativeProj, 'init --name demo/app'));
+if (!$hasCxx) {
+    ok(true, 'package build skipped (no C++ toolchain on host)'); // SKIP
+    ok(true, 'package build cache skipped'); // SKIP
+    ok(true, 'package build link skipped'); // SKIP
+} else {
+    [$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'add demo/native'), 120);
+    ok($code === 0 && is_dir($nativeProj . '/vendor/demo/native'), 'C++ package installs via registry');
+    file_put_contents($nativeProj . '/main.tp', <<<'TP'
+use function Demo\Native\add10;
+
+function main(): void
+{
+    println("native=" + strval(add10(5)));
+}
+TP);
+    // 本机安全软件对子进程 exec 有随机拦截——超时即重试一次（两次失败才判 FAIL）
+    $runNative = static function () use ($nativeProj, $php, $main): array {
+        [$out, $code] = runInDirT($nativeProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp', 90);
+        if ($code !== 0) {
+            [$out, $code] = runInDirT($nativeProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp', 90);
+        }
+        return [$out, $code];
+    };
+    [$out, $code] = $runNative();
+    ok($code === 0 && str_contains($out, 'native=510'), 'C++ payload builds and links via #flag');
+    ok(is_file($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a'), 'ar archive produced under .tphp-build');
+    $stamp1 = @filemtime($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a');
+    [$out, $code] = $runNative();
+    $stamp2 = @filemtime($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a');
+    ok($code === 0 && $stamp1 === $stamp2, 'second build hits cache (archive untouched)');
+}
+
+// ---------------------------------------------------------------- T21 scripts 钩子（默认关闭 + opt-in）
+$hookProj = $workspace . '/hookproj';
+@mkdir($hookProj, 0777, true);
+runInDir($hookProj, $pkgCmd($hookProj, 'init --name demo/hookapp'));
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hook'), 90);
+if ($code !== 0) { fwrite(STDERR, "T21-DBG exit={$code} out={$out}
+"); }
+$noRun = $code === 0 && !is_file($hookProj . '/vendor/demo/hook/build/hooked.txt');
+ok($noRun && str_contains($out, 'declare install scripts'), 'hooks default off (no execution, notice printed)');
+$lockJson = json_decode((string)file_get_contents($hookProj . '/tphp.lock'), true);
+ok(isset($lockJson['packages']['demo/hook']['scripts']['install']), 'scripts hash recorded in lockfile');
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 120);
+$hooked = is_file($hookProj . '/vendor/demo/hook/build/hooked.txt')
+    && str_contains((string)file_get_contents($hookProj . '/vendor/demo/hook/build/hooked.txt'), 'hooked-by-install:from-pkg');
+ok($code === 0 && $hooked && str_contains($out, 'hook-ok'), 'opt-in hook executes (file written, package code usable)');
+file_put_contents($hookProj . '/vendor/demo/hook/scripts/install.tp',
+    (string)file_get_contents($hookProj . '/vendor/demo/hook/scripts/install.tp') . "\n// tampered");
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 90);
+ok($code !== 0 && str_contains($out, '[integrity]') && str_contains($out, 'hash mismatch'),
+    'tampered hook script rejected by lock hash');
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hookfail'), 90);
+ok($code === 0, 'failing hook package installs (default off)');
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 120);
+ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'rolled back'),
+    'failing hook rolls back package directory');
+ok(!is_dir($hookProj . '/vendor/demo/hookfail'), 'rolled-back package absent from vendor');
 
 // ---------------------------------------------------------------- 清理与汇总
 rmDirAll($workspace);

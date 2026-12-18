@@ -90,8 +90,62 @@ tphp build src/main.tp
 
 错误前缀统一 `tphp pkg: error: [类别] ...`，CI 可按类别匹配（RFC §14）。
 
+## 包构建与生命周期钩子（v1.1）
+
+**声明式构建**（RFC §11.5）：包清单声明 `build`，C++ payload 编译期按需
+构建为静态库，`#flag "x.a"` 链接——语言侧零扩展：
+
+```json
+{
+  "build": {
+    "cxx": ["src/native.cpp"],
+    "include": ["include"],
+    "cxxflags": ["-O2", "-static-libstdc++", "-static-libgcc"],
+    "archive": "libnative.a"
+  }
+}
+```
+
+- 工具链：`CXX` env → `c++` → `g++` → `clang++`；交叉目标需显式 `CXX`；
+- 产物落包内 `.tphp-build/`（stamp 缓存，声明未变直接复用）；
+- 包内 `.tp` 经 `#include`（包根 `-I`）声明 C 原型、`#flag` 链接产物；
+  C++ 接口须 `extern "C"`（加 `__cplusplus` guard）；
+- **tcc 无法链接 C++ 工具链的对象**——包声明 build 时链接期自动切换到
+  同一 C++ 工具链（实测确认，RFC §18.14）；
+- 宿主无 C++ 工具链：install 警告、激活编译显式报错。
+
+**生命周期钩子**（RFC §13.2）：包清单声明 `scripts`，载体为 `.tp` 脚本
+（Cargo build.rs 模式，脚本可 `use` 标准库与本包代码）：
+
+```json
+{ "scripts": { "install": "scripts/install.tp" } }
+```
+
+- **默认关闭**：安装期零代码执行是默认行为；`--scripts` opt-in 后执行
+  （交互终端逐包 y/N 确认，`--yes` 跳过）；CI 的 `--frozen` 不带 `--scripts`
+  则跳过并提示；
+- 脚本由宿主编译器 AOT 编译（cwd = 包根，多文件模式可 use 本包代码），
+  按脚本源哈希缓存于 `TPHP_PKG_CACHE/scripts/`；执行注入
+  `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
+- 锁记录脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
+- 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；
+- 前置 API：`Os\Processun()`（进程执行，stdout/stderr 捕获，RFC §13.2）。
+
 ## v1 未包含（ roadmap ）
 
 `publish`（直接发布到 registry）、`why`/`outdated`/`search`/`info`、
-`pkg validate` 的深度校验（vendor 文件哈希）、声明式 `build` 构建与
-`scripts` 钩子（v1.1，需 `Os\Process` API 前置）——见 RFC 分阶段计划。
+`pkg validate` 的深度校验（vendor 文件哈希）、钩子的 stdout 指令协议
+（动态回传编译旗标，RFC §18.15）——见 RFC 分阶段计划。
+
+内容由AI生成
+
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: 20951a83-8b64-412b-b1ce-7bc76c3b4fb8:7972a0d5-fb0a-4099-a890-03ab34c6707c
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: 20951a83-8b64-412b-b1ce-7bc76c3b4fb8:7972a0d5-fb0a-4099-a890-03ab34c6707c
+  ReservedCode2: ""
+---

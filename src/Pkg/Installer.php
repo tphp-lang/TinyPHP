@@ -432,6 +432,11 @@ final class Installer
             if ($f->isFile() && str_ends_with($f->getFilename(), '.tp')) {
                 $rel = str_replace('\\', '/', substr($f->getPathname(), strlen(rtrim(str_replace('\\', '/', $root), '/')) + 1));
                 $segs = explode('/', $rel);
+                // scripts/ 与 .tphp-build/ 非命名空间目录（RFC §13.2）：钩子脚本为
+                // 全局命名空间入口、产物目录不参与映射
+                if (($segs[0] ?? '') === 'scripts' || ($segs[0] ?? '') === '.tphp-build') {
+                    continue;
+                }
                 array_pop($segs);
                 if ($segs !== []) {
                     $out[implode('/', $segs)] = true;

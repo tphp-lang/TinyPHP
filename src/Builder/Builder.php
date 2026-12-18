@@ -9,6 +9,7 @@ use Tphp\Checker\Checker;
 use Tphp\Errors\Errors;
 use Tphp\Gen\Gen;
 use Tphp\Install\Paths;
+use Tphp\Builder\CxxBuild;
 use Tphp\Parser\Parser;
 use Tphp\Pkg\Installer;
 use Tphp\Pkg\Lockfile;
@@ -136,6 +137,27 @@ final class Builder
             }
         }
 
+        // 声明式包构建（RFC §11.5，v1.1）：激活包声明了 build → 编译期按需
+        // 构建 C++ payload 为 .o/.a（缓存命中即跳过），产物由包内 .tp 的
+        // #flag "x.a" 引号透传链接（规范 18 章）——此处只负责把产物准备好。
+        // tcc 无法链接 C++ 工具链的对象（RFC §18.14 实测确认）——链接期整链
+        // 切换到构建所用的同一工具链（$forcedCc）。
+        $forcedCc = null;
+        foreach (array_keys($this->loadedPkgRoots) as $pkgRoot) {
+            $pkgManifest = null;
+            $pkgManifestErr = null;
+            if (Manifest::load($pkgRoot . '/tphp.json', $pkgManifest, $pkgManifestErr)
+                && $pkgManifest->build !== null) {
+                $buildErr = null;
+                $buildTool = null;
+                if (!CxxBuild::buildForPackage($pkgRoot, $pkgManifest->build, $this->pref, $buildErr, $buildTool)) {
+                    fwrite(STDERR, "TinyPHP: " . $buildErr . "
+");
+                    return 1;
+                }
+                $forcedCc = $buildTool;
+            }
+        }
         $entryPath = $entryIndex !== null ? str_replace('\\', '/', $this->pref->inputs[$entryIndex]) : str_replace('\\', '/', $this->pref->inputs[0]);
         (new Checker($table, $errors, $this->loadedLibNs, $this->pref->os, $this->pref->arch, $this->pref->cc))->check($files, $entryPath, $this->pref->noMain || $this->pref->shared);
         $this->printWarnings($errors);
@@ -204,7 +226,7 @@ final class Builder
         }
         // 库源语义根：安装根 lib/ + 激活包根（包 .c 源按声明旗标编译，.o 缓存键归一，RFC §11.4）
         $libRoots = array_merge([Paths::root() . '/lib'], array_keys($this->loadedPkgRoots));
-        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources, $sourceFlags, $libRoots);
+        $exe = Cc::compile($this->pref, $cPath, $exePath, Paths::root() . '/runtime', $flags, $sources, $sourceFlags, $libRoots, $forcedCc);
         if ($exe === null) {
             return 1;
         }
@@ -722,6 +744,11 @@ final class Builder
                     continue;
                 }
                 $segs = explode('/', substr($p, $rootLen));
+                // scripts/ 与 .tphp-build/ 非命名空间目录：脚本（RFC §13.2）与构建
+                // 产物目录不参与映射校验（脚本为全局命名空间入口）
+                if (($segs[0] ?? '') === 'scripts' || ($segs[0] ?? '') === '.tphp-build') {
+                    continue;
+                }
                 array_pop($segs); // 去文件名 → 目录段
                 $expected = implode('\\', $segs);
                 if ($file->namespace !== $expected) {
@@ -747,6 +774,11 @@ final class Builder
         foreach ($files as $file) {
             $rel = explode('/', str_replace('\\', '/', $file->path));
             $rel = array_slice($rel, $rootLen, -1); // 去根前缀与文件名 → 目录段
+            // scripts/ 与 .tphp-build/ 非命名空间目录（RFC §13.2）：钩子脚本为全局
+            // 命名空间入口，构建产物目录不参与映射
+            if (($rel[0] ?? '') === 'scripts' || ($rel[0] ?? '') === '.tphp-build') {
+                continue;
+            }
             $expected = implode('\\', $rel);
             if ($file->namespace !== $expected) {
                 $msg = $expected === ''

@@ -25,7 +25,7 @@ use Tphp\Pref\Pref;
  */
 final class Cc
 {
-    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = [], array $libRoots = []): ?string
+    public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = [], array $libRoots = [], ?string $ccOverride = null): ?string
     {
         $tcc = null;
         if ($pref->cc === 'tcc') {
@@ -53,12 +53,12 @@ final class Cc
         if ($libRoots === []) {
             $libRoots = [Paths::root() . '/lib'];
         }
-        $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags, $libRoots);
+        $objects = self::buildExtraObjects($pref, $extraSources, $sourceFlags, $runtimeDir, $cflags, $libRoots, $ccOverride);
         if ($objects !== null) {
             $extraSources = $objects;
         }
 
-        $cmd = self::buildCommand($pref, $cFile, $exeFile, $runtimeDir, $cflags, $extraSources, $tcc);
+        $cmd = self::buildCommand($pref, $cFile, $exeFile, $runtimeDir, $cflags, $extraSources, $tcc, $ccOverride);
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
         echo "> {$escaped}\n";
 
@@ -108,7 +108,7 @@ final class Cc
      * @param list<string> $cflags @param list<string> $libRoots 库源语义根
      * @return list<string>|null
      */
-    private static function buildExtraObjects(Pref $pref, array $sources, array $sourceFlags, string $runtimeDir, array $cflags, array $libRoots): ?array
+    private static function buildExtraObjects(Pref $pref, array $sources, array $sourceFlags, string $runtimeDir, array $cflags, array $libRoots, ?string $ccOverride = null): ?array
     {
         if ($sources === []) {
             return $sources;
@@ -198,11 +198,11 @@ final class Cc
             return $cached;
         }
         // 3) 编到源旁边；写不了（只读安装目录）→ 用户缓存；再失败 → null 直编
-        if (self::buildObject($pref, $src, $compileFlags, $local, $sig) !== null) {
+        if (self::buildObject($pref, $src, $compileFlags, $local, $sig, $ccOverride) !== null) {
             return $local;
         }
         if ($cached !== null) {
-            return self::buildObject($pref, $src, $compileFlags, $cached, $sig);
+            return self::buildObject($pref, $src, $compileFlags, $cached, $sig, $ccOverride);
         }
         return null;
     }
@@ -217,9 +217,9 @@ final class Cc
     }
 
     /** 编译单源到目标 .o 并写旗标签名；失败返回 null（已打印错误）。 */
-    private static function buildObject(Pref $pref, string $src, array $compileFlags, string $o, string $sig): ?string
+    private static function buildObject(Pref $pref, string $src, array $compileFlags, string $o, string $sig, ?string $ccOverride = null): ?string
     {
-        $cc = $pref->cc === 'tcc' ? (self::tccBinary($pref) ?? 'tcc') : $pref->cc;
+        $cc = $ccOverride ?? ($pref->cc === 'tcc' ? (self::tccBinary($pref) ?? 'tcc') : $pref->cc);
         $extra = $pref->cc !== 'tcc' ? ['-Wno-incompatible-pointer-types'] : [];
         $cmd = array_merge([$cc], $extra, $compileFlags, ['-c', $src, '-o', $o]);
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
@@ -301,9 +301,9 @@ final class Cc
     }
 
     /** @return list<string> */
-    private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null): array
+    private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null, ?string $ccOverride = null): array
     {
-        $cmd = [$pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc];
+        $cmd = [$ccOverride ?? ($pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc)];
         if ($pref->cc !== 'tcc') {
             // GCC 14 把 -Wincompatible-pointer-types 升为 error；生成 C 的两类
             // 指针形式不合法经设计保证安全（vtable 前缀布局的子类→父类指针复用、

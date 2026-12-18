@@ -26,7 +26,7 @@ final class Manifest
         public readonly array $engines,    // { "tphp": "约束" }（缺省 = 空 = 无要求）
         public readonly array $require,    // name → 约束串
         public readonly array $scripts,    // 事件名 → .tp 脚本路径（v1.1）
-        public readonly array $build,      // 构建声明（v1.1）
+        public readonly ?array $build,     // 声明式构建 { cxx, include, cxxflags, archive }（v1.1，RFC §11.5）
     ) {}
 
     /** 从文件加载并校验；失败返回错误消息（null = 成功）。 */
@@ -114,13 +114,65 @@ final class Manifest
                 $scripts[$event] = $script;
             }
         }
-        $build = [];
+        // build：声明式构建要求（RFC §11.5，v1.1）——cxx 源列表 / include 头目录 /
+        // cxxflags / archive（可选，ar 归为静态库）。形式校验在清单层，存在性/工具链
+        // 在构建器（Builder\CxxBuild）。
+        $build = null;
         if (isset($data['build'])) {
-            if (!is_array($data['build']) || $data['build'] !== []) {
-                // v1.1 能力：v1 工具显式报错，不静默忽略（RFC §5）
-                $err = "[manifest] field 'build' requires tphp >= 0.4 (declarative package build, RFC 11.5; v1 does not support it)";
+            if (!is_array($data['build']) || array_is_list($data['build'])) {
+                $err = "[manifest] field 'build' must be an object (cxx/include/cxxflags/archive, RFC 11.5): {$norm}";
                 return false;
             }
+            $cxx = $data['build']['cxx'] ?? null;
+            if (!is_array($cxx) || $cxx === [] || array_is_list($cxx) === false) {
+                $err = "[manifest] build.cxx must be a non-empty array of C++ source paths (RFC 11.5): {$norm}";
+                return false;
+            }
+            foreach ($cxx as $src) {
+                if (!is_string($src) || $src === '' || !preg_match('/\.(cpp|cc|cxx)$/i', $src)
+                    || str_contains($src, '..') || str_starts_with($src, '/')) {
+                    $err = "[manifest] build.cxx entries must be relative .cpp/.cc/.cxx paths: "
+                        . (is_string($src) ? $src : '(non-string)');
+                    return false;
+                }
+            }
+            $include = $data['build']['include'] ?? [];
+            if (!is_array($include) || !array_is_list($include)) {
+                $err = "[manifest] build.include must be an array of header search dirs: {$norm}";
+                return false;
+            }
+            foreach ($include as $inc) {
+                if (!is_string($inc) || $inc === '' || str_contains($inc, '..')) {
+                    $err = "[manifest] build.include entries must be relative dir paths";
+                    return false;
+                }
+            }
+            $cxxflags = $data['build']['cxxflags'] ?? [];
+            if (!is_array($cxxflags) || !array_is_list($cxxflags)) {
+                $err = "[manifest] build.cxxflags must be an array of flags: {$norm}";
+                return false;
+            }
+            foreach ($cxxflags as $flag) {
+                // 注入防呆：flags 只以数组参数透传（无 shell 拼接），但反引号/命令
+                // 替换/分号一律拒绝——保持声明面纯粹（RFC §11.5）
+                if (!is_string($flag) || preg_match('/[`|\$\(|;|\n]/', $flag) === 1) {
+                    $err = "[manifest] build.cxxflags entries must be plain flags (no backtick/$()/;): "
+                        . (is_string($flag) ? $flag : '(non-string)');
+                    return false;
+                }
+            }
+            $archive = $data['build']['archive'] ?? null;
+            if ($archive !== null
+                && (!is_string($archive) || !preg_match('#^lib[A-Za-z0-9_.-]+\.a$#', $archive))) {
+                $err = "[manifest] build.archive must be a 'lib<name>.a' file name (placed under .tphp-build/): {$norm}";
+                return false;
+            }
+            $build = [
+                'cxx' => $cxx,
+                'include' => $include,
+                'cxxflags' => $cxxflags,
+                'archive' => $archive,
+            ];
         }
         $out = new self($norm, $name, $version, $raw, $data, $engines, $require, $scripts, $build);
         return true;

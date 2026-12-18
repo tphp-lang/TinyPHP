@@ -187,7 +187,7 @@ TXT;
     }
 
     /** 按锁安装（共享尾部：Installer + 结果输出）。 */
-    private function installFromLock(Manifest $manifest, Lockfile $lock, Registry $reg, ?string &$err): int
+    private function installFromLock(Manifest $manifest, Lockfile $lock, Registry $reg, ?string &$err, bool $scripts = false, bool $assumeYes = false): int
     {
         $cacheErr = null;
         $cache = Cache::open($cacheErr);
@@ -200,9 +200,221 @@ TXT;
             $ver = $lock->packages[$name]['version'];
             echo $st === 'kept' ? "  kept    {$name}@{$ver}\n" : "  + add   {$name}@{$ver}\n";
         }
+        // scripts 哈希入锁（RFC §7：锁 diff 审查即见钩子；脚本源变更 → 哈希变）。
+        // 仅对新装/重装的包刷新——kept 的包保留锁内哈希作为审计基线
+        //（否则篡改后的 vendor 脚本会覆盖基线，审计失效）。
+        $root = $manifest->dir();
+        $pkgs = $lock->packages;
+        foreach ($pkgs as $name => &$rec) {
+            if (($status[$name] ?? '') === 'kept') {
+                continue;
+            }
+            $m = null;
+            $e2 = null;
+            if (Manifest::load($root . '/vendor/' . $name . '/tphp.json', $m, $e2) && $m->scripts !== []) {
+                foreach ($m->scripts as $ev => $rel) {
+                    $src = @file_get_contents($root . '/vendor/' . $name . '/' . $rel);
+                    $rec['scripts'][$ev] = is_string($src) ? hash('sha256', $src) : '(missing)';
+                }
+            }
+        }
+        unset($rec);
+        if (Lockfile::write($root, $pkgs, $err) === false) {
+            return $this->error($err ?? 'cannot update lockfile scripts hashes');
+        }
+
+        // 生命周期钩子（RFC §13.2，v1.1）：默认关闭——opt-in（--scripts）才执行；
+        // 脚本载体为 .tp（Cargo build.rs 模式），AOT 编译后运行，cwd = 包根
+        $hookErr = $this->runInstallHooks($root, $pkgs, $cache, $scripts, $assumeYes);
+        if ($hookErr !== null) {
+            return $this->error($hookErr);
+        }
         $n = count($status);
         echo "Done: {$n} package(s).\n";
         return 0;
+    }
+
+    /**
+     * 执行锁内包的 scripts.install（RFC §13.2）：默认跳过并提示；opt-in 后
+     * 编译（AOT、缓存）+ 执行（cwd=包根、60s 上限），失败回滚该包目录并整体失败。
+     * @param array<string, array> $pkgs 锁记录（含刚写入的 scripts 哈希）
+     * @return null|string null = 全部成功/跳过；string = 错误消息（回滚已完成）
+     */
+    private function runInstallHooks(string $root, array $pkgs, ?Cache $cache, bool $optIn, bool $assumeYes): ?string
+    {
+        $pending = [];
+        foreach ($pkgs as $name => $rec) {
+            if (isset($rec['scripts']['install']) && is_string($rec['scripts']['install'])) {
+                $pending[$name] = $rec;
+            }
+        }
+        if ($pending === []) {
+            return null;
+        }
+        if (!$optIn) {
+            fwrite(STDERR, "tphp pkg: " . count($pending) . " package(s) declare install scripts;"
+                . " re-run with --scripts (and confirm) to execute them (RFC 13.2)\n");
+            return null;
+        }
+        foreach ($pending as $name => $rec) {
+            $pkgRoot = $root . '/vendor/' . $name;
+            // 哈希审计：锁内哈希与包根脚本现值一致才执行（vendor 手改脚本 → 重装）
+            $m = null;
+            $e2 = null;
+            $wantSha = $rec['scripts']['install'];
+            $scriptRel = null;
+            if (Manifest::load($pkgRoot . '/tphp.json', $m, $e2)) {
+                $scriptRel = $m->scripts['install'] ?? null;
+            }
+            $scriptPath = $scriptRel === null ? null : $pkgRoot . '/' . $scriptRel;
+            $actual = is_file((string)$scriptPath) ? hash('sha256', (string)file_get_contents((string)$scriptPath)) : null;
+            if ($scriptPath === null || $actual !== $wantSha) {
+                return "[integrity] scripts hash mismatch for {$name} (lock says {$wantSha}) -"
+                    . " re-run 'tphp pkg install' to reinstall the package";
+            }
+            if (!$assumeYes) {
+                echo "package {$name} wants to run its install script: {$scriptRel}\n";
+                echo "  content hash: {$wantSha}\n";
+                echo "execute? [y/N] ";
+                $line = trim((string)fgets(STDIN));
+                if (strcasecmp($line, 'y') !== 0 && strcasecmp($line, 'yes') !== 0) {
+                    echo "  skipped.\n";
+                    continue;
+                }
+            } else {
+                echo "package {$name} runs its install script (--yes): {$scriptRel}\n";
+            }
+            $ver = $rec['version'];
+            $exeErr = null;
+            $exe = $this->compileHookScript($pkgRoot, (string)$scriptRel, $cache, $exeErr);
+            if ($exe === null) {
+                $this->rollbackPackage($pkgRoot);
+                return "[build] hook script compile failed for {$name}: {$exeErr}";
+            }
+            $exit = $this->executeHook($exe, $pkgRoot, $name, (string)$ver, $exeErr);
+            if ($exit !== 0) {
+                $this->rollbackPackage($pkgRoot);
+                return "[hook] install script for {$name} exited with code {$exit}"
+                    . ($exeErr !== null ? " ({$exeErr})" : '') . ' - package rolled back';
+            }
+            echo "  hook ok.\n";
+        }
+        return null;
+    }
+
+    /** 编译钩子脚本（多文件模式：脚本 + 本包全部 .tp → 脚本可 use 本包代码）；产物按脚本源哈希缓存。 */
+    private function compileHookScript(string $pkgRoot, string $scriptRel, ?Cache $cache, ?string &$err): ?string
+    {
+        $scriptPath = $pkgRoot . '/' . $scriptRel;
+        $sha = hash('sha256', (string)file_get_contents($scriptPath));
+        $ext = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
+        $cacheDir = null;
+        if ($cache !== null) {
+            $cacheDir = $cache->dir . '/scripts';
+            if (!is_dir($cacheDir) && !@mkdir($cacheDir, 0777, true) && !is_dir($cacheDir)) {
+                $cacheDir = null;
+            }
+        }
+        if ($cacheDir === null) {
+            $cacheDir = sys_get_temp_dir() . '/tphp-hook-cache';
+            if (!is_dir($cacheDir) && !@mkdir($cacheDir, 0777, true) && !is_dir($cacheDir)) {
+                $err = "[fs] cannot create hook script cache directory";
+                return null;
+            }
+        }
+        $exe = $cacheDir . '/' . $sha . $ext;
+        if (is_file($exe)) {
+            return $exe; // 编译缓存命中
+        }
+        // 多文件模式（免 import 直接可见）：脚本为入口 + 本包全部 .tp
+        $inputs = [$scriptPath];
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($pkgRoot, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::LEAVES_ONLY
+        );
+        foreach ($it as $f) {
+            if (!$f->isFile() || !str_ends_with($f->getPathname(), '.tp')) {
+                continue;
+            }
+            $rel = str_replace('\\', '/', substr(str_replace('\\', '/', $f->getPathname()), strlen($pkgRoot) + 1));
+            if (str_starts_with($rel, 'vendor/') || str_starts_with($rel, '.tphp-build/')) {
+                continue;
+            }
+            if (strcasecmp(str_replace('\\', '/', $f->getPathname()), str_replace('\\', '/', $scriptPath)) === 0) {
+                continue; // 脚本本体已在 inputs 首位（入口），避免重复列出
+            }
+            $inputs[] = str_replace('\\', '/', $f->getPathname());
+        }
+        $argv = array_merge(['tphp', 'build'], $inputs, ['-o', $exe]);
+        $pref = \Tphp\Pref\Pref::parse($argv);
+        $code = (new \Tphp\Builder\Builder($pref))->run();
+        if ($code !== 0 || !is_file($exe)) {
+            $err = 'hook script build failed (see compiler output above)';
+            return null;
+        }
+        if (PHP_OS_FAMILY !== 'Windows') {
+            @chmod($exe, 0755);
+        }
+        return $exe;
+    }
+
+    /**
+     * 执行钩子可执行文件：cwd = 包根，注入 TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS，
+     * stdout+stderr 汇入调用方输出，60s 上限（超时杀进程树）。
+     * @return int 退出码（超时 = -1，$err 带原因）
+     */
+    private function executeHook(string $exe, string $pkgRoot, string $name, string $version, ?string &$err): int
+    {
+        $env = [];
+        foreach ($_ENV ?: [] as $k => $v) {
+            if (is_string($v)) {
+                $env[$k] = $v;
+            }
+        }
+        foreach ($_SERVER ?: [] as $k => $v) {
+            if (is_string($v) && !isset($env[$k]) && str_contains($k, 'PATH')) {
+                $env[$k] = $v;
+            }
+        }
+        $env['TPHP_PKG_NAME'] = $name;
+        $env['TPHP_PKG_VERSION'] = $version;
+        $env['TPHP_PKG_ROOT'] = str_replace('\\', '/', $pkgRoot);
+        $env['TPHP_TARGET_OS'] = PHP_OS_FAMILY === 'Windows' ? 'windows' : strtolower(PHP_OS_FAMILY);
+        $proc = proc_open(escapeshellarg($exe), [
+            1 => ['file', 'php://stdout', 'w'],
+            2 => ['file', 'php://stderr', 'w'],
+        ], $pipes, $pkgRoot, $env);
+        if (!is_resource($proc)) {
+            $err = 'cannot start hook process';
+            return -1;
+        }
+        $start = microtime(true);
+        $timeout = 60.0;
+        while (true) {
+            $st = proc_get_status($proc);
+            if (!$st['running']) {
+                proc_close($proc);
+                return (int)($st['exitcode'] ?? -1);
+            }
+            if (microtime(true) - $start > $timeout) {
+                $st2 = proc_get_status($proc);
+                if (PHP_OS_FAMILY === 'Windows' && isset($st2['pid'])) {
+                    @exec('taskkill /F /T /PID ' . $st2['pid'] . ' >nul 2>&1');
+                }
+                proc_terminate($proc);
+                proc_close($proc);
+                $err = 'hook timed out after 60s';
+                return -1;
+            }
+            usleep(100000);
+        }
+    }
+
+    /** 回滚包目录（钩子失败：RFC §13.2——该包整体移除，下次 install 重装重试）。 */
+    private function rollbackPackage(string $pkgRoot): void
+    {
+        Installer::rmDirAll($pkgRoot);
+        fwrite(STDERR, "tphp pkg: package directory rolled back: {$pkgRoot}\n");
     }
 
     // ---------------------------------------------------------------- commands
@@ -401,7 +613,7 @@ TXT;
     private function cmdInstall(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline', '--scripts', '--yes'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -476,7 +688,7 @@ TXT;
                 fwrite(STDERR, "tphp pkg: warning: {$name}@{$rec['version']} is deprecated: {$depr}\n");
             }
         }
-        return $this->installFromLock($manifest, $lock, $reg, $err);
+        return $this->installFromLock($manifest, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
     }
 
     private function cmdUpdate(array $args): int

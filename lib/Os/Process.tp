@@ -1,0 +1,56 @@
+namespace Os;
+
+// ---- Os\Process：进程执行（RFC §13.2 前置 API，v1.1）----
+//
+// 平台进程 API 无交集（Windows _popen 语义 / POSIX popen+wait status）——
+// 差异收敛于 process_impl.h（static 单头文件，与 Sleep 同一哲学）；popen/
+// pclose 的 extern 复用同 ns 的 c.tp（stdio.h 两平台同名）。POSIX 退出码
+ // 提取（wait status >> 8）由 C 侧完成——语言无位运算（规范 18 章）。
+#include "Os/process_impl.h"
+extern fn C_osproc_seq(): i64;
+extern fn C_osproc_exit_code(int $rc): int;
+
+/**
+ * 一次命令执行的结果
+ */
+struct ProcessResult
+{
+    public int $exitCode;
+    public string $out;
+    public string $err;
+}
+
+/**
+ * 运行外部命令（经系统 shell；两平台均有），捕获 stdout 与 stderr。
+ *
+ * @param string $cmd 命令行（由平台 shell 解释：Windows cmd / POSIX sh，
+ *                    支持 &&、管道、引号——**命令来自可信来源**，本函数
+ *                    不做 shell 注入防护）
+ * @return !ProcessResult 退出码 + 两路输出（out / err）；popen/pclose 自身失败（shell
+ *                    无法启动）抛出异常（exitCode = -1 表示 pclose 失败）
+ *
+ * 实现与限制：
+ *  - stdout/stderr 各重定向到 cwd 下临时文件（`.osproc-<seq>.out/.err`，
+ *    seq 取 clock() 顺序递增）——同进程顺序执行无碰撞；**多进程并发调用
+ *    可能碰撞**（场景：包钩子/构建，均为顺序调用）；
+ *  - 无超时（popen 无超时语义）——需要超时的调用方（pkg 钩子执行器）
+ *    在上层用进程级超时实现；
+ *  - 命令输出全量载入内存（RFC 场景输出规模有限）；
+ *  - 信号终止等 wait status 高位情形按 shell 语义截断为低 8 位。
+ */
+function run(string $cmd): !ProcessResult {
+    $tag = strval(C_osproc_seq());
+    $outF = ".osproc-" + $tag + ".out";
+    $errF = ".osproc-" + $tag + ".err";
+    $cmd2 = $cmd + " > \"" + $outF + "\" 2> \"" + $errF + "\"";
+    $f = C_popen(cStr($cmd2), cStr("r"));
+    if ($f == null) {
+        error("cannot run command: " + $cmd);
+    }
+    $rc = C_pclose($f);
+    $outStr = readFile($outF) or { "" };
+    $errStr = readFile($errF) or { "" };
+    rmFile($outF);
+    rmFile($errF);
+    return ProcessResult{exitCode: C_osproc_exit_code($rc), out: $outStr, err: $errStr};
+}
