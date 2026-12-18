@@ -110,7 +110,7 @@ lib/
 
 ## 项目包（tphp pkg）
 
-项目级第三方依赖（RFC：[package-manager-rfc.md](package-manager-rfc.md)，v1 已实现）：
+项目级第三方依赖（用户指南见 [packages.md](packages.md)）：
 
 ```sh
 tphp pkg init                          # 创建 tphp.json（当前目录）

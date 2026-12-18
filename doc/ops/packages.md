@@ -1,7 +1,8 @@
 # 包管理用户指南（tphp pkg）
 
-> 项目级依赖管理的使用说明（v1）。设计文档：[package-manager-rfc.md](package-manager-rfc.md)
-> （清单/锁/求解/安全模型/生命周期）；编译器集成：[compiler.md](compiler.md)「项目包」节。
+> 项目级依赖管理的使用说明。编译器集成：[compiler.md](compiler.md)「项目包」节。
+> 原设计稿 package-manager-rfc.md 已随实现与决策收口（2026-12-18）退役，定案口径
+> 见下方「设计定案速览」。
 
 ## 快速开始
 
@@ -129,13 +130,32 @@ tphp build src/main.tp
   `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
 - 锁记录脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
 - 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；
-- 前置 API：`Os\Processun()`（进程执行，stdout/stderr 捕获，RFC §13.2）。
+- 前置 API：`Os\Process
+un()`（进程执行，stdout/stderr 捕获，RFC §13.2）。
+
+## 设计定案速览（原 RFC 评审收口，2026-12-18）
+
+设计稿 package-manager-rfc.md 已随 v1 + v1.1 交付与决策收口退役；以下为
+关键定案口径（实现以此为准，行为由 `tests/pkg.php` 72 用例覆盖）：
+
+| 决策点 | 定案 |
+| ---- | ---- |
+| 命名 | `tphp.json` / `tphp.lock` / `tphp pkg` |
+| 版本策略 | 单版本不回溯，冲突显式报错并带约束来源链 |
+| 冲突口径 | 同目录双源即错，父/子段跨包协作合法；`scripts/` 与 `.tphp-build/` 非命名空间目录 |
+| 约束语法 | `^`/`~`/范围/通配/`\|\|` + 两段式（`^0.2`）与单段（`>=2`，npm 语义） |
+| registry | 静态 HTTPS/HTTP + file://，无认证/发布 API；不设默认地址（三级显式配置） |
+| 信任模型 | 安装期零代码执行；锁 SHA-256 为信任锚；钩子默认关闭、`--scripts` opt-in |
+| 缓存 | C payload `.o` 源旁边（方案 A）；build 产物独立 `.tphp-build/` + stamp |
+| vendor 清理 | 孤儿包目录删除（带警告），包内未知文件保留 |
+| 生命周期 | registry 侧 published→yanked/deprecated 单向流转；deprecated 仅警告不拦求解 |
+| 工具链 | tcc 无法链接 C++ 对象（实测确认）——包声明 build 时链接期整链切同一 C++ 工具链 |
 
 ## v1 未包含（ roadmap ）
 
 `publish`（直接发布到 registry）、`why`/`outdated`/`search`/`info`、
 `pkg validate` 的深度校验（vendor 文件哈希）、钩子的 stdout 指令协议
-（动态回传编译旗标，RFC §18.15）——见 RFC 分阶段计划。
+（动态回传编译旗标）——需要时按开放问题另行立项。
 
 内容由AI生成
 
