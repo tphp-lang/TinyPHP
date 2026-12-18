@@ -290,7 +290,10 @@ trait GenRcTrait
      */
     private function rcStmtEnd(): void
     {
-        foreach (array_reverse($this->rcStmtReleases) as [$name, $t, $flush]) {
+        // 第 3 元素可缺省（部分登记点只写 [临时, 类型]，缺省 = true，语义即"语句尾释放"）
+        foreach (array_reverse($this->rcStmtReleases) as $rel) {
+            [$name, $t] = $rel;
+            $flush = $rel[2] ?? true;
             if ($flush === false) {
                 continue;
             }

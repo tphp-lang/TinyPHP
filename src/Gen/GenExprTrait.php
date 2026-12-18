@@ -1612,7 +1612,16 @@ trait GenExprTrait
             if ($a instanceof \Tphp\Ast\expr\StrLit) {
                 return '((const char *)' . $this->cLiteral($a->value) . ')';
             }
-            return 'tphp_str_cref(&(' . $this->genExpr($a) . '))';
+            if ($a instanceof VarExpr || $a instanceof PropFetch) {
+                return 'tphp_str_cref(&(' . $this->genExpr($a) . '))';
+            }
+            // IndexExpr 等产生式是 rvalue（如 tphp_arr_get_str 返回值）——&rvalue 是
+            // 非法 lvalue（gcc: "lvalue required as unary '&' operand"，tcc 宽松放过）。
+            // hoist 到裸临时：按值浅拷贝无 RC 登记（数据由源容器持有），借用期内
+            // 调用栈消费合法（18 章 §6 局部中转）；不入 rcStmtReleases——未 incref 不可 unref。
+            $tmp = $this->tmp('cs');
+            $this->w('String ' . $tmp . ' = ' . $this->genExpr($a) . ';');
+            return 'tphp_str_cref(&' . $tmp . ')';
         }
         if ($e->name === 'strFromC') {
             if (count($e->args) === 2) {
