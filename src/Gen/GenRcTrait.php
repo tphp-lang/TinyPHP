@@ -16,6 +16,7 @@ use Tphp\Ast\expr\MatchExpr;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Ast\expr\NewExpr;
 use Tphp\Ast\expr\OrExpr;
+use Tphp\Ast\expr\PropFetch;
 use Tphp\Ast\expr\StaticCall;
 use Tphp\Ast\expr\TernaryExpr;
 use Tphp\Table\FnSymbol;
@@ -84,6 +85,20 @@ trait GenRcTrait
             return $this->isHeapType($e->type);
         }
         return false;
+    }
+
+    /**
+     * 借用读：变量 / 字段 / 元素 / 静态属性的求值结果不拥有引用，消费方（声明初始化、return、
+     * match 主体临时）需要自己 incref。可空链 ?->field 的结果在非空路径已 incref、null 路径 RC
+     * 中性——是自有值而非借用（与 isFreshProducer 的同名分支同一口径），再补引用即泄漏。
+     */
+    private function isBorrowRead(Expr $e): bool
+    {
+        if ($e instanceof PropFetch && $e->nullSafe) {
+            return false;
+        }
+        return $e instanceof \Tphp\Ast\expr\VarExpr || $e instanceof PropFetch
+            || $e instanceof \Tphp\Ast\expr\IndexExpr || $e instanceof \Tphp\Ast\expr\StaticProp;
     }
 
     // ------------------------------------------------------------------ ref/unref

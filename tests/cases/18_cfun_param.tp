@@ -1,0 +1,40 @@
+// 用户自定义函数的 cfun 形参（规范 18 章 §3）：与 extern 函数同口径——收无捕获闭包字面量，
+// Gen 生成零 env 转发 thunk 取址。回归：Checker 的 checkArgs 曾写反（拒绝闭包、放行具名函数并
+// 以未知具名参数调用 adaptNamedFn → 编译器 PHP Fatal），该特性此前完全不可用。
+// expect:
+// cb(9)
+// add(2, 5) = 7
+// arrow(10, 4) = 6
+// tick
+// tick
+// tick
+// count 3
+function run(cfun(int): void $cb, int $v): void
+{
+    $cb($v);
+}
+
+function apply(cfun(int, int): int $f, int $a, int $b): int
+{
+    return $f($a, $b);
+}
+
+function main(): void
+{
+    run(function (int $x): void { println("cb(" + strval($x) + ")"); }, 9);
+
+    // 多参签名；被调方通过形参调用
+    $sum = apply(function (int $a, int $b): int { return $a + $b; }, 2, 5);
+    println("add(2, 5) = " + strval($sum));
+
+    // 箭头闭包（零捕获）
+    $diff = apply(fn(int $a, int $b): int => $a - $b, 10, 4);
+    println("arrow(10, 4) = " + strval($diff));
+
+    // 模拟 C 回调：按次数回调
+    $n = 3;
+    for ($i = 0; $i < $n; $i++) {
+        run(function (int $x): void { println("tick"); }, $i);
+    }
+    println("count " + strval($n));
+}

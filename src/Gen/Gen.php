@@ -6,6 +6,7 @@ namespace Tphp\Gen;
 
 use Tphp\Ast\Expr;
 use Tphp\Ast\expr\NullLit;
+use Tphp\Ast\File;
 use Tphp\Errors\Errors;
 use Tphp\Table\ClassSymbol;
 use Tphp\Table\FnSymbol;

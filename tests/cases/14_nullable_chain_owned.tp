@@ -1,0 +1,91 @@
+// 可空链 ?->field 的结果是自有堆值（非空路径已 incref、null 路径 RC 中性），不是借用：
+// 推断声明 / 显式类型声明 / return / 变量重赋值都不得再补一次引用，否则非空路径泄漏。
+// 短串走 SSO 不占堆、字面量不占堆，泄漏不可见——这里用拼接产生的堆串与对象字段（leaks=0 断言）。
+// expect:
+// ok1
+// ok2
+// ok3
+// ok4
+// ok5
+// ok6
+// true
+// true
+class Leaf
+{
+    public string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}
+
+class Owner
+{
+    public ?Leaf $leaf;
+    public string $label;
+
+    public function __construct(?Leaf $leaf, string $label)
+    {
+        $this->leaf = $leaf;
+        $this->label = $label;
+    }
+}
+
+function pickLeaf(?Owner $o): ?Leaf
+{
+    return $o?->leaf;
+}
+
+function pickLabel(?Owner $o): ?string
+{
+    return $o?->label;
+}
+
+function main(): void
+{
+    $s = "prefix-" + "0123456789012345678901234567890";
+    $leaf = new Leaf($s);
+    $owner = new Owner($leaf, $s);
+    $empty = new Owner(null, "e");
+
+    // 1) 推断声明
+    $x = $owner->leaf?->name;
+    if ($x != null) {
+        println($x == $s ? "ok1" : "bad1");
+    }
+
+    // 2) 显式类型声明
+    $y:?string = $owner->leaf?->name;
+    if ($y != null) {
+        println($y == $s ? "ok2" : "bad2");
+    }
+
+    // 3) return：堆串 / 对象
+    $z = pickLabel($owner);
+    if ($z != null) {
+        println($z == $s ? "ok3" : "bad3");
+    }
+    $got = pickLeaf($owner);
+    if ($got != null) {
+        println($got->name == $s ? "ok4" : "bad4");
+    }
+
+    // 4) 已有变量重赋值（非空路径）
+    $r = "r";
+    $r = $owner->leaf?->name or { "?" };
+    println($r == $s ? "ok5" : "bad5");
+
+    // 5) 链式：可空链结果作进一步访问的接收者
+    $chain = new Owner(new Leaf("inner"), "c");
+    $inner = $chain->leaf?->name;
+    if ($inner != null) {
+        println($inner == "inner" ? "ok6" : "bad6");
+    }
+
+    // 6) null 路径
+    $none1 = $empty->leaf?->name;
+    println($none1 == null);
+    $none2 = pickLeaf($empty);
+    println($none2 == null);
+}

@@ -1,0 +1,60 @@
+// struct 字段上的 dump()/clone()：接收者是字段访问（PropFetch）时取左值地址，
+// 不得落到"入临时"分支——那条分支会对非堆 struct 生成 tphp_rc_unref_<T> 释放调用，链接失败。
+// expect:
+// Point{x: 1, y: 2}
+// Point{x: 1, y: 2}
+// Point{x: 1, y: 2}
+// 1
+// 2
+// Point{x: 7, y: 8}
+// Point{x: 1, y: 2}
+// Point{x: 3, y: 4}
+// Point{x: 3, y: 4}
+struct Point
+{
+    public int $x;
+    public int $y;
+}
+
+struct Box
+{
+    public Point $p;
+
+    public function show(): void
+    {
+        println($this->p->dump());
+    }
+
+    public function dup(): Point
+    {
+        return $this->p->clone();
+    }
+}
+
+function main(): void
+{
+    $b = Box{p: Point{x: 1, y: 2}};
+
+    // 变量 -> 字段
+    println($b->p->dump());
+    // this -> 字段（方法体内）
+    $b->show();
+    // clone：字段是左值，原值不变
+    println($b->p->dump());
+    $q = $b->p->clone();
+    println($q->x);
+    println($q->y);
+
+    // 方法内 this -> 字段 -> clone 后作为返回值
+    $d = $b->dup();
+    $d->x = 7;
+    $d->y = 8;
+    println($d->dump());
+    println($b->p->dump());
+
+    // 嵌套：字段 -> 字段
+    $o = Box{p: Point{x: 3, y: 4}};
+    $b->p = $o->p->clone();
+    println($b->p->dump());
+    println($o->p->dump());
+}

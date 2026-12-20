@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Gen;
 
 use Tphp\Ast\Expr;
+use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\ArrayLit;
 use Tphp\Ast\expr\AssignExpr;
 use Tphp\Ast\expr\BinaryExpr;
@@ -796,9 +797,7 @@ trait GenExprTrait
         $this->rcScopeBegin('match');
         $this->w($this->cType($subjT) . ' ' . $mv . ' = ' . $subjText . ';');
         $this->rcDeclareLocal($mv, $subjT);
-        if ($this->isHeapType($subjT)
-            && ($e->subject instanceof VarExpr || $e->subject instanceof PropFetch || $e->subject instanceof IndexExpr
-                || $e->subject instanceof StaticProp)) {
+        if ($this->isHeapType($subjT) && $this->isBorrowRead($e->subject)) {
             $this->rcRefStmt($mv, $subjT); // 借用初始化：临时需要自己的引用
         }
 
@@ -1100,7 +1099,7 @@ trait GenExprTrait
      * C 表达式（调用方保证已落临时/可重复读）。
      * 右值为既非 0 也非 -1 的字面量 → null（零开销直出）。
      *
-     * @return list<array{cond: string, msg: string}>|null
+     * @return list<array{string, string}>|null 检查子句列表：[条件表达式, panic 消息]
      */
     private function intDivGuards(int $resultType, TokenKind $op, ?Expr $right, string $dividend, string $divisor): ?array
     {
@@ -1119,7 +1118,7 @@ trait GenExprTrait
         return $guards;
     }
 
-    /** 检查子句列表 → C if-panic 串。 @param list<array{cond: string, msg: string}> $guards */
+    /** 检查子句列表 → C if-panic 串。 @param list<array{string, string}> $guards [条件表达式, panic 消息] */
     private function emitDivChecks(array $guards): string
     {
         $out = '';
@@ -1356,14 +1355,16 @@ trait GenExprTrait
 
         // $a[] = v：追加写。push 是原地扩容（返回同一 Array*），回写为等价操作，
         // 不产生新引用——无需释放旧值（区别于普通赋值的 R4）
-        if ($target instanceof IndexExpr && $target->index === null) {
+        if ($e->op === TokenKind::Eq && $target instanceof IndexExpr && $target->index === null) {
             $lv = $this->genLValue($target->base);
             $elem = $this->table->arrayElemOf($target->base->type);
             return $lv . ' = ' . $this->pushCall($lv, $elem, $value);
         }
 
-        // $a[i] = v：普通下标写入（带越界检查；hoist 临时由语句尾统一释放）
-        if ($target instanceof IndexExpr) {
+        // $a[i] = v：普通下标写入（带越界检查；hoist 临时由语句尾统一释放）。
+        // 只接 Eq——复合赋值（$a[i] += v）必须落到下方 genCompoundIndexAssign 的 get/set 对，
+        // 否则运算符被静默丢弃、退化成 $a[i] = v
+        if ($e->op === TokenKind::Eq && $target instanceof IndexExpr) {
             return $this->setElemCall($target, $value, $e->value);
         }
 
@@ -1391,7 +1392,7 @@ trait GenExprTrait
             // fn 类型 / 接口 ← null 需要 zero 结构体而不是 NULL 指针
             if (($this->table->isFnType($e->type) || $this->table->isInterface($e->type))
                 && $e->value instanceof NullLit) {
-                return $lv . ' = ' . $this->zeroOfRef($e->type);
+                return $lv . ' = ' . $this->zeroValue($e->type);
             }
             // ?T ← T / null：值类型 tag 结构回绕（引用型 ?T 同指针，无需包装）
             if ($this->table->isNullable($e->type)) {
@@ -1508,12 +1509,19 @@ trait GenExprTrait
     /** 数组元素的复合赋值：get/set 对（保留越界检查）；整型溢出 panic（规范 16 章）。 */
     private function genCompoundIndexAssign(AssignExpr $e, string $value): string
     {
+        /** @var IndexExpr $target 调用方保证：下标非空的数组元素（Checker 拒绝 $a[] 复合赋值） */
         $target = $e->target;
         $base = $this->genExpr($target->base);
         $idx = $this->genExpr($target->index);
         $elem = $this->table->arrayElemOf($target->base->type);
         $op = $e->op;
-        $arithOp = $this->compoundOpChar($op); // + - *（/ % 走除零路径，其余不可达）
+        // 复合运算符 → 算术运算符（opText 给出的是 "/=" 这类赋值符文本，不能当二元运算符用）
+        $opch = match ($op) {
+            TokenKind::SlashEq => '/',
+            TokenKind::PercentEq => '%',
+            default => $this->compoundOpChar($op), // + - *
+        };
+        $arithOp = $opch;
 
         if ($elem === Type::I_INT) {
             $get = 'tphp_arr_get_int(' . $base . ', ' . $idx . ')';
@@ -1521,18 +1529,17 @@ trait GenExprTrait
                 // 复合除/取模零检查 + MIN/-1 溢出（#21）（下标元素；get 落临时避免二次求值）
                 $guards = $this->intDivGuards($elem, $op, $e->value, '__n', '__d');
                 if ($guards !== null) {
-                    $opch = $op === TokenKind::SlashEq ? '/' : '%';
                     $next = '({ int32_t __n = ' . $get . '; int32_t __d = (' . $value . '); '
                         . $this->emitDivChecks($guards) . '__n ' . $opch . ' __d; })';
                 } else {
-                    $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
+                    $next = '((' . $get . ') ' . $opch . ' (' . $value . '))';
                 }
             } elseif (in_array($op, [TokenKind::PlusEq, TokenKind::MinusEq, TokenKind::StarEq], true)) {
                 $next = '({ int64_t __r = (int64_t)(' . $get . ') ' . $arithOp . ' (int64_t)(' . $value . '); '
                     . 'if (__r < INT32_MIN || __r > INT32_MAX) { tphp_panic("integer overflow: value out of i32 range"); } '
                     . '(int32_t)__r; })';
             } else {
-                $next = '(' . $get . ' ' . $this->opText($op) . ' (' . $value . '))';
+                $next = '(' . $get . ' ' . $opch . ' (' . $value . '))';
             }
             return 'tphp_arr_set_int(' . $base . ', ' . $idx . ', ' . $next . ')';
         }
@@ -1540,7 +1547,7 @@ trait GenExprTrait
         if ($elem === Type::I_F64 || $elem === Type::I_FLOAT) {
             $fn = $elem === Type::I_F64 ? ['tphp_arr_get_double', 'tphp_arr_set_double'] : ['tphp_arr_get_float', 'tphp_arr_set_float'];
             $get = $fn[0] . '(' . $base . ', ' . $idx . ')';
-            $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
+            $next = '((' . $get . ') ' . $opch . ' (' . $value . '))';
             return $fn[1] . '(' . $base . ', ' . $idx . ', ' . $next . ')';
         }
 
@@ -1558,7 +1565,7 @@ trait GenExprTrait
         // 其余标量元素：raw 读取 + 写回
         $ctype = $this->elemCType($elem);
         $get = '({ ' . $ctype . ' __v; tphp_arr_get_raw(' . $base . ', ' . $idx . ', &__v); __v; })';
-        $next = '((' . $get . ') ' . $this->opText($op) . ' (' . $value . '))';
+        $next = '((' . $get . ') ' . $opch . ' (' . $value . '))';
         return '({ ' . $ctype . ' __nv = ' . $next . '; tphp_arr_set_raw(' . $base . ', ' . $idx . ', &__nv); })';
     }
 

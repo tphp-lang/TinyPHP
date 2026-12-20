@@ -1,0 +1,54 @@
+// weak<T> ← null：弱观察者本身即"死即 null"语义（规范 14 章），null = 空观察者；
+// ?weak<T> 非法，所以初始化 / 赋值 / 传参都必须能收 null。
+// 回归：Checker::assignable 对 null 源提前返回 isNullable(dst)，weak 目标被误拒，
+// 而提示"declare it as ?weak<T>"本身又是非法写法——空观察者无法表达。
+// expect:
+// true
+// 2
+// true
+// empty
+// 2
+// true
+class Node
+{
+    public function __construct(public int $val) {}
+}
+
+function show(weak<Node> $n): void
+{
+    $up = $n->upgrade();
+    if ($up != null) {
+        println($up->val);
+    } else {
+        println("empty");
+    }
+}
+
+function main(): void
+{
+    // 初始化为空观察者
+    $w:weak<Node> = null;
+    $up = $w->upgrade();
+    println($up == null);
+
+    // weak ← T
+    $n = new Node(2);
+    $w = $n;
+    $up2 = $w->upgrade();
+    if ($up2 != null) {
+        println($up2->val);
+    }
+
+    // 重新赋值回空观察者
+    $w = null;
+    $up3 = $w->upgrade();
+    println($up3 == null);
+
+    // 传参：null 与非空
+    show(null);
+    show($n);
+
+    // ?-> 访问空观察者
+    $v = $w?->val;
+    println($v == null);
+}

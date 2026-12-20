@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Checker;
 
 use Tphp\Ast\Expr;
+use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\FloatLit;
 use Tphp\Ast\expr\IntLit;
 use Tphp\Ast\expr\NullLit;
@@ -255,16 +256,14 @@ final class Checker
             return true;
         }
         $t = $this->table;
-        // null 字面量 → ?T
+        // null 字面量 → ?T；weak<T> 同样可收（弱观察者本身即"死即 null"语义：null = 空观察者，
+        // 而 ?weak<T> 非法——不在此放行则空观察者无法表达，运行时 weak hold/drop/live 均 NULL 安全）
         if ($src === Type::I_NULL) {
-            return $t->isNullable($dst);
+            return $t->isNullable($dst) || $t->isWeak($dst);
         }
-        // weak<T>：weak←weak（同元素）、weak←T（提升为弱观察）、weak←null（空观察者）；
+        // weak<T>：weak←weak（同元素）、weak←T（提升为弱观察）；
         // T←weak 禁止（须 upgrade）
         if ($t->isWeak($dst)) {
-            if ($src === Type::I_NULL) {
-                return true;
-            }
             if ($t->isWeak($src)) {
                 return $t->weakElemOf($dst) === $t->weakElemOf($src)
                     || $this->isSubclassElem($t, $t->weakElemOf($src), $t->weakElemOf($dst));
@@ -886,16 +885,6 @@ final class Checker
             return $iface !== null && $this->classImplements($target, $iface) ? $classCode : null;
         }
         return null;
-    }
-
-    /** 在当前作用域写入收窄影子（同名真实声明存在时不写，避免遮蔽真实符号）。 */
-    private function narrowVar(string $name, int $classCode, int $cStorageType, ?Pos $pos = null): void
-    {
-        $existing = $this->scope->vars[$name] ?? null;
-        if ($existing !== null && !$existing->narrowShadow) {
-            return;
-        }
-        $this->writeNarrow($name, $classCode, $cStorageType, $pos);
     }
 
     /** 无条件写入收窄影子（覆盖当前作用域同名符号），返回被覆盖的旧符号。

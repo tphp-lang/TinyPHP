@@ -9,9 +9,6 @@ use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\AssignExpr;
 use Tphp\Ast\expr\BinaryExpr;
 use Tphp\Ast\expr\CallExpr;
-use Tphp\Ast\expr\IndexExpr;
-use Tphp\Ast\expr\PropFetch;
-use Tphp\Ast\expr\StaticProp;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\expr\NullLit;
 use Tphp\Ast\expr\PostfixExpr;
@@ -186,9 +183,7 @@ trait GenStmtTrait
             $ctype = $this->cType($e->type);
             $this->w($ctype . ' ' . $lv . ' = ' . $this->genExpr($e->value) . ';');
             $this->rcDeclareLocal($lv, $e->type);
-            if ($this->isHeapType($e->type)
-                && ($e->value instanceof \Tphp\Ast\expr\VarExpr || $e->value instanceof PropFetch
-                    || $e->value instanceof IndexExpr || $e->value instanceof StaticProp)) {
+            if ($this->isHeapType($e->type) && $this->isBorrowRead($e->value)) {
                 $this->rcRefStmt($lv, $e->type); // 借用初始化：变量需要自己的引用
             }
             $this->rcStmtEnd();
@@ -250,8 +245,7 @@ trait GenStmtTrait
             && ($this->table->classByCode($s->init->type)?->isStruct ?? false);
         if ($s->init !== null && $this->isHeapType($type)
             && !$freshBox
-            && ($s->init instanceof \Tphp\Ast\expr\VarExpr || $s->init instanceof PropFetch
-                || $s->init instanceof IndexExpr || $s->init instanceof StaticProp)) {
+            && $this->isBorrowRead($s->init)) {
             $this->rcRefStmt($name, $type);
         }
     }
@@ -298,9 +292,7 @@ trait GenStmtTrait
         if ($heap && $s->expr instanceof \Tphp\Ast\expr\VarExpr) {
             // 返回局部变量：所有权转移给调用方（作用域清理跳过）
             $this->rcScopeTake(Names::localVar($s->expr->name));
-        } elseif ($heap && !($s->expr instanceof NullLit)
-            && ($s->expr instanceof PropFetch || $s->expr instanceof IndexExpr
-                || $s->expr instanceof StaticProp)) {
+        } elseif ($heap && !($s->expr instanceof NullLit) && $this->isBorrowRead($s->expr)) {
             // 返回借用（字段/元素/静态属性）：调用方需要自己的引用；
             // 文本已按返回类型包装（?string 等）→ incref 函数按返回类型选（否则
             // tphp_str_ref 会吃到 tphp_opt_String tag）
@@ -472,9 +464,7 @@ trait GenStmtTrait
         // 遍历数组临时：借用初始化（变量/字段/元素读）需要自己的引用
         $this->w($this->cType($arrT) . ' ' . $at . ' = ' . $subjText . ';');
         $this->rcDeclareLocal($at, $arrT);
-        if ($this->isHeapType($arrT)
-            && ($subject instanceof VarExpr || $subject instanceof PropFetch || $subject instanceof IndexExpr
-                || $subject instanceof StaticProp)) {
+        if ($this->isHeapType($arrT) && $this->isBorrowRead($subject)) {
             $this->rcRefStmt($at, $arrT);
         }
         $this->w('for (int32_t ' . $it . ' = 0; ' . $it . ' < ' . $at . '->length; ' . $it . '++) {');

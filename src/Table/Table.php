@@ -27,7 +27,7 @@ final class Table
     /** @var array<int, int> T[] 码 → 元素类型码 */
     public array $arrayElems = [];
 
-    /** @var array<int, int> &T 码 → 目标类型码（规范 18 章指针） */
+    /** @var array<int, int> 指针类型（规范 18 章 &T）码 → 目标类型码 */
     public array $ptrElems = [];
 
     /** @var array<int, int> weak<T> 码 → 元素（类）类型码 */
@@ -83,7 +83,7 @@ final class Table
     private array $arrCache = [];
     private array $nullableCache = [];
 
-    /** @var array<int, int> &T 实例缓存：目标码 → 实例码 */
+    /** @var array<int, int> 指针类型（规范 18 章 &T）实例缓存：目标码 → 实例码 */
     private array $ptrCache = [];
 
     /** @var array<int, int> weak<T> 实例缓存：元素码 → 实例码 */

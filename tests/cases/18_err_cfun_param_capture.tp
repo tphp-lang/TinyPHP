@@ -1,0 +1,16 @@
+// expect-error: a capturing closure cannot be a C callback
+
+// 规范 18 章 §3：用户自定义函数的 cfun 形参与 extern 调用同口径——带捕获闭包不能作 C 回调
+// （C 函数指针没有 env 位置；带捕获回调走 user_data 模式）
+function run(cfun(int): void $cb, int $v): void
+{
+    $cb($v);
+}
+
+function main(): void
+{
+    $x = 42;
+    run(function () use ($x): void {
+        println($x);
+    }, 7);
+}

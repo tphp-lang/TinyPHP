@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Parser;
 
 use Tphp\Ast\Expr;
+use Tphp\Ast\Stmt;
 use Tphp\Ast\stmt\ReturnStmt;
 use Tphp\Ast\expr\ArrayLit;
 use Tphp\Ast\expr\AssignExpr;
