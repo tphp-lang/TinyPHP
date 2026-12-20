@@ -11,7 +11,7 @@ namespace Tphp\Pkg;
  * {
  *   "version": 1,
  *   "packages": { "<name>": { "version", "url", "sha256", "size",
- *                             "engines"?, "require"?, "scripts"?: {"install": "<sha256>"} } },
+ *                             "engines"?, "require"?, "scripts"?: {"install"|"remove": "<sha256>"} } },
  *   "tphp": "<生成工具版本（仅诊断）>"
  * }
  */

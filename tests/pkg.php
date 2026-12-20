@@ -215,10 +215,51 @@ function main(): void
 }
 TPEOF,
     ],
+    // 卸载钩子（T22）：remove 脚本把标记写到包目录**之外**（包目录随后被删）
+    'demo/hookrm' => [
+        'tphp.json' => '{"name":"demo/hookrm","version":"%VER%","scripts":{"install":"scripts/install.tp","remove":"scripts/remove.tp"}}',
+        'scripts/install.tp' => <<<'TPEOF'
+use function Os\mkdir;
+use function Os\write;
+
+function main(): void
+{
+    mkdir("build");
+    write("build/installed.txt", "installed");
+    println("install-ok");
+}
+TPEOF,
+        'scripts/remove.tp' => <<<'TPEOF'
+use function Os\write;
+
+function main(): void
+{
+    write("../hookrm.removed.txt", "removed");
+    println("remove-ok");
+}
+TPEOF,
+        'Demo/HookRm/Marker.tp' => "namespace Demo\\HookRm;\n\nfunction marker(): string\n{\n    return \"hookrm\";\n}\n",
+    ],
+    'demo/hookrmfail' => [
+        'tphp.json' => '{"name":"demo/hookrmfail","version":"0.1.0","scripts":{"remove":"scripts/remove.tp"}}',
+        'scripts/remove.tp' => <<<'TPEOF'
+use function Os\readFile;
+
+function main(): void
+{
+    readFile("nosuch-remove-boom-xyz");
+}
+TPEOF,
+    ],
+    // 钩子路径逃逸（T22）：.. 段把执行面引到包外 → 清单层拒绝
+    'demo/hookescape' => [
+        'tphp.json' => '{"name":"demo/hookescape","version":"0.1.0","scripts":{"install":"scripts/../evil.tp"}}',
+        'scripts/evil.tp' => "function main(): void\n{\n}\n",
+    ],
 ];
 
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail'] as $pkg) {
-    $versions = $pkg === 'acme/math' ? PKG_TEST_REGISTRY_VERSIONS : ['0.1.0'];
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape'] as $pkg) {
+    $versions = ($pkg === 'acme/math' || $pkg === 'demo/hookrm') ? PKG_TEST_REGISTRY_VERSIONS : ['0.1.0'];
     $versionsMeta = [];
     foreach ($versions as $ver) {
         $srcDir = $workspace . '/pkgsrc/' . str_replace('/', '-', $pkg) . '-' . $ver;
@@ -275,7 +316,7 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
 }
 // 修正 acme/math 等包的包名文件名（name 内 '/' 不能进文件名）：统一用 '-' 上面已处理；
 // Registry 按 <name>.json（原样含 /）查找 → 需要建子目录形态文件
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape'] as $pkg) {
     $dash = $registryDir . '/packages/' . str_replace('/', '-', $pkg) . '.json';
     $real = $registryDir . '/packages/' . $pkg . '.json';
     @mkdir(dirname($real), 0777, true);
@@ -505,6 +546,23 @@ rename($project . '/tphp.lock', $project . '/tphp.lock.bak');
 ok($code !== 0 && str_contains($out, '[lock]'), 'validate requires lockfile');
 rename($project . '/tphp.lock.bak', $project . '/tphp.lock');
 
+/** 结束夹具 server。Windows 下 proc_open 的直接子进程是 cmd 包装：先 proc_terminate 只杀
+ *  包装、php -S 成孤儿（占住本进程的输出管道——CI 步骤等 EOF 直到超时），须先按
+ *  进程树杀（同 Cli::executeHook 超时路径的顺序）；POSIX 直接终止。 */
+function stopServer($proc): void
+{
+    if (!is_resource($proc)) {
+        return;
+    }
+    $st = proc_get_status($proc);
+    if (PHP_OS_FAMILY === 'Windows' && isset($st['pid'])) {
+        @exec('taskkill /F /T /PID ' . $st['pid'] . ' >nul 2>&1');
+    } else {
+        proc_terminate($proc);
+    }
+    proc_close($proc);
+}
+
 // ---------------------------------------------------------------- T19 HTTP registry fixture
 // server 端口随机化 + 探测内容校验（防残留 server 抢流量的端口叠加）；
 // 启动失败/污染重试换端口，最终失败则 SKIP（参照 embedded 轨道哲学，测试永不挂死）
@@ -538,12 +596,7 @@ for ($try = 0; $try < 3 && !$serverUp; $try++) {
         usleep(250000);
     }
     if (!$serverUp) {
-        $st = proc_get_status($proc);
-        proc_terminate($proc);
-        proc_close($proc);
-        if (PHP_OS_FAMILY === 'Windows' && isset($st['pid'])) {
-            @exec('taskkill /F /T /PID ' . $st['pid'] . ' >nul 2>&1');
-        }
+        stopServer($proc);
         $proc = false;
     }
 }
@@ -568,12 +621,7 @@ serverlog=" . (string)file_get_contents($serverLog) . "
     ok($none === null && str_contains((string)$e, '404'), 'http registry 404 reported (in-process)');
     $srvLog = (string)file_get_contents($serverLog);
     ok(str_contains($srvLog, 'GET /packages/demo/none.json'), 'verbose request reached server (server log)');
-    $st = proc_get_status($proc);
-    proc_terminate($proc);
-    proc_close($proc);
-    if (PHP_OS_FAMILY === 'Windows' && isset($st['pid'])) {
-        @exec('taskkill /F /T /PID ' . $st['pid'] . ' >nul 2>&1');
-    }
+    stopServer($proc);
 } else {
     ok(true, 'http fixture server skipped (port env unstable)'); // SKIP：不判失败
 }
@@ -659,6 +707,72 @@ ok($code === 0, 'failing hook package installs (default off)');
 ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'rolled back'),
     'failing hook rolls back package directory');
 ok(!is_dir($hookProj . '/vendor/demo/hookfail'), 'rolled-back package absent from vendor');
+
+// ---------------------------------------------------------------- T22 卸载钩子 scripts.remove
+// 卸载钩子须先于包目录删除执行；哈希基线 = 改锁前的旧锁记录（新锁已无该包）
+$rmProj = $workspace . '/rmproj';
+@mkdir($rmProj, 0777, true);
+runInDir($rmProj, $pkgCmd($rmProj, 'init --name demo/rmapp'));
+$rmMarker = $rmProj . '/vendor/demo/hookrm.removed.txt';
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0'), 90);
+$lockJson = json_decode((string)file_get_contents($rmProj . '/tphp.lock'), true);
+ok($code === 0 && isset($lockJson['packages']['demo/hookrm']['scripts']['remove']),
+    'remove script hash recorded in lockfile');
+ok(!is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt'), 'install hook skipped by default (add without --scripts)');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm'), 90);
+ok($code === 0 && str_contains($out, 'declare remove scripts') && !is_file($rmMarker)
+    && !is_dir($rmProj . '/vendor/demo/hookrm'), 'remove hook skipped by default (notice printed, package removed)');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0 --scripts --yes'), 120);
+ok($code === 0 && is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt'), 'add --scripts --yes runs install hook');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm --scripts --yes'), 120);
+ok($code === 0 && str_contains($out, 'remove-ok') && is_file($rmMarker)
+    && (string)file_get_contents($rmMarker) === 'removed', 'remove --scripts --yes runs remove hook before directory removal');
+ok(!is_dir($rmProj . '/vendor/demo/hookrm'), 'package directory removed after remove hook');
+// 篡改已装包的 remove 脚本 → 审计拒绝、整体失败、目录保留
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0 --scripts --yes'), 120);
+@unlink($rmMarker);
+$rmScript = $rmProj . '/vendor/demo/hookrm/scripts/remove.tp';
+$rmScriptSrc = (string)file_get_contents($rmScript);
+file_put_contents($rmScript, $rmScriptSrc . "\n// tampered");
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm --scripts --yes'), 90);
+ok($code !== 0 && str_contains($out, '[integrity]') && str_contains($out, 'nothing removed')
+    && is_dir($rmProj . '/vendor/demo/hookrm') && !is_file($rmMarker), 'tampered remove script rejected, nothing removed');
+file_put_contents($rmScript, $rmScriptSrc);
+// 升级替换：旧版的 remove 钩子先于替换执行（基线取改锁前的旧锁）
+$rmManifest = json_decode((string)file_get_contents($rmProj . '/tphp.json'), true);
+$rmManifest['require']['demo/hookrm'] = '>=0.1.0';
+file_put_contents($rmProj . '/tphp.json', json_encode($rmManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'update demo/hookrm --scripts --yes'), 120);
+$lockJson = json_decode((string)file_get_contents($rmProj . '/tphp.lock'), true);
+ok($code === 0 && is_file($rmMarker) && ($lockJson['packages']['demo/hookrm']['version'] ?? '') === '0.2.0',
+    'update runs old version remove hook before replacing the package');
+// remove 钩子失败 → 整体失败、目录保留；不带 --scripts 的 remove 照常卸载
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrmfail'), 90);
+ok($code === 0, 'failing-remove-hook package installs (default off)');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail --scripts --yes'), 120);
+ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'nothing removed')
+    && is_dir($rmProj . '/vendor/demo/hookrmfail'), 'failing remove hook aborts removal');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail'), 90);
+ok($code === 0 && !is_dir($rmProj . '/vendor/demo/hookrmfail'), 'remove without --scripts removes the package');
+// 钩子路径逃逸（.. 段）→ 清单层拒绝
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookescape'), 90);
+ok($code !== 0 && str_contains($out, 'package-relative') && !is_dir($rmProj . '/vendor/demo/hookescape'),
+    'hook script path escaping the package root is rejected');
+
+// ---------------------------------------------------------------- T23 --frozen 不改锁 + --verbose
+$fzProj = $workspace . '/fzproj';
+@mkdir($fzProj, 0777, true);
+runInDir($fzProj, $pkgCmd($fzProj, 'init --name demo/fzapp'));
+[$out, $code] = runInDirT($fzProj, $pkgCmd($fzProj, 'add demo/hook'), 90);
+$fzLock = $fzProj . '/tphp.lock';
+$fzRaw = (string)file_get_contents($fzLock);
+$fzOld = time() - 3600;
+touch($fzLock, $fzOld);
+rmDirAll($fzProj . '/vendor');
+[$out, $code] = runInDirT($fzProj, $pkgCmd($fzProj, 'install --frozen --verbose'), 120);
+ok($code === 0 && is_dir($fzProj . '/vendor/demo/hook'), 'install --frozen --verbose accepted (verbose is a known option)');
+ok(filemtime($fzLock) === $fzOld && (string)file_get_contents($fzLock) === $fzRaw,
+    'install --frozen never rewrites the lockfile');
 
 // ---------------------------------------------------------------- 清理与汇总
 rmDirAll($workspace);

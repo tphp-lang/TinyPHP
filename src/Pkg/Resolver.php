@@ -97,20 +97,6 @@ final class Resolver
         return $out;
     }
 
-    /** 已选版本是否满足约束集（版本未定返回 true——选版时统一校验）。 */
-    private static function satisfiesAll(?string $version, array $constraints): bool
-    {
-        if ($version === null) {
-            return true;
-        }
-        foreach ($constraints as $c) {
-            if (!SemVer::satisfies($version, $c['constraint'])) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /**
      * 从候选中选最高：满足全部约束、未 yank、engines 满足当前编译器。
      * 无候选时给出带约束链的错误。

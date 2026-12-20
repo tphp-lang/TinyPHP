@@ -28,13 +28,16 @@ tphp run main.tp                           # use Acme\add; —— 编译器自�
 | 命令 | 说明 |
 | ---- | ---- |
 | `pkg init [--name vendor/name]` | 创建最小清单；不覆盖已有文件 |
-| `pkg add <name>[@约束]...` | 添加依赖并解析安装；无约束时缺省 `^<主>.<次>`；解析后立即做命名空间冲突预检 |
-| `pkg remove <name>...` | 移除依赖并重解析（引用它的包一并清理孤儿） |
-| `pkg install [--frozen] [--offline]` | 按锁安装；`--frozen` 锁必须与清单一致且不改锁（CI 首选）；`--offline` 只用缓存 |
-| `pkg update [name...]` | 升级到约束内最新版；点名者升、其余保持锁版本 |
+| `pkg add <name>[@约束]... [--scripts] [--yes]` | 添加依赖并解析安装；无约束时缺省 `^<主>.<次>`；解析后立即做命名空间冲突预检 |
+| `pkg remove <name>... [--scripts] [--yes]` | 移除依赖并重解析（引用它的包一并清理孤儿）；卸载钩子见下文 |
+| `pkg install [--frozen] [--offline] [--scripts] [--yes]` | 按锁安装；`--frozen` 锁必须与清单一致且**不改锁**（CI 首选）；`--offline` 只用缓存 |
+| `pkg update [name...] [--scripts] [--yes]` | 升级到约束内最新版；点名者升、其余保持锁版本 |
 | `pkg list [--tree] [--json]` | 列出已装依赖（树形 / 机器可读） |
 | `pkg pack [--out <path>]` | 把当前包项目打为可复现 zip 到 `dist/`，输出 SHA-256 |
 | `pkg validate` | 清单/锁/vendor 三方一致性校验（不联网，CI lint） |
+
+`--scripts` / `--yes` 对所有改依赖的命令生效（见「生命周期钩子」）；`--verbose` 为
+全局选项，任何子命令都可带。
 
 约束语法（v1 子集）：`^1.2` / `~1.2` / `=1.2.3` / `>=1.2 <2` / `1.x` / `*` /
 `^1.0 || ^2.0`，空格为与、`||` 为或；预发布版本仅被显式含预发布的约束选中。
@@ -56,13 +59,15 @@ tphp pkg pack                             # → dist/acme-greet-1.0.0.zip + sha2
 - C payload 用 `#flag "src/impl.c"` / `#include "src/impl.h"` 随包声明（规范 18 章），
   编译器激活包后自动收集，`.o` 缓存按库源语义；
 - **禁止随包携带二进制产物**（`.exe/.dll/.so/.a/.o` 等）——`pack`/install 双向拒绝；
-- 发布：把 zip 与其 SHA-256 交给 registry 维护者入库（v2 有 `pkg publish`）。
+- 发布：把 zip 与其 SHA-256 交给 registry 维护者入库（`pkg publish` 未纳入，
+  见文末 roadmap）。
 
 ## registry 形态
 
 - **本地**：`file:///path/to/registry` 或直接路径——布局
   `packages/<vendor>/<name>.json`（版本元数据：dist 的 shasum/size/url、
-  namespaces、require、engines、yanked）+ 归档任意可达 URL；
+  namespaces、require、engines、yanked）+ 归档任意可达 URL；其中 `namespaces`
+  仅为元信息——编译器按「包根目录即命名空间根」加载，不读取该字段；
 - **HTTP/HTTPS 静态**：同布局，`https://` 为生产形态；`--verbose` 打印请求
   URL；尊重 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`；重定向 ≤ 3、元数据
   ≤ 2 MiB、归档 ≤ 64 MiB、幂等 GET 失败自动重试 2 次。
@@ -119,17 +124,22 @@ tphp build src/main.tp
 （Cargo build.rs 模式，脚本可 `use` 标准库与本包代码）：
 
 ```json
-{ "scripts": { "install": "scripts/install.tp" } }
+{ "scripts": { "install": "scripts/install.tp", "remove": "scripts/remove.tp" } }
 ```
 
 - **默认关闭**：安装期零代码执行是默认行为；`--scripts` opt-in 后执行
   （交互终端逐包 y/N 确认，`--yes` 跳过）；CI 的 `--frozen` 不带 `--scripts`
-  则跳过并提示；
-- 脚本由宿主编译器 AOT 编译（cwd = 包根，多文件模式可 use 本包代码），
-  按脚本源哈希缓存于 `TPHP_PKG_CACHE/scripts/`；执行注入
-  `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
-- 锁记录脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
+  则跳过并提示。`add` / `remove` / `install` / `update` 都接受这两个选项；
+- 脚本路径必须是**包内相对路径**（不含 `..`、不绝对、不用反斜杠）——钩子按
+  「包根 + 路径」拼接后编译执行，清单层直接拒绝越界路径；
+- 脚本由宿主编译器 AOT 编译（cwd = 包根，多文件模式可 use 本包代码；`scripts/`
+  下的其它钩子脚本各是入口、不互相并入），按脚本源哈希缓存于
+  `TPHP_PKG_CACHE/scripts/`；执行注入 `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
+- 锁记录各脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
 - 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；
+- **卸载钩子 `remove`**：包将被移除或升级替换时，在包目录删除**之前**执行
+  （哈希基线取改锁前的旧锁记录）；失败 = 整体失败且磁盘状态不变，修复后重跑
+  同一条命令即重试。不带 `--scripts` 时照常卸载（提示并跳过钩子）；
 - 前置 API：`Os\execute`（shell 便捷捕获）与 `Os\Process` 实体
   （无 shell 直执行 + start/wait/kill/timeoutMs，见 doc/modules/os.md
   「Process」节，RFC §13.2）。
@@ -137,7 +147,7 @@ tphp build src/main.tp
 ## 设计定案速览（原 RFC 评审收口，2026-12-18）
 
 设计稿 package-manager-rfc.md 已随 v1 + v1.1 交付与决策收口退役；以下为
-关键定案口径（实现以此为准，行为由 `tests/pkg.php` 72 用例覆盖）：
+关键定案口径（实现以此为准，行为由 `tests/pkg.php` 85 用例覆盖）：
 
 | 决策点 | 定案 |
 | ---- | ---- |
