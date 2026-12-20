@@ -1,0 +1,11 @@
+// expect-panic: integer overflow
+// i64 复合赋值：负数 *= 负数越过 INT64_MAX → panic（tphp_mul_i64 的 a < 0、b < 0 分支：b < INT64_MAX / a）
+function main(): void
+{
+    $a: i64 = 1;
+    for ($i = 0; $i < 32; $i = $i + 1) {
+        $a *= 2; // 2^32
+    }
+    $b: i64 = 0 - $a; // -2^32
+    $b *= $b; // 2^64 > INT64_MAX
+}

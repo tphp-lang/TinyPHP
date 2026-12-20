@@ -160,7 +160,8 @@ extern int _write(int fd, const void *buf, unsigned len);
 /* ---- mini 格式化（覆盖 builtin 实际用到的格式串：
  *      %d %u %lld %llu %g %.14g %s %c %.*s %%） ---- */
 
-static inline int tphp_fs_utoa(char *buf, int cap, uint64_t v, bool upper)
+/* 无符号整数 → 数字串：base 10（%u）/ 16（%x / %X）/ 8（%o）；upper 只影响 16 进制字母 */
+static inline int tphp_fs_utoa(char *buf, int cap, uint64_t v, int base, bool upper)
 {
     const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[24];
@@ -169,8 +170,8 @@ static inline int tphp_fs_utoa(char *buf, int cap, uint64_t v, bool upper)
         tmp[n++] = '0';
     }
     while (v > 0 && n < (int)sizeof(tmp)) {
-        tmp[n++] = digits[v % 10];
-        v /= 10;
+        tmp[n++] = digits[v % (uint64_t)base];
+        v /= (uint64_t)base;
     }
     int out = 0;
     while (n > 0 && out < cap) {
@@ -191,7 +192,7 @@ static inline int tphp_fs_itoa(char *buf, int cap, int64_t v)
     } else {
         u = (uint64_t)v;
     }
-    return out + tphp_fs_utoa(buf + out, cap - out, u, false);
+    return out + tphp_fs_utoa(buf + out, cap - out, u, 10, false);
 }
 
 /* 简化 double → 十进制（%g / %.14g 语义裁剪版）：
@@ -263,7 +264,7 @@ static inline int tphp_fs_fmt_double(char *buf, int cap, double v, int prec, boo
     uint64_t ip = (uint64_t)v;
     double frac = v - (double)ip;
     char intbuf[24];
-    int in = tphp_fs_utoa(intbuf, (int)sizeof(intbuf), ip, false);
+    int in = tphp_fs_utoa(intbuf, (int)sizeof(intbuf), ip, 10, false);
     for (int i = 0; i < in && out < cap; i++) {
         buf[out++] = intbuf[i];
     }
@@ -303,7 +304,7 @@ static inline int tphp_fs_fmt_double(char *buf, int cap, double v, int prec, boo
             }
         }
         char fracbuf[32];
-        int fn = tphp_fs_utoa(fracbuf, (int)sizeof(fracbuf), f, false);
+        int fn = tphp_fs_utoa(fracbuf, (int)sizeof(fracbuf), f, 10, false);
         /* 补零到 fracDigits 位（f 的位数不足时） */
         for (int i = fn; i < fracDigits && out < cap; i++) {
             buf[out++] = '0';
@@ -330,7 +331,7 @@ static inline int tphp_fs_fmt_double(char *buf, int cap, double v, int prec, boo
         if (exp10 < 0) {
             exp10 = -exp10;
         }
-        out += tphp_fs_utoa(buf + out, cap - out, (uint64_t)exp10, false);
+        out += tphp_fs_utoa(buf + out, cap - out, (uint64_t)exp10, 10, false);
     }
     return out;
 }
@@ -394,12 +395,24 @@ static inline int tphp_fs_format(char *buf, int cap, int fd, const char *fmt, va
         }
         case 'u': {
             uint64_t v = isLong ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
-            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, false);
+            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, 10, false);
             break;
         }
+        /* %x / %X / %o：规范 04 章 printf 支持的整数进制（不处理则落 default 原样
+         * 输出且不消费实参——后续转换全部错位） */
         case 'x': {
             uint64_t v = isLong ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
-            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, true);
+            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, 16, false);
+            break;
+        }
+        case 'X': {
+            uint64_t v = isLong ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
+            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, 16, true);
+            break;
+        }
+        case 'o': {
+            uint64_t v = isLong ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
+            tn = tphp_fs_utoa(tmp, (int)sizeof(tmp), v, 8, false);
             break;
         }
         case 'c': {
@@ -718,7 +731,7 @@ static int64_t tphp_add_i64(int64_t a, int64_t b)
 }
 static int64_t tphp_sub_i64(int64_t a, int64_t b)
 {
-    if ((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX - b)) {
+    if ((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX + b)) {
         tphp_panic("integer overflow: value out of i64 range");
     }
     return a - b;
@@ -737,7 +750,7 @@ static int64_t tphp_mul_i64(int64_t a, int64_t b)
             tphp_panic("integer overflow: value out of i64 range");
         }
     } else {
-        if (b > 0 ? a < INT64_MIN / b : b > INT64_MAX / a) {
+        if (b > 0 ? a < INT64_MIN / b : b < INT64_MAX / a) {
             tphp_panic("integer overflow: value out of i64 range");
         }
     }
