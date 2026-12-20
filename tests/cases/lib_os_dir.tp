@@ -1,0 +1,91 @@
+// expect:
+// listdir-empty-ok
+// listdir-sort-ok
+// mkdir-single-ok
+// specialpath-ok
+// link-made-ok
+// link-not-followed-ok
+// toplevlink-ok
+
+// Os 目录操作的原生实现（lib/Os/os_impl.h，不走 system()/popen()）：listDir 字节序
+// 排序 + 隐藏项、mkdir 单级语义（两平台一致）、特殊字符路径免转义、rmDirAll 不跟随
+// 符号链接 / 目录联接（只删链接本身，目标内容不动——与 rm -rf 同语义）。
+use function Os\cwd;
+use function Os\isDir;
+use function Os\isFile;
+use function Os\mkdir;
+use function Os\mkdirAll;
+use function Os\listDir;
+use function Os\rmDirAll;
+use function Os\write;
+use function Os\execute;
+use TPHP_OS;
+
+// 建目录链接：Windows 目录联接（mklink /J，无需特权）/ POSIX 符号链接（ln -s）
+function makeDirLink(string $link, string $target): bool {
+    $r = TPHP_OS == "windows"
+        ? execute("cmd /c mklink /J \"" + $link->replace("/", "\\") + "\" \"" + $target->replace("/", "\\") + "\"")
+        : execute("ln -s \"" + $target + "\" \"" + $link + "\"");
+    return $r->exitCode == 0 && isDir($link);
+}
+
+// mkdir 是否失败（or 兜底块执行 → true）：!void 的兜底块尾不能是赋值表达式，用 return
+function mkdirFails(string $path): bool {
+    mkdir($path) or { return true; };
+    return false;
+}
+
+function main(): void
+{
+    $root = cwd() or { error(ERR); }; // 链接命令按绝对路径建（相对目标随 cwd 解析）
+    $base = $root + "/build/tests/lib_os_dir_tmp";
+    if (isDir($base)) {
+        rmDirAll($base) or { error(ERR); };
+    }
+    mkdirAll($base) or { error(ERR); };
+
+    // ---- listDir：空目录 → 空数组；字节序排序（"." 46 < "Z" 90 < "a" 97）；含隐藏项 ----
+    $d = $base + "/sort";
+    mkdirAll($d) or { error(ERR); };
+    $names = listDir($d) or { error(ERR); };
+    println($names->length() == 0 ? "listdir-empty-ok" : "listdir-empty-bad");
+    write($d + "/b.txt", "2") or { error(ERR); };
+    write($d + "/a.txt", "1") or { error(ERR); };
+    write($d + "/.hidden", "h") or { error(ERR); };
+    mkdirAll($d + "/Zsub") or { error(ERR); };
+    $names = listDir($d) or { error(ERR); };
+    println($names->length() == 4 && $names[0] == ".hidden" && $names[1] == "Zsub"
+        && $names[2] == "a.txt" && $names[3] == "b.txt" ? "listdir-sort-ok" : "listdir-sort-bad");
+
+    // ---- mkdir 只建一级：父目录不存在 → 失败（旧版 Windows 经 cmd mkdir 隐式递归） ----
+    println(mkdirFails($base + "/nope/child") && !isDir($base + "/nope/child") ? "mkdir-single-ok" : "mkdir-single-bad");
+
+    // ---- 特殊字符路径：不经 shell，% 引号 & 括号 空格一律安全（旧版 Windows 拒绝含 % 的路径） ----
+    $sp = $base + "/100% it's & (x) dir";
+    mkdirAll($sp) or { error(ERR); };
+    write($sp + "/f.txt", "sp") or { error(ERR); };
+    $spNames = listDir($sp) or { error(ERR); };
+    $spOk = $spNames->length() == 1 && $spNames[0] == "f.txt";
+    rmDirAll($sp) or { error(ERR); };
+    println($spOk && !isDir($sp) ? "specialpath-ok" : "specialpath-bad");
+
+    // ---- rmDirAll 不跟随链接 ----
+    $target = $base + "/target";
+    mkdirAll($target + "/inner") or { error(ERR); };
+    write($target + "/inner/keep.txt", "keep") or { error(ERR); };
+    $keep = $target + "/inner/keep.txt";
+    $tree = $base + "/tree";
+    mkdirAll($tree) or { error(ERR); };
+    println(makeDirLink($tree + "/link", $target) && isFile($tree + "/link/inner/keep.txt")
+        ? "link-made-ok" : "link-made-bad");
+    // 树内含链接：删树后目标内容必须还在
+    rmDirAll($tree) or { error(ERR); };
+    println(!isDir($tree) && isFile($keep) ? "link-not-followed-ok" : "link-not-followed-bad");
+    // 顶层路径本身是链接：只摘链接，目标不动
+    $top = $base + "/toplink";
+    $topOk = makeDirLink($top, $target);
+    rmDirAll($top) or { error(ERR); }; // 链接没建成时这里以 not a directory 失败
+    println($topOk && !isDir($top) && isFile($keep) ? "toplevlink-ok" : "toplevlink-bad");
+
+    rmDirAll($base) or { error(ERR); };
+}

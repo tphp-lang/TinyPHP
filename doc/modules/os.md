@@ -10,7 +10,10 @@
 
 **文件操作按规范 18 章 extern 直连系统 libc**（stdio / unistd / direct），库零 C payload、
 零内核特判。平台差异的落点：头文件差异走 `#if` 指令分支；函数体只能引用两平台**同名**
-的 C 符号；`rmDirAll` 的命令差异走运行时 `TPHP_OS` 字符串分支。
+的 C 符号；无同名交集的系统调用（目录遍历、单级建目录、链接探测）由单头 `os_impl.h`
+在 C 侧收敛成同名 `os_*` 原语（static，与 `Process` 的 `process_impl.h` 同一哲学）。
+**全库不 spawn shell**：`mkdir` / `listDir` / `rmDirAll` 走原生 API，shell 只在
+`execute` 便捷层出现。
 
 ## userOs
 
@@ -198,22 +201,23 @@
 
 - 函数: `Os\mkdir(string $path): !void`
 - 参数: `$path` 目录路径
-- 返回: `!void`；失败（父目录不存在/无权限）`error()` 抛出
+- 返回: `!void`；失败（父目录不存在/无权限/同名文件已存在）`error()` 抛出
 - 说明:
   - **幂等**：已存在视为成功（返回 `void` 不报错）
-  - 实现经 `system()`（同 `rmDirAll` 的取舍）：`mkdir` 两平台**同名但签名
-    不同**（POSIX 2 参带 mode / Windows 1 参），函数体只能一份且不能进
-    `#if`（18 章 §4），无法用 extern 直连统一调用
-  - POSIX 用 `mkdir -- '<path>'`（父目录须已存在）；Windows 的 cmd `mkdir`
-    **固有递归行为**（自动创建中间目录），等效 `mkdirAll`
-  - Windows 路径拒绝含 `%` 的路径（cmd 环境变量展开风险，同 `rmDirAll`）
+  - **只建一级**，父目录须已存在（要建整棵树用 `mkdirAll`）——两平台语义一致
+  - 实现：原生 `_mkdir` / `mkdir(path, 0777)`（`os_impl.h` 的 `os_mkdir_one`：
+    `mkdir` 两平台同名但签名不同——POSIX 2 参带 mode / Windows 1 参——函数体
+    只能一份且不能进 `#if`，extern 无法直连）
+  - 行为变更（此前经 cmd `mkdir`）：Windows 不再隐式递归创建中间目录（旧版
+    等效 `mkdirAll`），路径含 `%` 不再被拒绝——全程不经 shell
 
 ## mkdirAll
 
 - 函数: `Os\mkdirAll(string $path): !void`
 - 参数: `$path` 目录路径（父目录可不存在）
-- 返回: `!void`；失败抛出异常
-- 说明: 幂等同 `mkdir`；POSIX 用 `mkdir -p -- '<path>'`，Windows 同 `mkdir`
+- 返回: `!void`；失败（无权限/路径含非法字符/中途某级是文件）抛出异常
+- 说明: 幂等同 `mkdir`；沿 `dirname` 逐级向上先建父目录再建本级，两平台
+  同一份实现；路径含 `%`、引号、空格等字符均安全（不经 shell）
 
 ## cwd
 
@@ -236,12 +240,15 @@
 - 返回: `!string[]` 名字数组（不含路径前缀、不含 `.` 与 `..`；空目录返回
   空数组）；失败（不存在/不是目录/无权限）`error()` 抛出
 - 说明:
-  - 实现经 `popen()` 捕获命令输出：Windows `dir /b`、POSIX `ls -1`——
-    `opendir` 在 Windows tcc 无链接符号（实测，同 `rmDirAll` 的取舍）
-  - 行尾由 `stripEol` 统一剥除（cmd 输出 CRLF、ls 输出 LF）
-  - **已知限制**：非 UTF-8 环境下本地编码的文件名可能失真（命令输出按系统
-    代码页编码，库按字节透传）
-  - 不保证排序（`dir` 与 `ls` 排序规则不同），调用方需要顺序时自行排序
+  - 实现：原生目录遍历（`os_impl.h`：Windows `FindFirstFileA` / POSIX
+    `opendir` + `readdir`；遍历 API 两平台无同名符号，故经单头收敛）
+  - **按名字字节序排序**（`strcmp`），两平台输出顺序确定一致；**含点开头
+    的隐藏项**（此前 POSIX 经 `ls -1` 不含隐藏项、Windows 经 `dir /b` 含，
+    排序规则也随平台不同）
+  - 路径含 `%`、引号等字符安全（不经 shell，无需转义）
+  - 条目名超过 64KB 缓冲 → `error()`（不静默截断）
+  - **已知限制**：非 UTF-8 环境下本地编码的文件名可能失真（Windows 走 ANSI
+    接口，名字按系统代码页的字节透传，与库内其它 `fopen` 路径同一口径）
 
 ## rename
 
@@ -266,15 +273,15 @@
 ## rmDirAll
 
 - 函数: `Os\rmDirAll(string $path): !void`
-- 返回: `!void`；失败（不存在/不是目录/命令失败）`error()` 抛出
+- 返回: `!void`；失败（不存在/不是目录/中途某项删不掉）`error()` 抛出
 - 说明:
-  - **实现经 `system()` 调系统命令**：POSIX `rm -rf -- '<path>'`（单引号包裹
-    + `'\''` 转义，路径任意字节安全）、Windows `rmdir /s /q "<path>"`
-    （正斜杠归一为反斜杠）
-  - 为什么不用目录遍历 API：规范 18 章要求函数体只能引用两平台同名符号，
-    而 `opendir`（POSIX）/`_findfirst`（Windows）无同名交集，且函数体不能进 `#if`
-  - **Windows 下拒绝含 `%` 的路径**（cmd 环境变量展开风险）
-  - 每次调用 spawn 一个 shell（~几 ms），非热路径
+  - **原生实现**：`listDir` + 逐项 `rmFile` / `rmDir` 递归，不再经 `system()`
+    调 `rm -rf` / `rmdir /s /q`——零 shell，路径任意字节安全（Windows 下不再
+    拒绝含 `%` 的路径）
+  - **不跟随符号链接 / 目录联接**（`os_impl.h` 的 `os_path_is_link`，`lstat` /
+    重解析点属性，不跟随）：树内或顶层路径是链接时只删链接本身，目标目录
+    内容不动（与 `rm -rf` 同语义）
+  - 每次调用不再 spawn shell；递归深度 = 目录树深度
 
 ## 路径处理（纯字符串，零系统调用）
 
@@ -393,7 +400,7 @@ $r2 = $p2->wait() or { error(ERR); };            // 幂等；kill 后务必 wait
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `__construct` | `(string $file, string[] $args = [], string $workDir = "", int $timeoutMs = 0)` | 仅记配置；`""`=继承 cwd，`0`=不超时 |
-| `start()` | `!void` | 启动（非阻塞）；重复启动 / 单槽忙 → error |
+| `start()` | `!void` | 启动（非阻塞）；重复启动 / 未收割实例达上限 → error |
 | `wait()` | `!ProcessResult` | 等待收割；未 start 隐式 start；**幂等**；超时 → 终止子进程 + error |
 | `run()` | `!ProcessResult` | `start` + `wait` 一步到位 |
 | `kill()` | `void` | SIGTERM / TerminateProcess；未启动或已收割为 no-op |
@@ -404,10 +411,13 @@ $r2 = $p2->wait() or { error(ERR); };            // 幂等；kill 后务必 wait
 
 - **退出码**：正常 = 平台退出码；被 kill = `128+signal`（shell 惯例）；
   找不到命令：POSIX 子进程 `127`、Windows 直接 error；
-- **输出捕获**：与 `execute` 同一临时文件路径（`.osproc-<seq>.out/.err`），
-  `wait()` 读取后清理——**顺序调用约定**，多进程并发调用可能文件名碰撞；
-- **单槽约束**：同时只允许一个未收割的 `Process`（输出捕获为进程内静态
-  单槽；违反 → `start` 软 raise）；POSIX `fork` 要求调用方单线程；
+- **输出捕获**：与 `execute` 同一临时文件路径（`.osproc-<seq>.out/.err`，
+  seq = 进程号 + 进程内计数），`wait()` 读取后清理——同进程多实例、同目录
+  多进程均不碰撞；
+- **多实例共存**：未收割的 `Process` 可同时存在（`start` A、`start` B、
+  `wait` A、`wait` B——管道并行），Windows 上限 8 个（超出 → `start` 软 raise）；
+  `start()` 本身不是线程安全（多线程并发 `start` 需调用方串行化）；POSIX
+  `fork` 要求调用方单线程；
 - **Windows 实测注**：输出走管道捕获（父创建文件句柄供子继承的写入在部分
   安全策略环境下失败——popen 同款机制不受影响）；等待期自动排空管道，
   输出超过管道缓冲（约 64KB）不阻塞；

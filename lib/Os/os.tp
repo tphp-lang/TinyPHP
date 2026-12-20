@@ -7,7 +7,10 @@
 // payload、零内核特判（区别于 Json 库的编译器内建实现）。平台差异的落点：
 //   - 头文件差异 → #if 指令分支（规范 18 章 §4，块内允许 #include 与 extern fn）；
 //   - 函数体不能进 #if → 只引用两平台**同名**的 C 符号（fopen/rmdir/access/…）；
-//   - 命令差异（rmDirAll）→ 运行时 TPHP_OS 字符串分支选择系统命令。
+//   - 无同名交集的系统调用（目录遍历、单级建目录、链接探测）→ 单头 os_impl.h
+//     在 C 侧收敛成同名 os_* 原语（static，与 Process 的 process_impl.h 同一哲学）。
+// 全库不 spawn shell：mkdir / listDir / rmDirAll 走原生 API（shell 只在 execute
+// 便捷层出现）。
 namespace Os;
 
 // ---- 平台信息（编译期常量，规范 07 章） ----
@@ -637,36 +640,25 @@ function isWritable(string $path): bool {
 
 // ---- 目录操作 ----
 
-// 创建/列出命令经 system()/popen() 执行的原因（同 rmDirAll 的取舍）：
-// mkdir 两平台**同名但签名不同**（POSIX 2 参带 mode / Windows 1 参），
-// 函数体只能一份且不能进 #if（18 章 §4），无法用 extern 直连统一调用；
-// opendir 在 Windows tcc 无链接符号（实测），listDir 只能取命令输出。
+// mkdir / listDir / rmDirAll 走原生 API：mkdir 两平台**同名但签名不同**（POSIX 2 参
+// 带 mode / Windows 1 参），opendir 在 Windows tcc 无链接符号——函数体只能一份且
+// 不能进 #if（18 章 §4），extern 无法直连；平台差异收敛在单头 os_impl.h 的
+// os_mkdir_one / os_dir_open|next|close / os_path_is_link（static 原语）。
 
 /**
  * 创建单级目录（已存在视为成功——幂等）
  * @param string $path 目录路径
- * @return !void 失败（父目录不存在/无权限）抛出异常
+ * @return !void 失败（父目录不存在/无权限/同名文件已存在）抛出异常
  *
- * Windows 下 cmd `mkdir` 固有递归行为（自动创建中间目录），等效 mkdirAll；
- * POSIX 用 `mkdir`（不带 -p），父目录须已存在。Windows 路径拒绝含 % 的路径
- * （cmd 环境变量展开风险，同 rmDirAll）。
+ * 原生 `_mkdir` / `mkdir(path, 0777)`，两平台语义一致：只建一级，父目录须已存在
+ * （要建整棵树用 mkdirAll）。此前 Windows 经 cmd `mkdir` 固有递归（等效
+ * mkdirAll），POSIX 经 shell `mkdir`；现统一为单级，不再 spawn shell。
  */
 function mkdir(string $path): !void {
     if (isDir($path)) {
         return; // 幂等
     }
-    $cmd = "";
-    if (TPHP_OS == "windows") {
-        if ($path->contains("%")) {
-            error("unsupported character '%' in path: " + $path);
-        }
-        $p = $path->replace("/", "\\");
-        $cmd = "mkdir \"" + $p + "\"";
-    } else {
-        $q = $path->replace("'", "'\\''");
-        $cmd = "mkdir -- '" + $q + "'";
-    }
-    if (C_system(cStr($cmd)) != 0) {
+    if (C_os_mkdir_one(cStr($path)) != 0) {
         error("cannot create directory: " + $path);
     }
 }
@@ -674,29 +666,20 @@ function mkdir(string $path): !void {
 /**
  * 递归创建目录树（已存在视为成功——幂等；父目录可不存在）
  * @param string $path 目录路径
- * @return !void 失败（无权限/路径含非法字符）抛出异常
+ * @return !void 失败（无权限/路径含非法字符/中途某级是文件）抛出异常
  *
- * POSIX 用 `mkdir -p`；Windows 的 cmd `mkdir` 本身递归（同 mkdir）。
- * 路径转义与 % 检查同 rmDirAll。
+ * 沿 dirname 逐级向上先建父目录再建本级（单级建目录见 mkdir），两平台同一份
+ * 实现；路径含 %、引号、空格等字符均安全（不经 shell）。
  */
 function mkdirAll(string $path): !void {
     if (isDir($path)) {
         return; // 幂等
     }
-    $cmd = "";
-    if (TPHP_OS == "windows") {
-        if ($path->contains("%")) {
-            error("unsupported character '%' in path: " + $path);
-        }
-        $p = $path->replace("/", "\\");
-        $cmd = "mkdir \"" + $p + "\""; // cmd mkdir 自动创建中间目录
-    } else {
-        $q = $path->replace("'", "'\\''");
-        $cmd = "mkdir -p -- '" + $q + "'";
+    $parent = dirname($path);
+    if ($parent != $path && $parent != "." && $parent != "") {
+        mkdirAll($parent) or { error(ERR); };
     }
-    if (C_system(cStr($cmd)) != 0) {
-        error("cannot create directory: " + $path);
-    }
+    mkdir($path) or { error(ERR); };
 }
 
 /**
@@ -731,45 +714,37 @@ function chdir(string $path): !void {
  * @param string $path 目录路径
  * @return !string[] 名字数组（空目录返回空数组）；失败（不存在/不是目录/无权限）抛出异常
  *
- * 经 popen 捕获系统命令输出：Windows `dir /b`、POSIX `ls -1`（opendir 在
- * Windows tcc 无链接符号，见文件头跨平台约定）。命令输出的行尾（cmd 为
- * CRLF、ls 为 LF）由 stripEol 统一剥除。
- * 已知限制：**非 UTF-8 环境下本地编码的文件名可能失真**（命令输出按系统
- * 代码页编码，库按字节透传）。
+ * 原生目录遍历（os_impl.h：Windows FindFirstFileA / POSIX opendir+readdir，读入后
+ * 按名字字节序排序——两平台输出顺序确定一致；含点开头的隐藏项，不含 `.` 与 `..`）。
+ * 此前经 popen 解析 `dir /b` / `ls -1` 输出：每次 spawn 一个 shell、路径要转义、
+ * 排序与隐藏项规则随平台不同。
+ * 已知限制：**非 UTF-8 环境下本地编码的文件名可能失真**（Windows 走 ANSI 接口，
+ * 名字按系统代码页的字节透传，与库内其它 fopen 路径同一口径）。
  */
 function listDir(string $path): !string[] {
     if (!isDir($path)) {
         error("not a directory: " + $path);
     }
-    $cmd = "";
-    if (TPHP_OS == "windows") {
-        if ($path->contains("%")) {
-            error("unsupported character '%' in path: " + $path);
-        }
-        $p = $path->replace("/", "\\");
-        $cmd = "dir /b \"" + $p + "\"";
-    } else {
-        $q = $path->replace("'", "'\\''");
-        $cmd = "ls -1 -- '" + $q + "'";
-    }
-    $f = C_popen(cStr($cmd), cStr("r"));
-    if ($f == null) {
+    $h = C_os_dir_open(cStr($path)); // 句柄只活局部变量（18 章 §6 指针不入属性）
+    if ($h == null) {
         error("cannot list directory: " + $path);
     }
     $buf = cAlloc(LINE_BUF);
     $out: string[];
     for (true) { // 语言无 while——无限 for 条件循环（规范 09 章）
-        $got = C_fgets($buf, LINE_BUF, $f);
-        if ($got == null) {
-            break; // 输出结束
+        $st = C_os_dir_next($h, $buf, LINE_BUF);
+        if ($st == 0) {
+            break; // 枚举结束
         }
-        $out->push(stripEol(strFromC($buf)));
+        if ($st == -1) {
+            cFree($buf);
+            C_os_dir_close($h);
+            error("directory entry name too long in: " + $path);
+        }
+        $out->push(strFromC($buf));
     }
     cFree($buf);
-    $rc = C_pclose($f);
-    if ($rc != 0) {
-        error("cannot list directory: " + $path);
-    }
+    C_os_dir_close($h);
     return $out;
 }
 
@@ -812,33 +787,50 @@ function rmDir(string $path): !void {
 /**
  * 递归删除目录树（不存在或不是目录时报错）
  * @param string $path 目录路径
- * @return !void 失败抛出异常
+ * @return !void 失败（不存在/不是目录/中途某项删不掉）抛出异常
  *
- * 实现经 system() 调系统命令（POSIX `rm -rf` / Windows `rmdir /s /q`）——
- * 规范 18 章要求函数体只能引用两平台同名符号，而目录遍历 API 无同名交集
- * （opendir 在 Windows tcc 无链接符号）。Windows 下拒绝含 % 的路径
- * （cmd 环境变量展开风险）；POSIX 路径经单引号包裹转义，任意字节安全。
+ * 原生实现（listDir + 逐项 rmFile/rmDir 递归），不再经 system() 调 `rm -rf` /
+ * `rmdir /s /q`：零 shell，路径任意字节安全（无需引号转义与 % 检查）。
+ * **不跟随符号链接 / 目录联接**：树内或顶层路径是链接时只删链接本身，目标目录
+ * 内容不动（与 `rm -rf` 同语义；`os_path_is_link` 不跟随探测）。
  */
 function rmDirAll(string $path): !void {
     if (!isDir($path)) {
         error("not a directory: " + $path);
     }
-    $cmd = "";
-    if (TPHP_OS == "windows") {
-        if ($path->contains("%")) {
-            error("unsupported character '%' in path: " + $path);
+    if (C_os_path_is_link(cStr($path)) == 1) {
+        removeLink($path) or { error(ERR); };
+        return;
+    }
+    removeTree($path) or { error(ERR); };
+}
+
+/**
+ * rmDirAll 的递归体：清空并删除一个已确认存在的普通目录。
+ * 每一项先判链接再判目录——目录链接的 isDir 也为真，顺序不能反。
+ */
+function removeTree(string $path): !void {
+    $names = listDir($path) or { error(ERR); };
+    for ($names as $name) {
+        $full = join($path, $name);
+        if (C_os_path_is_link(cStr($full)) == 1) {
+            removeLink($full) or { error(ERR); };
+        } elseif (isDir($full)) {
+            removeTree($full) or { error(ERR); };
+        } else {
+            rmFile($full) or { error(ERR); };
         }
-        // cmd 只认原生分隔符，正斜杠归一为反斜杠
-        $p = $path->replace("/", "\\");
-        $cmd = "rmdir /s /q \"" + $p + "\"";
-    } else {
-        // 单引号包裹 + '\'' 转义单引号 → 路径任意字节（含空格/引号/元字符）安全
-        $q = $path->replace("'", "'\\''");
-        $cmd = "rm -rf -- '" + $q + "'";
     }
-    if (C_system(cStr($cmd)) != 0) {
-        error("cannot remove directory tree: " + $path);
-    }
+    rmDir($path) or { error(ERR); };
+}
+
+/**
+ * 删除链接本身（不进入目标）：文件链接 remove 即可；目录链接 / 目录联接在
+ * Windows 下是目录形态，remove 失败后须 rmdir（RemoveDirectory 对重解析点
+ * 只摘链接，不动目标内容）。
+ */
+function removeLink(string $path): !void {
+    rmFile($path) or { rmDir($path) or { error(ERR); }; };
 }
 
 // ---- 路径处理（纯字符串，零系统调用） ----
