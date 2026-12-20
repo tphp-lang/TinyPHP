@@ -152,8 +152,10 @@ final class Pref
             $errors[] = 'missing input files (one or more .tp files, or . for the current directory)';
         }
 
-        if (!in_array($cc, ['tcc', 'gcc', 'clang'], true)) {
-            $errors[] = "unsupported C compiler: {$cc} (choose tcc / gcc / clang)";
+        // tcc / gcc / clang 三种 C 后端；freestanding 工具链 arm-none-eabi-gcc 可显式指定
+        //（freestanding 默认值同款；Cc 的 noTcc 提示与帮助文本均引导 --cc 显式给）
+        if (!in_array($cc, ['tcc', 'gcc', 'clang', 'arm-none-eabi-gcc'], true)) {
+            $errors[] = "unsupported C compiler: {$cc} (choose tcc / gcc / clang / arm-none-eabi-gcc)";
         }
 
         if ($shared && $runFlag) {
