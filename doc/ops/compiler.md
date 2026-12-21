@@ -135,8 +135,9 @@ registry 支持 file:// 本地与 HTTP/HTTPS 静态布局；用户指南见
   即编译错误（跨根提供者必须唯一）；跨包的父/子段协作（A 提供 `Acme`、
   B 提供 `Acme/Extra`）合法
 - **无清单项目零变化**：无 `tphp.json` 时编译行为与旧版完全一致
-- HTTPS registry、声明式包构建（`build`）、`.tp` 安装钩子（`scripts`）见 RFC
-  规划（v1 registry 仅 `file://`，安装期零代码执行）
+- registry：`file://` / 裸路径 / HTTP(S) 静态布局（无认证）；声明式包构建
+  （`build`，C++ payload）与 `.tp` 生命周期钩子（`scripts`，install / remove，
+  默认关闭、`--scripts` opt-in）均已落地——详见 [packages.md](packages.md)
 
 ## Json 基础库
 
@@ -196,3 +197,33 @@ function main(): void {
 - **实现**：按目标类型码发射 `tphp_json_chk/fill/decode/val/enc` 单态助手
   （chk 零分配校验 + fill 不可失败填充，一次 parse 两遍树，错误路径零分配），
   直接调 yyjson（头与 extern 声明面在 `lib/Json.tp`；`yyjson.c` 经自动加载链接）
+
+## 测试与静态分析
+
+```sh
+php tests/run.php [过滤子串]   # 语言与标准库全量用例（tests/cases/，每个正常用例断言 leaks=0）
+php tests/dot.php             # `.` 目录输入
+php tests/cross.php           # 自带 TCC 交叉编译（宿主无目标后端时 SKIP）
+php tests/pkg.php             # 包管理端到端（缺 C++ 工具链的组自动 SKIP）
+php tests/embedded.php        # 嵌入式轨道 A–G（见 embedded.md §7；工具链缺失自动 SKIP）
+PHP_BIN=/path/to/php sh tests/native.sh   # 原生平台全量 = run + dot + cross + pkg（CI 同款）
+```
+
+CI（`.github/workflows/test.yml`）：
+
+- **原生 tcc 格**跑 `tests/native.sh` 全量——win-x86_64 / linux-x86_64 为阻塞
+  门禁；macos-aarch64 / linux-aarch64 尚无全量证据，先以 canary 运行（失败不阻断，
+  转绿后去掉步骤上的 `continue-on-error` 转为门禁）。gcc / clang 格与交叉格只跑
+  `hello.tp` 冒烟（三编译器全量由 `embedded` job 承担）；
+- **`embedded` job**（ubuntu-latest）跑 `tests/embedded.php`：tcc+`TPHP_NO_TLS`、
+  gcc、clang 三种编译轨道的全量 + QEMU/FreeRTOS/板级轨道 + 体积门禁。
+
+**静态分析（PHPStan）**：配置在 `phpstan.neon.dist`，分析 `src/` 与两个入口脚本。当前
+`level: 5` 仍有存量报告（约 82 条：解析器 `$this->is()` 收窄误报簇、nullsafe 冗余、数组形状
+注解等），**尚未接入 CI**——清零后再加 `phpstan` job（固定版本的官方 phar，不依赖 runner
+上的 composer）作门禁。本机两种方式：
+
+```sh
+composer install && vendor/bin/phpstan analyse        # composer.json require-dev 声明
+php phpstan.phar analyse --no-progress                # 或直接用官方 phar（https://phpstan.org/)
+```

@@ -201,7 +201,7 @@ trait GenClosureTrait
         foreach ($e->resolvedCaptures as $i => $c) {
             $fname = $c['name'] === 'this' ? 'self' : 'c' . $i;
             if ($c['name'] === 'this') {
-                $src = $this->genThis();
+                $src = $this->genThis(new \Tphp\Ast\expr\ThisExpr());
             } else {
                 $src = Names::localVar($c['name']);
             }

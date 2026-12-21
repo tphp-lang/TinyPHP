@@ -1,0 +1,8 @@
+// expect-error: $a[] append cannot be used with a compound assignment operator
+
+// 追加写 $a[] 没有可参与运算的"当前值"：只接受普通赋值（否则被静默编译成 $a[] = v）
+function main(): void
+{
+    $a:int[] = [];
+    $a[] += 1;
+}

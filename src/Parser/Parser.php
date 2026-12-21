@@ -200,7 +200,11 @@ final class Parser
         $this->errors->add($msg, $this->peek()->pos);
     }
 
-    /** @template T of Node @param T $node @return T */
+    /**
+     * @template T of Node
+     * @param T $node
+     * @return T
+     */
     public function at($node, Pos $pos)
     {
         $node->pos ??= $pos;

@@ -1,0 +1,10 @@
+// expect-panic: division by zero
+
+// 规范 16 章 + #21：数组元素复合除法的零检查与变量除法一致（回归：复合赋值曾退化成普通赋值，不检查）
+function main(): void
+{
+    $z = 0;
+    $a:int[] = [7];
+    $a[0] /= $z;
+    println($a[0]);
+}

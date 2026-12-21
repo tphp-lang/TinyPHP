@@ -891,7 +891,7 @@ trait GenDeclTrait
                 $this->w('o->value = ' . $this->strLitExpr($bytes) . ';');
             } else {
                 // int backed 与纯枚举：Checker 已归一到 'v'（自定义整数值或声明序 0,1,2...）
-                $this->w('o->value = ' . (int) ($c['v'] ?? 0) . ';');
+                $this->w('o->value = ' . (int) $c['v'] . ';');
             }
             $this->w($ptr . ' = o;');
             $this->indent = 0;

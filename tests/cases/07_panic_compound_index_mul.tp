@@ -1,0 +1,9 @@
+// expect-panic: integer overflow: value out of i64 range
+
+// 规范 16 章：数组元素复合赋值同样做整型溢出检查（回归：复合赋值曾退化成普通赋值，不检查）
+function main(): void
+{
+    $b:i64[] = [9223372036854775807];
+    $b[0] *= 2;
+    println($b[0]);
+}

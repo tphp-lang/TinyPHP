@@ -814,7 +814,7 @@ trait CheckExprTrait
         $e->resolvedCaptures = $resolved;
 
         $ret = $closureFn->ret;
-        if ($ret === 0 || $ret === Type::NONE) {
+        if ($ret === Type::NONE) {
             if ($e->sigOverride !== null) {
                 $ret = $closureFn->ret = $e->sigOverride['ret'];
             } else {
@@ -959,6 +959,7 @@ trait CheckExprTrait
             // cfun 只收回调闭包，不收裸具名函数（规范 18 章 §3：TPHP 侧函数值 = 闭包）
             if ($this->table->isCfunType($pt) && $args[$i] instanceof NameExpr) {
                 $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $args[$i]->pos);
+                $args[$i]->fnAdapterFailed = true; // 已报错：不再追加裸名字的 undefined name
             }
             $at = $this->checkExprWith($args[$i], $pt);
             if ($this->table->isCfunType($pt)) {
@@ -1774,6 +1775,7 @@ trait CheckExprTrait
      */
     private function inferDeclare(AssignExpr $e): int
     {
+        /** @var VarExpr $target 调用方保证：推断声明只针对简单变量 */
         $target = $e->target;
         if ($e->value instanceof ArrayLit && $e->value->items === []) {
             $this->error(
@@ -1829,6 +1831,11 @@ trait CheckExprTrait
                 return Type::NONE;
             }
             if ($t->index === null) {
+                if ($forWrite) {
+                    // $a[] += v：追加写没有"当前值"可参与运算（否则被静默编译成 $a[] = v）
+                    $this->error('$a[] append cannot be used with a compound assignment operator', $t->pos);
+                    return Type::NONE;
+                }
                 return $this->table->arrayElemOf($base); // $a[] = v
             }
             $this->requireIntLike($t->index, 'array index');
@@ -2128,6 +2135,8 @@ trait CheckExprTrait
                 // cfun 形参（规范 18 章 §3 方向 A）：只收回调闭包，不收裸具名函数
                 if ($this->table->isCfunType($p->type) && $e->args[$i] instanceof NameExpr) {
                     $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $e->args[$i]->pos);
+                    $named = $e->args[$i]; // $e->args 是 readonly 数组：经局部变量承接对象再写标记
+                    $named->fnAdapterFailed = true; // 已报错：不再追加裸名字的 undefined name
                 }
                 $at = $this->checkExpr($e->args[$i]);
                 if ($this->table->isCfunType($p->type)) {
@@ -2311,15 +2320,18 @@ trait CheckExprTrait
                 if ($this->table->isFnType($param->type) && $args[$i] instanceof NameExpr) {
                     $this->adaptNamedFn($args[$i], $param->type);
                 }
-                // cfun 形参（规范 18 章）：具名函数取址直通；闭包 ABI 不一致报错
-                if ($this->table->isCfunType($param->type)) {
-                    if ($args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
-                        $this->error('a closure cannot be passed as a C callback (cfun only accepts named functions, spec 18)', $args[$i]->pos);
-                    } elseif ($args[$i] instanceof NameExpr) {
-                        $this->adaptNamedFn($args[$i], $param->type, cfun: true);
-                    }
+                // cfun 形参（规范 18 章 §3，与 checkExternCall 同口径）：只收回调闭包，不收裸具名函数
+                $isCfun = $this->table->isCfunType($param->type);
+                if ($isCfun && $args[$i] instanceof NameExpr) {
+                    $this->error('a named function cannot be passed as a C callback; wrap it in a closure: fn(...) => ... (spec 18)', $args[$i]->pos);
+                    $args[$i]->fnAdapterFailed = true; // 已报错：不再追加裸名字的 undefined name
                 }
                 $at = $this->checkExprWith($args[$i], $param->type);
+                if ($isCfun && $args[$i] instanceof \Tphp\Ast\expr\ClosureExpr) {
+                    // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk
+                    $this->checkCfunClosure($args[$i], $param->type);
+                    continue; // 签名已逐一同型校验（fn 与 cfun 类型码不同，不走 assignable）
+                }
                 if ($param->byRef) {
                     // 引用实参必须是可写存储位置（规范 16 章：只能传变量）
                     $a = $args[$i];
@@ -2344,7 +2356,9 @@ trait CheckExprTrait
                         }
                     }
                 }
-                if (!$this->assignableExpr($param->type, $args[$i])) {
+                // cfun 形参收裸具名函数的错误已在上方报过（其 fn 类型必然对不上，不重复报类型不符）
+                if (!$this->assignableExpr($param->type, $args[$i])
+                    && !($isCfun && $args[$i] instanceof NameExpr)) {
                     $this->error(
                         "'{$fn->name}()' argument " . ($i + 1) . " type mismatch: expected "
                         . $this->table->displayName($param->type) . ', got '

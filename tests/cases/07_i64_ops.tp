@@ -1,0 +1,28 @@
+// expect:
+// sub = 6
+// mul = 12
+// add = 4
+// max-1 = 9223372034707292160
+
+// i64 溢出检查助手（prelude.h tphp_sub_i64 / tphp_mul_i64 / tphp_add_i64）：负数参与的
+// 复合赋值不得误报溢出——与 tests/embedded/i64ops.tp（freestanding 头）同一组值。
+function main(): void
+{
+    $a: i64 = 5;
+    $b: i64 = -1;
+    $a -= $b; // 5 - (-1) = 6
+    println("sub = " + strval($a));
+    $c: i64 = -3;
+    $d: i64 = -4;
+    $c *= $d; // (-3) * (-4) = 12
+    println("mul = " + strval($c));
+    $e: i64 = 5;
+    $e += $b; // 5 + (-1) = 4
+    println("add = " + strval($e));
+    // 边界：2^63 - 2^31 - 1（int64 最大值以内），再减 -1 仍不溢出
+    $f: i64 = 65536;
+    $big: i64 = 2147483647;
+    $big *= $f * $f + 1;
+    $big -= $b;
+    println("max-1 = " + strval($big)); // 9223372034707292160
+}

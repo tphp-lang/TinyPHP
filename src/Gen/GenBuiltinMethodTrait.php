@@ -8,6 +8,7 @@ use Tphp\Ast\Expr;
 use Tphp\Ast\expr\CallExpr;
 use Tphp\Ast\expr\ClosureExpr;
 use Tphp\Ast\expr\NameExpr;
+use Tphp\Ast\expr\PropFetch;
 use Tphp\Ast\expr\MethodCall;
 use Tphp\Type\Type;
 
@@ -414,7 +415,9 @@ trait GenBuiltinMethodTrait
     /** printf（规范 04 章）：按实参类型重写转换符（i64→lld、u32→u 等），%s 走 cref。 */
     private function genPrintf(CallExpr $e): string
     {
-        $fmt = $e->args[0]->value; // StrLit：转义已处理
+        /** @var \Tphp\Ast\expr\StrLit $fmtNode Checker 已保证首参为字符串字面量 */
+        $fmtNode = $e->args[0];
+        $fmt = $fmtNode->value; // 转义已处理
         $out = '';
         $args = [];
         $decls = [];

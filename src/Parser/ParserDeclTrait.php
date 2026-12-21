@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tphp\Parser;
 
+use Tphp\Ast\Stmt;
 use Tphp\Ast\TypeRef;
 use Tphp\Ast\decl\ClassConstDecl;
 use Tphp\Ast\decl\ClassDecl;
@@ -532,7 +533,7 @@ trait ParserDeclTrait
             } else {
                 $branch = $this->parseCond($condText, $branchTok->pos);
                 $neg = $this->negateAll($prior);
-                if ($neg !== null && $branch !== null) {
+                if ($neg !== null) {
                     $branch = new CondNode('and', '', $neg, $branch);
                 }
             }
@@ -568,7 +569,7 @@ trait ParserDeclTrait
 
     /**
      * 收集 #if 块内的指令直到闭合。
-     * @return 'end'|'branch'：} 结束 / 遇到 elseif|else 行
+     * @return 'end'|'branch' —— `}` 结束 / 遇到 elseif|else 行
      */
     private function collectDirBlock(): string
     {
@@ -656,10 +657,14 @@ trait ParserDeclTrait
 
         $names = \Tphp\Ast\dir\CondNode::COND_NAMES;
         $k = 0;
+        // 三个互相递归的解析闭包：先声明后接线（引用捕获让后定义者可见）
+        /** @var callable(): CondNode $parseOr */
         $parseOr = null;
+        /** @var callable(): CondNode $parseAnd */
         $parseAnd = null;
+        /** @var callable(): CondNode $parseUnary */
         $parseUnary = null;
-        $parseOr = function () use (&$parseOr, &$parseAnd, &$parseUnary, &$k, $tokens): CondNode {
+        $parseOr = function () use (&$parseAnd, &$k, $tokens): CondNode {
             $left = $parseAnd();
             while (($tokens[$k] ?? null) === '||') {
                 $k++;
@@ -667,7 +672,7 @@ trait ParserDeclTrait
             }
             return $left;
         };
-        $parseAnd = function () use (&$parseAnd, &$parseUnary, &$k, $tokens): CondNode {
+        $parseAnd = function () use (&$parseUnary, &$k, $tokens): CondNode {
             $left = $parseUnary();
             while (($tokens[$k] ?? null) === '&&') {
                 $k++;
@@ -784,7 +789,7 @@ trait ParserDeclTrait
                 if ($this->is(TokenKind::Rparen)) {
                     break; // 尾逗号（多行参数声明的标准写法，规范 12 章提升示例）
                 }
-                if ($seenVariadic && !$this->is(TokenKind::Rparen)) {
+                if ($seenVariadic) {
                     $this->errHere('a variadic parameter must be the last parameter');
                     // 继续解析以消费后续参数（尽量多报错）
                 }
@@ -813,7 +818,7 @@ trait ParserDeclTrait
         if ($this->match(TokenKind::KwExtends)) {
             if ($isStruct) {
                 $this->errHere('struct cannot extend another type (spec 17: value-semantic composite type)');
-                $this->resolveClassName($this->parseQualifiedName()); // 消费，尽量多报错
+                $this->parseQualifiedName(); // 消费，尽量多报错
             } else {
                 $extends = $this->resolveClassName($this->parseQualifiedName());
             }
@@ -990,10 +995,6 @@ trait ParserDeclTrait
         $injected = [];
         foreach ($params as $p) {
             if ($p->vis === null) {
-                continue;
-            }
-            if ($p->typeRef === null) {
-                $this->errHere("promoted parameter \${$p->name} must declare a type explicitly (promotion is a property declaration; properties must be typed)");
                 continue;
             }
             if ($p->isVariadic) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tphp\Ast\decl;
 
+use Tphp\Ast\Expr;
 use Tphp\Ast\Node;
 use Tphp\Ast\TypeRef;
 

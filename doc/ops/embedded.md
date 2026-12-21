@@ -148,12 +148,16 @@ POSIX 本机轨道 `build_posix.sh`（pthread 调度 + hosted tphp_app 零注入
    （`--specs=rdimon.specs` semihosting → QEMU 控制台）；纯 `-nostdlib` 宿主 `-D` 注入。
 2. **printf 族宏替身**（`printf/snprintf/fprintf/fputs/fwrite/putchar/fflush/stdout/stderr`）
    在 include 共享头之前定义——builtin/Gen 生成代码零改动；mini 格式化覆盖
-   `%d %u %lld %llu %g %.14g %s %c %.*s`，浮点为简化实现（截断舍入，常规值够用）。
+   `%d %u %lld %llu %x %X %o %g %.14g %s %c %.*s %%`，浮点为简化实现（截断舍入，
+   常规值够用）。**不支持** `%e` 与宽度/对齐标志（`%5d`、`%-5d`、`%05d`）——
+   落到原样输出分支且不消费对应实参，后续转换会错位；宿主代码在 freestanding
+   下只用上列子集。
 3. **panic 接入点 = `TPHP_PANIC_HANDLER`**：freestanding 头提供默认 handler
    （打印 + 永不返回），共享头的 `fprintf/exit` 分支不再编译。注意 `TPHP_TLS`
    必须配套定义为空（`tphp_builtin.h` 的 TLS 错误消息变量依赖该宏）。
-4. **分配器默认静态池 bump**（`TPHP_HEAP_SIZE` 默认 256KB，16 字节块头存用户大小
-   供 realloc 拷贝旧数据；free = no-op，池满 panic）；正式路径宿主 `-D` 注入分配器。
+4. **分配器默认分级空闲链表池**（M3a，`runtime/tphp_pool.h`：真 free + 同级合并
+   + 尾部回退；`TPHP_HEAP_SIZE` 默认 256KB，池满 panic；见 §5 与
+   [bare-metal-rfc.md](bare-metal-rfc.md)）；正式路径宿主 `-D` 注入分配器。
 5. **链接参数**（QEMU 冒烟默认，`--cflag` 后者覆盖）：`-mcpu=cortex-a9`（GCC 默认
    目标无独占指令 → `__atomic` 落 libatomic 链不过）+ `-Wl,-Ttext=0x60000000`
    （QEMU vexpress-a9 的 RAM 是 `vexpress.highmem` 0x60000000，与真实板
@@ -165,8 +169,12 @@ POSIX 本机轨道 `build_posix.sh`（pthread 调度 + hosted tphp_app 零注入
 7. **退出链**：无 `atexit`——Gen 侧 freestanding 分支在 main 末尾直接调用
    `tphp_env_free_all → tphp_consts_cleanup → tphp_mem_report`；panic 路径
    （handler 不返回）不经过此处，宿主 handler 内自行调用统计。
-8. **可用子集（对外口径）**：浮点格式化简化实现；数字解析依赖工具链 stdlib；
-   `lib/Os`、`lib/Http` 不可用；`Json`（yyjson C 源）未评估。
+8. **可用子集（对外口径）**：浮点格式化简化实现；printf 不支持 `%e` 与宽度/
+   对齐标志（见第 2 点）；数字解析依赖工具链 stdlib；`lib/Os`、`lib/Http`
+   不可用；`Json`（yyjson C 源）未评估。
+9. **溢出检查助手与宿主头同构**：`tphp_add/sub/mul_i64` 等与 `prelude.h` 逐字
+   对应（曾因手抄偏差把 i64 复合赋值 `-= 负数`、负数 `*= 负数` 误判溢出）；
+   `tests/embedded/i64ops.tp` 在轨道 E 守住这一段。
 
 ---
 
@@ -195,17 +203,19 @@ POSIX 本机轨道 `build_posix.sh`（pthread 调度 + hosted tphp_app 零注入
 ## 6. 体积预算
 
 实测（arm-none-eabi-gcc 14.2 / `-ffreestanding -O2`，`arm-none-eabi-size`，
-freestanding 最小集）：
+2026-12-16 按 M3a 分级分配器复测；数值与 `tests/embedded/size_baseline.tsv` 同步）：
 
 | 用例 | text | data | bss | 静态占用 dec | 说明 |
 | ---- | ---- | ---- | ---- | ---- | ---- |
-| hello（echo/strval） | 18956 | 1700 | 265328 | 285984 | 单进入朴素计数 |
-| calc（递归/数组/循环） | 14332 | 1700 | 265360 | 281392 | 同上 |
+| hello（echo/strval） | 19992 | 263844 | 3272 | 287108 | 单进入朴素计数 + 分级池 |
+| calc（递归/数组/循环） | 15512 | 263844 | 3304 | 282660 | 同上 |
 
-- **text 15–19KB**：生成代码 + runtime 全 static inline + mini 格式化；
-- **bss ≈ 265KB 被静态池主导**（`TPHP_HEAP_SIZE` 默认 256KB）——flash 预算紧张的
-  目标 `-DTPHP_HEAP_SIZE` 按 `--mem-stats` 实测峰值收缩；
-- **data 1.7KB**（常量/初始化全局）；
+- **text 15.5–20KB**：生成代码 + runtime 全 static inline + mini 格式化 + 分级池；
+- **data ≈ 264KB 被静态池主导**（`TPHP_HEAP_SIZE` 默认 256KB）：池段 `TPHP_HEAP`
+  在默认链接脚本下归 data（PROGBITS，镜像含池初值）——flash 预算紧张的目标
+  `-DTPHP_HEAP_SIZE` 按 `--mem-stats` 实测峰值收缩；真实烧录以板级形态为准
+  （`board.ld` 把池隔离为独立段）；
+- **bss ≈ 3.3KB**（其余全局）；
 - RSS：guest 侧 = 映像 + 任务栈（QEMU 宿主进程 RSS 含模拟器开销，不具参考性）。
 
 **体积门禁**（CI 常态化）：`tests/embedded/size_baseline.tsv` 入仓 +
@@ -227,14 +237,16 @@ E/F/G 天然 SKIP）：
 | B | panic 注入钩子双路径（`tphp_panic` / `tphp_panic_str`，断言 handler 标记 + 退出码） |
 | C | `TPHP_NO_TLS` 单线程变体全量 + 交叉编译 |
 | D | 三编译器全量（tcc 基线 + gcc / clang，失败 ⊆ 已知环境清单） |
-| E | freestanding QEMU 冒烟（arm-none-eabi + qemu-system-arm） |
+| E | freestanding QEMU 冒烟（arm-none-eabi + qemu-system-arm）：hello / calc / longrun / i64ops |
 | F | FreeRTOS 参考工程（mps2 QEMU + POSIX 本机两形态） |
 | G | 板级裸机双板（vexpress-a9 + mps2-an385 × hello/calc/panic） |
 | 体积 | `size_check.sh` 门禁（text 回归 >10% 失败） |
 
 CI `embedded` job 为门禁（失败阻塞主流程）：apt 装 `gcc-arm-none-eabi +
-qemu-system-arm + clang`，浅克隆 FreeRTOS-Kernel，跑 A–F 全轨道 + 体积门禁。
-现有 173 用例在三宏默认值下全绿（回归基线）。
+qemu-system-arm + clang`，浅克隆 FreeRTOS-Kernel，跑 A–G 全轨道 + 体积门禁。
+全量用例在 `TPHP_NO_TLS` 宏与 gcc / clang 轨道下全绿（回归基线）；tcc 默认
+配置（TLS 开启、无注入）的全量由 `test.yml` 矩阵的原生 tcc 格执行
+（`tests/native.sh`，见 doc/ops/compiler.md「测试」节）。
 
 ---
 

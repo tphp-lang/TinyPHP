@@ -6,10 +6,12 @@ declare(strict_types=1);
  * M1 注入轨道验收（doc/ops/embedded.md §5）：
  *   A 分配器注入计数池（-include alloc_pool.h）
  *   B panic 注入钩子（-include panic_hook.h，tphp_panic 与 tphp_panic_str 双路径）
- *   C TPHP_NO_TLS 单线程变体（本机全量 + 交叉编译，经 THP_TEST_CFLAGS 环境注入）
+ *   C TPHP_NO_TLS 单线程变体（本机全量 + 交叉编译，经 TPHP_TEST_CFLAGS 环境注入）
  *   D 三编译器全量（tcc 为默认基线，此处补 gcc / clang，经 TPHP_TEST_CC 注入）
  *   E freestanding QEMU 冒烟（M2 §3.1/§3.3：arm-none-eabi + qemu-system-arm，
  *     工具链缺失时 SKIP——宿主未装不误伤）
+ *   F FreeRTOS 参考工程冒烟（M2 §3.2：QEMU mps2-an385 + POSIX 本机直跑）
+ *   G 板级裸机样板（M3c：vexpress-a9 / mps2-an385 双板，UART 注入输出）
  *
  * 用法：php tests/embedded.php
  */
@@ -208,6 +210,9 @@ $expectations = [
     'calc' => ['sum = 45', 'fib(20) = 6765', 'squares: 0 1 4 9'],
     // M3b 长跑（集成）：复用有效（跑完不耗尽）+ 退出链零泄漏
     'longrun' => ['longrun done', 'leaks=0'],
+    // i64 复合赋值溢出检查助手：prelude_freestanding.h 与 prelude.h 的同构段曾因
+    // 手抄偏差把 -= 负数、负数 *= 负数误判溢出——此前嵌入式用例无 i64 运算，抓不到
+    'i64ops' => ['sub = 6', 'mul = 12', 'add = 4', 'max-1 = 9223372034707292160'],
 ];
 if (!hasBin('arm-none-eabi-gcc') || !hasBin('qemu-system-arm')) {
     reportSkip('E freestanding QEMU 冒烟', 'arm-none-eabi-gcc / qemu-system-arm 未安装');

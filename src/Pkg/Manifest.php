@@ -111,6 +111,13 @@ final class Manifest
                     $err = "[manifest] scripts.{$event} must be a path ending in .tp (RFC 13.2)";
                     return false;
                 }
+                // 脚本按「包根 + 路径」拼接后编译执行：必须是包内相对路径——不回溯、
+                // 不绝对、不用反斜杠（否则 .. 可把执行面引到包外）
+                if ($script[0] === '/' || str_contains($script, '\\') || preg_match('/^[A-Za-z]:/', $script) === 1
+                    || in_array('..', explode('/', $script), true)) {
+                    $err = "[manifest] scripts.{$event} must be a package-relative path without '..': {$script}";
+                    return false;
+                }
                 $scripts[$event] = $script;
             }
         }

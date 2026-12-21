@@ -1,0 +1,14 @@
+# PHPStan 配置——编译器自身（src/ + 入口脚本）的静态分析。
+#
+# 用法（任选其一）：
+#   composer install && vendor/bin/phpstan analyse     # composer.json require-dev 声明的版本
+#   php phpstan.phar analyse --no-progress             # 官方 phar（CI 的 phpstan job 用固定版本 phar）
+#
+# CI 以本文件为准（.github/workflows/test.yml 的 phpstan job）；升 level 前先本机跑通。
+# 符号解析来自 composer.json 的 PSR-4（Tphp\ → src），不需要 vendor/autoload.php。
+parameters:
+    level: 5
+    paths:
+        - src
+        - main.php
+        - build.php

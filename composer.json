@@ -10,5 +10,8 @@
         "psr-4": {
             "Tphp\\": "src"
         }
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1"
     }
 }

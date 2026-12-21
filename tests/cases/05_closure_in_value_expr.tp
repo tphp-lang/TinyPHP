@@ -1,0 +1,54 @@
+// 引用捕获闭包嵌在值表达式体内：match 分支 / if 表达式分支 / for 表达式体 / 后缀 ++ 操作数。
+// Checker 的引用捕获预扫描（CheckDeclTrait::scanExpr）必须下钻这些表达式——漏扫时外层变量
+// 不会提升为堆盒子，生成代码引用未声明的 <var>_box，C 编译失败（'n_box' undeclared）。
+// expect:
+// match: n = 1
+// match block: n = 4
+// if: n = 5
+// if else-block: n = 8
+// for: n = 2
+// get: 2
+function main(): void
+{
+    $n = 0;
+    $k = 1;
+
+    // 1) match 裸表达式分支
+    $inc = match ($k) {
+        1 => function () use (&$n): void { $n = $n + 1; },
+        else => function (): void { println("other"); },
+    };
+    $inc();
+    println("match: n = " + strval($n));
+
+    // 2) match 块分支
+    $add = match ($k) {
+        1 => { function (int $v) use (&$n): void { $n = $n + $v; } },
+        else => { function (int $v): void { println("other"); } },
+    };
+    $add(3);
+    println("match block: n = " + strval($n));
+
+    // 3) if 表达式：then 分支单表达式 / else 块内（先改外层再建闭包）
+    $flag = true;
+    $step = if ($flag) { function () use (&$n): void { $n = $n + 1; } } else { function (): void { println("other"); } };
+    $step();
+    println("if: n = " + strval($n));
+    $bump = if (!$flag) {
+        function (): void { println("other"); }
+    } else {
+        $n = $n + 2;
+        function () use (&$n): void { $n = $n + 1; }
+    };
+    $bump();
+    println("if else-block: n = " + strval($n));
+
+    // 4) for 表达式体（末表达式即闭包）
+    $limit = 2;
+    $get = for ($i = 0; $i < $limit; $i++) {
+        $n = $n - 3;
+        function () use (&$n): int { return $n; };
+    };
+    println("for: n = " + strval($n));
+    println("get: " + strval($get()));
+}

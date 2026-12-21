@@ -52,7 +52,7 @@ PHP >= 8.4：
 ```bash
 tphp run examples/01_hello.tp            # 编译并立即运行
 tphp build examples/04_class.tp --emit-c # 只生成 C 源码（build/）
-tphp pkg init && tphp pkg add ...        # 项目包管理（file:// registry）
+tphp pkg init && tphp pkg add ...        # 项目包管理（file:// / HTTP(S) registry）
 php tests/run.php                        # 全量测试（断言 leaks=0）
 php tests/pkg.php                        # 包管理端到端测试
 ```
@@ -97,10 +97,19 @@ Checker 标注类型、Gen 纯消费；类型单一事实来源在 `Table`；分
 ## 测试
 
 ```bash
-php tests/run.php    # 全量（154 用例，断言 leaks=0）
+php tests/run.php    # 全量（197 用例，断言 leaks=0）
 php tests/cross.php  # 交叉编译
 php tests/dot.php    # 目录输入
+php tests/pkg.php    # 包管理端到端
+sh tests/native.sh   # 以上四套一次跑完（CI 原生 tcc 格同款；PHP_BIN 可指定 php）
 ```
 
-用例在 `tests/cases/`，文件头 `// expect:` / `// expect-error:` / `// expect-panic:`
-声明预期。
+用例在 `tests/cases/`，文件头 `// expect:` / `// expect-error:` / `// expect-panic:` /
+`// expect-warning:` 声明预期。编译器自身的静态分析用 PHPStan（`phpstan.neon.dist`；
+尚在清理存量报告，未接入 CI）：
+
+```bash
+composer install && vendor/bin/phpstan analyse
+```
+
+CI 矩阵、canary 与各套件的覆盖范围见 [doc/ops/compiler.md](doc/ops/compiler.md)「测试与静态分析」。

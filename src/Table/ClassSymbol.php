@@ -41,7 +41,7 @@ final class ClassSymbol
     /** 诊断显示名（null = 用 $name）；匿名类显示为「匿名类」，不泄漏合成名。 */
     public ?string $displayName = null;
 
-    /** @var list<array{name: string, value: ?\Tphp\Ast\Expr}> 枚举 case */
+    /** @var list<array{name: string, value: ?\Tphp\Ast\Expr, v: int|string}> 枚举 case（'v' 由 Checker 归一：自定义整数值或声明序） */
     public array $enumCases = [];
 
     public function findEnumCase(string $name): ?array

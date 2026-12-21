@@ -1,0 +1,18 @@
+// expect-error: a named function cannot be passed as a C callback
+
+// 规范 18 章 §3：用户自定义函数的 cfun 形参与 extern 调用同口径——裸具名函数不能直接作 cfun 实参。
+// 回归：此处曾以未知具名参数调用 adaptNamedFn（cfun: true）→ 编译器 PHP Fatal（Unknown named parameter）
+function run(cfun(int): void $cb, int $v): void
+{
+    $cb($v);
+}
+
+function handler(int $x): void
+{
+    println("h(" + strval($x) + ")");
+}
+
+function main(): void
+{
+    run(handler, 7);
+}

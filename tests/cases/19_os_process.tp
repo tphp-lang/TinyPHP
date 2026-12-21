@@ -6,6 +6,7 @@
 // ps2=exit:7
 // ps3=timeout-caught
 // ps4=kill:ok,after:stopped
+// ps5=concurrent:hello,after:stopped
 
 use function Os\execute;
 use Os\Process;
@@ -66,4 +67,18 @@ function main(): void
     $alive = $victim->isRunning();
     println("ps4=kill:" + ($r6->exitCode != 0 ? "ok" : "zero")
         + ",after:" + ($alive ? "running" : "stopped"));
+
+    // 并发实例：未收割的 Process 可共存（Windows 管道读端槽表，此前为静态单槽 →
+    // 第二个 start 直接 -2）。长命令先起、快命令后起，先收割快的再处理慢的
+    $slowp = TPHP_OS == "windows"
+        ? new Process("ping", ["-n", "30", "127.0.0.1"])
+        : new Process("sleep", ["30"]);
+    $quick = new Process($shell, $echoArgs);
+    $slowp->start() or { error(ERR); };
+    $quick->start() or { error(ERR); };
+    $r7 = $quick->wait() or { error(ERR); };
+    $slowp->kill();
+    $slowp->wait() or { error(ERR); };
+    println("ps5=concurrent:" + ($r7->exitCode == 0 && $r7->out->contains("hello") ? "hello" : "miss")
+        + ",after:" + ($slowp->isRunning() ? "running" : "stopped"));
 }

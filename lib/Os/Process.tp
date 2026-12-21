@@ -40,8 +40,8 @@ struct ProcessResult
  *                    （shell 无法启动）→ error
  *
  * 实现与限制：
- *  - stdout/stderr 各重定向到 cwd 下临时文件（`.osproc-<seq>.out/.err`）——
- *    同进程顺序执行无碰撞；**多进程并发调用可能碰撞**（顺序调用场景无碍）；
+ *  - stdout/stderr 各重定向到 cwd 下临时文件（`.osproc-<seq>.out/.err`；seq =
+ *    进程号 + 进程内计数——同进程多实例、同目录多进程均不碰撞）；
  *  - 无超时——需要超时用 Process 的 timeoutMs；
  *  - 输出全量载入内存；信号终止按 shell 惯例截断为低 8 位。
  */
@@ -82,7 +82,10 @@ function execute(string $cmd): !ProcessResult {
  *  - 退出码：正常 = 平台退出码；被信号终止 = 128+signal（shell 惯例）；
  *    exec/CreateProcess 找不到命令：POSIX 子进程 127（shell 惯例）、
  *    Windows 直接 error；
- *  - 输出经 cwd 下临时文件捕获（同 execute），wait() 读取后清理。
+ *  - 输出经 cwd 下临时文件捕获（同 execute），wait() 读取后清理；
+ *  - 多个未收割的实例可共存（start A、start B、wait A、wait B——管道并行），
+ *    Windows 上限 8 个；start() 本身不是线程安全（多线程并发 start 需调用方
+ *    串行化）。
  */
 class Process
 {
@@ -126,8 +129,8 @@ class Process
         }
         $pid = C_osproc_start(cStr($this->file), cStr($outF), cStr($errF), cStr($this->workDir));
         if ($pid == -2) {
-            // 输出捕获为静态单槽（Windows 管道 / 临时文件 seq 同款顺序约定）
-            error("Os\\Process: another instance is not yet waited");
+            // Windows 管道读端槽表已满（未收割实例达上限 8 个）
+            error("Os\\Process: too many un-waited instances (wait or kill existing ones first)");
         }
         if ($pid <= 0) {
             error("Os\\Process: cannot start " + $this->file);

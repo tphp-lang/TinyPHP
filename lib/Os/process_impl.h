@@ -18,11 +18,12 @@
  *  - Windows：**父创建文件句柄供子继承的写入在本环境实测失败**（独立
  *    C 复现：CreateProcess 成功、子写继承句柄 exit=1 无输出——疑似安全
  *    策略拦截继承写），改走**管道**（与 popen 同机制，实测正常）：stdout/
- *    stderr 各一对管道，start 存读端（静态单槽）、父关写端；wait 等待期间
- *    PeekNamedPipe 周期排空（防 >64KB 输出子阻塞死锁），结束后阻塞读至
- *    EOF 并由 C 侧写入 outF/errF 文件——TPHP 侧 readFile 路径两平台统一。
- *    静态单槽 ⇒ **同时只允许一个未收割的 Process 实例**（顺序使用约定，
- *    与临时文件 seq 同款约束；违反 → start 返回 -2 → 软 raise）。
+ *    stderr 各一对管道，start 存读端、父关写端；wait 等待期间 PeekNamedPipe
+ *    周期排空（防 >64KB 输出子阻塞死锁），结束后阻塞读至 EOF 并由 C 侧写入
+ *    outF/errF 文件——TPHP 侧 readFile 路径两平台统一。
+ *    读端存于**槽表**（pid 索引，OSPROC_MAX_SLOTS 槽）：多个未收割的 Process
+ *    实例可共存（start A、start B、wait A、wait B——管道并行），wait/超时收割
+ *    即释放槽；表满 → start 返回 -2 → 软 raise。
  *
  * 平台差异全部收敛于此，.tp 侧零分支：
  *  - 退出码：见 osproc_exit_code；kill 终止的子进程按 shell 惯例回
@@ -30,15 +31,17 @@
  *  - 超时：osproc_wait(pid, timeoutMs) 到期自动终止子进程并返回 -2；
  *    POSIX 为 waitpid(WNOHANG) 轮询（10ms 粒度），Windows 为
  *    WaitForSingleObject(50ms) 循环 + 管道排空。
- *  - 顺序序号：clock() 毫秒级单调，临时文件名后缀免碰撞
- *    （TPHP 无模块级可变状态）。
+ *  - 临时文件名后缀：进程号 + 进程内单调计数（osproc_seq）——同一进程内多
+ *    实例、同目录下多进程均不碰撞（TPHP 无模块级可变状态，计数落在本头）。
+ *  - 并发边界：多个未收割实例可共存；**start() 本身不是线程安全**（槽分配与
+ *    计数无锁）——多线程并发 start 需调用方串行化（语言侧共享状态本就需
+ *    自律，见 doc/guide/memory.md 并发说明）。
  */
 #ifndef OSPROC_IMPL_H
 #define OSPROC_IMPL_H
 
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -52,7 +55,14 @@
 
 static long long osproc_seq(void)
 {
-    return (long long)clock();
+    static long long counter = 0;
+#if defined(_WIN32)
+    long long pid = (long long)GetCurrentProcessId();
+#else
+    long long pid = (long long)getpid();
+#endif
+    counter = counter % 999999LL + 1;
+    return pid * 1000000LL + counter;
 }
 
 static int osproc_exit_code(int rc)
@@ -86,12 +96,42 @@ static void osproc_args_push(const char *s) /* cStr 借用的 char*，start 调�
 }
 
 #if defined(_WIN32)
-/* Windows：管道读端静态单槽 + 输出文件名缓存（start→wait 跨调用持有；
- * 指针不入 TPHP，见文件头） */
-static HANDLE osproc_rd_out = NULL;
-static HANDLE osproc_rd_err = NULL;
-static char osproc_outF[512];
-static char osproc_errF[512];
+/* Windows：管道读端槽表（start→wait 跨调用持有；指针不入 TPHP，见文件头）。
+ * pid == 0 为空闲槽；start 占槽，wait / 超时收割后释放。 */
+#define OSPROC_MAX_SLOTS 8
+typedef struct {
+    long long pid;
+    HANDLE rd_out;
+    HANDLE rd_err;
+    char outF[512];
+    char errF[512];
+} OsProcSlot;
+static OsProcSlot osproc_slots[OSPROC_MAX_SLOTS];
+
+static OsProcSlot *osproc_slot_find(long long pid)
+{
+    int i;
+    for (i = 0; i < OSPROC_MAX_SLOTS; i++) {
+        if (osproc_slots[i].pid == pid) {
+            return &osproc_slots[i]; /* pid == 0：首个空闲槽（start 占用） */
+        }
+    }
+    return NULL;
+}
+
+/* 收割完毕（或启动失败回滚）：关读端、置空闲 */
+static void osproc_slot_release(OsProcSlot *slot)
+{
+    if (slot->rd_out != NULL) {
+        CloseHandle(slot->rd_out);
+    }
+    if (slot->rd_err != NULL) {
+        CloseHandle(slot->rd_err);
+    }
+    slot->rd_out = NULL;
+    slot->rd_err = NULL;
+    slot->pid = 0;
+}
 
 /* 追加一个命令行 token：含空白/空串加双引号，内部引号转义，尾部反斜杠
  * 成对输出（CommandLineToArgvW 反规则的关键 case——含空格目录路径收尾 \） */
@@ -156,9 +196,8 @@ static void osproc_drain_eof(HANDLE rd, FILE *f)
 #endif
 
 /* ---- 实体层：启动（无 shell；输出捕获见文件头） ----
- * 返回 pid（>0）；-1 = 平台启动失败；-2 = 已有未收割的 Process（单槽忙）。
- * workdir 空串 = 继承父进程。POSIX exec 失败子进程 _exit(127)（shell 惯例）。 */
-static long long osproc_start(const char *file, const char *outF, const char *errF, const char *workdir)
+ * 返回 pid（>0）；-1 = 平台启动失败；-2 = Windows 槽表满（未收割实例已达上限）。
+ * workdir 空串 = 继承父进程。POSIX exec 失败子进程 _exit(127)（shell 惯例）。 */static long long osproc_start(const char *file, const char *outF, const char *errF, const char *workdir)
 {
 #if defined(_WIN32)
     char cmdline[4096];
@@ -169,9 +208,10 @@ static long long osproc_start(const char *file, const char *outF, const char *er
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     BOOL ok;
+    OsProcSlot *slot = osproc_slot_find(0); /* 首个空闲槽（pid == 0） */
 
-    if (osproc_rd_out != NULL) {
-        return -2; /* 单槽忙：上一个 Process 尚未 wait 收割 */
+    if (slot == NULL) {
+        return -2; /* 槽表满：已有 OSPROC_MAX_SLOTS 个未收割的 Process 实例 */
     }
     osproc_argv[0] = (char *)file;
     osproc_cmdline_append(cmdline, sizeof(cmdline), &pos, file);
@@ -179,33 +219,26 @@ static long long osproc_start(const char *file, const char *outF, const char *er
         osproc_cmdline_append(cmdline, sizeof(cmdline), &pos, osproc_argv[i]);
     }
     cmdline[pos] = '\0';
-    strncpy(osproc_outF, outF, sizeof(osproc_outF) - 1);
-    osproc_outF[sizeof(osproc_outF) - 1] = '\0';
-    strncpy(osproc_errF, errF, sizeof(osproc_errF) - 1);
-    osproc_errF[sizeof(osproc_errF) - 1] = '\0';
+    strncpy(slot->outF, outF, sizeof(slot->outF) - 1);
+    slot->outF[sizeof(slot->outF) - 1] = '\0';
+    strncpy(slot->errF, errF, sizeof(slot->errF) - 1);
+    slot->errF[sizeof(slot->errF) - 1] = '\0';
 
     sa.nLength = sizeof(sa);
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
-    if (!CreatePipe(&osproc_rd_out, &hWrOut, &sa, 0) || !CreatePipe(&osproc_rd_err, &hWrErr, &sa, 0)) {
-        if (osproc_rd_out != NULL) {
-            CloseHandle(osproc_rd_out);
-            osproc_rd_out = NULL;
-        }
+    if (!CreatePipe(&slot->rd_out, &hWrOut, &sa, 0) || !CreatePipe(&slot->rd_err, &hWrErr, &sa, 0)) {
         if (hWrOut != NULL) {
             CloseHandle(hWrOut);
-        }
-        if (osproc_rd_err != NULL) {
-            CloseHandle(osproc_rd_err);
-            osproc_rd_err = NULL;
         }
         if (hWrErr != NULL) {
             CloseHandle(hWrErr);
         }
+        osproc_slot_release(slot); /* 关已建读端、槽回空闲 */
         return -1;
     }
-    SetHandleInformation(osproc_rd_out, HANDLE_FLAG_INHERIT, 0); /* 读端不可继承 */
-    SetHandleInformation(osproc_rd_err, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(slot->rd_out, HANDLE_FLAG_INHERIT, 0); /* 读端不可继承 */
+    SetHandleInformation(slot->rd_err, HANDLE_FLAG_INHERIT, 0);
 
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
@@ -220,16 +253,14 @@ static long long osproc_start(const char *file, const char *outF, const char *er
     CloseHandle(hWrOut); /* 父弃写端——子持副本，读到 EOF */
     CloseHandle(hWrErr);
     if (!ok) {
-        CloseHandle(osproc_rd_out);
-        CloseHandle(osproc_rd_err);
-        osproc_rd_out = NULL;
-        osproc_rd_err = NULL;
+        osproc_slot_release(slot);
         return -1;
     }
     {
         long long pid = (long long)pi.dwProcessId;
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess); /* 不持有句柄——wait/kill 按 pid 重开 */
+        slot->pid = pid; /* 占槽（最后落位：pid 为 0 期间 wait 找不到本槽） */
         return pid;
     }
 #else
@@ -275,18 +306,25 @@ static int osproc_wait(long long pid, int timeoutMs, int *exitCode)
     DWORD code = 0;
     DWORD waited = 0; /* 50ms 粒度 */
     FILE *fOut = NULL, *fErr = NULL;
+    OsProcSlot *slot = osproc_slot_find(pid);
     DWORD total = (timeoutMs <= 0) ? INFINITE : (DWORD)timeoutMs;
-    if (h == NULL || osproc_rd_out == NULL) {
+    if (h == NULL || slot == NULL) {
+        if (h != NULL) {
+            CloseHandle(h);
+        }
+        if (slot != NULL) {
+            osproc_slot_release(slot); /* 进程句柄已开不了：释放读端，不让槽位泄漏 */
+        }
         return -1;
     }
-    fOut = fopen(osproc_outF, "wb");
-    fErr = fopen(osproc_errF, "wb");
+    fOut = fopen(slot->outF, "wb");
+    fErr = fopen(slot->errF, "wb");
     for (;;) {
         DWORD slice = (total == INFINITE) ? 50 : ((total - waited < 50) ? (total - waited) : 50);
         DWORD w = WaitForSingleObject(h, slice);
         /* 等待期排空：防子进程输出超过管道缓冲（64KB）时写阻塞死锁 */
-        osproc_drain(osproc_rd_out, fOut);
-        osproc_drain(osproc_rd_err, fErr);
+        osproc_drain(slot->rd_out, fOut);
+        osproc_drain(slot->rd_err, fErr);
         if (w == WAIT_OBJECT_0) {
             break;
         }
@@ -295,14 +333,11 @@ static int osproc_wait(long long pid, int timeoutMs, int *exitCode)
             if (waited >= total) {
                 TerminateProcess(h, 1);
                 WaitForSingleObject(h, 5000);
-                osproc_drain(osproc_rd_out, fOut);
-                osproc_drain(osproc_rd_err, fErr);
+                osproc_drain(slot->rd_out, fOut);
+                osproc_drain(slot->rd_err, fErr);
                 if (fOut) fclose(fOut);
                 if (fErr) fclose(fErr);
-                CloseHandle(osproc_rd_out);
-                CloseHandle(osproc_rd_err);
-                osproc_rd_out = NULL;
-                osproc_rd_err = NULL;
+                osproc_slot_release(slot);
                 CloseHandle(h);
                 return -2;
             }
@@ -313,14 +348,11 @@ static int osproc_wait(long long pid, int timeoutMs, int *exitCode)
     }
     CloseHandle(h);
     /* 退出后残余读尽至 EOF，落盘 */
-    osproc_drain_eof(osproc_rd_out, fOut);
-    osproc_drain_eof(osproc_rd_err, fErr);
+    osproc_drain_eof(slot->rd_out, fOut);
+    osproc_drain_eof(slot->rd_err, fErr);
     if (fOut) fclose(fOut);
     if (fErr) fclose(fErr);
-    CloseHandle(osproc_rd_out);
-    CloseHandle(osproc_rd_err);
-    osproc_rd_out = NULL;
-    osproc_rd_err = NULL;
+    osproc_slot_release(slot);
     *exitCode = (int)code;
     return 0;
 #else

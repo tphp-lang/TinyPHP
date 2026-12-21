@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Ast\decl;
 
 use Tphp\Ast\Node;
+use Tphp\Ast\Stmt;
 
 use Tphp\Ast\TypeRef;
 

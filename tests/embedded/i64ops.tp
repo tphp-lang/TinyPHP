@@ -1,0 +1,25 @@
+// freestanding i64 溢出检查助手冒烟（prelude_freestanding.h 与 prelude.h 的同构段）：
+// i64 的复合赋值 += -= *= 走 tphp_add_i64 / tphp_sub_i64 / tphp_mul_i64 专用助手——
+// 检查条件须与宿主版逐字一致（曾因手抄偏差把 -= 负数、负数 *= 负数 误判溢出；此前
+// 嵌入式用例无 i64 运算，CI 抓不到）。规范 16 章只对 ++/--、复合赋值、强转做溢出
+// 检查，二元表达式 a - b 不检查，故用例一律写复合赋值。期望值手算。
+function main(): void
+{
+    $a: i64 = 5;
+    $b: i64 = -1;
+    $a -= $b; // 5 - (-1) = 6
+    println("sub = " + strval($a));
+    $c: i64 = -3;
+    $d: i64 = -4;
+    $c *= $d; // (-3) * (-4) = 12
+    println("mul = " + strval($c));
+    $e: i64 = 5;
+    $e += $b; // 5 + (-1) = 4
+    println("add = " + strval($e));
+    // 边界：2^63 - 2^31 - 1（int64 最大值以内），再减 -1 仍不溢出
+    $f: i64 = 65536;
+    $big: i64 = 2147483647;
+    $big *= $f * $f + 1;
+    $big -= $b;
+    println("max-1 = " + strval($big)); // 9223372034707292160
+}

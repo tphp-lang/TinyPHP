@@ -7,8 +7,12 @@ name: Test
 #
 # 矩阵每个条目 = （平台 × 编译器形态）：
 #   1) 自带 tcc 原生           —— 编译 + 运行（验证产物可执行、安装根/包查找与 CWD 无关）
+#                                 + 全量回归 tests/native.sh（run / dot / cross / pkg）
 #   2) --cc gcc / --cc clang   —— 编译 + 运行（系统编译器：unix 预装，windows 本工作流 choco 安装）
 #   3) 自带 tcc 交叉编译        —— 仅编译（目标平台不能在当前 runner 直接运行），校验产物 magic 字节
+#
+# 全量回归的默认配置（tcc、TLS 开启、无注入）只在原生 tcc 格跑；embedded job 另跑
+# tcc+TPHP_NO_TLS / gcc / clang 三种编译轨道的全量（tests/embedded.php 轨道 C / D）。
 #
 # 交叉目标依据 TCC.md 各平台随包 tcc 能力：
 #   win-x86_64  : tcc.exe / i386-win32-tcc.exe / x86_64-tcc.exe / arm64-tcc.exe
@@ -261,3 +265,23 @@ jobs:
           echo "magic=$magic（期望 ${{ matrix.magic }}）"
           [ "$magic" = "${{ matrix.magic }}" ] || { echo "FAIL: magic 不匹配，交叉编译产物无效"; exit 1; }
           echo "OK: 交叉编译产物有效 (${{ matrix.cross-os }}/${{ matrix.cross-arch }})"
+
+      # 全量回归（原生 tcc 格）：run / dot / cross / pkg 四套件（tests/native.sh）。
+      # 此前矩阵每格只跑 hello 冒烟，tests/run.php 全量只在 embedded job
+      # （ubuntu-latest）执行——Windows / macOS / linux-arm64 无回归覆盖，Linux 的
+      # tcc 默认配置（TLS 开启、无注入）也没有单独跑过。
+      #   win-x86_64 / linux-x86_64：已有全绿证据（Windows 本机全量 / embedded 轨道），作门禁；
+      #   macos-aarch64 / linux-aarch64：尚无全量证据，先以 canary 运行（失败不阻断，
+      #   失败用例见日志）——转绿后删掉 continue-on-error 转正为门禁。
+      - name: 全量回归（run / dot / cross / pkg）
+        if: ${{ matrix.variant == 'tcc' && matrix.target != 'macos-aarch64' && matrix.target != 'linux-aarch64' }}
+        shell: bash
+        timeout-minutes: 30
+        run: sh tests/native.sh
+
+      - name: 全量回归 canary（run / dot / cross / pkg；转绿后去掉 continue-on-error 转为门禁）
+        if: ${{ matrix.variant == 'tcc' && (matrix.target == 'macos-aarch64' || matrix.target == 'linux-aarch64') }}
+        shell: bash
+        timeout-minutes: 30
+        continue-on-error: true
+        run: sh tests/native.sh

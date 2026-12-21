@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tphp\Parser;
 
+use Tphp\Ast\Expr;
 use Tphp\Ast\Stmt;
 use Tphp\Ast\expr\VarExpr;
 use Tphp\Ast\stmt\BlockStmt;

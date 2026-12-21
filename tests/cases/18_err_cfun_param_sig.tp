@@ -1,0 +1,12 @@
+// expect-error: closure parameter count (2) does not match cfun type (1)
+
+// 规范 18 章 §3：用户自定义函数 cfun 形参的闭包实参同样逐一同型校验（与 extern 调用同口径）
+function run(cfun(int): void $cb, int $v): void
+{
+    $cb($v);
+}
+
+function main(): void
+{
+    run(function (int $a, int $b): void { println("two"); }, 7);
+}
