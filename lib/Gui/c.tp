@@ -32,5 +32,6 @@ enum EventType {
     case MouseUp = 4;
     case KeyDown = 5;
     case KeyUp = 6;
-    case Resize = 7;
+    case Char = 7;
+    case Resize = 8;
 }

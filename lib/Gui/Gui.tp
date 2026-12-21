@@ -185,6 +185,10 @@ class Gui {
             Input::$mouseReleased = true;
         } elseif ($et == EventType::KeyDown->value) {
             Input::$keyPressed = C_gui_poll_key();
+        } elseif ($et == EventType::Char->value) {
+            // WM_CHAR 给实际字符（含 Shift/大小写）
+            Input::$keyPressed = C_gui_poll_key();
+            Input::$textInput = Input::$textInput + asciiChar(C_gui_poll_key());
         }
     }
 

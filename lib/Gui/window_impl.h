@@ -19,6 +19,7 @@ typedef enum {
     GUI_EVENT_MOUSE_UP,
     GUI_EVENT_KEY_DOWN,
     GUI_EVENT_KEY_UP,
+    GUI_EVENT_CHAR,
     GUI_EVENT_RESIZE,
 } GuiEventType;
 
