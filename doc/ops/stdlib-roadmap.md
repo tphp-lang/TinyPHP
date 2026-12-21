@@ -285,13 +285,14 @@ $p->parse(Os\args()) or { error(ERR); };
 | 项 | 状态 | 文档 |
 | --- | --- | --- |
 | **Threads** | 设计定稿 v2 | `doc/modules/Threads.md` |
-| **Gui** | 设计定稿 | `doc/modules/Gui.md`（即时模式 GUI，替换 TUI） |
+| **Gui** | **P0 核心落地** | `doc/modules/Gui.md`——Framebuffer/字体/按钮/Input/Flex/Panel/Win32+Linux 桥，真机已跑 |
 | **Android（-os android）** | 设计定稿 | `doc/ops/android-target.md` |
 | 测试规模 | 158 → 205 | P0+P1 新增 47 用例，全绿 |
 
 与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
-**TUI + Android** 是两条 UI 线（终端 / 移动端自绘），互不依赖、可并行。
+**Gui** P0 已落地（FrameBuffer/控件/Win32+Linux 桥，真机窗口已跑）；macOS/Android 桥有桩待实测。
+**Android（-os android）** 待开工（编译链路+APK 打包）。
 
 ## 6. 命名与目录约定（沿用既有）
 
