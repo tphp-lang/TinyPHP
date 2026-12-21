@@ -170,20 +170,20 @@ class Gui {
 
     static function processEvent(): void {
         $et = C_gui_poll_type();
-        if ($et == EVENT_QUIT) {
+        if ($et == EventType::Quit->value) {
             self::$shouldClose = true;
-        } elseif ($et == EVENT_MOUSE_MOVE) {
+        } elseif ($et == EventType::MouseMove->value) {
             Input::$mouseX = (float)C_gui_poll_x();
             Input::$mouseY = (float)C_gui_poll_y();
-        } elseif ($et == EVENT_MOUSE_DOWN) {
+        } elseif ($et == EventType::MouseDown->value) {
             Input::$mouseX = (float)C_gui_poll_x();
             Input::$mouseY = (float)C_gui_poll_y();
             Input::$mouseDown = true;
             Input::$mouseClicked = true;
-        } elseif ($et == EVENT_MOUSE_UP) {
+        } elseif ($et == EventType::MouseUp->value) {
             Input::$mouseDown = false;
             Input::$mouseReleased = true;
-        } elseif ($et == EVENT_KEY_DOWN) {
+        } elseif ($et == EventType::KeyDown->value) {
             Input::$keyPressed = C_gui_poll_key();
         }
     }

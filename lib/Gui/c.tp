@@ -23,12 +23,14 @@ extern fn C_gui_poll_x(): int;
 extern fn C_gui_poll_y(): int;
 extern fn C_gui_poll_key(): int;
 
-// 事件类型常量（与 window_impl.h GuiEventType 对齐）
-EVENT_NONE:int = 0;
-EVENT_QUIT:int = 1;
-EVENT_MOUSE_MOVE:int = 2;
-EVENT_MOUSE_DOWN:int = 3;
-EVENT_MOUSE_UP:int = 4;
-EVENT_KEY_DOWN:int = 5;
-EVENT_KEY_UP:int = 6;
-EVENT_RESIZE:int = 7;
+// 事件类型（与 window_impl.h GuiEventType 对齐）
+enum EventType {
+    case None = 0;
+    case Quit = 1;
+    case MouseMove = 2;
+    case MouseDown = 3;
+    case MouseUp = 4;
+    case KeyDown = 5;
+    case KeyUp = 6;
+    case Resize = 7;
+}
