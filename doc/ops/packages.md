@@ -72,6 +72,10 @@ tphp pkg pack                             # → dist/acme-greet-1.0.0.zip + sha2
   URL；尊重 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`；重定向 ≤ 3、元数据
   ≤ 2 MiB、归档 ≤ 64 MiB、幂等 GET 失败自动重试 2 次。
 
+安装侧 zip 读取：`ZipArchive` 优先，缺失时回退 `PharData`（发布包 micro PHP
+常无 zip 扩展、phar 恒在）——两条路径等价（嵌套目录条目、二进制条目拒绝、
+符号链接拒绝均已验证），`tests/pkg.php` 在两种 PHP 构建下都须全绿。
+
 ## CI 集成
 
 ```sh
@@ -167,4 +171,3 @@ tphp build src/main.tp
 `publish`（直接发布到 registry）、`why`/`outdated`/`search`/`info`、
 `pkg validate` 的深度校验（vendor 文件哈希）、钩子的 stdout 指令协议
 （动态回传编译旗标）——需要时按开放问题另行立项。
-

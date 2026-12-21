@@ -348,6 +348,11 @@ final class Installer
                 $err = '[extract] cannot open zip (PharData): ' . $e->getMessage();
                 return null;
             }
+            // in-archive 相对路径：PharFileInfo::getFilename() 只返回 basename
+            //（根级文件恰好等于相对路径，嵌套文件会被拍平到包根）——完整路径在
+            // getPathname() 的 phar://<zipPath>/<rel> 里，剥掉前缀取相对段。
+            // 前缀不匹配（理论不可达）则报错，宁可失败不静默变形。
+            $pharPrefix = 'phar://' . str_replace('\\', '/', $zipPath) . '/';
             foreach (new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY) as $f) {
                 if (!$f instanceof \PharFileInfo) {
                     continue;
@@ -356,7 +361,13 @@ final class Installer
                     $err = "[extract] zip entry is a symlink (rejected, RFC 12.2): {$f->getFilename()}";
                     return null;
                 }
-                $rel = str_replace('\\', '/', $f->getFilename());
+                $full = str_replace('\\', '/', $f->getPathname());
+                if (str_starts_with($full, $pharPrefix)) {
+                    $rel = substr($full, strlen($pharPrefix));
+                } else {
+                    $err = "[extract] zip entry path outside archive root (PharData): {$full}";
+                    return null;
+                }
                 $isDir = $f->isDir();
                 $size = $f->getSize();
                 if ($size > self::MAX_ENTRY_BYTES) {
