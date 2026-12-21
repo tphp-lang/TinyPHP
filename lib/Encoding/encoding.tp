@@ -1,0 +1,176 @@
+namespace Encoding;
+
+// Encoding 编解码标准库（stdlib-roadmap §3.4，P0）：Base64 + Hex。
+// 纯 TP：无 C、无位运算——24 位打包用乘除/取模（规范 16 章未引入 << >> &）。
+// decode 接受标准与 URL-safe 两种字母表（+/ 与 -_），encode 分两个入口。
+
+// ---- Base64 ----
+
+B64_STD:string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+B64_URL:string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/**
+ * Base64 编码（标准字母表，含 `=` 填充）。
+ * `urlSafe` = true 时用 `-_` 字母表且**不**填充（URL/文件名友好）。
+ */
+function base64Encode(u8[] $data, bool $urlSafe = false): string {
+    $alpha = $urlSafe ? B64_URL : B64_STD;
+    $n = $data->length();
+    $out = "";
+    $i = 0;
+    for ($i + 2 < $n) {
+        // 3 字节 → 24 位包 → 4 个 6 位组
+        $x = (int)$data[$i] * 65536 + (int)$data[$i + 1] * 256 + (int)$data[$i + 2];
+        $out = $out + $alpha[$x / 262144];
+        $out = $out + $alpha[($x / 4096) % 64];
+        $out = $out + $alpha[($x / 64) % 64];
+        $out = $out + $alpha[$x % 64];
+        $i = $i + 3;
+    }
+    $rem = $n - $i;
+    if ($rem == 1) {
+        $x = (int)$data[$i] * 65536;
+        $out = $out + $alpha[$x / 262144];
+        $out = $out + $alpha[($x / 4096) % 64];
+        if (!$urlSafe) {
+            $out = $out + "==";
+        }
+    } elseif ($rem == 2) {
+        $x = (int)$data[$i] * 65536 + (int)$data[$i + 1] * 256;
+        $out = $out + $alpha[$x / 262144];
+        $out = $out + $alpha[($x / 4096) % 64];
+        $out = $out + $alpha[($x / 64) % 64];
+        if (!$urlSafe) {
+            $out = $out + "=";
+        }
+    }
+    return $out;
+}
+
+/**
+ * Base64 解码；标准与 URL-safe 字母表均可，`=` 填充可选。
+ * 非法字符/长度形态 → null（预期内的坏输入，不走 error 通道）。
+ */
+function base64Decode(string $s): ?u8[] {
+    // 剥掉尾部填充，再按 4 字符一组处理
+    $n = $s->length();
+    for ($n > 0 && $s[$n - 1] == "=") {
+        $n = $n - 1;
+    }
+    if ($n == 0) {
+        $out: u8[] = [];
+        return $out;
+    }
+    if ($n % 4 == 1) {
+        return null;   // 6 位组凑不出整字节
+    }
+    $out: u8[] = [];
+    $i = 0;
+    for ($i + 3 < $n) {
+        $a = b64Val($s[$i]);
+        $b = b64Val($s[$i + 1]);
+        $c = b64Val($s[$i + 2]);
+        $d = b64Val($s[$i + 3]);
+        if ($a < 0 || $b < 0 || $c < 0 || $d < 0) {
+            return null;
+        }
+        $x = $a * 262144 + $b * 4096 + $c * 64 + $d;
+        $out->push((u8)($x / 65536));
+        $out->push((u8)(($x / 256) % 256));
+        $out->push((u8)($x % 256));
+        $i = $i + 4;
+    }
+    $rem = $n - $i;
+    if ($rem == 2) {
+        $a = b64Val($s[$i]);
+        $b = b64Val($s[$i + 1]);
+        if ($a < 0 || $b < 0) {
+            return null;
+        }
+        $x = $a * 262144 + $b * 4096;
+        $out->push((u8)($x / 65536));
+    } elseif ($rem == 3) {
+        $a = b64Val($s[$i]);
+        $b = b64Val($s[$i + 1]);
+        $c = b64Val($s[$i + 2]);
+        if ($a < 0 || $b < 0 || $c < 0) {
+            return null;
+        }
+        $x = $a * 262144 + $b * 4096 + $c * 64;
+        $out->push((u8)($x / 65536));
+        $out->push((u8)(($x / 256) % 256));
+    }
+    return $out;
+}
+
+// ---- Hex ----
+
+/** 小写十六进制编码 */
+function hexEncode(u8[] $data): string {
+    $hex = "0123456789abcdef";
+    $out = "";
+    for (0..$data->length() - 1 as $i) {
+        $v = (int)$data[$i];
+        $out = $out + $hex[$v / 16];
+        $out = $out + $hex[$v % 16];
+    }
+    return $out;
+}
+
+/** 十六进制解码（大小写均可）；非法字符/奇数长度 → null */
+function hexDecode(string $s): ?u8[] {
+    $n = $s->length();
+    if ($n % 2 != 0) {
+        return null;
+    }
+    $out: u8[] = [];
+    $i = 0;
+    for ($i < $n) {
+        $hi = hexVal($s[$i]);
+        $lo = hexVal($s[$i + 1]);
+        if ($hi < 0 || $lo < 0) {
+            return null;
+        }
+        $out->push((u8)($hi * 16 + $lo));
+        $i = $i + 2;
+    }
+    return $out;
+}
+
+// ---- 内部 ----
+
+/** Base64 字母表字符 → 6 位值；`+`/`-` 同 62、`/`/`_` 同 63；非法 → -1 */
+function b64Val(string $ch): int {
+    $b = $ch->byteAt(0);
+    if ($b >= 65 && $b <= 90) {
+        return $b - 65;
+    }
+    if ($b >= 97 && $b <= 122) {
+        return $b - 97 + 26;
+    }
+    if ($b >= 48 && $b <= 57) {
+        return $b - 48 + 52;
+    }
+    if ($b == 43 || $b == 45) {
+        return 62;
+    }
+    if ($b == 47 || $b == 95) {
+        return 63;
+    }
+    return -1;
+}
+
+/** 16 进制字符 → 值（大小写）；非法 → -1 */
+function hexVal(string $ch): int {
+    $b = $ch->byteAt(0);
+    if ($b >= 48 && $b <= 57) {
+        return $b - 48;
+    }
+    if ($b >= 97 && $b <= 102) {
+        return $b - 97 + 10;
+    }
+    if ($b >= 65 && $b <= 70) {
+        return $b - 65 + 10;
+    }
+    return -1;
+}

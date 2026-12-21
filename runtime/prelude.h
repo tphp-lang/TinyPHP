@@ -14,6 +14,13 @@
 #include <stdint.h>
 #include <math.h>
 
+/* 随包 tcc 跑 Linux/macOS（非 Windows）：libtcc1.a 不提供 __dso_handle
+ * （GCC crtbegin 里静态析构的锚点），链接期 unresolved。给一个弱定义即可；
+ * 有真 crtbegin 的工具链会覆盖它。 */
+#if defined(__TINYC__) && !defined(_WIN32)
+void *__dso_handle = 0;
+#endif
+
 /* 分配器注入（M1，doc/ops/embedded.md §2.1）：宿主/编译器可 -D 覆盖。
  * 默认 = 现行为；TPHP_ALLOC 保持 calloc 的零初始化契约——runtime 依赖
  * "分配即零值"（对象头、数组、SSO 判定 data=NULL），自定义池必须清零。

@@ -1,0 +1,92 @@
+// Rand 伪随机数（stdlib-roadmap §3.3 P0）：Park-Miller 纯 TP
+// expect:
+// seed-repro
+// range-ok
+// bounds-caught
+// unit-ok
+// coin-ok
+// bytes-ok
+// shuffle-ok
+
+use function Rand\seed;
+use function Rand\intIn;
+use function Rand\unit;
+use function Rand\coin;
+use function Rand\bytes;
+use function Rand\shuffleInt;
+
+function main(): void
+{
+    // 同种子 → 同序列
+    seed(42);
+    $a1 = intIn(0, 1000) or { println("fail"); return; };
+    $a2 = intIn(0, 1000) or { println("fail"); return; };
+    seed(42);
+    $b1 = intIn(0, 1000) or { println("fail"); return; };
+    $b2 = intIn(0, 1000) or { println("fail"); return; };
+    if ($a1 == $b1 && $a2 == $b2 && $a1 != $a2) {
+        println("seed-repro");
+    }
+
+    // 半开区间 [lo, hi)
+    $ok = true;
+    seed(7);
+    for (0..199 as $i) {
+        $v = intIn(10, 20) or { $ok = false; break; };
+        if ($v < 10 || $v >= 20) {
+            $ok = false;
+            break;
+        }
+    }
+    if ($ok) {
+        println("range-ok");
+    }
+
+    $b1 = intIn(5, 5) or { -1 };
+    $b2 = intIn(9, 3) or { -1 };
+    if ($b1 == -1 && $b2 == -1) {
+        println("bounds-caught");
+    }
+
+    $uok = true;
+    for (0..99 as $i) {
+        $u = unit();
+        if ($u < 0.0 || $u >= 1.0) {
+            $uok = false;
+            break;
+        }
+    }
+    if ($uok) {
+        println("unit-ok");
+    }
+
+    // coin 两种都出现
+    $sawT = false;
+    $sawF = false;
+    for (0..49 as $i) {
+        if (coin()) {
+            $sawT = true;
+        } else {
+            $sawF = true;
+        }
+    }
+    if ($sawT && $sawF) {
+        println("coin-ok");
+    }
+
+    $bs = bytes(8) or { println("bytes-fail"); return; };
+    if ($bs->length() == 8) {
+        println("bytes-ok");
+    }
+
+    // 洗牌：元素多重集不变
+    $xs: int[] = [1, 2, 3, 4, 5, 6, 7, 8];
+    shuffleInt($xs);
+    $sum = 0;
+    for ($xs as $v) {
+        $sum = $sum + $v;
+    }
+    if ($xs->length() == 8 && $sum == 36) {
+        println("shuffle-ok");
+    }
+}

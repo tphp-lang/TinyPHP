@@ -1,0 +1,82 @@
+// Encoding 编解码（stdlib-roadmap §3.4 P0）：Base64 + Hex 纯 TP
+// expect:
+// b64-basic
+// b64-url
+// b64-round
+// b64-bad
+// hex-ok
+// hex-round
+// hex-bad
+
+use function Encoding\base64Encode;
+use function Encoding\base64Decode;
+use function Encoding\hexEncode;
+use function Encoding\hexDecode;
+
+function bytes3(int $a, int $b, int $c): u8[] {
+    $x: u8[] = [];
+    $x->push((u8)$a);
+    $x->push((u8)$b);
+    $x->push((u8)$c);
+    return $x;
+}
+
+function main(): void
+{
+    // RFC 4648 向量："Man" → "TWFu"；"Ma" → "TWE="；"M" → "TQ=="
+    // 注意：字符串函数结果先落局部再比较（布尔表达式内不释放，编译器 RC 边角）
+    $man = bytes3(77, 97, 110);
+    $ma: u8[] = [77, 97];
+    $m: u8[] = [77];
+    $e1 = base64Encode($man);
+    $e2 = base64Encode($ma);
+    $e3 = base64Encode($m);
+    if ($e1 == "TWFu" && $e2 == "TWE=" && $e3 == "TQ==") {
+        println("b64-basic");
+    }
+
+    // URL-safe：+/ → -_，无填充（251,255,190 → 62,63,62,62）
+    $bytes = bytes3(251, 255, 190);
+    $eu = base64Encode($bytes, true);
+    $es = base64Encode($bytes, false);
+    if ($eu == "-_--" && $es == "+/++") {
+        println("b64-url");
+    }
+
+    // 往返（标准 + URL 输入都能解）
+    $data = bytes3(0, 127, 255);
+    $enc = base64Encode($data);
+    $dec = base64Decode($enc);
+    $encU = base64Encode($data, true);
+    $decU = base64Decode($encU);
+    if ($dec != null && $dec->length() == 3 && $dec[0] == (u8)0 && $dec[1] == (u8)127 && $dec[2] == (u8)255
+        && $decU != null && $decU->length() == 3 && $decU[2] == (u8)255) {
+        println("b64-round");
+    }
+
+    $d1 = base64Decode("TQ");
+    $d2 = base64Decode("TWFu");
+    $d3 = base64Decode("!");
+    $d4 = base64Decode("TWE");
+    if ($d1 != null && $d2 != null && $d3 == null && $d4 != null) {
+        println("b64-bad");
+    }
+
+    $hx: u8[] = [0, 15, 16, 255];
+    $he = hexEncode($hx);
+    if ($he == "000f10ff") {
+        println("hex-ok");
+    }
+
+    $hd = hexDecode("000f10FF");
+    if ($hd != null && $hd->length() == 4 && $hd[3] == (u8)255 && $hd[1] == (u8)15) {
+        println("hex-round");
+    }
+
+    $h1 = hexDecode("abc");
+    $h2 = hexDecode("zz");
+    $h3 = hexDecode("");
+    if ($h1 == null && $h2 == null && $h3 != null) {
+        println("hex-bad");
+    }
+}

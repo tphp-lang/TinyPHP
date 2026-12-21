@@ -1,0 +1,105 @@
+namespace Rand;
+
+// Rand 伪随机数标准库（stdlib-roadmap §3.3，P0）。
+//
+// 纯 TP 实现：Park-Miller MINSTD（Lehmer）在 f64 中运行——
+//   state' = state * 16807 mod 2147483647
+// 16807 × 2^31 < 2^53，f64 乘法**精确**，再用 floor 归约；避开 u64 环绕
+// （TP 整型溢出 panic）与位运算（规范 16 章未引入）。
+//
+// 非密码学：测试夹具、ID、采样、抖动足够；CSPRNG 列 P2（crypto/rand）。
+// 自动播种：首次使用取 Time\nowMs()；Rand\seed() 可复现序列。
+//
+// 命名：int/bool/float 是类型关键字，不能作函数名——用 intIn/coin/unit。
+
+use function Time\nowMs;
+use function Math\floor;
+
+/** 状态（f64；0 = 未播种）。Park-Miller 有效域 1..2147483646 */
+class Rng {
+    public static f64 $state = 0.0;
+}
+
+/** PM 模数（素数）与乘子 */
+PM_MOD:f64 = 2147483647.0;
+PM_MUL:f64 = 16807.0;
+
+/**
+ * 设定种子（u64）。同种子 → 同序列（可复现测试）。
+ */
+function seed(u64 $s): void {
+    $mod = 2147483646;
+    $mix = (int)(($s % (u64)$mod) + 1);
+    Rng::$state = (f64)$mix;
+}
+
+/** 内部：Park-Miller 一步，返回 1..2147483646 */
+function nextPm(): f64 {
+    if (Rng::$state <= 0.0) {
+        // 自动播种：时间取模，避开 0
+        $t = (f64)nowMs();
+        Rng::$state = $t - floor($t / PM_MOD) * PM_MOD;
+        if (Rng::$state < 1.0) {
+            Rng::$state = Rng::$state + 1.0;
+        }
+    }
+    $p = Rng::$state * PM_MUL;
+    Rng::$state = $p - floor($p / PM_MOD) * PM_MOD;
+    return Rng::$state;
+}
+
+/**
+ * 均匀整数，**半开区间 [lo, hi)**（roadmap §7-3 定案）。
+ * `lo >= hi` → error（边界显式报错不静默）。
+ */
+function intIn(i64 $lo, i64 $hi): !i64 {
+    if ($lo >= $hi) {
+        error("Rand\\intIn: lo >= hi (expected [lo, hi))");
+    }
+    $range = $hi - $lo;
+    // 拒绝采样去偏：丢掉尾部，使 zone 个值恰好可整除 range
+    $span = (i64)PM_MOD - 1;              // 2147483646 个可取值
+    $zone = $span - ($span % $range);
+    $n = (i64)nextPm();                  // 1..2147483646
+    for ($n > $zone) {
+        $n = (i64)nextPm();
+    }
+    return $lo + (($n - 1) % $range);
+}
+
+/** 均匀 f64，[0.0, 1.0) */
+function unit(): f64 {
+    $n = nextPm() - 1.0;
+    return $n / (PM_MOD - 1.0);
+}
+
+/** 抛硬币：true / false 等概率 */
+function coin(): bool {
+    return intIn(0, 2) == 1;
+}
+
+/** $n 个伪随机字节；$n < 0 → error */
+function bytes(int $n): !u8[] {
+    if ($n < 0) {
+        error("Rand\\bytes: n < 0");
+    }
+    $out: u8[] = [];
+    for ($n > 0) {
+        $v = (int)nextPm() % 256;
+        $out->push((u8)$v);
+        $n = $n - 1;
+    }
+    return $out;
+}
+
+/** 原地 Fisher-Yates 洗牌（int[]；无泛型，其他类型按同型自写或用下标交换） */
+function shuffleInt(int[] $a): void {
+    $i = $a->length() - 1;
+    for ($i > 0) {
+        $j = intIn(0, $i + 1);
+        $tmp = $a[$i];
+        $a[$i] = $a[$j];
+        $a[$j] = $tmp;
+        $i = $i - 1;
+    }
+}

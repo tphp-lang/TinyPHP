@@ -624,9 +624,16 @@ final class Builder
         // 载入单个库 .tp（失败返回 false；新文件的 use 继续入队——迭代至不动点）。
         // $pkgBase = null 表示安装库根 lib/；否则为包根路径（文件按根归组）。
         $loadTp = function (string $libPath, ?string $pkgBase) use (&$queue, &$libFiles, &$pkgFiles, &$files, &$loadedFiles, $parser): bool {
-            // 去重按 realpath 归一：Windows 大小写不敏感，use 尾段（函数名）与库文件名
-            // 同名时（use function Sleep\sleep → lib/Sleep/sleep.tp）字面路径不同而实为同一文件
-            $key = realpath($libPath) ?: $libPath;
+            // 去重：优先 inode（大小写不敏感卷上 realpath 的返回大小写随请求变，
+            // `use Time\Time` 拼出的 Time.tp 与 glob 的 time.tp 会算成两个键、
+            // 同文件载两遍——Docker 挂载 Windows 目录实测；inode 同一即同一文件）。
+            // 无 inode（部分网络卷）退回 realpath 归一。
+            $ino = @fileinode($libPath);
+            if ($ino !== false && $ino > 0) {
+                $key = 'ino:' . $ino;
+            } else {
+                $key = realpath($libPath) ?: $libPath;
+            }
             if (isset($loadedFiles[$key])) {
                 return true;
             }
