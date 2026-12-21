@@ -1,0 +1,10 @@
+namespace Hash;
+
+// Hash 校验和 / 摘要库的 C 互操作声明面（stdlib-roadmap §3.6）。
+//
+// CRC32/SHA-256 依赖位运算（XOR/ROTR/SHR）——规范 16 章未引入，纯 TP
+// 逐位算术展开不可用，走 hash_impl.h 的 C 核心（「性能较优」例外）。
+#include "Hash/hash_impl.h"
+
+extern fn C_hash_crc32(voidptr $data, int $len): u32;
+extern fn C_hash_sha256(voidptr $data, int $len, voidptr $out): void;

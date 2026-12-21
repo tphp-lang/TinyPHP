@@ -1,0 +1,241 @@
+namespace Flag;
+
+// Flag 命令行解析标准库（stdlib-roadmap §3.8，P1）。
+//
+// 纯 TP、零 C。Go flag 的克制形态：声明式注册 + parse() 一次性解析，
+// 不做子命令/嵌套/自定义类型。
+//
+// 语法（Go 风格）：
+//   --name value   --name=value   -name value   （布尔：--verbose / --verbose=true）
+//   非 flag 参数（不以 - 开头）收进 positionals()
+//
+// 依赖 Os\args()（§3.7）——argv[0] 程序名自动跳过。
+// 边界用 ?T 返回 null（预期内情况），不走 error 通道。
+
+use function Os\args;
+
+/** 解析结果容器（静态；单次 parse，与 Go flag 全局态同款） */
+class P {
+    public static string[] $names = [];
+    public static string[] $kinds = [];
+    public static string[] $helps = [];
+    public static int[] $intVals = [];
+    public static string[] $strVals = [];
+    public static int[] $boolVals = [];
+    public static string[] $positionals = [];
+    public static bool $parsed = false;
+}
+
+// ---- 注册（parse 前调用；重复注册 / parse 后注册 → null） ----
+
+/** 注册 int flag：`--port 8080` */
+function intFlag(string $name, int $default, string $help = ""): ?bool {
+    return register($name, "int", strval($default), $help);
+}
+
+/** 注册 string flag：`--name tphp` */
+function stringFlag(string $name, string $default, string $help = ""): ?bool {
+    return register($name, "string", $default, $help);
+}
+
+/** 注册 bool flag：`--verbose` / `--verbose=false` */
+function boolFlag(string $name, bool $default = false, string $help = ""): ?bool {
+    return register($name, "bool", $default ? "true" : "false", $help);
+}
+
+// ---- 解析 ----
+
+/**
+ * 解析命令行参数（跳过 argv[0]）。
+ * 形态：`--name value` / `--name=value` / `-name value`；布尔可省值。
+ * 未知 flag / 参数值缺失 / 重复 parse → false。
+ */
+function parse(): bool {
+    if (P::$parsed) {
+        return false;
+    }
+    ensure();
+    $argv = args();
+    P::$positionals = [];
+    $i = 1;
+    $n = $argv->length();
+    for ($i < $n) {
+        $a = $argv[$i];
+        if ($a->length() > 2 && $a->startsWith("--")) {
+            $next = consumeFlag($argv, $i, $a->substr(2, $a->length() - 2));
+            if ($next == null) {
+                return false;
+            }
+            $i = $next;
+        } elseif ($a->length() > 1 && $a->charAt(0) == "-" && $a->charAt(1) != "-") {
+            $next = consumeFlag($argv, $i, $a->substr(1, $a->length() - 1));
+            if ($next == null) {
+                return false;
+            }
+            $i = $next;
+        } else {
+            P::$positionals->push($a);
+            $i = $i + 1;
+        }
+    }
+    P::$parsed = true;
+    return true;
+}
+
+/** 非 flag 位置参数（parse 后可用） */
+function positionals(): string[] {
+    return P::$positionals;
+}
+
+/** 取 int flag 值；未注册/未 parse → null */
+function getInt(string $name): ?int {
+    $idx = findFlag($name);
+    if ($idx == null) {
+        return null;
+    }
+    return P::$intVals[$idx];
+}
+
+/** 取 string flag 值 */
+function getString(string $name): ?string {
+    $idx = findFlag($name);
+    if ($idx == null) {
+        return null;
+    }
+    return P::$strVals[$idx];
+}
+
+/** 取 bool flag 值 */
+function getBool(string $name): ?bool {
+    $idx = findFlag($name);
+    if ($idx == null) {
+        return null;
+    }
+    return P::$boolVals[$idx] == 1;
+}
+
+/** 帮助文本（注册顺序） */
+function usage(): string {
+    $out = "Options:\n";
+    for (0..P::$names->length() - 1 as $i) {
+        $out = $out + "  --" + P::$names[$i] + " (" + P::$kinds[$i] + ")  " + P::$helps[$i] + "\n";
+    }
+    return $out;
+}
+
+// ---- 内部 ----
+
+/** 确保注册表已初始化 */
+function ensure(): void {
+    // 静态属性默认空数组字面量，无需判 null
+}
+
+function register(string $name, string $kind, string $default, string $help): ?bool {
+    if (P::$parsed) {
+        return null;
+    }
+    ensure();
+    $n = P::$names->length();
+    for (0..$n - 1 as $i) {
+        if (P::$names[$i] == $name) {
+            return null;
+        }
+    }
+    P::$names->push($name);
+    P::$kinds->push($kind);
+    P::$helps->push($help);
+    if ($kind == "int") {
+        P::$intVals->push(strToInt($default));
+        P::$strVals->push("");
+        P::$boolVals->push(0);
+    } elseif ($kind == "bool") {
+        P::$intVals->push(0);
+        P::$strVals->push("");
+        P::$boolVals->push($default == "true" ? 1 : 0);
+    } else {
+        P::$intVals->push(0);
+        P::$strVals->push($default);
+        P::$boolVals->push(0);
+    }
+    return true;
+}
+
+function findFlag(string $name): ?int {
+    $n = P::$names->length();
+    for (0..$n - 1 as $i) {
+        if (P::$names[$i] == $name) {
+            return $i;
+        }
+    }
+    return null;
+}
+
+/** 消费一个 flag 参数；返回下一个下标，失败 → null */
+function consumeFlag(string[] $argv, int $i, string $body): ?int {
+    $eqOpt = $body->indexOf("=");
+    $hasEq = false;
+    $eq = -1;
+    if ($eqOpt != null) {
+        $hasEq = true;
+        $eq = $eqOpt;
+    }
+    $name = $body;
+    $inlineVal = "";
+    if ($hasEq) {
+        $name = $body->substr(0, $eq);
+        $inlineVal = $body->substr($eq + 1, $body->length() - $eq - 1);
+    }
+    $idx = findFlag($name);
+    if ($idx == null) {
+        return null;
+    }
+    $kind = P::$kinds[$idx];
+    if ($kind == "bool") {
+        if ($hasEq) {
+            P::$boolVals[$idx] = $inlineVal == "true" ? 1 : 0;
+        } else {
+            P::$boolVals[$idx] = 1;
+        }
+        return $i + 1;
+    }
+    if ($hasEq) {
+        setVal($idx, $kind, $inlineVal);
+        return $i + 1;
+    }
+    if ($i + 1 >= $argv->length()) {
+        return null;
+    }
+    setVal($idx, $kind, $argv[$i + 1]);
+    return $i + 2;
+}
+
+/** ASCII 数字串 → int（可负号；空串/非法 → 0） */
+function strToInt(string $s): int {
+    $n = $s->length();
+    if ($n == 0) {
+        return 0;
+    }
+    $neg = false;
+    $i = 0;
+    if ($s->charAt(0) == "-") {
+        $neg = true;
+        $i = 1;
+    }
+    $v = 0;
+    for ($i < $n) {
+        $b = $s->byteAt($i);
+        if ($b < 48 || $b > 57) {
+            break;
+        }
+        $v = $v * 10 + (int)($b - 48);
+        $i = $i + 1;
+    }
+    return $neg ? -$v : $v;
+}
+function setVal(int $idx, string $kind, string $raw): void {
+    if ($kind == "int") {
+        P::$intVals[$idx] = strToInt($raw);
+    } else {
+        P::$strVals[$idx] = $raw;
+    }
+}

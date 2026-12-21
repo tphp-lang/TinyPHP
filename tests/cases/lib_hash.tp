@@ -1,0 +1,53 @@
+// Hash CRC32 + SHA-256（stdlib-roadmap §3.6 P1）
+// expect:
+// crc32-ok
+// crc32-str
+// sha256-empty
+// sha256-abc
+// sha256-hex
+
+use function Hash\crc32;
+use function Hash\crc32Str;
+use function Hash\sha256;
+use function Hash\sha256Str;
+use function Hash\sha256Hex;
+use function Hash\sha256HexStr;
+use function Encoding\hexEncode;
+
+function main(): void
+{
+    // CRC32("123456789") = 0xCBF43926（IEEE 标准向量）
+    $digits: u8[] = [49, 50, 51, 52, 53, 54, 55, 56, 57];
+    $c = crc32($digits);
+    if ($c == 3421780262) {
+        println("crc32-ok");
+    }
+
+    // CRC32("") = 0
+    if (crc32Str("") == 0 && crc32Str("hello") != 0) {
+        println("crc32-str");
+    }
+
+    // SHA-256("")
+    // e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    $e = sha256Str("");
+    $eHex = hexEncode($e);
+    if ($eHex == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") {
+        println("sha256-empty");
+    }
+
+    // SHA-256("abc")
+    // ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    $a = sha256Str("abc");
+    $aHex = hexEncode($a);
+    if ($aHex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+        println("sha256-abc");
+    }
+
+    // hex 便捷封装（字符串结果先落局部再比较，布尔表达式内不释放）
+    $h = sha256HexStr("abc");
+    $hl = $h->length();
+    if ($h == $aHex && $hl == 64) {
+        println("sha256-hex");
+    }
+}

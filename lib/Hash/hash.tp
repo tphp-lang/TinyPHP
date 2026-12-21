@@ -1,0 +1,82 @@
+namespace Hash;
+
+// Hash 校验和 / 摘要标准库（stdlib-roadmap §3.6，P1）。
+//
+// 算法在 hash_impl.h 的 C 核心（CRC32 查表 + SHA-256 FIPS 180-4），
+// .tp 侧做边界检查与结果封装。零第三方依赖。
+//
+// 语义：输入是 u8[] 字节序列；字符串先经 Encoding\hexEncode 等转字节，
+// 或用便捷重载 crc32Str/sha256Str（按 UTF-8 字节）。
+
+// ---- CRC32（IEEE 802.3，校验和） ----
+
+/** CRC-32 校验和 */
+function crc32(u8[] $data): u32 {
+    if ($data->length() == 0) {
+        return C_hash_crc32(cStr(""), 0);
+    }
+    return C_hash_crc32(&$data[0], $data->length());
+}
+
+/** CRC-32（按 UTF-8 字节；空串返回 0） */
+function crc32Str(string $s): u32 {
+    if ($s->length() == 0) {
+        return C_hash_crc32(cStr(""), 0);
+    }
+    return C_hash_crc32(cStr($s), $s->length());
+}
+
+// ---- SHA-256（FIPS 180-4，32 字节摘要） ----
+
+/** SHA-256 摘要（32 字节） */
+function sha256(u8[] $data): u8[] {
+    $out: u8[] = [];
+    for (0..31 as $i) {
+        $out->push(0);
+    }
+    if ($data->length() == 0) {
+        C_hash_sha256(cStr(""), 0, &$out[0]);
+    } else {
+        C_hash_sha256(&$data[0], $data->length(), &$out[0]);
+    }
+    return $out;
+}
+
+/** SHA-256 摘要（按 UTF-8 字节；空串与 sha256([]) 同值） */
+function sha256Str(string $s): u8[] {
+    $out: u8[] = [];
+    for (0..31 as $i) {
+        $out->push(0);
+    }
+    if ($s->length() == 0) {
+        C_hash_sha256(cStr(""), 0, &$out[0]);
+    } else {
+        C_hash_sha256(cStr($s), $s->length(), &$out[0]);
+    }
+    return $out;
+}
+
+/** SHA-256 十六进制小写摘要（64 字符） */
+function sha256Hex(u8[] $data): string {
+    $d = sha256($data);
+    return toHex($d);
+}
+
+/** SHA-256 十六进制小写摘要（按 UTF-8 字节） */
+function sha256HexStr(string $s): string {
+    $d = sha256Str($s);
+    return toHex($d);
+}
+
+// ---- 内部 ----
+
+function toHex(u8[] $data): string {
+    $hex = "0123456789abcdef";
+    $out = "";
+    for (0..$data->length() - 1 as $i) {
+        $v = (int)$data[$i];
+        $out = $out + $hex[$v / 16];
+        $out = $out + $hex[$v % 16];
+    }
+    return $out;
+}

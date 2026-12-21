@@ -1,0 +1,68 @@
+// Flag 命令行解析（stdlib-roadmap §3.8 P1）
+// expect:
+// defaults-ok
+// usage-ok
+// parse-once
+
+use function Flag\intFlag;
+use function Flag\stringFlag;
+use function Flag\boolFlag;
+use function Flag\parse;
+use function Flag\getInt;
+use function Flag\getString;
+use function Flag\getBool;
+use function Flag\usage;
+
+function main(): void
+{
+    // 注册 + 默认值（测试运行器无额外 argv，parse 后全取默认）
+    $r1 = intFlag("port", 8080, "listen port");
+    $r2 = stringFlag("name", "tphp", "app name");
+    $r3 = boolFlag("verbose", false, "verbose output");
+    if ($r1 == null || $r2 == null || $r3 == null) {
+        println("register-fail");
+        return;
+    }
+
+    if (!parse()) {
+        println("parse-fail");
+        return;
+    }
+
+    // 默认值（?T 返回，判空后比较）
+    $p = getInt("port");
+    $n = getString("name");
+    $v = getBool("verbose");
+    $pOk = false;
+    if ($p != null && $p == 8080) {
+        $pOk = true;
+    }
+    $nOk = false;
+    if ($n != null) {
+        if ($n == "tphp") {
+            $nOk = true;
+        }
+    }
+    $vOk = false;
+    if ($v != null) {
+        if (!$v) {
+            $vOk = true;
+        }
+    }
+    if ($pOk && $nOk && $vOk) {
+        println("defaults-ok");
+    }
+
+    // usage 包含注册名
+    $u = usage();
+    if ($u->contains("port") && $u->contains("name") && $u->contains("verbose")) {
+        println("usage-ok");
+    }
+
+    // 二次 parse 返回 false
+    if (!parse()) {
+        println("parse-once");
+    } else {
+        println("parse-twice-ok");
+    }
+}
