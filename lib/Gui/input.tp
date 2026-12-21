@@ -67,9 +67,9 @@ function input(int $x, int $y, int $w, int $h, string $label, string $value): st
         } elseif ($k == 13 || $k == 9) {
             // Enter/Tab 失焦
             InputFocus::$focusId = 0;
-        } elseif ($k >= 32 && $k < 127) {
-            // CHAR 事件存的字符码（32-126 可打印），直接插入
-            $ch = asciiChar($k);
+        } elseif (Input::$textInput->length() > 0) {
+            // WM_CHAR 字符码直接插入（含 Shift/大小写，不做 VK 转换）
+            $ch = Input::$textInput;
             InputFocus::$editBuf = InputFocus::$editBuf->substr(0, InputFocus::$cursorPos)
                 + $ch
                 + InputFocus::$editBuf->substr(InputFocus::$cursorPos, InputFocus::$editBuf->length() - InputFocus::$cursorPos);
