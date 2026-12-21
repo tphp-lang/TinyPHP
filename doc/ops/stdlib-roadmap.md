@@ -285,7 +285,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | 项 | 状态 | 文档 |
 | --- | --- | --- |
 | **Threads** | 设计定稿 v2 | `doc/modules/Threads.md` |
-| **TUI** | 设计定稿 | `doc/modules/Tui.md` |
+| **Gui** | 设计定稿 | `doc/modules/Gui.md`（即时模式 GUI，替换 TUI） |
 | **Android（-os android）** | 设计定稿 | `doc/ops/android-target.md` |
 | 测试规模 | 158 → 205 | P0+P1 新增 47 用例，全绿 |
 
