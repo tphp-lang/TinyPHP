@@ -1,0 +1,158 @@
+namespace Gui;
+
+// Framebuffer：u32 像素数组（RGBA8888，行优先）+ 绘制原语。
+// 纯 TP、零 C。Gui 层 100% 平台无关。
+// 坐标系：左上原点，Y 向下（屏幕坐标）。
+
+// ---- 颜色工具 ----
+
+/** RGBA8888 颜色（alpha=255） */
+function rgb(int $r, int $g, int $b): u32 {
+    $v: i64 = 255;
+    $v = $v * 16777216 + (i64)$r * 65536 + (i64)$g * 256 + (i64)$b;
+    return (u32)$v;
+}
+
+function rgba(int $r, int $g, int $b, int $a): u32 {
+    $v: i64 = (i64)$a;
+    $v = $v * 16777216 + (i64)$r * 65536 + (i64)$g * 256 + (i64)$b;
+    return (u32)$v;
+}
+
+/** 从 u32 提取 R/G/B/A 分量 */
+function colorR(u32 $c): int { return (int)(($c / 65536) % 256); }
+function colorG(u32 $c): int { return (int)(($c / 256) % 256); }
+function colorB(u32 $c): int { return (int)($c % 256); }
+function colorA(u32 $c): int { return (int)(($c / 16777216) % 256); }
+
+// ---- Framebuffer ----
+
+class Framebuffer {
+    public int $width;
+    public int $height;
+    public u32[] $pixels;
+    public int $clipX;
+    public int $clipY;
+    public int $clipW;
+    public int $clipH;
+
+    public function __construct(int $w, int $h) {
+        $this->width = $w;
+        $this->height = $h;
+        $this->pixels = [];
+        $total = $w * $h;
+        for ($total > 0) {
+            $this->pixels->push(0);
+            $total = $total - 1;
+        }
+        $this->clipX = 0;
+        $this->clipY = 0;
+        $this->clipW = $w;
+        $this->clipH = $h;
+    }
+
+    /** 清全帧 */
+    public function clear(u32 $color): void {
+        $n = $this->width * $this->height;
+        for ($i = 0; $i < $n; $i = $i + 1) {
+            $this->pixels[$i] = $color;
+        }
+    }
+
+    /** 设置裁剪矩形 */
+    public function clipRect(int $x, int $y, int $w, int $h): void {
+        $this->clipX = $x;
+        $this->clipY = $y;
+        $this->clipW = $w;
+        $this->clipH = $h;
+    }
+
+    /** 清除裁剪 */
+    public function clearClip(): void {
+        $this->clipX = 0;
+        $this->clipY = 0;
+        $this->clipW = $this->width;
+        $this->clipH = $this->height;
+    }
+
+    /** 写单像素（裁剪检查） */
+    public function setPixel(int $x, int $y, u32 $color): void {
+        if ($x < $this->clipX || $x >= $this->clipX + $this->clipW) {
+            return;
+        }
+        if ($y < $this->clipY || $y >= $this->clipY + $this->clipH) {
+            return;
+        }
+        $this->pixels[$y * $this->width + $x] = $color;
+    }
+
+    /** 读单像素（无裁剪检查） */
+    public function getPixel(int $x, int $y): u32 {
+        return $this->pixels[$y * $this->width + $x];
+    }
+
+    /** 矩形填充 */
+    public function fill(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+        $yEnd = $ry + $rh;
+        $xEnd = $rx + $rw;
+        for ($y = $ry; $y < $yEnd; $y = $y + 1) {
+            for ($x = $rx; $x < $xEnd; $x = $x + 1) {
+                $this->setPixel($x, $y, $color);
+            }
+        }
+    }
+
+    /** 矩形描边 */
+    public function stroke(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+        $xEnd = $rx + $rw - 1;
+        $yEnd = $ry + $rh - 1;
+        for ($x = $rx; $x <= $xEnd; $x = $x + 1) {
+            $this->setPixel($x, $ry, $color);
+            $this->setPixel($x, $yEnd, $color);
+        }
+        for ($y = $ry; $y <= $yEnd; $y = $y + 1) {
+            $this->setPixel($rx, $y, $color);
+            $this->setPixel($xEnd, $y, $color);
+        }
+    }
+
+    /** 水平线 */
+    public function drawHLine(int $x1, int $x2, int $y, u32 $color): void {
+        for ($x = $x1; $x <= $x2; $x = $x + 1) {
+            $this->setPixel($x, $y, $color);
+        }
+    }
+
+    /** 垂直线 */
+    public function drawVLine(int $x, int $y1, int $y2, u32 $color): void {
+        for ($y = $y1; $y <= $y2; $y = $y + 1) {
+            $this->setPixel($x, $y, $color);
+        }
+    }
+
+    /** Alpha 混合单像素 */
+    public function blendPixel(int $x, int $y, u32 $color, int $alpha): void {
+        if ($alpha >= 255) {
+            $this->setPixel($x, $y, $color);
+            return;
+        }
+        $dst = $this->getPixel($x, $y);
+        $dr = colorR($dst);
+        $dg = colorG($dst);
+        $db = colorB($dst);
+        $sr = colorR($color);
+        $sg = colorG($color);
+        $sb = colorB($color);
+        $ia = 255 - $alpha;
+        $r = ($sr * $alpha + $dr * $ia) / 255;
+        $g = ($sg * $alpha + $dg * $ia) / 255;
+        $b = ($sb * $alpha + $db * $ia) / 255;
+        $this->setPixel($x, $y, rgb($r, $g, $b));
+    }
+
+    /** 圆角矩形填充（简化：直角 + 去四角） */
+    public function fillRound(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+        $this->fill($rx + 1, $ry, $rw - 2, $rh, $color);
+        $this->fill($rx, $ry + 1, $rw, $rh - 2, $color);
+    }
+}

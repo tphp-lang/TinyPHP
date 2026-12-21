@@ -1,0 +1,194 @@
+namespace Gui;
+
+// Gui 即时模式 GUI（doc/modules/Gui.md，P0）。
+// 每帧声明 UI，无保留控件树。Gui 层纯 TP 平台无关。
+
+use function Gui\rgb;
+use function Gui\drawText;
+use function Gui\textWidth;
+
+// ---- 输入状态（帧内快照） ----
+
+class Input {
+    public static float $mouseX = 0.0;
+    public static float $mouseY = 0.0;
+    public static bool $mouseDown = false;
+    public static bool $mouseClicked = false;
+    public static bool $mouseReleased = false;
+    public static int $keyPressed = 0;
+    public static string $textInput = "";
+}
+
+// ---- 主题 ----
+
+class Theme {
+    public static u32 $bgColor = 0;
+    public static u32 $textColor = 0;
+    public static u32 $accentColor = 0;
+    public static u32 $buttonBg = 0;
+    public static u32 $buttonHover = 0;
+    public static u32 $buttonActive = 0;
+    public static u32 $panelBg = 0;
+    public static u32 $borderColor = 0;
+
+    public static function dark(): void {
+        self::$bgColor = rgb(32, 32, 32);
+        self::$textColor = rgb(220, 220, 220);
+        self::$accentColor = rgb(80, 160, 255);
+        self::$buttonBg = rgb(60, 60, 60);
+        self::$buttonHover = rgb(80, 80, 80);
+        self::$buttonActive = rgb(100, 100, 100);
+        self::$panelBg = rgb(45, 45, 45);
+        self::$borderColor = rgb(80, 80, 80);
+    }
+
+    public static function light(): void {
+        self::$bgColor = rgb(240, 240, 240);
+        self::$textColor = rgb(30, 30, 30);
+        self::$accentColor = rgb(50, 120, 220);
+        self::$buttonBg = rgb(200, 200, 200);
+        self::$buttonHover = rgb(180, 180, 180);
+        self::$buttonActive = rgb(160, 160, 160);
+        self::$panelBg = rgb(255, 255, 255);
+        self::$borderColor = rgb(180, 180, 180);
+    }
+}
+
+// ---- Gui 状态 ----
+
+class Gui {
+    public static ?Framebuffer $fb = null;
+    public static int $windowW = 800;
+    public static int $windowH = 600;
+    public static bool $shouldClose = false;
+    public static int $hotId = 0;
+    public static int $activeId = 0;
+    public static int $nextId = 1;
+
+    public static function init(int $w, int $h, string $title): !void {
+        self::$windowW = $w;
+        self::$windowH = $h;
+        self::$fb = new Framebuffer($w, $h);
+        self::$shouldClose = false;
+        Theme::dark();
+        C_gui_win_open($w, $h, cStr($title));
+    }
+
+    public static function shutdown(): void {
+        C_gui_win_close();
+        self::$fb = null;
+    }
+
+    public static function shouldClose(): bool {
+        return self::$shouldClose || C_gui_win_should_close() != 0;
+    }
+
+    public static function beginFrame(): void {
+        Input::$mouseClicked = false;
+        Input::$mouseReleased = false;
+        Input::$keyPressed = 0;
+        Input::$textInput = "";
+
+        // 读事件
+        for (C_gui_win_poll_event() != 0) {
+            self::processEvent();
+        }
+
+        self::$hotId = 0;
+        self::$nextId = 1;
+
+        $fb = self::$fb;
+        if ($fb != null) {
+            $fb->clear(Theme::$bgColor);
+        }
+    }
+
+    public static function endFrame(): void {
+        $fb = self::$fb;
+        if ($fb != null) {
+            $pixels = $fb->pixels;
+            C_gui_win_present(&$pixels[0], self::$windowW, self::$windowH);
+        }
+    }
+
+    // ---- 控件 ----
+
+    /** 文本标签 */
+    public static function label(int $x, int $y, string $text): void {
+        $fb = self::$fb;
+        if ($fb != null) {
+            drawText($fb, $x, $y, $text, Theme::$textColor);
+        }
+    }
+
+    /** 按钮：返回 true = 本帧被点击 */
+    public static function button(int $x, int $y, int $w, int $h, string $text): bool {
+        $id = self::$nextId;
+        self::$nextId = self::$nextId + 1;
+
+        $mx = (int)Input::$mouseX;
+        $my = (int)Input::$mouseY;
+        $hover = $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
+        if ($hover) {
+            self::$hotId = $id;
+        }
+
+        $fb = self::$fb;
+        if ($fb != null) {
+            $bg = Theme::$buttonBg;
+            if ($hover && Input::$mouseDown) {
+                $bg = Theme::$buttonActive;
+                self::$activeId = $id;
+            } elseif ($hover) {
+                $bg = Theme::$buttonHover;
+            }
+            $fb->fill($x, $y, $w, $h, $bg);
+            $fb->stroke($x, $y, $w, $h, Theme::$borderColor);
+            $tw = textWidth($text);
+            $tx = $x + ($w - $tw) / 2;
+            $ty = $y + ($h - 8) / 2;
+            drawText($fb, (int)$tx, (int)$ty, $text, Theme::$textColor);
+        }
+
+        $clicked = $hover && Input::$mouseClicked;
+        return $clicked;
+    }
+
+    /** 进度条 */
+    public static function progressBar(int $x, int $y, int $w, int $h, float $pct, string $label): void {
+        $fb = self::$fb;
+        if ($fb != null) {
+            $fb->fill($x, $y, $w, $h, Theme::$buttonBg);
+            $fillW = (int)((float)$w * $pct);
+            $fb->fill($x, $y, $fillW, $h, Theme::$accentColor);
+            $fb->stroke($x, $y, $w, $h, Theme::$borderColor);
+            drawText($fb, $x + 4, $y + ($h - 8) / 2, $label, Theme::$textColor);
+        }
+    }
+
+    // ---- 内部 ----
+
+    static function processEvent(): void {
+        $et = C_gui_poll_type();
+        if ($et == EVENT_QUIT) {
+            self::$shouldClose = true;
+        } elseif ($et == EVENT_MOUSE_MOVE) {
+            Input::$mouseX = (float)C_gui_poll_x();
+            Input::$mouseY = (float)C_gui_poll_y();
+        } elseif ($et == EVENT_MOUSE_DOWN) {
+            Input::$mouseX = (float)C_gui_poll_x();
+            Input::$mouseY = (float)C_gui_poll_y();
+            Input::$mouseDown = true;
+            Input::$mouseClicked = true;
+        } elseif ($et == EVENT_MOUSE_UP) {
+            Input::$mouseDown = false;
+            Input::$mouseReleased = true;
+        } elseif ($et == EVENT_KEY_DOWN) {
+            Input::$keyPressed = C_gui_poll_key();
+        }
+    }
+
+    public static function fb(): ?Framebuffer {
+        return self::$fb;
+    }
+}

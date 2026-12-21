@@ -1,0 +1,108 @@
+namespace Gui;
+
+// 8×8 ASCII 点阵字体（纯 TP，零 C）。
+// P0 极简版：数字/大写/常用标点。每字符 8 行（bit7=最左像素）。
+// 扩展到 32-126 只需加字形函数。
+
+class FontData {
+    public static function glyph(int $ch): int[] {
+        $out: int[] = [];
+        if ($ch == 32) {
+            for ($i = 0; $i < 8; $i = $i + 1) { $out->push(0); }
+        } elseif ($ch >= 48 && $ch <= 57) {
+            $out = digitGlyph($ch - 48);
+        } elseif ($ch >= 65 && $ch <= 90) {
+            $out = letterGlyph($ch - 65);
+        } elseif ($ch == 46) {
+            $out->push(0); $out->push(0); $out->push(0); $out->push(0);
+            $out->push(0); $out->push(24); $out->push(24); $out->push(0);
+        } elseif ($ch == 58) {
+            $out->push(0); $out->push(24); $out->push(24); $out->push(0);
+            $out->push(24); $out->push(24); $out->push(0); $out->push(0);
+        } elseif ($ch == 45) {
+            $out->push(0); $out->push(0); $out->push(0); $out->push(126);
+            $out->push(0); $out->push(0); $out->push(0); $out->push(0);
+        } else {
+            $out->push(126); $out->push(66); $out->push(66); $out->push(66);
+            $out->push(66); $out->push(66); $out->push(126); $out->push(0);
+        }
+        return $out;
+    }
+}
+
+function digitGlyph(int $d): int[] {
+    $out: int[] = [];
+    if ($d == 0) {
+        $out->push(28); $out->push(34); $out->push(34); $out->push(34);
+        $out->push(34); $out->push(34); $out->push(28); $out->push(0);
+    } elseif ($d == 1) {
+        $out->push(24); $out->push(56); $out->push(24); $out->push(24);
+        $out->push(24); $out->push(24); $out->push(126); $out->push(0);
+    } elseif ($d == 2) {
+        $out->push(60); $out->push(66); $out->push(8); $out->push(16);
+        $out->push(32); $out->push(126); $out->push(0); $out->push(0);
+    } elseif ($d == 3) {
+        $out->push(60); $out->push(66); $out->push(8); $out->push(52);
+        $out->push(66); $out->push(60); $out->push(0); $out->push(0);
+    } elseif ($d == 4) {
+        $out->push(8); $out->push(24); $out->push(40); $out->push(72);
+        $out->push(126); $out->push(8); $out->push(0); $out->push(0);
+    } elseif ($d == 5) {
+        $out->push(126); $out->push(64); $out->push(124); $out->push(2);
+        $out->push(2); $out->push(124); $out->push(0); $out->push(0);
+    } elseif ($d == 6) {
+        $out->push(28); $out->push(32); $out->push(60); $out->push(66);
+        $out->push(66); $out->push(28); $out->push(0); $out->push(0);
+    } elseif ($d == 7) {
+        $out->push(126); $out->push(2); $out->push(4); $out->push(8);
+        $out->push(16); $out->push(16); $out->push(0); $out->push(0);
+    } elseif ($d == 8) {
+        $out->push(28); $out->push(34); $out->push(28); $out->push(34);
+        $out->push(34); $out->push(28); $out->push(0); $out->push(0);
+    } else {
+        $out->push(28); $out->push(34); $out->push(30); $out->push(2);
+        $out->push(2); $out->push(60); $out->push(0); $out->push(0);
+    }
+    return $out;
+}
+
+function letterGlyph(int $c): int[] {
+    $out: int[] = [];
+    $out->push(129); $out->push(129); $out->push(129); $out->push(255);
+    $out->push(129); $out->push(129); $out->push(0); $out->push(0);
+    return $out;
+}
+
+function drawText(Framebuffer $fb, int $x, int $y, string $text, u32 $color): int {
+    $cx = $x;
+    $len = $text->length();
+    for ($i = 0; $i < $len; $i = $i + 1) {
+        $ch = $text->byteAt($i);
+        if ($ch == 10) {
+            $cx = $x;
+            $y = $y + 8;
+            continue;
+        }
+        $rows = FontData::glyph((int)$ch);
+        for ($row = 0; $row < 8; $row = $row + 1) {
+            $bits = $rows[$row];
+            $mask = 128;
+            for ($col = 0; $col < 8; $col = $col + 1) {
+                if (($bits / $mask) % 2 == 1) {
+                    $fb->setPixel($cx + $col, $y + $row, $color);
+                }
+                $mask = $mask / 2;
+            }
+        }
+        $cx = $cx + 8;
+    }
+    return $cx - $x;
+}
+
+function textWidth(string $text): int {
+    return $text->length() * 8;
+}
+
+function textHeight(): int {
+    return 8;
+}

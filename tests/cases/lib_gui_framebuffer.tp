@@ -1,0 +1,75 @@
+// Gui Framebuffer 绘制原语（纯 TP，无窗口——CI 可测）
+// expect:
+// fb-size
+// clear-ok
+// fill-ok
+// stroke-ok
+// pixel-ok
+// text-ok
+// clip-ok
+
+use Gui\Framebuffer;
+use Gui\rgb;
+use Gui\drawText;
+use Gui\textWidth;
+
+function main(): void
+{
+    $fb = new Framebuffer(20, 10);
+    if ($fb->width == 20 && $fb->height == 10 && $fb->pixels->length() == 200) {
+        println("fb-size");
+    }
+
+    // clear
+    $fb->clear(rgb(10, 20, 30));
+    $p = $fb->getPixel(5, 5);
+    if ($p == rgb(10, 20, 30)) {
+        println("clear-ok");
+    }
+
+    // fill
+    $fb->fill(2, 2, 4, 3, rgb(255, 0, 0));
+    $ok = true;
+    for ($y = 2; $y < 5; $y = $y + 1) {
+        for ($x = 2; $x < 6; $x = $x + 1) {
+            if ($fb->getPixel($x, $y) != rgb(255, 0, 0)) {
+                $ok = false;
+            }
+        }
+    }
+    if ($ok) {
+        println("fill-ok");
+    }
+
+    // stroke
+    $fb->stroke(10, 2, 5, 4, rgb(0, 255, 0));
+    if ($fb->getPixel(10, 2) == rgb(0, 255, 0) && $fb->getPixel(14, 5) == rgb(0, 255, 0)) {
+        println("stroke-ok");
+    }
+
+    // setPixel
+    $fb->setPixel(1, 1, rgb(0, 0, 255));
+    if ($fb->getPixel(1, 1) == rgb(0, 0, 255)) {
+        println("pixel-ok");
+    }
+
+    // text
+    $fb->clear(rgb(0, 0, 0));
+    drawText($fb, 0, 0, "Hi", rgb(255, 255, 255));
+    // "H" 的第 0 行 bit7=1（左上角）
+    $tp = $fb->getPixel(0, 0);
+    if ($tp == rgb(255, 255, 255) && textWidth("Hi") == 16) {
+        println("text-ok");
+    }
+
+    // clip
+    $fb->clear(rgb(0, 0, 0));
+    $fb->clipRect(5, 5, 5, 5);
+    $fb->fill(0, 0, 20, 10, rgb(255, 255, 255));
+    $inside = $fb->getPixel(7, 7);
+    $outside = $fb->getPixel(1, 1);
+    $fb->clearClip();
+    if ($inside == rgb(255, 255, 255) && $outside == rgb(0, 0, 0)) {
+        println("clip-ok");
+    }
+}

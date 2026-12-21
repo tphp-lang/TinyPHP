@@ -1,0 +1,34 @@
+namespace Gui;
+
+// Gui 即时模式 GUI 库的 C 互操作声明面。
+// Win32 窗口桥需链 user32/gdi32（窗口创建/绘制/事件）。
+#if windows {
+    #flag -luser32;
+    #flag -lgdi32;
+    #flag -lkernel32;
+}
+// 平台窗口桥（window_impl.h）四分支编译，对外统一接口。
+#include "Gui/window_impl.h"
+
+// ---- 窗口 ----
+extern fn C_gui_win_open(int $w, int $h, voidptr $title): int;
+extern fn C_gui_win_close(): void;
+extern fn C_gui_win_present(voidptr $pixels, int $w, int $h): void;
+extern fn C_gui_win_should_close(): int;
+
+// ---- 事件（逐值 getter，避免 struct 指针过桥）----
+extern fn C_gui_win_poll_event(): int;    // 返回事件类型（0=无事件），并缓存到 gui_last_event
+extern fn C_gui_poll_type(): int;
+extern fn C_gui_poll_x(): int;
+extern fn C_gui_poll_y(): int;
+extern fn C_gui_poll_key(): int;
+
+// 事件类型常量（与 window_impl.h GuiEventType 对齐）
+EVENT_NONE:int = 0;
+EVENT_QUIT:int = 1;
+EVENT_MOUSE_MOVE:int = 2;
+EVENT_MOUSE_DOWN:int = 3;
+EVENT_MOUSE_UP:int = 4;
+EVENT_KEY_DOWN:int = 5;
+EVENT_KEY_UP:int = 6;
+EVENT_RESIZE:int = 7;
