@@ -201,6 +201,41 @@ app.tp → [tphp 编译] → app.c → [NDK clang] → libapp.so
 
 `android:hasCode="false"` = 纯 native APK（无 Java 类）。
 
+## 6.2 用户环境准备（开发者指南）
+
+`-os android` 需要 **Android 开发环境**——TinyPHP 不替用户安装 NDK/SDK。
+这是外部依赖，与 `Db\Mysql` 缺 libmysqlclient 同策略：**显式报错 + 指引安装**。
+
+| 依赖 | 用途 | 获取 | 环境变量 |
+| --- | --- | --- | --- |
+| **Android NDK** | C → `libapp.so`（arm64/armv7） | [developer.android.com/ndk](https://developer.android.com/ndk) | `ANDROID_NDK=/path/to/ndk` |
+| **Android SDK build-tools** | aapt2 / zipalign / apksigner（打包 APK） | [developer.android.com/studio](https://developer.android.com/studio)（选 build-tools） | `ANDROID_SDK=/path/to/sdk` |
+
+最小安装（Linux/macOS）：
+
+```bash
+# NDK（命令行工具）
+sdkmanager --install="ndk;27.0.12077973"    # 或直接下载 NDK zip
+export ANDROID_NDK=$HOME/Android/Sdk/ndk/27.0.12077973
+
+# build-tools（打包 APK 用）
+sdkmanager --install="build-tools;34.0.0"
+export ANDROID_SDK=$HOME/Android/Sdk
+```
+
+**编译只出 .so 不打包 APK** → 只需 NDK（不需要 SDK）。
+
+### 报错行为
+
+| 缺什么 | 报错 | 指引 |
+| --- | --- | --- |
+| `ANDROID_NDK` 未设 | `-os android requires ANDROID_NDK environment variable` | 提供下载链接 + `export ANDROID_NDK=` 示例 |
+| NDK 目录不存在 | `ANDROID_NDK path not found: <path>` | 检查路径 |
+| `ANDROID_SDK` 未设（打包时） | `APK packaging requires ANDROID_SDK` | 提供下载链接 |
+| `--cc gcc`/`tcc` + `-os android` | `android target requires NDK clang (use --cc clang)` | 引导切 NDK clang |
+
+**CI**：有 `ANDROID_NDK` 的 runner 跑编译冒烟；无则 SKIP（对齐 C++ 工具链策略）。
+
 ## 7. bionic 兼容
 
 | 影响面 | 处理 |
