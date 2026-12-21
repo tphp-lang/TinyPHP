@@ -13,6 +13,9 @@ class FontData {
             $out = digitGlyph($ch - 48);
         } elseif ($ch >= 65 && $ch <= 90) {
             $out = letterGlyph($ch - 65);
+        } elseif ($ch >= 97 && $ch <= 122) {
+            // 小写复用大写字形（P0 简化；P1 加专用小写字形）
+            $out = letterGlyph($ch - 97);
         } elseif ($ch == 46) {
             $out->push(0); $out->push(0); $out->push(0); $out->push(0);
             $out->push(0); $out->push(24); $out->push(24); $out->push(0);
@@ -68,11 +71,89 @@ function digitGlyph(int $d): int[] {
 
 function letterGlyph(int $c): int[] {
     $out: int[] = [];
-    $out->push(129); $out->push(129); $out->push(129); $out->push(255);
-    $out->push(129); $out->push(129); $out->push(0); $out->push(0);
+    // 8x8 标准字体（A-Z，索引 0-25）
+    if ($c == 0) {
+        $out->push(24); $out->push(60); $out->push(102); $out->push(102);
+        $out->push(126); $out->push(102); $out->push(102); $out->push(0);
+    } elseif ($c == 1) {
+        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
+        $out->push(102); $out->push(102); $out->push(124); $out->push(0);
+    } elseif ($c == 2) {
+        $out->push(60); $out->push(102); $out->push(96); $out->push(96);
+        $out->push(96); $out->push(102); $out->push(60); $out->push(0);
+    } elseif ($c == 3) {
+        $out->push(120); $out->push(108); $out->push(102); $out->push(102);
+        $out->push(102); $out->push(108); $out->push(120); $out->push(0);
+    } elseif ($c == 4) {
+        $out->push(126); $out->push(96); $out->push(96); $out->push(124);
+        $out->push(96); $out->push(96); $out->push(126); $out->push(0);
+    } elseif ($c == 5) {
+        $out->push(126); $out->push(96); $out->push(96); $out->push(124);
+        $out->push(96); $out->push(96); $out->push(96); $out->push(0);
+    } elseif ($c == 6) {
+        $out->push(60); $out->push(102); $out->push(96); $out->push(110);
+        $out->push(102); $out->push(102); $out->push(62); $out->push(0);
+    } elseif ($c == 7) {
+        $out->push(102); $out->push(102); $out->push(102); $out->push(126);
+        $out->push(102); $out->push(102); $out->push(102); $out->push(0);
+    } elseif ($c == 8) {
+        $out->push(60); $out->push(24); $out->push(24); $out->push(24);
+        $out->push(24); $out->push(24); $out->push(60); $out->push(0);
+    } elseif ($c == 9) {
+        $out->push(30); $out->push(12); $out->push(12); $out->push(12);
+        $out->push(12); $out->push(108); $out->push(56); $out->push(0);
+    } elseif ($c == 10) {
+        $out->push(102); $out->push(108); $out->push(120); $out->push(112);
+        $out->push(120); $out->push(108); $out->push(102); $out->push(0);
+    } elseif ($c == 11) {
+        $out->push(96); $out->push(96); $out->push(96); $out->push(96);
+        $out->push(96); $out->push(96); $out->push(126); $out->push(0);
+    } elseif ($c == 12) {
+        $out->push(99); $out->push(119); $out->push(127); $out->push(107);
+        $out->push(99); $out->push(99); $out->push(99); $out->push(0);
+    } elseif ($c == 13) {
+        $out->push(102); $out->push(118); $out->push(126); $out->push(110);
+        $out->push(102); $out->push(102); $out->push(102); $out->push(0);
+    } elseif ($c == 14) {
+        $out->push(60); $out->push(102); $out->push(102); $out->push(102);
+        $out->push(102); $out->push(102); $out->push(60); $out->push(0);
+    } elseif ($c == 15) {
+        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
+        $out->push(96); $out->push(96); $out->push(96); $out->push(0);
+    } elseif ($c == 16) {
+        $out->push(60); $out->push(102); $out->push(102); $out->push(102);
+        $out->push(110); $out->push(108); $out->push(54); $out->push(0);
+    } elseif ($c == 17) {
+        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
+        $out->push(108); $out->push(102); $out->push(102); $out->push(0);
+    } elseif ($c == 18) {
+        $out->push(62); $out->push(96); $out->push(96); $out->push(60);
+        $out->push(2); $out->push(2); $out->push(124); $out->push(0);
+    } elseif ($c == 19) {
+        $out->push(126); $out->push(24); $out->push(24); $out->push(24);
+        $out->push(24); $out->push(24); $out->push(24); $out->push(0);
+    } elseif ($c == 20) {
+        $out->push(102); $out->push(102); $out->push(102); $out->push(102);
+        $out->push(102); $out->push(102); $out->push(60); $out->push(0);
+    } elseif ($c == 21) {
+        $out->push(102); $out->push(102); $out->push(102); $out->push(102);
+        $out->push(102); $out->push(60); $out->push(24); $out->push(0);
+    } elseif ($c == 22) {
+        $out->push(99); $out->push(99); $out->push(99); $out->push(107);
+        $out->push(127); $out->push(119); $out->push(99); $out->push(0);
+    } elseif ($c == 23) {
+        $out->push(102); $out->push(102); $out->push(60); $out->push(24);
+        $out->push(60); $out->push(102); $out->push(102); $out->push(0);
+    } elseif ($c == 24) {
+        $out->push(102); $out->push(102); $out->push(102); $out->push(60);
+        $out->push(24); $out->push(24); $out->push(24); $out->push(0);
+    } else {
+        // Z
+        $out->push(126); $out->push(2); $out->push(4); $out->push(8);
+        $out->push(16); $out->push(32); $out->push(126); $out->push(0);
+    }
     return $out;
 }
-
 function drawText(Framebuffer $fb, int $x, int $y, string $text, u32 $color): int {
     $cx = $x;
     $len = $text->length();

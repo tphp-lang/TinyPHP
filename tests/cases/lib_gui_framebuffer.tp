@@ -57,8 +57,9 @@ function main(): void
     $fb->clear(rgb(0, 0, 0));
     drawText($fb, 0, 0, "Hi", rgb(255, 255, 255));
     // "H" 的第 0 行 bit7=1（左上角）
-    $tp = $fb->getPixel(0, 0);
-    if ($tp == rgb(255, 255, 255) && textWidth("Hi") == 16) {
+    $tp = $fb->getPixel(1, 0);  // H 第 0 行 bit6=1（第 1 列）
+    $tw = textWidth("Hi");
+    if ($tp == rgb(255, 255, 255) && $tw == 16) {
         println("text-ok");
     }
 
