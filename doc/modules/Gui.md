@@ -1,294 +1,261 @@
 # Gui 即时模式 GUI 库
 
 > 状态：设计定稿，未实现（2026-12-21）。替换原 TUI 方案。
-> 范式：**即时模式 GUI**（Immediate Mode GUI，ImGui/egui 同款）——
-> 每帧声明 UI，无保留控件树。参考 Rust `egui`/`raylib`、V `gg`/`sokol`、
-> Zig `mach`、Dear ImGui 的克制形态。
+> 范式：**即时模式 GUI**（ImGui/egui 同款）——每帧声明 UI，无保留控件树。
+> 渲染：**软件帧缓冲**（零外部依赖），平台窗口桥自建——**不依赖 raylib**。
 
 ## 1. 定位
 
-TinyPHP 的**原生图形 UI 层**——不绑 Web（BunnyUI/HTMX）、不绑终端（TUI 已弃）。
-面向桌面（Windows/Linux/macOS）+ 移动（Android，`-os android` 同用）。
+TinyPHP 的原生图形 UI 层。面向桌面（Windows/Linux/macOS）+ 移动（Android）。
 
-**即时模式**的核心优势：无状态管理、无布局缓存失效、天然帧同步、调试简单。
-代价：不自动持久化控件状态（调用方自己存）、每帧重绘（GPU 可接受）。
+**即时模式**哲学：每帧重绘、无状态管理、无布局缓存失效、天然帧同步。
+代价：控件状态由调用方自己存（`$name = Gui::input(..., $name)`）、每帧重绘。
 
-**非目标**：XML/JSON 布局描述、拖拽设计器、复杂动画时间线、Web 组件复用。
+**非目标**：XML 布局、拖拽设计器、复杂动画、Web 组件复用、GPU 加速（P2）。
 
-## 2. 架构
+## 2. 渲染策略：软件帧缓冲
+
+**不绑 GPU、不绑 raylib**——CPU 逐像素写帧缓冲，平台桥推到窗口。
+这是 Handmade Hero 级别的经典路径，**零外部依赖**，全平台一致。
 
 ```
 ┌──────────────────────────────────────────────┐
 │  应用层（用户代码）                              │
-│    每帧：Gui\begin() → 控件 → Gui\end()         │
+│    Gui::begin() → 控件 → Gui::end()             │
 ├──────────────────────────────────────────────┤
 │  控件层（纯 TP）                                │
-│    Button / Label / Input / Slider / Checkbox │
-│    Dropdown / Tab / ProgressBar / Plot / Tree │
+│    Button / Label / Input / Slider / ...       │
 ├──────────────────────────────────────────────┤
 │  布局引擎（纯 TP）                               │
-│    Flex 行列 / Grid / 绝对定位                   │
-│    盒模型（padding/border/spacing）             │
+│    Flex / Grid / Panel（盒模型）                 │
 ├──────────────────────────────────────────────┤
-│  绘制抽象（纯 TP → Renderer）                    │
-│    drawRect / drawText / drawLine / clipRect   │
+│  绘制调度（纯 TP）                               │
+│    Framebuffer：u32 像素数组 + 绘制原语           │
+│    clipRect / drawRect / drawText / drawLine   │
 ├──────────────────────────────────────────────┤
-│  Renderer 后端（C）                             │
-│    raylib（默认）/ 软件帧缓冲（Android）         │
-│    / SDL2（P2）                                │
+│  平台桥（C，每平台 ~100 行）                      │
+│    窗口创建/事件循环/帧缓冲推屏                    │
+│    Win32 GDI / X11 / Cocoa / ANativeWindow      │
 ├──────────────────────────────────────────────┤
-│  平台层                                         │
-│    raylib 内置窗口管理 / ANativeWindow           │
+│  字体引擎（C，stb_truetype 单头）                 │
+│    TTF 光栅化 → 位图 atlas → drawText           │
 └──────────────────────────────────────────────┘
 ```
 
-**C 边界**：raylib 绑定（已有 type-raylib 经验）+ 平台桥。
-控件/布局/绘制调度全在 TP。
+**C 边界**：平台窗口桥 + stb_truetype 字体。其余全是 TP。
 
-## 3. 目录格式
+### 2.1 帧缓冲
+
+```php
+struct Framebuffer {
+    public int $width;
+    public int $height;
+    public u32[] $pixels;     // RGBA8888，行优先
+}
+```
+
+| 原语（纯 TP） | 说明 |
+| --- | --- |
+| `clear(color)` | 清全帧 |
+| `fill(x, y, w, h, color)` | 矩形填充 |
+| `stroke(x, y, w, h, color, thickness)` | 矩形描边 |
+| `line(x1, y1, x2, y2, color)` | Bresenham 直线 |
+| `drawText(x, y, text, color, size)` | 位图 atlas 渲染 |
+| `clipRect(x, y, w, h)` | 裁剪矩形 |
+| `blendPixel(x, y, color, alpha)` | Alpha 混合 |
+
+**性能**：软件渲染 ~30fps @ 1080p（纯 TP 循环）。控件 UI 密度低、帧重绘量小，够用。
+
+### 2.2 字体（stb_truetype）
+
+stb_truetype 是单头 C（~5000 行），**事实标准**（Dear ImGui/无数游戏用它）：
+
+```c
+// font_impl.h：TTF 加载 + 光栅化 atlas
+static int font_load(const unsigned char *ttf_data, int ttf_len);
+static void font_bake_atlas(int size);          // 烘焙 ASCII 32-126 位图
+static const unsigned char *font_glyph(int ch); // 取字符位图
+static int font_glyph_w(int ch), font_glyph_h(int ch);
+```
+
+TP 侧：`drawText` 查 atlas → 逐像素写帧缓冲（含 Alpha 混合）。
+
+**备选**：内置 8×16 ASCII 点阵（纯 TP，~2KB 常量表）——零 C、低质量、P0 可选。
+
+## 3. 平台窗口桥（每平台 ~100 行）
+
+| 平台 | 窗口 | 帧缓冲推屏 | 事件 |
+| --- | --- | --- | --- |
+| **Win32** | `CreateWindow` + `WM_PAINT` | `StretchDIBits`（DIB → HDC） | `WM_MOUSEMOVE`/`WM_KEYDOWN`/`WM_CLOSE` |
+| **Linux** | X11 `XCreateWindow` | `XPutImage`（XImage → 窗口） | `XNextEvent`（鼠标/键盘/暴露） |
+| **macOS** | Cocoa（ObjC 桥 ~50 行） | `NSBitmapImageRep` → `NSImageView` | `NSEvent` |
+| **Android** | `ANativeWindow` | `ANativeWindow_lock/unlock` | 触摸事件（复用 android-target） |
+
+```c
+// window_impl.h
+static int  win_open(int w, int h, const char *title);
+static void win_close(void);
+static void win_present(const unsigned int *pixels, int w, int h);
+static int  win_poll_event(GuiEvent *e);     // 鼠标/键盘/退出/resize
+static void win_size(int *w, int *h);
+```
+
+**帧循环**（TP 主导）：
+
+```php
+while (Gui::pollEvent()) {
+    Gui::beginFrame();
+    // 控件声明...
+    Gui::endFrame();     // 内部：win_present(framebuffer)
+}
+Gui::shutdown();
+```
+
+## 4. 目录格式
 
 ```
 lib/Gui/
-  c.tp                # extern 面 + #include raylib.h / platform bridge
-  renderer.tp         # Renderer 抽象（drawRect/drawText/clipRect...）
-  raylib_backend.tp   # raylib 后端（默认）
-  frame.tp            # 帧循环 + 输入状态 + 热键
-  layout.tp           # Flex / Grid / 盒模型
-  theme.tp            # 颜色/字体/间距主题
+  c.tp                # extern 面 + #include window_impl.h / font_impl.h
+  window_impl.h       # 平台窗口桥（Win32/X11/Cocoa/Android 分支）
+  font_impl.h         # stb_truetype 烘焙 + 字形位图
+  Framebuffer.tp      # 像素数组 + 绘制原语
+  Renderer.tp         # 绘制调度（clipRect/drawRect/drawText）
+  Theme.tp            # 颜色/字体/间距主题
+  Event.tp            # 鼠标/键盘/触摸事件
+  layout/
+    Flex.tp           # Flex 行列
+    Grid.tp           # 网格
+    Panel.tp          # 盒模型容器
   widgets/
-    Button.tp
-    Label.tp
-    Input.tp          # 文本输入
-    Slider.tp         # 滑块（float/int）
-    Checkbox.tp
-    Dropdown.tp
-    Tab.tp
-    ProgressBar.tp
-    Plot.tp           # 折线/柱状图
-    Tree.tp
+    Button.tp         # 按钮（hover/click/禁用）
+    Label.tp          # 文本
+    Input.tp          # 文本输入（光标/选区）
+    Slider.tp         # 滑块
+    Checkbox.tp       # 复选框
+    Dropdown.tp       # 下拉
+    Tab.tp            # Tab 页
+    ProgressBar.tp    # 进度条
+    Plot.tp           # 折线图
 ```
 
-## 4. 核心 API
+## 5. 核心 API
 
-### 4.1 帧循环
+### 5.1 帧循环
 
 ```php
 use Gui\Gui;
-use Gui\Button;
-use Gui\Label;
 
-Gui::init(800, 600, "My App");          // 创建窗口
-
+Gui::init(800, 600, "My App");
 $count = 0;
-for (!Gui::shouldClose()) {
-    Gui::beginFrame();                   // 处理输入、清帧
 
-    // 即时模式声明 UI
+for (!Gui::shouldClose()) {
+    Gui::beginFrame();                  // 读事件 + 清帧
+
     Gui::label(20, 20, "Count: " + strval($count));
     if (Gui::button(20, 50, 120, 32, "Click me")) {
         $count = $count + 1;
     }
 
-    Gui::endFrame();                     // 提交绘制 + 交换缓冲
+    Gui::endFrame();                    // 提交帧缓冲 → 窗口
 }
 Gui::shutdown();
 ```
 
-**关键语义**：`Button()` 返回 `true` = 本帧被点击。无事件监听/回调——
-即时模式的全部哲学。
+### 5.2 控件（即时模式）
 
-### 4.2 控件 API（即时模式）
+| 控件 | API | 返回 |
+| --- | --- | --- |
+| Label | `Gui::label(x, y, text)` | — |
+| Button | `Gui::button(x, y, w, h, label)` | `bool`（本帧被点击） |
+| Input | `Gui::input(x, y, w, h, label, value)` | `string`（当前值） |
+| Slider | `Gui::slider(x, y, w, h, label, min, max, value)` | `float` |
+| Checkbox | `Gui::checkbox(x, y, label, checked)` | `bool` |
+| Dropdown | `Gui::dropdown(x, y, w, label, items, selected)` | `int` |
+| ProgressBar | `Gui::progressBar(x, y, w, h, pct, label)` | — |
 
-```php
-// 文本
-Gui::label(x, y, text);
-Gui::labelStyled(x, y, text, theme->textColor);
+**状态由调用方存**——`$name = Gui::input(..., $name)`，无隐藏状态。
 
-// 按钮：返回 true = 本帧被点击
-if (Gui::button(x, y, w, h, "OK")) { submit(); }
-
-// 文本输入：返回当前值（用户本帧修改后）
-$name = Gui::input(x, y, w, h, "name", $name);
-
-// 滑块
-$vol = Gui::slider(x, y, w, h, "Volume", 0.0, 1.0, $vol);
-
-// 复选框
-$on = Gui::checkbox(x, y, "Enable", $on);
-
-// 下拉
-$idx = Gui::dropdown(x, y, w, "Language", ["PHP", "Go", "Rust"], $idx);
-
-// 进度条
-Gui::progressBar(x, y, w, h, 0.75, "75%");
-
-// Tab 页
-if (Gui::tabBar(x, y, w, ["General", "Network", "About"], $tab)) { ... }
-
-// 折线图
-Gui::plot(x, y, w, h, $data, "CPU Usage");
-```
-
-### 4.3 布局（Flex/Grid）
+### 5.3 布局
 
 ```php
-use Gui\Flex;
-
-// Flex 行
-$row = Flex::row(20, 20, 760, 40);
+$row = Gui\Flex::row(20, 20, 760, 40);
 $row->begin();
-Gui::button(0, 0, 100, 32, "OK");        // 相对 Flex 位置
+Gui::button(0, 0, 100, 32, "OK");
 Gui::button(0, 0, 100, 32, "Cancel");
 $row->end();
 
-// Grid
-$grid = Grid::new(3, 2);                  // 3 列 2 行
-$grid->begin(20, 80, 760, 400);
-Gui::label(0, 0, "Cell 1");
-Gui::label(0, 0, "Cell 2");
-$grid->end();
-
-// 盒模型
-$panel = Panel::new(20, 20, 400, 300);
+$panel = Gui\Panel::new(20, 80, 400, 300);
 $panel->setTitle("Settings");
-$panel->setPadding(8);
-$panel->setBorder(true);
 $panel->begin();
-// ... 内容相对 panel 位置
+// 相对 panel 位置
 $panel->end();
 ```
 
-### 4.4 Renderer 抽象
+### 5.4 Theme
 
 ```php
-interface Renderer {
-    function init(int $width, int $height, string $title): !void;
-    function beginFrame(): void;
-    function endFrame(): void;
-    function shouldClose(): bool;
-    function drawRect(float $x, float $y, float $w, float $h, int $color): void;
-    function drawRectOutline(float $x, float $y, float $w, float $h, int $color): void;
-    function drawText(float $x, float $y, string $text, int $color, int $fontSize): void;
-    function drawLine(float $x1, float $y1, float $x2, float $y2, int $color): void;
-    function clipRect(float $x, float $y, float $w, float $h): void;
-    function clearClip(): void;
-    function measureText(string $text, int $fontSize): (int, int);
-    function windowSize(): (int, int);
-    function pollEvent(): ?Event;
-}
+Gui::setTheme(Theme::dark());   // 深色主题
+Gui::setTheme(Theme::light());  // 浅色主题
 ```
 
-**raylib 后端**（默认）：直接映射 `DrawRectangle`/`DrawText`/`BeginScissorMode`。
-**软件后端**（Android）：帧缓冲像素写入，复用 `android-target.md` 的 ANativeWindow。
+| 说明 | 详情 |
+| --- | --- |
+| 像素格式 | RGBA8888（`u32`/像素） |
+| 坐标系 | 左上原点，Y 向下（屏幕坐标） |
+| 帧率 | 不强制——`present` 后可 `Sleep(16)` 控 ~60fps |
 
-### 4.5 Theme
-
-```php
-struct Theme {
-    public int $bgColor;
-    public int $textColor;
-    public int $accentColor;
-    public int $buttonBg;
-    public int $buttonHover;
-    public int $buttonActive;
-    public int $inputBg;
-    public int $borderColor;
-    public int $fontSize;
-    public int $padding;
-    public int $spacing;
-}
-
-Gui::setTheme(Theme::dark());
-Gui::setTheme(Theme::light());
-```
-
-## 5. 输入状态（帧内）
-
-即时模式需要**帧内输入快照**：
+## 6. 输入状态（帧内快照）
 
 ```php
 struct InputState {
     public float $mouseX;
     public float $mouseY;
-    public bool $mouseDown;      // 本帧按下
-    public bool $mouseClicked;   // 本帧单击（按下+抬起）
+    public bool $mouseDown;
+    public bool $mouseClicked;
     public bool $mouseReleased;
-    public float $wheel;         // 滚轮增量
-    public string $textInput;    // 本帧键盘输入
-    public int $keyPressed;      // 特殊键
+    public float $wheel;
+    public string $textInput;
+    public int $keyPressed;
 }
 ```
 
-`Gui::beginFrame()` 从 Renderer 读取并更新 InputState。
-控件在 `beginFrame()` → `endFrame()` 之间读取 InputState 判断交互。
+`beginFrame()` 从平台桥读取并更新。控件在帧内读取 InputState 判断交互。
 
-## 6. 帧内 ID 系统（ImGui 同款）
-
-即时模式控件需要**帧内唯一 ID** 来匹配状态（焦点/悬停）：
-
-```php
-Gui::button(20, 50, 120, 32, "OK");     // ID = hash(行号 + 位置)
-Gui::button(20, 50, 120, 32, "OK");     // 同位置同标签 = 同 ID（状态匹配）
-```
-
-ID 由调用位置 + 标签自动推导。同帧出现同 ID → 第二个控件 ID 自动加后缀（ImGui `###` 机制）。
-
-## 7. 渲染器后端
-
-### 7.1 raylib（默认，P0）
-
-| 优势 | 说明 |
-| --- | --- |
-| 跨平台 | Windows/Linux/macOS/Android/iOS 一把抓 |
-| C API | TinyPHP AOT 直接绑，零运行时 |
-| 窗口管理 | 内置（不用手写 Win32/X11） |
-| 用户已有经验 | type-raylib 项目 |
-
-绑定面（~30 个函数）：`InitWindow`/`CloseWindow`/`BeginDrawing`/`EndDrawing`/`DrawRectangle*`/`DrawText`/`DrawLine`/`BeginScissorMode`/`EndScissorMode`/`MeasureText`/`GetMouseX/Y`/`IsMouseButtonPressed`/`GetCharPressed`/`WindowShouldClose`。
-
-### 7.2 软件帧缓冲（Android，P1）
-
-复用 `android-target.md` 的 ANativeWindow 桥。Gui 的 Renderer 接口不变。
-
-### 7.3 SDL2（P2）
-
-可选后端（SDL2 比 raylib 更底层、更通用）。
-
-## 8. 限制与非目标
+## 7. 限制与非目标
 
 | 非目标 | 原因 |
 | --- | --- |
+| GPU 加速 | P2（OpenGL/Vulkan 后端） |
 | 保留式控件树 | 即时模式哲学相反 |
-| XML/JSON 布局描述 | TP 代码即布局（可读性不差） |
-| 复杂动画/缓动 | 帧率控制够用；CSS 级动画属 Web |
-| 双向数据绑定 | 每帧显式传值（简单） |
-| 多线程渲染 | 单线程帧循环（raylib 约定） |
+| XML/JSON 布局 | TP 代码即布局 |
+| 复杂动画 | 帧率控制够用 |
+| 多线程渲染 | 单线程帧循环 |
+| CJK 宽字符 | 先 ASCII 位图；CJK atlas P1 |
 
-## 9. 分期
+## 8. 分期
 
 | 期 | 交付 |
 | --- | --- |
-| **P0** | raylib 后端 + 帧循环 + Button/Label/Input/Slider/Checkbox + Flex/Panel + Theme → **立刻可用** |
-| **P1** | Dropdown/Tab/Plot/Tree + Grid + Android 软件后端 + 自定义字体 |
-| **P2** | SDL2 后端 + 多窗口 + 动画 + 可拖拽布局 |
+| **P0** | 平台桥（Win32+Linux）+ Framebuffer + stb_truetype + Button/Label/Input + Flex/Panel + Theme |
+| **P1** | Slider/Checkbox/Dropdown/Tab/Plot + macOS 桥 + CJK atlas + Android 桥 |
+| **P2** | GPU 后端（OpenGL）/ SDL2 后端 / 动画 / 多窗口 |
 
-## 10. 测试计划
+## 9. 测试计划
 
 | 用例 | 覆盖 |
 | --- | --- |
-| `lib_gui_button.tp` | 点击检测/悬停/禁用（mock 输入状态） |
-| `lib_gui_layout.tp` | Flex/Grid/Panel 计算（纯 TP，无需 GPU） |
-| `lib_gui_render.tp` | 绘制调用序列（mock Renderer） |
-| 真实窗口 | raylib 窗口冒烟（CI headless 跳过，真机/桌面跑） |
+| `lib_gui_framebuffer.tp` | 像素绘制/裁剪/混合（纯 TP，无需窗口） |
+| `lib_gui_widget.tp` | 点击/悬停/输入（mock InputState） |
+| `lib_gui_layout.tp` | Flex/Grid 计算（纯 TP） |
+| 真实窗口 | 平台桥冒烟（CI headless SKIP，桌面跑） |
 
-CI：mock Renderer（记录绘制调用序列）→ 断言控件生成的 rect/text 数量与顺序。
-真实渲染用真机验收。
+CI：Framebuffer + 控件逻辑纯 TP 测试（mock 输入）→ 不需要显示器。
 
-## 11. 与生态的关系
+## 10. 与生态的关系
 
-| 现有项 | 关系 |
+| 项 | 关系 |
 | --- | --- |
-| **type-raylib** | Gui 的默认 Renderer 后端直接用 raylib 绑定 |
-| **Android（-os android）** | Android 自绘 UI 走 Gui 软件后端 |
-| **BunnyUI（HTMX）** | Web 层，与 Gui 不同范式（即时模式 vs DOM） |
-| **PebView** | 桌面 webview，与 Gui 不同范式 |
+| **Android（-os android）** | Android 桥复用 ANativeWindow，Gui 代码完全一致 |
+| **type-raylib** | 不依赖——Gui 自建渲染（raylib 不成熟） |
+| **BunnyUI（HTMX）** | Web 层，不同范式（即时模式 vs DOM） |
+| **PebView** | 桌面 webview，不同范式 |
