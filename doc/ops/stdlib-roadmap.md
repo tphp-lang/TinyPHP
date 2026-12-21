@@ -282,13 +282,16 @@ $p->parse(Os\args()) or { error(ERR); };
 
 ### 并行项
 
-| 项 | 状态 | 说明 |
+| 项 | 状态 | 文档 |
 | --- | --- | --- |
-| **Threads** | 设计定稿 v2 | `doc/modules/Threads.md`，P0 四件套已实现后待开工 |
+| **Threads** | 设计定稿 v2 | `doc/modules/Threads.md` |
+| **TUI** | 设计定稿 | `doc/modules/Tui.md` |
+| **Android（-os android）** | 设计定稿 | `doc/ops/android-target.md` |
 | 测试规模 | 158 → 205 | P0+P1 新增 47 用例，全绿 |
 
 与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
+**TUI + Android** 是两条 UI 线（终端 / 移动端自绘），互不依赖、可并行。
 
 ## 6. 命名与目录约定（沿用既有）
 
