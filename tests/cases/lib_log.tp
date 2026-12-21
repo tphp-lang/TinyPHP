@@ -1,0 +1,41 @@
+// Log 分级日志（stdlib-roadmap §3.5 P1）：阈值过滤 + 时间戳开关
+// expect:
+// [INFO ] hello
+// [WARN ] careful
+// [ERROR] boom
+// [DEBUG] show
+// [ERROR] from-log
+// [INFO ] stable
+
+use function Log\debug;
+use function Log\info;
+use function Log\warn;
+use function Log\err;
+use function Log\log;
+use function Log\setLevel;
+use function Log\setTimestamp;
+use const Log\LEVEL_DEBUG;
+use const Log\LEVEL_ERROR;
+
+function main(): void
+{
+    setTimestamp(false);
+
+    // 默认 minLevel = INFO：debug 被压掉
+    debug("should not appear");
+    info("hello");
+    warn("careful");
+    err("boom");
+
+    // 放开阈值后 debug 出现
+    setLevel(LEVEL_DEBUG);
+    debug("show");
+
+    // log() 按级别分发
+    log(LEVEL_ERROR, "from-log");
+
+    // 时间戳开关只测不崩（有时间戳时行首带 ISO，expect 不稳定故不断言其内容）
+    setTimestamp(true);
+    setTimestamp(false);
+    info("stable");
+}

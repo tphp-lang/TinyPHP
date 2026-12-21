@@ -1,0 +1,89 @@
+namespace Log;
+
+// Log 分级日志标准库（stdlib-roadmap §3.5，P1）。
+//
+// 纯 TP、println 底座、零 C。对齐 Go log / Zig std.log 的克制形态：
+//   四级 + 阈值 + 时间戳开关，不带 handler/格式器全家桶。
+//
+// 命名：error 是内建（软 raise），级别名用 **err**（Zig std.log.err 同款），
+// 避免 use function Log\error 遮蔽内建。
+//
+// 输出走 stdout（println）——测试 expect: 天然可断言。切 stderr 需 C 侧
+// FILE* 桥，列 P2（roadmap「可切」为方向，本版先不引 C）。
+
+use function Time\nowMs;
+use Time\Time;
+
+// ---- 级别（值越大越严重；阈值=最低输出级别）----
+
+LEVEL_DEBUG:int = 0;
+LEVEL_INFO:int = 1;
+LEVEL_WARN:int = 2;
+LEVEL_ERROR:int = 3;
+
+/** 配置（静态；单实例全局日志，与 Go log 同款） */
+class Cfg {
+    // 默认 info 起（压掉 debug）；属性默认值只能写字面量，LEVEL_INFO 语义同 1
+    public static int $minLevel = 1;
+    public static bool $timestamp = true;
+}
+
+/** 设置最低输出级别（LEVEL_DEBUG / LEVEL_INFO / LEVEL_WARN / LEVEL_ERROR） */
+function setLevel(int $minLevel): void {
+    Cfg::$minLevel = $minLevel;
+}
+
+/** 开/关行首时间戳（UTC，ISO 秒精度）；测试建议关掉以便 expect: 稳定 */
+function setTimestamp(bool $on): void {
+    Cfg::$timestamp = $on;
+}
+
+function debug(string $msg): void {
+    emit(LEVEL_DEBUG, "DEBUG", $msg);
+}
+
+function info(string $msg): void {
+    emit(LEVEL_INFO, "INFO ", $msg);
+}
+
+function warn(string $msg): void {
+    emit(LEVEL_WARN, "WARN ", $msg);
+}
+
+/** 错误级日志（不是内建 error()——本函数不抛、不终止） */
+function err(string $msg): void {
+    emit(LEVEL_ERROR, "ERROR", $msg);
+}
+
+/** 任意级别：`log(Log\LEVEL_WARN, "msg")` */
+function log(int $level, string $msg): void {
+    if ($level <= LEVEL_DEBUG) {
+        debug($msg);
+    } elseif ($level == LEVEL_INFO) {
+        info($msg);
+    } elseif ($level == LEVEL_WARN) {
+        warn($msg);
+    } else {
+        err($msg);
+    }
+}
+
+// ---- 内部 ----
+
+function emit(int $level, string $tag, string $msg): void {
+    if ($level < Cfg::$minLevel) {
+        return;
+    }
+    if (Cfg::$timestamp) {
+        println(stamp() + " [" + $tag + "] " + $msg);
+    } else {
+        println("[" + $tag + "] " + $msg);
+    }
+}
+
+/** UTC 时间戳 `2026-12-21T15:21:54Z`（秒精度；formatIso 恒带毫秒，截到秒） */
+function stamp(): string {
+    $t = Time::fromUnixMs(nowMs());
+    $iso = Time\formatIso($t);
+    return $iso->substr(0, 19) + "Z";
+}
