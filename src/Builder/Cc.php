@@ -221,9 +221,6 @@ final class Cc
     {
         $cc = $ccOverride ?? ($pref->cc === 'tcc' ? (self::tccBinary($pref) ?? 'tcc') : $pref->cc);
         $extra = $pref->cc !== 'tcc' ? ['-Wno-incompatible-pointer-types'] : [];
-        if ($ccOverride === null && $pref->cc === 'tcc') {
-            $extra = array_merge($extra, self::tccSelfFlags($cc));
-        }
         $cmd = array_merge([$cc], $extra, $compileFlags, ['-c', $src, '-o', $o]);
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
         [$code, $stdout, $stderr] = self::runCmd($escaped);
@@ -328,11 +325,6 @@ final class Cc
     private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null, ?string $ccOverride = null): array
     {
         $cmd = [$ccOverride ?? ($pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc)];
-        // Linux/macOS 宿主跑随包 tcc（无 .exe 后缀的那个）：内置 include 指向
-        // 打包机安装前缀，脱离该布局缺 stddef.h/libtcc1.a——见 tccSelfFlags
-        if ($ccOverride === null && $pref->cc === 'tcc') {
-            $cmd = array_merge($cmd, self::tccSelfFlags($tcc ?? ''));
-        }
         if ($pref->cc !== 'tcc') {
             // GCC 14 把 -Wincompatible-pointer-types 升为 error；生成 C 的两类
             // 指针形式不合法经设计保证安全（vtable 前缀布局的子类→父类指针复用、
@@ -394,28 +386,6 @@ final class Cc
             $cmd[] = '-lm';
         }
         return $cmd;
-    }
-
-    /**
-     * 随包 tcc 在 Linux/macOS 宿主上的自举旗标：内置 include/libtcc1.a 路径
-     * 烘死在打包机安装前缀（/usr/lib/.../tcc/），脱离该布局缺 stddef.h 与
-     * libtcc1.a。包内布局：tcc/lib/libtcc1.a + tcc/sysroot/<arch>/include
-     * （musl 头，与系统 libc 头混用；Windows 专有的 tcc/include 不能给 ELF 用）。
-     * __dso_handle 由 prelude.h 在 tcc 非 Windows 下弱定义补齐。
-     * Windows 宿主（tcc.exe / 交叉 .exe）不需要——PE 头与库随 include/、lib/ 内置。
-     */
-    private static function tccSelfFlags(string $tccPath): array
-    {
-        if ($tccPath === '' || str_ends_with(strtolower($tccPath), '.exe')) {
-            return [];
-        }
-        $m = strtolower(php_uname('m'));
-        $hostArch = str_contains($m, 'arm') || str_contains($m, 'aarch64') ? 'arm64' : 'x86_64';
-        $root = Paths::root();
-        return [
-            '-B', $root . '/tcc/lib',
-            '-I', $root . '/tcc/sysroot/' . $hostArch . '/include',
-        ];
     }
 
     /** 按 host × target 选择随包 TCC 二进制；不可用返回 null（已打印错误）。 */

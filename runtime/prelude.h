@@ -15,10 +15,10 @@
 #include <math.h>
 
 /* 随包 tcc 跑 Linux/macOS（非 Windows）：libtcc1.a 不提供 __dso_handle
- * （GCC crtbegin 里静态析构的锚点），链接期 unresolved。给一个弱定义即可；
- * 有真 crtbegin 的工具链会覆盖它。 */
+ * （GCC crtbegin 里静态析构的锚点），链接期 unresolved。弱定义兜底——
+ * 若工具链自己带了就用它的。 */
 #if defined(__TINYC__) && !defined(_WIN32)
-void *__dso_handle = 0;
+__attribute__((weak)) void *__dso_handle = 0;
 #endif
 
 /* 进程参数暂存（Os\args；生成的 main(int,char**) 开头调用 tphp_set_args）。
