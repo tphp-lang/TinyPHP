@@ -1,0 +1,17 @@
+use Gui\Gui;
+
+function main(): void {
+    Gui::init(800, 600, "My App");
+    $count = 0;
+    for (!Gui::shouldClose()) {
+        Gui::beginFrame();
+        Gui::label(20, 20, "Count: " + strval($count));
+        if (Gui::button(20, 50, 120, 32, "Click me")) {
+            $count = $count + 1;
+        }
+        Gui::endFrame();   // Framebuffer → 窗口
+    }
+    Gui::shutdown();
+}
+
+

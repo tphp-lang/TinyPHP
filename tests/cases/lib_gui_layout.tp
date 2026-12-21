@@ -1,0 +1,61 @@
+// Gui 布局 + Input 控件（纯 TP，无窗口——CI 可测）
+// expect:
+// flex-row
+// flex-col
+// panel-ok
+// input-ok
+
+use Gui\Flex;
+use Gui\Panel;
+use Gui\Framebuffer;
+use Gui\rgb;
+use function Gui\drawText;
+use function Gui\asciiChar;
+
+function main(): void
+{
+    // Flex 行：三个子元素按序排
+    $r = Flex::row(0, 0, 100, 20);
+    $x1 = 0;
+    $y1 = 0;
+    $w1 = 0;
+    $h1 = 0;
+    $r->next(30, $x1, $y1, $w1, $h1);
+    $ok1 = $x1 == 0 && $w1 == 30;
+    $r->next(30, $x1, $y1, $w1, $h1);
+    $ok2 = $x1 == 30 && $w1 == 30;
+    if ($ok1 && $ok2) {
+        println("flex-row");
+    }
+
+    // Flex 列
+    $c = Flex::col(10, 10, 50, 100);
+    $x2 = 0;
+    $y2 = 0;
+    $w2 = 0;
+    $h2 = 0;
+    $c->next(25, $x2, $y2, $w2, $h2);
+    $ok3 = $y2 == 10 && $h2 == 25;
+    $c->next(25, $x2, $y2, $w2, $h2);
+    $ok4 = $y2 == 35 && $h2 == 25;
+    if ($ok3 && $ok4) {
+        println("flex-col");
+    }
+
+    // Panel
+    $fb = new Framebuffer(50, 30);
+    $p = new Panel(5, 5, 40, 20);
+    $p->setTitle("Test");
+    $p->draw($fb);
+    // 边框左上角
+    $cy = $p->contentY();
+    if ($cy > 5 && $p->w == 40 && $p->h == 20) {
+        println("panel-ok");
+    }
+
+    // Input 控件（无窗口时只测数据流）
+    // input() 需要 Gui::$fb，这里只测 asciiChar
+    if (asciiChar(65) == "A" && asciiChar(97) == "a" && asciiChar(32) == " ") {
+        println("input-ok");
+    }
+}
