@@ -117,8 +117,28 @@ function rmDirAll(string $dir): void
 
 function writeZip(string $zipPath, string $srcDir): void
 {
-    // PharData：.zip 后缀即 zip 格式；buildFromDirectory 把目录内容放进 zip 根
-    //（归档根 = 包根，tphp.json 在顶层）。对象销毁后内容已落盘。
+    // 优先 ZipWriter（自研、零扩展依赖，与 `pkg pack` 同源）：fixture 归档与
+    // 生产归档同字节形态，PharData 读侧不再依赖宿主 PHP 的 phar 扩展行为差异。
+    // ZipWriter 不可用（理论不可达）才回退 PharData——宿主需 phar 扩展。
+    require_once __DIR__ . '/../src/Pkg/ZipWriter.php';
+    require_once __DIR__ . '/../src/Pkg/Installer.php';
+    $files = [];
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($srcDir, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::LEAVES_ONLY,
+    );
+    foreach ($it as $f) {
+        if ($f->isDir()) {
+            continue;
+        }
+        $rel = ltrim(str_replace('\\', '/', substr((string)$f->getPathname(), strlen($srcDir) + 1)), '/');
+        $files[$rel] = (string)file_get_contents((string)$f->getPathname());
+    }
+    $err = null;
+    if (\Tphp\Pkg\ZipWriter::write($zipPath, $files, $err)) {
+        return;
+    }
+    // PharData 回退（.zip 后缀即 zip 格式；buildFromDirectory 把目录内容放进 zip 根）
     $phar = new PharData($zipPath);
     $phar->buildFromDirectory($srcDir);
     unset($phar);
@@ -335,7 +355,6 @@ $pkgCmd = static fn (string $dir, string $args): string
 // ---------------------------------------------------------------- T1 SemVer
 require $root . '/src/Pkg/SemVer.php';
 require $root . '/src/Pkg/Manifest.php';
-require $root . '/src/Pkg/Installer.php';
 require $root . '/src/Pkg/Registry.php';
 ok(SemVer::satisfies('0.1.5', '^0.1.0'), 'semver caret 0.x same-minor');
 ok(!SemVer::satisfies('0.2.0', '^0.1.0'), 'semver caret 0.x next-minor out');

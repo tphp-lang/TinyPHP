@@ -50,6 +50,9 @@ jobs:
   # 静态分析（HANDOFF §5.3）：PHPStan level 5 以 phpstan.neon.dist 为准
   #（ignoreErrors 的收窄误报簇与防御性写法登记在配置内，带原因注释）。
   # 固定版本 phar + sha256 校验，防 release 资产被换。
+  # PHP 用 setup-php（完整发行版）：PHPStan 依赖 tokenizer（PhpToken 类），
+  # 自构建 CLI（static-php-cli --disable-all，无 tokenizer）运行 phar 直接 fatal
+  #（"Class PhpToken not found"，2026-12-21 CI 实测）。
   phpstan:
     name: "phpstan · level 5"
     runs-on: ubuntu-latest
@@ -59,28 +62,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 下载 PHP CLI 与 PHPStan
+      - name: 安装 PHP（完整发行版，含 tokenizer）
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: 下载 PHPStan
         shell: bash
         run: |
           set -e
-          mkdir -p tools build
-          curl -fsSL --retry 3 -o build/php-cli.zip "${{ env.PHP_REL }}/php-cli-8.4-linux-x86_64-glibc.zip"
+          mkdir -p build
           curl -fsSL --retry 3 -o build/phpstan.phar "https://github.com/phpstan/phpstan/releases/download/${PHPSTAN_VER}/phpstan.phar"
           echo "${PHPSTAN_SHA256}  build/phpstan.phar" | sha256sum -c -
 
-      - name: 解压 PHP CLI
-        shell: bash
-        run: |
-          set -e
-          unzip -q build/php-cli.zip -d tools/php
-          PHP_BIN=$(find tools/php -type f -name php | head -1)
-          test -n "$PHP_BIN"
-          chmod +x "$PHP_BIN"
-          echo "PHP_BIN=$PHP_BIN" >> "$GITHUB_ENV"
-
       - name: PHPStan analyse
         shell: bash
-        run: "$PHP_BIN build/phpstan.phar analyse --no-progress --memory-limit=1G"
+        run: php build/phpstan.phar analyse --no-progress --memory-limit=1G
 
   # 嵌入式验收（doc/ops/embedded.md §3.3/§3.4/§5）：M1 三宏四轨道 +
   # M2 freestanding QEMU（E）+ FreeRTOS 参考工程（F）+ 体积跟踪（size_check）。

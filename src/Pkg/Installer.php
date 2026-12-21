@@ -349,37 +349,50 @@ final class Installer
                 return null;
             }
             // in-archive 相对路径：PharFileInfo::getFilename() 只返回 basename
-            //（根级文件恰好等于相对路径，嵌套文件会被拍平到包根）——完整路径在
-            // getPathname() 的 phar://<zipPath>/<rel> 里，剥掉前缀取相对段。
-            // 前缀不匹配（理论不可达）则报错，宁可失败不静默变形。
-            $pharPrefix = 'phar://' . str_replace('\\', '/', $zipPath) . '/';
-            foreach (new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY) as $f) {
-                if (!$f instanceof \PharFileInfo) {
-                    continue;
+            //（根级文件恰好等于相对路径，嵌套文件会被拍平到包根）。
+            // 相对路径从 **迭代器自身** 取（getSubPathName）——PharFileInfo::getPathname()
+            // 的 phar:// 前缀由 PHP 按「打开路径经 stream resolve 后的形态」生成
+            //（relative 打开 → realpath 形态；不同 PHP 构建/平台还会盘符大小写、
+            // 8.3 短路径差异），与传入 $zipPath 字面拼接的前缀比对在 CI 双平台都
+            // 实测出现过不匹配（path outside archive root 假错，2026-12-21）。
+            // getSubPathName 由 RecursiveIteratorIterator 基于内层迭代器的相对段
+            // 计算，与 phar:// 头形态完全无关；isDir/getSize/getContent/isLink
+            // 仍走条目对象（本机 zip/tar 双形态验证）。
+            try {
+                $it = new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY);
+                foreach ($it as $f) {
+                    if (!$f instanceof \PharFileInfo) {
+                        continue;
+                    }
+                    $rel = str_replace('\\', '/', $it->getSubPathName());
+                    if ($rel === '' || $rel === '.' || $rel === '..' || str_starts_with($rel, '/')) {
+                        $err = "[extract] zip entry has unexpected relative path (PharData): '{$rel}'";
+                        return null;
+                    }
+                    if ($f->isLink()) {
+                        $err = "[extract] zip entry is a symlink (rejected, RFC 12.2): {$rel}";
+                        return null;
+                    }
+                    $isDir = $f->isDir();
+                    $size = $f->getSize();
+                    if ($size > self::MAX_ENTRY_BYTES) {
+                        $err = "[extract] zip entry exceeds per-entry size limit: {$rel}";
+                        return null;
+                    }
+                    $entries[] = [
+                        'name' => $rel,
+                        'size' => $size,
+                        'isDir' => $isDir,
+                        'content' => $isDir ? null : $f->getContent(),
+                    ];
                 }
-                if ($f->isLink()) {
-                    $err = "[extract] zip entry is a symlink (rejected, RFC 12.2): {$f->getFilename()}";
-                    return null;
-                }
-                $full = str_replace('\\', '/', $f->getPathname());
-                if (str_starts_with($full, $pharPrefix)) {
-                    $rel = substr($full, strlen($pharPrefix));
-                } else {
-                    $err = "[extract] zip entry path outside archive root (PharData): {$full}";
-                    return null;
-                }
-                $isDir = $f->isDir();
-                $size = $f->getSize();
-                if ($size > self::MAX_ENTRY_BYTES) {
-                    $err = "[extract] zip entry exceeds per-entry size limit: {$rel}";
-                    return null;
-                }
-                $entries[] = [
-                    'name' => $rel,
-                    'size' => $size,
-                    'isDir' => $isDir,
-                    'content' => $isDir ? null : $f->getContent(),
-                ];
+            } catch (\Exception $e) {
+                // PharData 对非 phar-stub 归档的兼容面随 PHP 构建/INI 差异波动
+                //（本机 require_hash=1 的 Windows 构建迭代 zip 条目即抛
+                // "Cannot access phar file entry"）——异常转显式错误，与
+                // ZipArchive 主路径的 fail-fast 语义一致
+                $err = '[extract] cannot read zip entries (PharData): ' . $e->getMessage();
+                return null;
             }
             return $entries;
         }
