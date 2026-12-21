@@ -6,43 +6,50 @@
 
 ## 1. 定位
 
-TinyPHP 的原生图形 UI 层。面向桌面（Windows/Linux/macOS）+ 移动（Android）。
+TinyPHP 的原生图形 UI 层。**跨平台**：Windows / Linux / macOS / **Android** 一套代码。
+Gui 层 100% 平台无关（纯 TP）——平台差异全部收敛在窗口桥的 ~100 行 C。
 
 **即时模式**哲学：每帧重绘、无状态管理、无布局缓存失效、天然帧同步。
 代价：控件状态由调用方自己存（`$name = Gui::input(..., $name)`）、每帧重绘。
 
 **非目标**：XML 布局、拖拽设计器、复杂动画、Web 组件复用、GPU 加速（P2）。
 
-## 2. 渲染策略：软件帧缓冲
+## 2. 渲染策略：软件帧缓冲（全平台统一）
 
 **不绑 GPU、不绑 raylib**——CPU 逐像素写帧缓冲，平台桥推到窗口。
-这是 Handmade Hero 级别的经典路径，**零外部依赖**，全平台一致。
+Handmade Hero 级经典路径：**零外部依赖、全平台一致、代码完全可移植**。
 
 ```
-┌──────────────────────────────────────────────┐
-│  应用层（用户代码）                              │
-│    Gui::begin() → 控件 → Gui::end()             │
-├──────────────────────────────────────────────┤
-│  控件层（纯 TP）                                │
-│    Button / Label / Input / Slider / ...       │
-├──────────────────────────────────────────────┤
-│  布局引擎（纯 TP）                               │
-│    Flex / Grid / Panel（盒模型）                 │
-├──────────────────────────────────────────────┤
-│  绘制调度（纯 TP）                               │
-│    Framebuffer：u32 像素数组 + 绘制原语           │
-│    clipRect / drawRect / drawText / drawLine   │
-├──────────────────────────────────────────────┤
-│  平台桥（C，每平台 ~100 行）                      │
-│    窗口创建/事件循环/帧缓冲推屏                    │
-│    Win32 GDI / X11 / Cocoa / ANativeWindow      │
-├──────────────────────────────────────────────┤
-│  字体引擎（C，stb_truetype 单头）                 │
-│    TTF 光栅化 → 位图 atlas → drawText           │
-└──────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────┐
+│  应用层（用户代码，平台无关）                        │
+│    Gui::begin() → 控件 → Gui::end()                 │
+├──────────────────────────────────────────────────┤
+│  控件层（纯 TP，平台无关）                           │
+│    Button / Label / Input / Slider / ...           │
+├──────────────────────────────────────────────────┤
+│  布局引擎（纯 TP，平台无关）                         │
+│    Flex / Grid / Panel（盒模型）                     │
+├──────────────────────────────────────────────────┤
+│  绘制调度（纯 TP，平台无关）                         │
+│    Framebuffer：u32 像素数组 + 绘制原语               │
+│    clipRect / drawRect / drawText / drawLine       │
+├──────────────────────────────────────────────────┤
+│  平台桥（C，每平台 ~100 行）← 唯一平台相关层          │
+│    ┌─────────┬────────┬────────┬─────────────┐    │
+│    │ Win32   │ X11    │ Cocoa  │ Android     │    │
+│    │ GDI     │ XPut   │ NSBmp  │ ANativeWin  │    │
+│    │ Stretch │ Image  │ Rep    │ lock/unlock │    │
+│    │ DIBits  │        │        │             │    │
+│    └─────────┴────────┴────────┴─────────────┘    │
+├──────────────────────────────────────────────────┤
+│  字体引擎（C，stb_truetype 单头，平台无关）           │
+│    TTF 光栅化 → 位图 atlas → drawText               │
+└──────────────────────────────────────────────────┘
 ```
 
-**C 边界**：平台窗口桥 + stb_truetype 字体。其余全是 TP。
+**Gui 层代码 100% 平台无关**——同一份 `Button.tp`/`Framebuffer.tp`/`Flex.tp`
+在四个平台跑出像素完全一致的结果。平台差异只存在于 `window_impl.h` 的
+四个分支（`#if defined(_WIN32) / __linux__ / __APPLE__ / __ANDROID__`）。
 
 ### 2.1 帧缓冲
 
@@ -84,12 +91,15 @@ TP 侧：`drawText` 查 atlas → 逐像素写帧缓冲（含 Alpha 混合）。
 
 ## 3. 平台窗口桥（每平台 ~100 行）
 
-| 平台 | 窗口 | 帧缓冲推屏 | 事件 |
-| --- | --- | --- | --- |
-| **Win32** | `CreateWindow` + `WM_PAINT` | `StretchDIBits`（DIB → HDC） | `WM_MOUSEMOVE`/`WM_KEYDOWN`/`WM_CLOSE` |
-| **Linux** | X11 `XCreateWindow` | `XPutImage`（XImage → 窗口） | `XNextEvent`（鼠标/键盘/暴露） |
-| **macOS** | Cocoa（ObjC 桥 ~50 行） | `NSBitmapImageRep` → `NSImageView` | `NSEvent` |
-| **Android** | `ANativeWindow` | `ANativeWindow_lock/unlock` | 触摸事件（复用 android-target） |
+**跨平台是架构承诺，不是 P1 追加**——P0 四平台全铺。
+同一份 `window_impl.h` 四分支编译，对外统一接口。
+
+| 平台 | 窗口 | 帧缓冲推屏 | 事件 | 预处理宏 |
+| --- | --- | --- | --- | --- |
+| **Win32** | `CreateWindow` + `WM_PAINT` | `StretchDIBits`（DIB → HDC） | `WM_MOUSEMOVE`/`WM_KEYDOWN`/`WM_CLOSE` | `_WIN32` |
+| **Linux** | X11 `XCreateWindow` | `XPutImage`（XImage → 窗口） | `XNextEvent` | `__linux__` |
+| **macOS** | Cocoa（ObjC 桥 ~50 行） | `NSBitmapImageRep` → `NSImageView` | `NSEvent` | `__APPLE__` |
+| **Android** | `ANativeWindow` | `ANativeWindow_lock/unlock` | 触摸事件 | `__ANDROID__` |
 
 ```c
 // window_impl.h
@@ -236,8 +246,8 @@ struct InputState {
 
 | 期 | 交付 |
 | --- | --- |
-| **P0** | 平台桥（Win32+Linux）+ Framebuffer + stb_truetype + Button/Label/Input + Flex/Panel + Theme |
-| **P1** | Slider/Checkbox/Dropdown/Tab/Plot + macOS 桥 + CJK atlas + Android 桥 |
+| **P0** | **四平台桥**（Win32/Linux/macOS/Android）+ Framebuffer + stb_truetype + Button/Label/Input + Flex/Panel + Theme |
+| **P1** | Slider/Checkbox/Dropdown/Tab/Plot + CJK atlas + 触摸手势（Android） |
 | **P2** | GPU 后端（OpenGL）/ SDL2 后端 / 动画 / 多窗口 |
 
 ## 9. 测试计划
