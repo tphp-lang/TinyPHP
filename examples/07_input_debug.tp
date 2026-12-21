@@ -1,0 +1,18 @@
+use Gui\Gui;
+use function Gui\input;
+
+function main(): void {
+    Gui::init(500, 250, "InputDebug");
+    $val = "";
+    for (!Gui::shouldClose()) {
+        Gui::beginFrame();
+        Gui::label(10, 10, "Type in box below:");
+        Gui::label(10, 30, "textInput len=" + strval(Gui\Input::$textInput->length()));
+        Gui::label(10, 45, "keyPressed=" + strval(Gui\Input::$keyPressed));
+        Gui::label(10, 60, "clicked=" + strval(Gui\Input::$mouseClicked));
+        $val = input(10, 90, 300, 28, "input", $val);
+        Gui::label(10, 130, "val=[" + $val + "]");
+        Gui::endFrame();
+    }
+    Gui::shutdown();
+}
