@@ -6,6 +6,8 @@ namespace Gui;
     #flag -luser32;
     #flag -lgdi32;
     #flag -lkernel32;
+} #elseif linux {
+    #flag -lX11;
 }
 // 平台窗口桥（window_impl.h）四分支编译，对外统一接口。
 #include "Gui/window_impl.h"

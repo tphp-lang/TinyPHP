@@ -281,13 +281,13 @@ static int gui_win_poll_event(void)
             gui_last_event.type = GUI_EVENT_RESIZE;
             gui_last_event.width = xe.xconfigure.width;
             gui_last_event.height = xe.xconfigure.height;
-            gui_w = e->width;
-            gui_h = e->height;
+            gui_w = gui_last_event.width;
+            gui_h = gui_last_event.height;
             break;
         default:
             return 0;
     }
-    return e->type != GUI_EVENT_NONE;
+    return gui_last_event.type != GUI_EVENT_NONE;
 }
 
 static void gui_win_size(int *w, int *h)
