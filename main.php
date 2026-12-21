@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+// CLI 参数（PHP 自动全局，静态分析不识别——显式取值供 PHPStan 与运行期同源）
+$argv = $_SERVER['argv'] ?? [];
+
 /*
  * Windows 控制台编码修复（必须在任何输出之前）。
  * Windows 控制台默认使用 GBK/GB2312 等 OEM 代码页，而本工具的中文输出是 UTF-8 字节，

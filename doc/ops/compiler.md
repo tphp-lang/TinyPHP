@@ -218,12 +218,21 @@ CI（`.github/workflows/test.yml`）：
 - **`embedded` job**（ubuntu-latest）跑 `tests/embedded.php`：tcc+`TPHP_NO_TLS`、
   gcc、clang 三种编译轨道的全量 + QEMU/FreeRTOS/板级轨道 + 体积门禁。
 
-**静态分析（PHPStan）**：配置在 `phpstan.neon.dist`，分析 `src/` 与两个入口脚本。当前
-`level: 5` 仍有存量报告（约 82 条：解析器 `$this->is()` 收窄误报簇、nullsafe 冗余、数组形状
-注解等），**尚未接入 CI**——清零后再加 `phpstan` job（固定版本的官方 phar，不依赖 runner
-上的 composer）作门禁。本机两种方式：
+**静态分析（PHPStan）**：配置在 `phpstan.neon.dist`，分析 `src/` 与两个入口脚本，
+**`level: 5` 全量清零**（2026-12-21），并已接入 CI 的 `phpstan` job（固定版本 2.4.0
+官方 phar + sha256 校验，不依赖 runner 上的 composer）。清零手段两类，均在
+`phpstan.neon.dist` 内带原因登记：
+
+- **真修**：nullsafe 冗余、多余 `??`/`isset`、PHPDoc 数组形状（`rcScopes` /
+  `rcStmtReleases`）、`$argv/$argc` 显式取值、闭包引用写入的 `@var` 强制类型、
+  恒假子句删除（`Pref` 的 `-o` 分支、`CxxBuild` 交叉判断）；
+- **`ignoreErrors` 登记**：解析器 `$this->is()` 收窄误报簇（PHPStan 2.4.0 行为，
+  最小复验过不值得改解析器）、防御性写法（共享 Parser 引用填充的 `$errors` 检查、
+  `$http_response_header`、越表查类）、u64 浮点边界比较、递归闭包的 `@var` 冲突。
+
+本机两种方式：
 
 ```sh
 composer install && vendor/bin/phpstan analyse        # composer.json require-dev 声明
-php phpstan.phar analyse --no-progress                # 或直接用官方 phar（https://phpstan.org/)
+php phpstan.phar analyse --no-progress                # 或直接用官方 phar（https://phpstan.org/）
 ```

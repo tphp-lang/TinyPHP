@@ -380,7 +380,7 @@ trait GenBuiltinMethodTrait
                 return '({ ' . $this->cType($type) . ' ' . $v . ' = ' . $text . '; tphp_echo_str('
                     . $this->enumNameStr($v, $cls) . '); })';
             }
-            $raw = $cls?->name ?? '?';
+            $raw = $cls->name ?? '?';
             return 'tphp_echo_str(tphp_str_lit("' . $this->cEscape($raw) . '", ' . strlen($raw) . '))';
         }
         return $this->echoStmt($text, $type);

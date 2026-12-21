@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// CLI 参数（PHP 自动全局，静态分析不识别——显式取值供 PHPStan 与运行期同源）
+$argv = $_SERVER['argv'] ?? [];
+$argc = count($argv);
+
 /**
  * 构建 TinyPHP 编译器发布产物（纯 PHP，不依赖 unzip/cp 等外部工具）。
  *

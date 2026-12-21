@@ -31,6 +31,8 @@ on:
       - 'tests/**'
       - 'main.php'
       - 'build.php'
+      - 'composer.json'
+      - 'phpstan.neon.dist'
       - '.github/workflows/test.yml'
   pull_request:
 
@@ -45,6 +47,41 @@ env:
   PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
 
 jobs:
+  # 静态分析（HANDOFF §5.3）：PHPStan level 5 以 phpstan.neon.dist 为准
+  #（ignoreErrors 的收窄误报簇与防御性写法登记在配置内，带原因注释）。
+  # 固定版本 phar + sha256 校验，防 release 资产被换。
+  phpstan:
+    name: "phpstan · level 5"
+    runs-on: ubuntu-latest
+    env:
+      PHPSTAN_VER: "2.4.0"
+      PHPSTAN_SHA256: 1c11abdb3f030d51decea6c533be6d1f7145c672a06bb1213e466857c2a57b76
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载 PHP CLI 与 PHPStan
+        shell: bash
+        run: |
+          set -e
+          mkdir -p tools build
+          curl -fsSL --retry 3 -o build/php-cli.zip "${{ env.PHP_REL }}/php-cli-8.4-linux-x86_64-glibc.zip"
+          curl -fsSL --retry 3 -o build/phpstan.phar "https://github.com/phpstan/phpstan/releases/download/${PHPSTAN_VER}/phpstan.phar"
+          echo "${PHPSTAN_SHA256}  build/phpstan.phar" | sha256sum -c -
+
+      - name: 解压 PHP CLI
+        shell: bash
+        run: |
+          set -e
+          unzip -q build/php-cli.zip -d tools/php
+          PHP_BIN=$(find tools/php -type f -name php | head -1)
+          test -n "$PHP_BIN"
+          chmod +x "$PHP_BIN"
+          echo "PHP_BIN=$PHP_BIN" >> "$GITHUB_ENV"
+
+      - name: PHPStan analyse
+        shell: bash
+        run: "$PHP_BIN build/phpstan.phar analyse --no-progress --memory-limit=1G"
+
   # 嵌入式验收（doc/ops/embedded.md §3.3/§3.4/§5）：M1 三宏四轨道 +
   # M2 freestanding QEMU（E）+ FreeRTOS 参考工程（F）+ 体积跟踪（size_check）。
   # 门禁 job（allow-fail 已于 2026-12-15 转正——本地容器同栈全绿后启用）。

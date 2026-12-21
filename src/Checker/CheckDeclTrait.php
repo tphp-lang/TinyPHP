@@ -181,7 +181,7 @@ trait CheckDeclTrait
                     } else {
                         $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
                     }
-                    $fn->mayPanic = $method->ret?->mayPanic ?? false;
+                    $fn->mayPanic = $method->ret->mayPanic ?? false;
                     $this->registerParams($fn, $method->params);
                     if ($method->isStatic) {
                         $sym->staticMethods[$method->name] = $fn; // 静态方法不进 itab
@@ -532,7 +532,7 @@ trait CheckDeclTrait
 
     private function registerClassConst(ClassSymbol $sym, object $cc): void
     {
-        $pos = $cc->typeRef?->pos ?? $cc->pos;
+        $pos = $cc->typeRef->pos ?? $cc->pos;
         // 规范 12 章：类常量名首字母必须大写
         // 标识符在 Scanner 层即 ASCII，首字符取单字节即可（不引入 mbstring 依赖）
         $first = $cc->name[0];
@@ -574,7 +574,7 @@ trait CheckDeclTrait
         } else {
             $type = $this->inferLiteralType($cc->value);
             if ($type === Type::NONE) {
-                $this->error('cannot infer constant type (value must be a scalar literal)', $cc->value?->pos ?? $pos);
+                $this->error('cannot infer constant type (value must be a scalar literal)', $cc->value->pos ?? $pos);
                 return;
             }
         }
@@ -626,7 +626,7 @@ trait CheckDeclTrait
     /** 接口常量（规范 13 章：public NAME = 值;——实现类可覆盖，经接口名访问恒为接口值）。 */
     private function registerIfaceConst(InterfaceSymbol $sym, object $cc): void
     {
-        $pos = $cc->typeRef?->pos ?? $cc->pos;
+        $pos = $cc->typeRef->pos ?? $cc->pos;
         if (isset($sym->consts[$cc->name])) {
             $this->error("interface constant '{$cc->name}' is defined more than once in interface {$sym->name}", $pos);
             return;
@@ -640,7 +640,7 @@ trait CheckDeclTrait
         } else {
             $type = $this->inferLiteralType($cc->value);
             if ($type === Type::NONE) {
-                $this->error('cannot infer interface constant type (value must be a scalar literal)', $cc->value?->pos ?? $pos);
+                $this->error('cannot infer interface constant type (value must be a scalar literal)', $cc->value->pos ?? $pos);
                 return;
             }
         }
@@ -660,7 +660,7 @@ trait CheckDeclTrait
     /** 接口属性契约（规范 13 章：不占存储，实现类提供；对象类型不给默认值）。 */
     private function registerIfaceProp(InterfaceSymbol $sym, object $prop): void
     {
-        $pos = $prop->typeRef?->pos ?? $prop->pos;
+        $pos = $prop->typeRef->pos ?? $prop->pos;
         if (isset($sym->props[$prop->name])) {
             $this->error("interface property '\${$prop->name}' is defined more than once in interface {$sym->name}", $pos);
             return;
@@ -702,7 +702,7 @@ trait CheckDeclTrait
 
     private function registerProp(ClassSymbol $sym, object $prop): void
     {
-        $pos = $prop->typeRef?->pos ?? $prop->pos;
+        $pos = $prop->typeRef->pos ?? $prop->pos;
         if (isset($sym->props[$prop->name])) {
             $this->error("property '{$prop->name}' is defined more than once in class {$this->clsLabel($sym)}", $pos);
             return;
@@ -778,7 +778,7 @@ trait CheckDeclTrait
             vis: $method->vis,
         );
         $fn->ret = $method->ret !== null ? $this->resolveTypeRef($method->ret) : Type::I_VOID;
-        $fn->mayPanic = $method->ret?->mayPanic ?? false;
+        $fn->mayPanic = $method->ret->mayPanic ?? false;
         $this->registerParams($fn, $method->params);
         $fn->body = $method->body;
         $fn->ordinal = ++$this->methodOrdinal;
@@ -1011,7 +1011,7 @@ trait CheckDeclTrait
                 }
                 $fn = new FnSymbol($fq, $decl->pos);
                 $fn->ret = $decl->ret !== null ? $this->resolveTypeRef($decl->ret) : Type::I_VOID;
-                $fn->mayPanic = $decl->ret?->mayPanic ?? false;
+                $fn->mayPanic = $decl->ret->mayPanic ?? false;
                 $this->registerParams($fn, $decl->params);
                 $this->table->fns[$fq] = $fn;
 

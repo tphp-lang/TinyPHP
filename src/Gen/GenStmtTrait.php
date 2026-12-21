@@ -241,8 +241,8 @@ trait GenStmtTrait
         // 类→接口包装借用源对象，照常补引用）
         $this->rcDeclareLocal($name, $type);
         $freshBox = $this->table->isInterface($type)
-            && $this->table->isClass($s->init?->type ?? 0)
-            && ($this->table->classByCode($s->init->type)?->isStruct ?? false);
+            && $this->table->isClass($s->init->type ?? 0)
+            && ($this->table->classByCode($s->init->type)->isStruct ?? false);
         if ($s->init !== null && $this->isHeapType($type)
             && !$freshBox
             && $this->isBorrowRead($s->init)) {

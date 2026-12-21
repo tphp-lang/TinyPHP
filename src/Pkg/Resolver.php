@@ -135,7 +135,6 @@ final class Resolver
         foreach ($candidates as $ver => $rec) {
             return [$ver, $rec];
         }
-        return null; // 不可达
     }
 
     private static function constraintLines(array $constraints): string

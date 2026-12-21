@@ -945,7 +945,7 @@ trait ParserDeclTrait
             }
             $this->expect(TokenKind::Semicolon, "';'");
             $prop = new ClassProp($vis, $isStatic, $typeRef, $pname, $hasDefault, $default);
-            $prop->pos = $typeRef?->pos ?? $pnameTok->pos;
+            $prop->pos = $typeRef->pos ?? $pnameTok->pos;
             $props[] = $prop;
         }
         return [$props, $methods, $classConsts];
@@ -966,7 +966,7 @@ trait ParserDeclTrait
         }
         $this->expect(TokenKind::Semicolon, "';'");
         $cc = new ClassConstDecl($vis, $typeRef, $nameTok->lit, $value);
-        $cc->pos = $typeRef?->pos ?? $nameTok->pos;
+        $cc->pos = $typeRef->pos ?? $nameTok->pos;
         return $cc;
     }
 

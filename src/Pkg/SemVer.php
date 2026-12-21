@@ -175,7 +175,7 @@ final class SemVer
         // 两段式规范化（npm/Composer 语义）：^a.b ≡ ^a.b.0（caret 只看首个非零段）、
         // ~a.b ≡ ~a.b.0、范围运算子补 .0 边界、=a.b 精确 a.b.0、裸 a.b ≡ a.b.x 通配
         if (preg_match('/^(>=|<=|!=|\^|~|=|>|<)?(\d+)\.(\d+)$/', $term, $mm) === 1) {
-            $op = $mm[1] ?? '';
+            $op = $mm[1];
             if ($op === '') {
                 return self::matchTerm($version, $mm[2] . '.' . $mm[3] . '.x');
             }
@@ -186,7 +186,7 @@ final class SemVer
         }
         // 单段式规范化：>=2 ≡ >=2.0.0、<2 ≡ <2.0.0、~2 ≡ ~2.0.0；裸 2 ≡ 2.x.x
         if (preg_match('/^(>=|<=|!=|\^|~|=|>|<)?(\d+)$/', $term, $mm) === 1) {
-            $op = $mm[1] ?? '';
+            $op = $mm[1];
             if ($op === '' || $op === '=') {
                 return self::matchTerm($version, ($op === '=' ? '=' : '') . $mm[2] . '.x.x');
             }
@@ -203,13 +203,13 @@ final class SemVer
             if ($v['major'] !== $maj) {
                 return false;
             }
-            if (($m[2] ?? 'x') === '*' || ($m[2] ?? 'x') === 'x') {
+            if ($m[2] === '*' || $m[2] === 'x') {
                 return !str_contains($version, '-');
             }
             if ((int)$m[2] !== $v['minor']) {
                 return false;
             }
-            if (!isset($m[3]) || $m[3] === '*' || $m[3] === 'x') {
+            if ($m[3] === '*' || $m[3] === 'x') {
                 return !str_contains($version, '-');
             }
             return (int)$m[3] === $v['patch'] && !str_contains($version, '-');

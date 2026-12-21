@@ -746,7 +746,7 @@ final class Builder
                 $segs = explode('/', substr($p, $rootLen));
                 // scripts/ 与 .tphp-build/ 非命名空间目录：脚本（RFC §13.2）与构建
                 // 产物目录不参与映射校验（脚本为全局命名空间入口）
-                if (($segs[0] ?? '') === 'scripts' || ($segs[0] ?? '') === '.tphp-build') {
+                if ($segs[0] === 'scripts' || $segs[0] === '.tphp-build') {
                     continue;
                 }
                 array_pop($segs); // 去文件名 → 目录段

@@ -122,7 +122,7 @@ final class Pref
                 } else {
                     $explicitArch = $args[++$i];
                 }
-            } elseif (str_starts_with($arg, '-o') && $arg !== '-os' && $arg !== '-arch') {
+            } elseif (str_starts_with($arg, '-o')) {
                 $output = substr($arg, 2);
             } elseif (str_starts_with($arg, '-')) {
                 $errors[] = "unknown option: {$arg}";
@@ -229,7 +229,7 @@ final class Pref
         } else {
             $os = isset(self::TARGETS[$hostOs]) ? $hostOs : 'windows';
             $arch = $explicitArch
-                ?? ($hostArch !== '' && in_array($hostArch, self::TARGETS[$os] ?? [], true) ? $hostArch : 'x86_64');
+                ?? ($hostArch !== '' && in_array($hostArch, self::TARGETS[$os], true) ? $hostArch : 'x86_64');
         }
         return [$os, $arch];
     }

@@ -295,7 +295,7 @@ final class Table
         }
         $kind = $this->kindOf($code);
         if ($kind === TypeKind::ClassType) {
-            return !($this->classByCode($code)?->isStruct ?? false);
+            return !($this->classByCode($code)->isStruct ?? false);
         }
         return $kind === TypeKind::ArrayOf
             || $kind === TypeKind::InterfaceType || $kind === TypeKind::FnType;
@@ -509,7 +509,7 @@ final class Table
 
     public function className(int $code): string
     {
-        return $this->classesByCode[$code]?->name ?? '';
+        return ($this->classesByCode[$code] ?? null)?->name ?? '';
     }
 
     /** 分配一个类类型码。 */
@@ -603,7 +603,7 @@ final class Table
             }
         }
         if ($this->isInterface($code)) {
-            return $this->ifacesByCode[$code]?->name
+            return ($this->ifacesByCode[$code] ?? null)?->name
                 ?? (Type::BUILTIN_NAMES[$code] ?? '<unknown>');
         }
         if ($this->isArray($code)) {

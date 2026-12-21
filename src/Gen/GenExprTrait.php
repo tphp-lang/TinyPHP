@@ -609,7 +609,7 @@ trait GenExprTrait
         }
         $fresh = $this->isFreshProducer($src) && $this->isHeapType($src->type);
         if (!$fresh && $this->table->isInterface($dstType) && $this->table->isClass($src->type)
-            && ($this->table->classByCode($src->type)?->isStruct ?? false)) {
+            && ($this->table->classByCode($src->type)->isStruct ?? false)) {
             $fresh = true; // struct → 接口的装箱值本身就是自有堆值
         }
         if ($fresh) {
@@ -1387,7 +1387,7 @@ trait GenExprTrait
             $ifaceWrapped = false;
             if ($this->needsIfaceWrap($e->value, $e->type)) {
                 $value = $this->genIfaceWrap($e->value, $value, $e->type);
-                $ifaceWrapped = $this->table->classByCode($e->value->type)?->isStruct ?? false;
+                $ifaceWrapped = $this->table->classByCode($e->value->type)->isStruct ?? false;
             }
             // fn 类型 / 接口 ← null 需要 zero 结构体而不是 NULL 指针
             if (($this->table->isFnType($e->type) || $this->table->isInterface($e->type))
@@ -1922,7 +1922,7 @@ trait GenExprTrait
         $isOptStruct = !$isWeakRecv
             && $this->table->isNullable($recv->type)
             && $this->table->isClass($elemT)
-            && ($this->table->classByCode($elemT)?->isStruct ?? false);
+            && ($this->table->classByCode($elemT)->isStruct ?? false);
         $o = $this->tmp('o');
 
         // 合成「非空接收者」的内部访问节点（Gen 消费 Checker 回填的 nullSafeInnerType）
@@ -2241,7 +2241,7 @@ trait GenExprTrait
             return $name;
         }
         $this->lsbEmitted[$name] = true;
-        $retC = $this->cType($baseCsym?->type ?? Type::I_INT);
+        $retC = $this->cType($baseCsym->type ?? Type::I_INT);
         $lines = [];
         foreach ($cases as $code => $pair) {
             $lines[] = '    case ' . $code . ': return ' . $this->constRefText($pair[0], $constName, $pair[1]) . ';';

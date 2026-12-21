@@ -176,7 +176,7 @@ trait CheckStmtTrait
         }
 
         if ($s instanceof ReturnStmt) {
-            $fnRet = $this->curFn?->ret ?? Type::I_VOID;
+            $fnRet = $this->curFn->ret ?? Type::I_VOID;
             if ($fnRet === Type::NONE) {
                 // 箭头闭包返回类型推断（省略 : T 时取 return 表达式类型）
                 if ($s->expr === null) {

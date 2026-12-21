@@ -141,7 +141,7 @@ trait GenClosureTrait
         $this->sections['closures'] = '';
         $this->sections['closures'] .= 'static ' . $retC . ' ' . $thunk . '(' . $plist . ")\n{\n";
         $this->cur = 'closures'; // thunk 体写入 closures 节（w() 按当前节落笔）
-        $this->curFile = $e->pos?->file ?? '';
+        $this->curFile = $e->pos->file ?? '';
         $this->indent = 1;
         $this->curRet = $e->sig['ret'];
         $this->curClassSym = null;

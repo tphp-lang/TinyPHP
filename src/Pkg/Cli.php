@@ -477,11 +477,11 @@ TXT;
             $st = proc_get_status($proc);
             if (!$st['running']) {
                 proc_close($proc);
-                return (int)($st['exitcode'] ?? -1);
+                return (int)$st['exitcode'];
             }
             if (microtime(true) - $start > $timeout) {
                 $st2 = proc_get_status($proc);
-                if (PHP_OS_FAMILY === 'Windows' && isset($st2['pid'])) {
+                if (PHP_OS_FAMILY === 'Windows') {
                     @exec('taskkill /F /T /PID ' . $st2['pid'] . ' >nul 2>&1');
                 }
                 proc_terminate($proc);

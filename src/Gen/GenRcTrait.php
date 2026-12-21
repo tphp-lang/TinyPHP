@@ -33,9 +33,12 @@ use Tphp\Type\Type;
 trait GenRcTrait
 {
     /** @var list<array{kind: string, vars: array<string, int>}> RC 作用域栈（C 名 → 类型码） */
+    /** @var list<array{kind: string, vars: array<string, array{t: int, keep: bool, taken?: bool}>}> */
     private array $rcScopes = [];
 
     /** @var list<array{string, int}> 当前语句的 hoist 临时（语句尾释放） */
+    /* 第3元可缺省，缺省=true（rcStmtEnd 口径） */
+    /** @var list<array{0: string, 1: int, 2?: bool}> */
     private array $rcStmtReleases = [];
 
     private int $rcTmpSeq = 0;

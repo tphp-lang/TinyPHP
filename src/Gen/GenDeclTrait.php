@@ -839,7 +839,7 @@ trait GenDeclTrait
             if ($fn->isExtern) {
                 continue; // extern 无函数体（规范 18 章）
             }
-            $this->curFile = $fn->pos?->file ?? '';
+            $this->curFile = $fn->pos->file ?? '';
             if ($class === null) {
                 $this->genGlobalFn($fn, $body);
             } else {
@@ -847,7 +847,7 @@ trait GenDeclTrait
             }
         }
         foreach ($this->classesTopo() as $class) {
-            $this->curFile = $class->pos?->file ?? '';
+            $this->curFile = $class->pos->file ?? '';
             if ($class->isEnum) {
                 $this->genEnumMembers($class);
                 continue;
@@ -864,7 +864,7 @@ trait GenDeclTrait
     {
         // 合成方法没有自己的 PHP 语句位置，统一回源到枚举声明行——
         // 否则生成代码里的警告会继承上一个 #line 加偏移，报出虚假行号
-        $this->curFile = $class->pos?->file ?? $this->curFile;
+        $this->curFile = $class->pos->file ?? $this->curFile;
         $this->sourceLine($class->pos);
         $struct = Names::classStruct($class->name);
         $init = Names::method($class->name, '__enum_init');

@@ -2067,7 +2067,7 @@ trait CheckExprTrait
             if (!$this->sigOnly && $this->orBlockDepth === 0
                 && ($this->curFn === null || !$this->curFn->mayPanic)) {
                 $owner = $this->curFn?->ownerClass;
-                $where = $owner !== null ? $owner->name . '::' . $this->curFn->name : ($this->curFn?->name ?? 'closure');
+                $where = $owner !== null ? $owner->name . '::' . $this->curFn->name : ($this->curFn->name ?? 'closure');
                 $this->error(
                     "error() is only allowed inside a function with a !T return type (soft raise, spec 15);"
                     . " declare '{$where}()' as !T, or convert a caught failure with or { error(...) }",

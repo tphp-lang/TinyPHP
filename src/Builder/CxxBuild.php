@@ -160,7 +160,8 @@ final class CxxBuild
     private static function isNativeTarget(Pref $pref): bool
     {
         $hostOs = strtolower(PHP_OS_FAMILY);
-        if ($pref->os !== $hostOs && !($pref->os === 'windows' && $hostOs === 'windows')) {
+        // os 不同宿主即交叉（双 windows 时两侧相等，首子句已覆盖——第二子句恒假冗余）
+        if ($pref->os !== $hostOs) {
             return false;
         }
         $m = strtolower(php_uname('m'));
@@ -210,7 +211,7 @@ final class CxxBuild
                 while (($chunk = (string)fread($pipes[2], 65536)) !== '') {
                     $stderr .= $chunk;
                 }
-                $code = $st['exitcode'] ?? 0;
+                $code = $st['exitcode'];
                 break;
             }
         }

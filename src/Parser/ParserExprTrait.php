@@ -909,7 +909,11 @@ trait ParserExprTrait
     private function parseInterpolated(Token $t): Expr
     {
         $raw = $t->lit;
+        // 引用捕获的闭包写入 PHPStan 不可见——声明处强制元素类型（否则
+        // $buf 推断为字面量 ''、$parts 推断为 array{}，下游比较/类型检查全误报）
+        /** @var list<string|Expr> $parts */
         $parts = [];
+        /** @var string $buf */
         $buf = '';
         $i = 0;
         $n = strlen($raw);

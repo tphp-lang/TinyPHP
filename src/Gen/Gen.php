@@ -84,7 +84,7 @@ final class Gen
             return true;
         }
         if ($this->table->isClass($t)) {
-            return $this->table->classByCode($t)?->isStruct ?? false;
+            return $this->table->classByCode($t)->isStruct ?? false;
         }
         if ($this->table->isNullable($t)) {
             $elem = $this->table->nullableElemOf($t);

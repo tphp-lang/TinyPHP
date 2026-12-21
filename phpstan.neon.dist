@@ -12,3 +12,52 @@ parameters:
         - src
         - main.php
         - build.php
+    ignoreErrors:
+        # ---- 解析器/扫描器收窄误报簇（PHPStan 2.4.0 跨 $this->is()/next() 调用
+        #      保留了 token 收窄；最小复现实验 pexp3-8 结论：给 is() 加
+        #      @phpstan-impure 无效，不值得为此改解析器代码——见 HANDOFF §4） ----
+        - identifier: while.alwaysTrue
+          path: src/Parser/ParserExprTrait.php
+        - identifier: if.alwaysTrue
+          path: src/Parser/ParserExprTrait.php
+        - identifier: greater.alwaysTrue
+          path: src/Parser/ParserExprTrait.php
+        - identifier: booleanNot.alwaysTrue
+          path: src/Parser/ParserExprTrait.php
+        - identifier: booleanAnd.alwaysTrue
+          path: src/Parser/ParserExprTrait.php
+        - identifier: deadCode.unreachable
+          path: src/Parser/ParserExprTrait.php
+        - identifier: booleanNot.alwaysTrue
+          path: src/Parser/ParserStmtTrait.php
+        - identifier: if.alwaysFalse
+          path: src/Parser/ParserStmtTrait.php
+        - identifier: if.alwaysFalse
+          path: src/Parser/ParserDeclTrait.php
+        - identifier: booleanNot.alwaysTrue
+          path: src/Scanner/Scanner.php
+        # ---- 延迟初始化的互相递归闭包（$parseOr/$parseAnd/$parseUnary 先声明后
+        #      接线；@var(callable) 与 native null 的子类型冲突——彻底静态化需
+        #      重构为三个私有方法，另行立项） ----
+        - identifier: varTag.nativeType
+          path: src/Parser/ParserDeclTrait.php
+        # ---- 防御性写法，PHPStan 形状推断与运行期事实不符 ----
+        # $errors 经共享 Parser 引用被 loadInstallLibs 内部填充（引用传递不建模）
+        - identifier: if.alwaysFalse
+          path: src/Builder/Builder.php
+        # $http_response_header 是 PHP 自动变量（非 HTTP wrapper / 失败时不设）
+        - identifier: nullCoalesce.variable
+          path: src/Pkg/Registry.php
+        # foreach 迭代收窄误判：$op 实为 8 运算符字面量集
+        - identifier: match.alwaysTrue
+          path: src/Pkg/SemVer.php
+        # 卸载唯一依赖后 $newRequire 确实可空——空集须转 stdClass（JSON {} vs []）
+        - identifier: identical.alwaysFalse
+          path: src/Pkg/Cli.php
+        # u64 上限的浮点比较（>2^63 字面量只能 float；边界精度语义，HANDOFF §4 未动）
+        - identifier: smallerOrEqual.alwaysTrue
+          path: src/Checker/Checker.php
+        # 按 code 查类/接口表：任意 code 可能越表，形状推断「任意键必存在」与
+        # 运行期事实不符——防御性 ?? 保留
+        - identifier: nullsafe.neverNull
+          path: src/Table/Table.php

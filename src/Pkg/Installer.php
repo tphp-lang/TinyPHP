@@ -311,7 +311,7 @@ final class Installer
                         continue;
                     }
                     $stat = $zip->statIndex($i);
-                    $size = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
+                    $size = is_array($stat) ? (int)$stat['size'] : 0;
                     if ($size > self::MAX_ENTRY_BYTES) {
                         $err = "[extract] zip entry exceeds per-entry size limit: {$name}";
                         return null;
@@ -445,7 +445,7 @@ final class Installer
                 $segs = explode('/', $rel);
                 // scripts/ 与 .tphp-build/ 非命名空间目录（RFC §13.2）：钩子脚本为
                 // 全局命名空间入口、产物目录不参与映射
-                if (($segs[0] ?? '') === 'scripts' || ($segs[0] ?? '') === '.tphp-build') {
+                if ($segs[0] === 'scripts' || $segs[0] === '.tphp-build') {
                     continue;
                 }
                 array_pop($segs);
