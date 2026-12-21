@@ -1,6 +1,6 @@
 # 标准库版图：缺口分析与路线
 
-> 状态：路线定稿（2026-12-21，§7 口径已拍板）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
+> 状态：**P0 + P1 已全部落地**（2026-12-21）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
 > Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，给出「还缺哪些基础库」。
 > 原则沿用 Threads v2：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
 
@@ -252,26 +252,43 @@ $p->parse(Os\args()) or { error(ERR); };
 **结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
 比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。
 
-## 5. 推荐落地顺序
+## 5. 落地进度
 
-```
-P0  ① Math     （零桥，立即解锁数值）
-    ② Time     （sleep 兼容；Http/Db 用得上）
-    ③ Rand     （纯 TP，测试与 ID）
-    ④ Encoding （Base64/Hex，纯 TP）
+### P0 —— 2026-12-21 全部完成 ✅
 
-P1  ⑤ Log      （纯 TP）
-    ⑥ Os args/env/exit
-    ⑦ Hash     （CRC32 + SHA-256）
-    ⑧ Flag
+| # | 库 | 提交 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- |
+| ① | Math | `d52436e` | 零桥（libm extern） | ✅ |
+| ② | Time | `4bbf26c` | `time_impl.h` 5 行 | ✅ |
+| ③ | Rand | `07ac222` | 纯 TP（Park-Miller f64） | ✅ |
+| ④ | Encoding | `07ac222` | 纯 TP（Base64/Hex） | ✅ |
 
-P2  ⑨ Uuid / Semver 提取 / Channel 特化 / 作业队列
-    ⑩ Crypto（HMAC/CSPRNG）
-    ⑪ Net TCP
-```
+### P1 —— 2026-12-21 全部完成 ✅
 
-与 **Threads** 的关系：Threads 是并发底座（P0 已定稿待实现）；上表 ①–④
-不依赖 Threads，可并行推进。Http 计数器场景会同时用到 Threads + Math/Time。
+| # | 库 | 提交 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- |
+| ⑤ | Log | `08e8ce3` | 纯 TP（println 底座） | ✅ |
+| ⑥ | Os args/env/exit | `51e983c` | 零桥 | ✅ |
+| ⑦ | Hash | `526978e` | C 核心（位运算 TP 缺失） | ✅ |
+| ⑧ | Flag | `526978e` | 纯 TP（Go flag） | ✅ |
+
+### P2 —— 待启动
+
+| # | 内容 | 依赖 | 状态 |
+| --- | --- | --- | --- |
+| ⑨ | Uuid / Semver 提取 / Channel 特化 / 作业队列 | — | ⬜ |
+| ⑩ | Crypto（HMAC/CSPRNG） | Hash 已有 | ⬜ |
+| ⑪ | Net TCP | — | ⬜ |
+
+### 并行项
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| **Threads** | 设计定稿 v2 | `doc/modules/Threads.md`，P0 四件套已实现后待开工 |
+| 测试规模 | 158 → 205 | P0+P1 新增 47 用例，全绿 |
+
+与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
+Http 计数器场景会同时用到 Threads + Math/Time。
 
 ## 6. 命名与目录约定（沿用既有）
 
