@@ -284,7 +284,27 @@ final class Cc
         return $max;
     }
 
-    /** 从旗标集分离出可参与 -c 编译的部分（剔除 -l/-L/-Wl 链接专用旗标）。 @return list<string> */
+    /**
+     * 链接期「迟绑定」输入：必须排在目标文件之后（GNU ld 单遍扫描，库在目标
+     * 之前时无未决符号可挂靠——`#flag "x.a"` 排在 main.c 前 g++ 实测
+     * `undefined reference`，clang/lld 碰巧能吃所以本机不易暴露）。
+     * 覆盖 `-l<name>` 与引号路径词形态的静态/共享库归档（规范 18 章 #flag）。
+     */
+    private static function isLateLinkInput(string $flag): bool
+    {
+        if (str_starts_with($flag, '-l')) {
+            return true;
+        }
+        $lower = strtolower($flag);
+        foreach (['.a', '.lib', '.so', '.dylib', '.dll'] as $ext) {
+            if (str_ends_with($lower, $ext)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 从旗标集分离出可参与 -c 编译的部分（剔除 -l/-L/-Wl 链接专用旗标与库归档路径）。 @return list<string> */
     private static function compileOnlyFlags(array $allFlags): array
     {
         $out = [];
@@ -292,7 +312,8 @@ final class Cc
             if (str_ends_with($flag, '.c')
                 || str_starts_with($flag, '-l')
                 || str_starts_with($flag, '-L')
-                || str_starts_with($flag, '-Wl,')) {
+                || str_starts_with($flag, '-Wl,')
+                || self::isLateLinkInput($flag)) {
                 continue;
             }
             $out[] = $flag;
@@ -336,16 +357,17 @@ final class Cc
         $cmd[] = '-I';
         $cmd[] = $runtimeDir;
         // 附加源文件中的 .c 项不作为编译器选项传递（已提升为 extraSources，避免重复编译）
-        // -l* 库参必须移到输入文件之后：GNU ld 按命令行顺序扫描，库排在
+        // -l* 与库归档路径词必须移到输入文件之后：GNU ld 按命令行顺序扫描，库排在
         // 目标文件之前时无未决符号可挂靠——binutils 2.46 (MinGW64) 实测
         // 直接崩溃（exit code 为崩溃码低字节，如 5/37），且无任何诊断输出；
-        // tcc/lld 对顺序不敏感，后置同样有效。
+        // `#flag "x.a"` 引号路径同理（g++ 实测 undefined reference，clang/lld
+        // 碰巧能吃所以换工具链才暴露）；tcc/lld 对顺序不敏感，后置同样有效。
         $libFlags = [];
         foreach (array_merge($cflags, $pref->cflags) as $flag) {
             if (str_ends_with($flag, '.c')) {
                 continue;
             }
-            if (str_starts_with($flag, '-l')) {
+            if (self::isLateLinkInput($flag)) {
                 $libFlags[] = $flag;
                 continue;
             }

@@ -692,11 +692,17 @@ TP);
         return [$out, $code];
     };
     [$out, $code] = $runNative();
+    if ($code !== 0 || !str_contains($out, 'native=510')) {
+        fwrite(STDERR, "T20-DBG run1 exit={$code} out={$out}\n");
+    }
     ok($code === 0 && str_contains($out, 'native=510'), 'C++ payload builds and links via #flag');
     ok(is_file($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a'), 'ar archive produced under .tphp-build');
     $stamp1 = @filemtime($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a');
     [$out, $code] = $runNative();
     $stamp2 = @filemtime($nativeProj . '/vendor/demo/native/.tphp-build/libdemo.a');
+    if ($code !== 0 || $stamp1 !== $stamp2) {
+        fwrite(STDERR, "T20-DBG run2 exit={$code} stamp1={$stamp1} stamp2={$stamp2} out={$out}\n");
+    }
     ok($code === 0 && $stamp1 === $stamp2, 'second build hits cache (archive untouched)');
 }
 
