@@ -1,0 +1,259 @@
+namespace Time;
+
+// Time 时间标准库（stdlib-roadmap §3.2，P0；§7-1 双层定案）。
+//
+//   - nowMs(): i64          便捷层——Unix 毫秒（P0 秒分辨率，见 time_impl.h）
+//   - Time struct           实体层——日历字段 + unixMs() / Time::fromUnixMs()
+//   - Duration struct       持续时长（纯值）
+//   - formatIso / parseIso  ISO-8601 子集（UTC，Z 后缀）
+//
+// 日期换算（闰年、月长、civil ↔ days）是纯 TP 算法（Hinnant civil calendar），
+// 不经 gmtime/timegm——零额外 C、无时区数据依赖。
+// 睡眠不进本库：Sleep\sleep 原语义保留（§7-4），见文档交叉引用。
+//
+// 范围：UTC only（本地时区列 P1）；format 恒带毫秒段（.mmmZ），parse 兼容
+// 有/无毫秒两种形态。
+
+// ---- 常量 ----
+
+/** 一天的毫秒数 */
+DAY_MS:i64 = 86400000;
+
+// ---- 实体 ----
+
+/** 日历时刻（UTC）。月 1-12、日 1-31、时 0-23、分/秒 0-59、毫秒 0-999 */
+struct Time {
+    public int $year;
+    public int $month;
+    public int $day;
+    public int $hour;
+    public int $minute;
+    public int $second;
+    public int $ms;
+
+    /** 自 Unix 纪元（1970-01-01T00:00:00Z）起的毫秒 */
+    public function unixMs(): i64 {
+        $days = daysFromCivil($this->year, $this->month, $this->day);
+        $sec = $this->hour * 3600 + $this->minute * 60 + $this->second;
+        return $days * DAY_MS + (i64)$sec * 1000 + (i64)$this->ms;
+    }
+
+    /** Unix 毫秒 → 日历字段（UTC） */
+    public static function fromUnixMs(i64 $ms): Time {
+        $days = floorDiv($ms, DAY_MS);
+        $msOfDay = $ms - $days * DAY_MS;
+        $secOfDay = floorDiv($msOfDay, 1000);
+        $milli = $msOfDay - $secOfDay * 1000;
+        $d = civilFromDays($days);
+        // 注意：struct 字面量字段值里写 (int) 强转会编译错（解析器限制），
+        // 先落到局部变量再进字面量
+        $hh = (int)floorDiv($secOfDay, 3600);
+        $mi = (int)(floorDiv($secOfDay, 60) % 60);
+        $se = (int)($secOfDay % 60);
+        $msi = (int)$milli;
+        return Time{
+            year: $d[0],
+            month: $d[1],
+            day: $d[2],
+            hour: $hh,
+            minute: $mi,
+            second: $se,
+            ms: $msi
+        };
+    }
+}
+
+/** 持续时长（毫秒值；负值合法，表示反向间隔） */
+struct Duration {
+    public i64 $ms;
+
+    public static function fromMs(i64 $ms): Duration {
+        return Duration{ms: $ms};
+    }
+
+    /** 整秒数 → 毫秒时长；负值保留符号 */
+    public static function fromSeconds(i64 $s): Duration {
+        return Duration{ms: $s * 1000};
+    }
+
+    public function asMs(): i64 {
+        return $this->ms;
+    }
+
+    /** 截断到整秒（向零取整） */
+    public function asSeconds(): i64 {
+        return $this->ms / 1000;
+    }
+
+    public function add(Duration $o): Duration {
+        return Duration{ms: $this->ms + $o->ms};
+    }
+
+    /** $this - $o */
+    public function sub(Duration $o): Duration {
+        return Duration{ms: $this->ms - $o->ms};
+    }
+}
+
+// ---- 便捷层 ----
+
+/**
+ * 当前 UTC 时刻（Unix 毫秒）。
+ * P0 分辨率为秒（time() × 1000）——高精度列 P1（见 time_impl.h 注释）。
+ */
+function nowMs(): i64 {
+    return C_time_now_ms();
+}
+
+/**
+ * ISO-8601（UTC）：`2026-12-21T13:45:30.123Z`（恒带毫秒段，方便互操作）。
+ */
+function formatIso(Time $t): string {
+    return padNum($t->year, 4) + "-" + padNum($t->month, 2) + "-" + padNum($t->day, 2)
+        + "T" + padNum($t->hour, 2) + ":" + padNum($t->minute, 2) + ":" + padNum($t->second, 2)
+        + "." + padNum($t->ms, 3) + "Z";
+}
+
+/**
+ * 解析 ISO-8601（UTC）：
+ *   2026-12-21T13:45:30Z  |  2026-12-21T13:45:30.123Z
+ * 带时区偏移（+08:00 等）P1；非法/超范围 → null。
+ */
+function parseIso(string $s): ?Time {
+    $n = $s->length();
+    // 最短 20 字符：YYYY-MM-DDTHH:MM:SSZ
+    if ($n != 20 && $n != 24) {
+        return null;
+    }
+    if ($s->charAt(4) != "-" || $s->charAt(7) != "-" || $s->charAt(10) != "T"
+        || $s->charAt(13) != ":" || $s->charAt(16) != ":") {
+        return null;
+    }
+    $fracMs = 0;
+    if ($n == 24) {
+        if ($s->charAt(19) != "." || $s->charAt(23) != "Z") {
+            return null;
+        }
+        $fracMs = intOrNeg($s->substr(20, 3));
+        if ($fracMs < 0) {
+            return null;
+        }
+    } else {
+        if ($s->charAt(19) != "Z") {
+            return null;
+        }
+    }
+    $year = intOrNeg($s->substr(0, 4));
+    $month = intOrNeg($s->substr(5, 2));
+    $day = intOrNeg($s->substr(8, 2));
+    $hour = intOrNeg($s->substr(11, 2));
+    $minute = intOrNeg($s->substr(14, 2));
+    $second = intOrNeg($s->substr(17, 2));
+    if ($year < 0 || $month < 0 || $day < 0 || $hour < 0 || $minute < 0 || $second < 0) {
+        return null;
+    }
+    if ($month < 1 || $month > 12 || $day < 1 || $day > daysInMonth($year, $month)) {
+        return null;
+    }
+    if ($hour > 23 || $minute > 59 || $second > 59) {
+        return null;
+    }
+    return Time{
+        year: $year,
+        month: $month,
+        day: $day,
+        hour: $hour,
+        minute: $minute,
+        second: $second,
+        ms: $fracMs
+    };
+}
+
+/** 本月天数（含闰年 2 月） */
+function daysInMonth(int $year, int $month): int {
+    if ($month == 2) {
+        return isLeap($year) ? 29 : 28;
+    }
+    if ($month == 4 || $month == 6 || $month == 9 || $month == 11) {
+        return 30;
+    }
+    return 31;
+}
+
+function isLeap(int $year): bool {
+    return ($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0;
+}
+
+// ---- 内部算法（Hinnant civil calendar；纯整数，含负纪元）----
+
+/**
+ * 向 -∞ 取整除法（C 除法向零截断，日期算法要的是 floor）。
+ * 仅内部使用：算法输入范围远小于 i64 溢出边界。
+ */
+function floorDiv(i64 $a, i64 $b): i64 {
+    $q = $a / $b;
+    if (($a % $b != 0) && (($a < 0) != ($b < 0))) {
+        $q = $q - 1;
+    }
+    return $q;
+}
+
+/** 日期 → 1970-01-01 起的天数（可为负） */
+function daysFromCivil(int $y, int $m, int $d): i64 {
+    $yy = $y - (($m <= 2) ? 1 : 0);
+    $era = floorDiv((i64)$yy - (($yy >= 0) ? 0 : 399), 400);
+    $yoe = (i64)$yy - $era * 400;
+    $mp = $m + (($m > 2) ? -3 : 9);
+    $doy = (153 * $mp + 2) / 5 + $d - 1;
+    $doe = $yoe * 365 + $yoe / 4 - $yoe / 100 + $doy;
+    return $era * 146097 + $doe - 719468;
+}
+
+/**
+ * 1970-01-01 起的天数 → 日期，返回 [year, month, day]（int 三元）。
+ * 返回数组长度 3（i64 会经 cast 回 int；日历范围远在 int 内）。
+ */
+function civilFromDays(i64 $z): int[] {
+    $zz = $z + 719468;
+    $era = floorDiv(($zz >= 0) ? $zz : $zz - 146096, 146097);
+    $doe = $zz - $era * 146097;
+    $yoe = ($doe - floorDiv($doe, 1460) + floorDiv($doe, 36524) - floorDiv($doe, 146096)) / 365;
+    $y = $yoe + $era * 400;
+    $doy = $doe - (365 * $yoe + $yoe / 4 - $yoe / 100);
+    $mp = (5 * $doy + 2) / 153;
+    $d = $doy - (153 * $mp + 2) / 5 + 1;
+    $m = $mp + (($mp < 10) ? 3 : -9);
+    $y2 = $y + (($m <= 2) ? 1 : 0);
+    $out: int[] = [];
+    $out->push((int)$y2);
+    $out->push((int)$m);
+    $out->push((int)$d);
+    return $out;
+}
+
+/** 数字定宽补零（$n 为负时补符号后按 |n| 补） */
+function padNum(int $n, int $width): string {
+    $neg = $n < 0;
+    $v = $neg ? -$n : $n;
+    $s = strval($v);
+    for ($s->length() < $width) {
+        $s = "0" + $s;
+    }
+    return $neg ? "-" + $s : $s;
+}
+
+/** ASCII 数字串 → 非负 int；失败返回 -1（内部：解析器把 -1 当无效） */
+function intOrNeg(string $s): int {
+    if ($s->length() == 0) {
+        return -1;
+    }
+    $v = 0;
+    for (0..$s->length() - 1 as $i) {
+        $b = $s->byteAt($i);
+        if ($b < 48 || $b > 57) {
+            return -1;
+        }
+        $v = $v * 10 + (int)($b - 48);
+    }
+    return $v;
+}

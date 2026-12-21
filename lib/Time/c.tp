@@ -1,0 +1,7 @@
+namespace Time;
+
+// Time 时间库的 C 互操作声明面（stdlib-roadmap §3.2）。
+// 仅 nowMs 需要 C（time_t ABI + 秒→毫秒）；日期换算/格式化全在 TP。
+#include "Time/time_impl.h"
+
+extern fn C_time_now_ms(): i64;

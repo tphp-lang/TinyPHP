@@ -1,0 +1,73 @@
+// Time 时间库（stdlib-roadmap §3.2 P0）：nowMs / Time / Duration / ISO-8601
+// expect:
+// now-ms
+// epoch-ok
+// roundtrip-ok
+// fields-ok
+// leap-ok
+// dur-ok
+// parse-ok
+// parse-bad
+
+use function Time\nowMs;
+use function Time\formatIso;
+use function Time\parseIso;
+use function Time\daysInMonth;
+use function Time\isLeap;
+use Time\Time;
+use Time\Duration;
+
+function main(): void
+{
+    $now = nowMs();
+    if ($now > 1600000000000) {
+        println("now-ms");
+    }
+
+    // 纪元：1970-01-01T00:00:00.000Z
+    $e = Time::fromUnixMs(0);
+    if ($e->year == 1970 && $e->month == 1 && $e->day == 1
+        && $e->hour == 0 && $e->minute == 0 && $e->second == 0 && $e->ms == 0) {
+        println("epoch-ok");
+    }
+
+    // 已知时刻往返：2026-12-21T00:00:00Z = 1797811200000（PHP gmmktime 校准）
+    $t = Time::fromUnixMs(1797811200000);
+    if ($t->year == 2026 && $t->month == 12 && $t->day == 21 && $t->hour == 0) {
+        println("roundtrip-ok");
+    }
+
+    // 手工构造 → unixMs
+    $m = Time{year: 2000, month: 3, day: 1, hour: 12, minute: 34, second: 56, ms: 789};
+    if ($m->unixMs() == 951914096789) {
+        println("fields-ok");
+    }
+
+    if (isLeap(2000) && !isLeap(1900) && isLeap(2024)
+        && daysInMonth(2024, 2) == 29 && daysInMonth(2023, 2) == 28
+        && daysInMonth(2026, 12) == 31 && daysInMonth(2026, 4) == 30) {
+        println("leap-ok");
+    }
+
+    $d = Duration::fromMs(1500);
+    $d2 = Duration::fromSeconds(2);
+    $sum = $d->add($d2);
+    if ($d->asMs() == 1500 && $d->asSeconds() == 1 && $sum->asMs() == 3500) {
+        println("dur-ok");
+    }
+
+    $p = parseIso("2026-12-21T13:45:30.123Z");
+    $iso = "";
+    if ($p != null) {
+        $iso = formatIso($p);
+    }
+    if ($p != null && $p->year == 2026 && $p->hour == 13 && $p->minute == 45
+        && $p->second == 30 && $p->ms == 123 && $iso == "2026-12-21T13:45:30.123Z") {
+        println("parse-ok");
+    }
+
+    if (parseIso("2026-13-01T00:00:00Z") == null && parseIso("nope") == null
+        && parseIso("2026-12-21T13:45:30") == null) {
+        println("parse-bad");
+    }
+}
