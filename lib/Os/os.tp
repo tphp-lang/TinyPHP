@@ -40,6 +40,47 @@ function logOs(string $msg): void {
     println("os.log: " + $msg);
 }
 
+// ---- 进程参数 / 环境变量 / 退出 ----
+
+/**
+ * 进程完整参数表（含 argv[0] 程序名，与 Go os.Args 同款）。
+ * 由生成 main(int,char**) 开头暂存（prelude.h tphp_set_args）；
+ * freestanding / --no-main 无此通道 → 返回空数组。
+ */
+function args(): string[] {
+    $n = C_tphp_args_count();
+    $out: string[] = [];
+    if ($n <= 0) {
+        return $out;
+    }
+    for (0..$n - 1 as $i) {
+        $p = C_tphp_args_get($i);
+        if ($p != null) {
+            $out->push(strFromC($p));
+        }
+    }
+    return $out;
+}
+
+/**
+ * 读环境变量；未设置 → null（预期内，判空即可）。
+ */
+function getenv(string $name): ?string {
+    $p = C_getenv(cStr($name));
+    if ($p == null) {
+        return null;
+    }
+    return strFromC($p);
+}
+
+/**
+ * 立即结束进程（C exit：跑 atexit 清理链后退出）。
+ * $code 为进程退出码（0 = 成功）。
+ */
+function exit(int $code): void {
+    C_exit($code);
+}
+
 // ---- 文件读取 ----
 
 // 文件大小上限：i32 边界 - 1（fread 长度参数与数组长度均为 int；

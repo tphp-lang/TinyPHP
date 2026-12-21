@@ -21,6 +21,31 @@
 void *__dso_handle = 0;
 #endif
 
+/* 进程参数暂存（Os\args；生成的 main(int,char**) 开头调用 tphp_set_args）。
+ * argv 指针由 CRT 持有、进程期有效——本处只存不拷，Os\args 读出时 strFromC。
+ * freestanding / --no-main 不经此处：args() 拿到空数组。 */
+static int tphp_argc_ = 0;
+static char **tphp_argv_ = 0;
+
+static void tphp_set_args(int argc, char **argv)
+{
+    tphp_argc_ = argc;
+    tphp_argv_ = argv;
+}
+
+static int tphp_args_count(void)
+{
+    return tphp_argc_;
+}
+
+static char *tphp_args_get(int i)
+{
+    if (i < 0 || i >= tphp_argc_ || tphp_argv_ == 0) {
+        return 0;
+    }
+    return tphp_argv_[i];
+}
+
 /* 分配器注入（M1，doc/ops/embedded.md §2.1）：宿主/编译器可 -D 覆盖。
  * 默认 = 现行为；TPHP_ALLOC 保持 calloc 的零初始化契约——runtime 依赖
  * "分配即零值"（对象头、数组、SSO 判定 data=NULL），自定义池必须清零。

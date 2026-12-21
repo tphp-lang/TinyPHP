@@ -1352,8 +1352,14 @@ trait GenDeclTrait
             $this->w('}');
             return;
         }
-        $this->w('int main(void)');
+        // 宿主 main 收 argc/argv 存起来（Os\args）；freestanding 宿主可能只要
+        // int main(void)，不接参数——两条路径签名分开
+        $hostedMain = $this->targetOs !== 'freestanding';
+        $this->w($hostedMain ? 'int main(int argc, char **argv)' : 'int main(void)');
         $this->w('{');
+        if ($hostedMain) {
+            $this->w('    tphp_set_args(argc, argv);');
+        }
         if ($this->staticPropInits !== []) {
             $this->w('    tphp_static_props_init();');
         }

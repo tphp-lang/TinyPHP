@@ -1,6 +1,7 @@
 namespace Os;
 
 #include <stdio.h>      // fopen/fclose/fread/fwrite/fgets/fputs/fseek/ftell/ferror/rename/remove/popen/pclose
+#include <stdlib.h>     // getenv/exit
 #include <sys/stat.h>   // chmod（两平台同路径同名）
 
 #if windows {
@@ -41,6 +42,13 @@ extern fn C_chdir(voidptr $path): int;
 // popen/pclose 两平台同名（stdio.h）——shell 便捷层 execute 的底座
 extern fn C_popen(voidptr $cmd, voidptr $mode): ?C_FILE;
 extern fn C_pclose(?C_FILE $f): int;
+
+// ---- 进程参数 / 环境 / 退出（stdlib.h：getenv/exit 两平台同名） ----
+// args 由 prelude.h 的 tphp_set_args 在生成 main 开头暂存（argv CRT 持有）
+extern fn C_tphp_args_count(): int;
+extern fn C_tphp_args_get(int $i): ?voidptr;
+extern fn C_getenv(voidptr $name): ?voidptr;
+extern fn C_exit(int $code): void;
 
 // ---- os_impl.h 原语（原型由上方 #include 提供） ----
 // 目录遍历句柄：不透明指针，只活局部变量（18 章 §6 指针不入属性）

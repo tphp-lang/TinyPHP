@@ -1,0 +1,28 @@
+// Os args / getenv / exit（stdlib-roadmap §3.7 P1）
+// expect:
+// args-ok
+// env-ok
+// exit-ok
+
+use function Os\args;
+use function Os\getenv;
+
+function main(): void
+{
+    // argv[0] = 产物路径；测试运行器不带额外参数
+    $a = args();
+    if ($a->length() >= 1 && $a[0]->length() > 0) {
+        println("args-ok");
+    }
+
+    // PATH 双平台都有；未设变量 → null
+    $p = getenv("PATH");
+    $none = getenv("TPHP_NO_SUCH_ENV_VAR_XYZ");
+    if ($p != null && $none == null) {
+        println("env-ok");
+    }
+
+    println("exit-ok");
+    // 不调用 exit()：它走 C exit() 绕过 tphp_main 返回路径，局部 RC 不回收
+    // （进程亡了 OS 会收，但 --mem-stats 会计泄漏）——exit 语义见文档
+}

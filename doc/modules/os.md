@@ -37,6 +37,36 @@
 - 函数: `Os\logOs(string $msg): void`
 - 说明: 以固定前缀 `os.log: ` 打印一行日志
 
+## args
+
+- 函数: `Os\args(): string[]`
+- 说明:
+  - 进程完整参数表，**含 `argv[0]` 程序名**（与 Go `os.Args` 同款）
+  - 由生成的 `main(int argc, char **argv)` 开头暂存（`prelude.h` 的 `tphp_set_args`）；
+    argv 指针由 CRT 持有、进程期有效，读出时拷成 `string`
+  - `freestanding` / `--no-main` 无此通道 → **空数组**
+
+```php
+use function Os\args;
+
+$a = args();                 // ["./app", "--port", "8080"]
+$port = $a->length() > 2 ? $a[2] : "8080";
+```
+
+## getenv
+
+- 函数: `Os\getenv(string $name): ?string`
+- 说明: 读环境变量；**未设置 → `null`**（预期内，判空即可）。实现为 libc `getenv`（两平台同名）
+
+## exit
+
+- 函数: `Os\exit(int $code): void`
+- 说明:
+  - 立即结束进程（C `exit`）：跑 `atexit` 清理链（闭包环境/常量数组/静态属性）后以 `$code` 退出
+  - **绕过 `tphp_main` 返回路径**——未回收的局部 RC 不再走作用域释放
+    （进程由 OS 收尸，但 `--mem-stats` 会计泄漏）。要干净收尾就正常 `return`，
+    `exit()` 留给「立刻停」场景
+
 ## readFile
 
 - 函数: `Os\readFile(string $path): !string`
