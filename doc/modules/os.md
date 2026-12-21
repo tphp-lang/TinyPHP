@@ -372,8 +372,6 @@ function main(): void {
 
 ## Process（进程执行，两层结构）
 
-参考 V `vlib/os` 的分层：便捷 shell 层 + 实体生命周期层。
-
 ### `execute(cmd): !ProcessResult`——shell 便捷层
 
 `use function Os\execute;` 整串交平台 shell（Windows cmd / POSIX sh，支持

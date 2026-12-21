@@ -1,0 +1,105 @@
+// Math 数学库（stdlib-roadmap §3.1 P0）：libm 直连浮点 + 纯 TP 整数助手
+// expect:
+// sqrt-ok
+// pow-ok
+// round-ok floor-ok ceil-ok
+// abs-ok
+// trig-ok hypot-ok
+// exp-log-ok
+// minmax-ok
+// const-ok
+// absint-ok
+// absint-min-caught
+// minmaxint-ok
+// gcd-ok
+// clamp-ok
+// clamp-caught
+
+use function Math\sqrt;
+use function Math\pow;
+use function Math\floor;
+use function Math\ceil;
+use function Math\round;
+use function Math\abs;
+use function Math\sin;
+use function Math\cos;
+use function Math\hypot;
+use function Math\exp;
+use function Math\log;
+use function Math\min;
+use function Math\max;
+use function Math\absInt;
+use function Math\minInt;
+use function Math\maxInt;
+use function Math\gcd;
+use function Math\clampInt;
+use const Math\PI;
+use const Math\E;
+
+function main(): void
+{
+    // 浮点：比较容差（printf %g 打印有舍入，不作输出断言）
+    if (abs(sqrt(2.0) * sqrt(2.0) - 2.0) < 1e-9) {
+        println("sqrt-ok");
+    }
+    if (abs(pow(2.0, 10.0) - 1024.0) < 1e-9) {
+        println("pow-ok");
+    }
+
+    $r = round(2.5);   // C round：半程远离零 → 3
+    $f = floor(2.7);
+    $c = ceil(2.1);
+    if ($r == 3.0 && $f == 2.0 && $c == 3.0) {
+        println("round-ok floor-ok ceil-ok");
+    }
+
+    if (abs(-3.5) == 3.5 && abs(3.5) == 3.5) {
+        println("abs-ok");
+    }
+
+    $s = sin(0.0);
+    $cs = cos(0.0);
+    if ($s == 0.0 && $cs == 1.0 && abs(hypot(3.0, 4.0) - 5.0) < 1e-9) {
+        println("trig-ok hypot-ok");
+    }
+
+    if (abs(log(E) - 1.0) < 1e-9 && abs(exp(1.0) - E) < 1e-9) {
+        println("exp-log-ok");
+    }
+
+    if (min(2.0, 3.0) == 2.0 && max(2.0, 3.0) == 3.0) {
+        println("minmax-ok");
+    }
+
+    if (abs(PI - 3.141592653589793) < 1e-12 && abs(E - 2.718281828459045) < 1e-12) {
+        println("const-ok");
+    }
+
+    // 整数助手（?T 边界）
+    $a = absInt(-42);
+    if ($a != null && $a == 42) {
+        println("absint-ok");
+    }
+    $bad = absInt(-9223372036854775807 - 1);
+    if ($bad == null) {
+        println("absint-min-caught");
+    }
+
+    if (minInt(3, 7) == 3 && maxInt(3, 7) == 7) {
+        println("minmaxint-ok");
+    }
+
+    $g = gcd(-12, 18);
+    if ($g != null && $g == 6) {
+        println("gcd-ok");
+    }
+
+    $cl = clampInt(15, 1, 10);
+    if ($cl != null && $cl == 10) {
+        println("clamp-ok");
+    }
+    $cb = clampInt(5, 10, 1);
+    if ($cb == null) {
+        println("clamp-caught");
+    }
+}

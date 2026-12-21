@@ -1,6 +1,6 @@
-namespace math;
+namespace mymath;
 
-// math\PI 与 geo\PI 同名：全局命名空间各留一份，use const 按命名空间区分
+// mymath\PI 与 geo\PI 同名：全局命名空间各留一份，use const 按命名空间区分
 const PI = 3.1415926;
 
 function add(int $a, int $b): int

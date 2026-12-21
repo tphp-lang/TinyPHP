@@ -1,0 +1,301 @@
+# 标准库版图：缺口分析与路线
+
+> 状态：路线定稿（2026-12-21，§7 口径已拍板）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
+> Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，给出「还缺哪些基础库」。
+> 原则沿用 Threads v2：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
+
+## 1. 现状盘点
+
+| 已有 | 覆盖 | 同类语言对应 |
+| --- | --- | --- |
+| **runtime 内建** | `println/print/printf`、转换 `strval/intval/...`、`cStr/strFromC/cAlloc/cFree`；字符串方法约 20 个；数组方法约 30 个 | Go 内建 + `strings`/`slices` 子集 |
+| **Os** | 文件读写/目录/路径纯字符串/Process 两层 | `os` + `path` + `os/exec` |
+| **Sleep** | `sleep(ms)` | `time.Sleep` 的最小形态 |
+| **Json** | encode/decode | `encoding/json` |
+| **Http** | Web 服务 + Client | `net/http` |
+| **Db** | Sqlite / Mysql | `database/sql` 雏形 |
+| **Threads** | 设计定稿 v2（未实现） | `sync` + `thread` |
+| **Mylib** | 示例包 | — |
+
+**字符串 / 数组内建已经够厚**（`split/trim/replace/sort/map/filter/reduce/...`），
+不需要再做 `Strings`/`Slices` 库——缺口在**数值、时间、编码、日志、随机、哈希、
+进程环境**这几块。
+
+## 2. 对照各家（模块学什么）
+
+| 能力域 | Go | Rust | Zig | V (`vlib`) | TP 现状 |
+| --- | --- | --- | --- | --- | --- |
+| 数学 | `math` | `f64` 方法 + `std::f64` | `std.math` | `math`（很全） | ❌ 无（仅内部 `int_pow`） |
+| 时间 | `time` | `std::time` | `std.time` | `time`（Time/Duration/格式化） | ⚠️ 只有 `Sleep` |
+| 随机 | `math/rand` | `rand` | `std.rand` | `rand`（wyrand 等） | ❌ |
+| 编码 | `encoding/*` | `std::...` 分散 | `std.base64/hex` | `encoding/base64,hex,xml,...` | ⚠️ 仅 Json |
+| 日志 | `log` | `log` crate（生态） | `std.log` | `log` | ❌（仅 `logOs`） |
+| 哈希 | `hash`, `crypto/sha256` | `std::hash`, `sha2` crate | `std.hash` | `hash/crc32` 等 | ❌ |
+| 加密 | `crypto/*` | crates | `std.crypto` | `crypto` | ❌ |
+| 命令行 | `flag` | clap（生态） | — | `flag`（多风格） | ❌ |
+| 环境/参数 | `os.Getenv/Args` | `std::env` | `std.process` | `os.getenv/args` | ❌ Os 未暴露 |
+| 同步 | `sync` | `std::sync/thread` | `std.Thread` | `sync`（很全） | ✅ Threads 设计稿 |
+| 正则 | `regexp` | `regex` crate | — | `regex` | ❌ |
+| 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ |
+| 网络 | `net` | `std::net` | `std.net` | `net` | ⚠️ 仅 Http |
+| 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ⚠️ 有 `tests/`，无用户态断言库 |
+| 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆无 |
+
+**学什么、不学什么**：
+
+- Go：模块小而正交、命名克制；**不学** `interface{}`/反射。
+- Rust：`Duration`/`Instant` 语义、错误显式；**不学** trait 生态依赖。
+- Zig：显式、零隐藏分配、`std.math` 覆盖面；**不学** comptime 依赖过重的形态。
+- V：`vlib` 实用主义（flag 多风格、log、encoding 全家）；**不学** `@[has_globals]` 式全局可变。
+
+## 3. 缺口清单（按优先级）
+
+### P0 —— 不够这些，写不了真程序
+
+#### 3.1 `Math`（建议命名空间 `Math`）
+
+**缺口**：`sqrt/pow/floor/ceil/round/abs/sin/cos/atan2/hypot/exp/log`
+与整数 `abs/min/max/gcd`。目前只有运算符，没有函数级数学。
+
+**C 依赖**：**零桥接**——libm 符号（`sqrt`/`pow`/`floor`/`fabs`/…）两平台
+**同名同签名**，可走 Sleep/Os 的 extern 直连模式；`#flag linux -lm`（已有先例）。
+
+```php
+use function Math\sqrt;
+use function Math\floor;
+use function Math\abs;
+
+$x = sqrt(2.0) + floor($y);
+```
+
+**命名空间定案（§7-2）**：一律 `Math\` 前缀，**不做**全局内建（改内建须先动
+规范 04 章；真实热点再议）。
+
+| 内容 | 形态 |
+| --- | --- |
+| 浮点 | `sqrt pow floor ceil round abs sin cos tan atan2 hypot exp log` |
+| 整数 | `abs min max gcd clamp`（纯 TP 或内联） |
+| 常量 | `PI E`（规范 07 章常量即可） |
+| 非目标 | 复数/大整数/符号计算（V 的 `math/big` 不进 P0） |
+
+**优先级依据**：任何涉及数值的服务/工具都卡；实现成本几乎为零。
+
+#### 3.2 `Time`
+
+**缺口**：时间戳、持续时长、格式化/解析。Http 日志、Db 时间戳、限流、
+缓存过期全要时间。
+
+**C 依赖**：`time()` / `clock()` 是 **C 标准、两平台同名**——可 extern 直连；
+高精度 `clock_gettime` ↔ `QueryPerformanceCounter` 不同名（P1 再说，
+P0 用秒/毫秒粒度即可）。日期运算（闰年、月长）是**纯 TP 算法**。
+
+```php
+use function Time\nowMs;
+use Time\Time;
+use Time\Duration;
+
+$t = nowMs();                          // Unix 毫秒 i64（便捷层，§7-1）
+$d = Duration::fromMs(1500);
+$tm = Time::fromUnixMs($t);            // 日历字段（实体层）
+println(Time\formatIso($tm));          // 2026-12-21T13:00:00Z
+$tm2 = Time\parseIso("...") or { error(ERR); };
+```
+
+| 内容 | 形态 |
+| --- | --- |
+| `nowMs(): i64` | Unix 毫秒——便捷层（**定案 §7-1**） |
+| `Time` | struct：year/month/day/hour/min/sec/ms + `unixMs()` / `fromUnixMs` |
+| `Duration` | 纯值：`fromMs/seconds/asMs`、加减比较 |
+| 格式 | ISO-8601 子集（`formatIso`/`parseIso`）；自定义格式 P1 |
+| 睡眠 | **不动** `Sleep\sleep`（**定案 §7-4**），Time 文档交叉引用，不设别名 |
+
+**优先级依据**：与 Threads 并列的「基础时间轴」；Http/Db 反过来会用到。
+
+#### 3.3 `Rand`
+
+**缺口**：随机数。测试夹具、ID、采样、重试抖动都要。
+
+**C 依赖**：**零**——wyrand/xoshiro 在纯 TP 可实现（V 的 `rand/wyrand` 同款）；
+种子用 `Time\now()` 混合即可。密码学随机放 P2（`crypto/rand`）。
+
+```php
+use function Rand\int;       // int(lo, hi) → i64，[lo, hi)（定案 §7-3）
+use function Rand\float;     // [0, 1)
+use function Rand\bytes;     // u8[]
+
+$port = Rand\int(10000, 20000);   // 10000..19999
+```
+
+| 内容 | 形态 |
+| --- | --- |
+| `int(lo, hi)` | 均匀整数，**半开 `[lo, hi)`**；`lo >= hi` → error |
+| `float()` | `[0.0, 1.0)` |
+| `bool()` | 便利 |
+| `bytes(n)` | 伪随机字节 |
+| `shuffle` / `choice` | 数组方法或自由函数 |
+| seed | `seed(u64)`；默认 `Time\nowMs()` 自动播种 |
+| 非目标 | 密码学 CSPRNG、分布全家桶（正态等 P2） |
+
+**优先级依据**：实现小（~100 行 TP）、无 C、用得多。
+
+#### 3.4 `Encoding`（Base64 / Hex）
+
+**缺口**：`Json` 之外最常用的编解码。Token、指纹、调试输出。
+
+**C 依赖**：**零**——Base64/Hex 是纯 TP 循环（V `encoding/base64` 同款）。
+
+```php
+use function Encoding\base64Encode;
+use function Encoding\base64Decode;   // !u8[]
+use function Encoding\hexEncode;
+use function Encoding\hexDecode;
+```
+
+| 内容 | P0 | P1 |
+| --- | --- | --- |
+| Base64 | 标准 + URL-safe | 流式 |
+| Hex | encode/decode | |
+| UTF-8 校验 | （字符串已有 `charLength`） | 完整校验 |
+| CSV / XML / INI | — | P2 |
+
+### P1 —— 服务/CLI 常见，补上体验完整
+
+#### 3.5 `Log`
+
+分级日志：`debug/info/warn/error`，可配阈值、可切 stderr/stdout。
+纯 TP（`println` 底座），~80 行。对齐 Go `log` / Zig `std.log` 的克制形态。
+
+```php
+Log\info("started on port " + strval($port));
+Log\error("db failed: " + ERR);
+```
+
+**顺带**：Http 访问日志可选用 `Log`（可选依赖，不硬绑）。
+
+#### 3.6 `Hash`
+
+| 算法 | 依赖 | 用途 |
+| --- | --- | --- |
+| CRC32 | 纯 TP（查表） | 校验和 |
+| SHA-256 | 纯 TP（~150 行）或 C（性能） | 完整性、内容寻址 |
+| MD5 | 纯 TP | 兼容旧协议（标「非密码学」） |
+
+对齐 V `hash/crc32`、Go `hash/crc32` + `crypto/sha256`。
+
+#### 3.7 `Os` 补齐：`args` / `env` / `exit`
+
+Os 是现成库，补缺口即可（**不要**另开 `Cli` 独占环境）：
+
+| 函数 | C 依赖 | 说明 |
+| --- | --- | --- |
+| `Os\args(): string[]` | `argc/argv`——主线程已有；或 `GetCommandLine`↔`/proc` | 缺口 |
+| `Os\getenv(string): ?string` | `getenv` **两平台同名** | 零桥 |
+| `Os\setenv` / `unsetenv` | `putenv`/`SetEnvironmentVariable` 不同名（薄桥） | 可后置 |
+| `Os\exit(int)` | `exit` 同名 | 平凡 |
+
+#### 3.8 `Flag`（命令行解析）
+
+Go `flag` 的克制形态（非 V 的全风格全家桶）：
+
+```php
+use Flag\Parser;
+
+$p = new Parser("myapp");
+$port = $p->int("port", 8080, "listen port");
+$name = $p->string("name", "tphp", "app name");
+$p->parse(Os\args()) or { error(ERR); };
+```
+
+纯 TP。依赖 `Os\args()`（3.7）。
+
+### P2 —— 有真实需求再做
+
+| 库 | 说明 | 备注 |
+| --- | --- | --- |
+| **Crypto** | HMAC、常数时间比较、CSPRNG | Hash 延伸；文档强调「先 Hash」 |
+| **Net（TCP/UDP）** | 自定义协议 | Http 已覆盖 90%；socket 桥接工作量大 |
+| **Io** | `BufReader/Writer`、`copy` | Os 已有块读写，缓冲可后置 |
+| **StrChannel/IntChannel** | 线程通信 | Threads P2，见 Threads §8 |
+| **Uuid** | v4/v5 | 纯 TP，~80 行 |
+| **Semver** | 版本号 | `tphp pkg` 已有内部 SemVer，可提取 |
+| **Compress** | gzip/deflate | C 依赖重（miniz 等），再议 |
+| **Yaml / Toml** | 配置 | 与 Json 定位重叠，看需求 |
+| **Regex** | 正则 | 纯 TP 子集 bug 面大；C 绑 pcre2 又重。**不急** |
+| **容器** | 堆/双端队列/有序 map | 数组+排序够用一阵 |
+| **Testing** | 用户态 `assertEq` 等 | 现有 `tests/` 体系先跑；库化看反馈 |
+
+### P3 / 明确不做
+
+| 项 | 原因 |
+| --- | --- |
+| ORM | Db 已有 prepared statement；ORM 是应用层 |
+| 模板引擎 | 应用层 |
+| GUI / 图像 | 不属基础库 |
+| 协程 / async | 另一调度体系 |
+| 反射 / 动态类型 | 违反 AOT 约束 |
+| `sync.Map` 类型擦除容器 | 同上 |
+
+## 4. C 依赖总表（对齐「少用 C」原则）
+
+| 库 | C | 理由 |
+| --- | --- | --- |
+| **Math** | ❌ 0 | libm 同名 extern + `#flag -lm` |
+| **Time** | ⚠️ ~30 行 | `time()` 同名；日期算法纯 TP |
+| **Rand** | ❌ 0 | 纯 TP PRNG |
+| **Encoding** | ❌ 0 | 纯 TP |
+| **Log** | ❌ 0 | 纯 TP |
+| **Hash** | ⚠️ 可选 | CRC32/SHA256 纯 TP；要极致性能再 C |
+| **Os args/env** | ⚠️ 个别 | `getenv` 同名；`args` 视平台 |
+| **Flag** | ❌ 0 | 纯 TP |
+| **Threads** | ✅ 已定 | 平台不同名（见 Threads.md §4） |
+
+**结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
+比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。
+
+## 5. 推荐落地顺序
+
+```
+P0  ① Math     （零桥，立即解锁数值）
+    ② Time     （sleep 兼容；Http/Db 用得上）
+    ③ Rand     （纯 TP，测试与 ID）
+    ④ Encoding （Base64/Hex，纯 TP）
+
+P1  ⑤ Log      （纯 TP）
+    ⑥ Os args/env/exit
+    ⑦ Hash     （CRC32 + SHA-256）
+    ⑧ Flag
+
+P2  ⑨ Uuid / Semver 提取 / Channel 特化 / 作业队列
+    ⑩ Crypto（HMAC/CSPRNG）
+    ⑪ Net TCP
+```
+
+与 **Threads** 的关系：Threads 是并发底座（P0 已定稿待实现）；上表 ①–④
+不依赖 Threads，可并行推进。Http 计数器场景会同时用到 Threads + Math/Time。
+
+## 6. 命名与目录约定（沿用既有）
+
+```
+lib/<Name>/          # 命名空间 = 目录名
+  c.tp               # 仅 #include / extern / #flag / #if（若需要）
+  *.tp               # 自由函数或实体类，一文件一类
+```
+
+- 自由函数：`Math\sqrt`、`Time\now`、`Rand\int`（`use function Math\sqrt;`）
+- 实体：`Time\Duration`、`Flag\Parser`（`use Time\Duration;`）
+- 根级免 `use` 只留给「全语言都用」的极小集（如 `Sleep`）；**不**再扩大
+- 文档一律 `doc/modules/<Name>.md`，先设计后实现（Threads 同款流程）
+
+## 7. 口径定案（2026-12-21 已拍板）
+
+1. **时间双层**（对齐 Os 便捷/实体）：
+   - `Time\nowMs(): i64` —— Unix 毫秒，最常用形态；
+   - `Time\Time` struct —— 日历字段 + `unixMs()`，配 `Time\fromUnixMs` / 格式化。
+2. **Math 进命名空间**：`Math\sqrt` / `Math\floor` / …（`use function Math\sqrt;`）。
+   **不做**全局内建——内建名单须先改规范 04 章，等真实热点再议。
+3. **`Rand\int(lo, hi)` 为半开区间 `[lo, hi)`**：与 Go/V 一致；`lo == hi` → error，
+   `lo > hi` → error（边界显式报错不静默）。
+4. **`Sleep` 保留不破坏**：`Sleep\sleep` 原语义不动；`Time` 文档交叉引用它，
+   不另造 `Time\sleep` 别名（避免双入口）。
+
+实现期自查（不挡设计）：SHA-256 先纯 TP，性能不够再落 C。

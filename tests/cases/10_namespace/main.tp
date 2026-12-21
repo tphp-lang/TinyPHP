@@ -6,21 +6,21 @@
 // GEO=2.72
 // 8
 // 6
-// hi from math
+// hi from mymath
 // 1
 // Green
 // 1.5 2.5
 // [log] ok
 
-use math\Calculator;
-use math\{Color, Point};
-use function math\add;
-use function math\{hello};
-use function math\{addAll as total};
-use const math\PI;
+use mymath\Calculator;
+use mymath\{Color, Point};
+use function mymath\add;
+use function mymath\{hello};
+use function mymath\{addAll as total};
+use const mymath\PI;
 use const geo\PI as GEO_PI;
 
-// 全局命名空间函数：math 内的 hello() 经查找顺序 3（全局命名空间）调用到它
+// 全局命名空间函数：mymath 内的 hello() 经查找顺序 3（全局命名空间）调用到它
 function greet(): string
 {
     return "hi";
@@ -28,11 +28,11 @@ function greet(): string
 
 function main(): void
 {
-    // use 单个导入（规范 10：use math\Calculator;）
+    // use 单个导入（规范 10：use mymath\Calculator;）
     $calc = new Calculator();
     println($calc->inc(2)); // 3
 
-    // use const：同名字常量经别名区分（math\PI 与 geo\PI）
+    // use const：同名字常量经别名区分（mymath\PI 与 geo\PI）
     printf("PI=%.2f\n", PI);
     printf("GEO=%.2f\n", GEO_PI);
 
@@ -41,7 +41,7 @@ function main(): void
     println(total(1, 2, 3)); // 6
 
     // use function 导入 + 内部调用全局 greet()（查找顺序 3）
-    println(hello()); // hi from math
+    println(hello()); // hi from mymath
 
     // use 分组导入：枚举与 struct
     println(Color::Red->value); // 1
@@ -50,6 +50,6 @@ function main(): void
     println("{$p->x} {$p->y}"); // 1.5 2.5
 
     // 全名直接使用（规范 10：不导入时可以用完整路径）
-    $logger = new math\Logger();
+    $logger = new mymath\Logger();
     $logger->log("ok"); // [log] ok
 }

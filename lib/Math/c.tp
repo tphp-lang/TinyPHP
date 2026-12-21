@@ -1,0 +1,27 @@
+namespace Math;
+
+// Math 数学库的 C 互操作声明面（stdlib-roadmap §3.1）。
+//
+// libm 符号两平台**同名同签名**（sqrt/pow/floor/...），无平台分叉、零桥接——
+// 只需规范 18 章 extern 直连 + <math.h> 提供原型。链接 libm 由 Cc 已有逻辑
+// 覆盖（非 windows 目标自动 -lm；windows 走系统 CRT）。
+//
+// 面向宿主环境：freestanding 无 libm，本库不可用（与 Os 同口径）。
+#include <math.h>
+
+// ---- 浮点（libm 原生）----
+extern fn C_sqrt(f64 $x): f64;
+extern fn C_pow(f64 $x, f64 $y): f64;
+extern fn C_floor(f64 $x): f64;
+extern fn C_ceil(f64 $x): f64;
+extern fn C_round(f64 $x): f64;
+extern fn C_fabs(f64 $x): f64;
+extern fn C_sin(f64 $x): f64;
+extern fn C_cos(f64 $x): f64;
+extern fn C_tan(f64 $x): f64;
+extern fn C_atan2(f64 $y, f64 $x): f64;
+extern fn C_hypot(f64 $x, f64 $y): f64;
+extern fn C_exp(f64 $x): f64;
+extern fn C_log(f64 $x): f64;
+extern fn C_fmin(f64 $a, f64 $b): f64;
+extern fn C_fmax(f64 $a, f64 $b): f64;

@@ -1,6 +1,6 @@
 // expect-error: undefined class
-// 规范 10 章常见错误：use math\Calculator; 但 math\Calculator 不存在
-use math\Calculator;
+// 规范 10 章常见错误：use mymath\Calculator; 但 mymath\Calculator 不存在
+use mymath\Calculator;
 
 function main(): void
 {
