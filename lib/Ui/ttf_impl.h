@@ -107,6 +107,7 @@ static int ttf_render_char(TtfFont *font, int codepoint,
     w = x1 - x0;
     h = y1 - y0;
     if (w <= 0 || h <= 0 || w > bufW || h > bufH) return 0;
+    if (w * h > bufW * bufH) return 0;
 
     stbtt_MakeGlyphBitmap(&font->info, outBuf, w, h, bufW,
         font->scale, font->scale, stbtt_FindGlyphIndex(&font->info, codepoint));

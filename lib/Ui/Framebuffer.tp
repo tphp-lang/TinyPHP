@@ -99,6 +99,9 @@ class Framebuffer {
 
     /** 读单像素（无裁剪检查） */
     public function getPixel(int $x, int $y): u32 {
+        if ($x < 0 || $x >= $this->width || $y < 0 || $y >= $this->height) {
+            return 0;
+        }
         return $this->pixels[$y * $this->width + $x];
     }
 
@@ -151,6 +154,9 @@ class Framebuffer {
 
     /** Alpha 混合单像素 */
     public function blendPixel(int $x, int $y, u32 $color, int $alpha): void {
+        if ($x < 0 || $x >= $this->width || $y < 0 || $y >= $this->height) {
+            return;
+        }
         if ($alpha >= 255) {
             $this->setPixel($x, $y, $color);
             return;
