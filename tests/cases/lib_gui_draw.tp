@@ -1,0 +1,37 @@
+// Gui 纯绘画 API（raylib 风格）
+// expect:
+// draw-ok
+// input-ok
+
+use Gui\Gui;
+use Gui\Theme;
+use Gui\Framebuffer;
+use function Gui\drawRectangle;
+use function Gui\drawRectangleLines;
+use function Gui\drawCircle;
+use function Gui\drawLine;
+use function Gui\drawLabel;
+use function Gui\labelWidth;
+use function Gui\asciiChar;
+
+function main(): void
+{
+    Gui::$fb = new Framebuffer(100, 60);
+    Theme::dark();
+
+    // 绘画原语
+    drawRectangle(10, 10, 30, 20, Theme::$accent);
+    drawRectangleLines(45, 10, 30, 20, Theme::$foreground);
+    drawCircle(20, 45, 8, Theme::$danger);
+    drawLine(50, 40, 80, 55, Theme::$accent);
+    drawLabel(10, 55, "Hi", Theme::$foreground);
+
+    if (labelWidth("Hi") == 16) {
+        println("draw-ok");
+    }
+
+    // asciiChar
+    if (asciiChar(65) == "A" && asciiChar(48) == "0" && asciiChar(32) == " ") {
+        println("input-ok");
+    }
+}

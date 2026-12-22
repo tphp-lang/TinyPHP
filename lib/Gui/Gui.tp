@@ -1,69 +1,15 @@
 namespace Gui;
 
-// Gui 即时模式 GUI（doc/modules/Gui.md + gui-design-notes.md）。
-// Response 模式 + 设计令牌 Theme + 帧循环。
+// Gui 纯绘画 API（raylib 风格）。
+// 不做预制控件——用户用绘图原语自己画一切。
+// 帧循环：beginFrame() → 绘画/输入 → endFrame()
 
 use function Gui\rgb;
+use function Math\sqrt;
 use function Gui\drawText;
 use function Gui\textWidth;
 
-// ---- Response（交互返回值，CPUI 模式） ----
-
-struct Response {
-    public int $id;
-    public float $x;
-    public float $y;
-    public float $w;
-    public float $h;
-    public bool $hovered;
-    public bool $pressed;
-    public bool $clicked;
-    public bool $doubleClicked;
-    public bool $focused;
-    public bool $changed;
-    public bool $submitted;
-
-    public static function make(int $id, int $x, int $y, int $w, int $h,
-        bool $hovered, bool $pressed, bool $clicked, bool $dc, bool $focused): Response {
-        return Response{
-            id: $id,
-            x: (float)$x, y: (float)$y, w: (float)$w, h: (float)$h,
-            hovered: $hovered, pressed: $pressed, clicked: $clicked,
-            doubleClicked: $dc, focused: $focused,
-            changed: false, submitted: false
-        };
-    }
-
-    public function clicked(): bool {
-        return $this->clicked;
-    }
-
-    public function hovered(): bool {
-        return $this->hovered;
-    }
-
-    public function pressed(): bool {
-        return $this->pressed;
-    }
-
-    public function doubleClicked(): bool {
-        return $this->doubleClicked;
-    }
-
-    public function focused(): bool {
-        return $this->focused;
-    }
-
-    public function changed(): bool {
-        return $this->changed;
-    }
-
-    public function submitted(): bool {
-        return $this->submitted;
-    }
-}
-
-// ---- Input（帧内快照） ----
+// ---- 输入状态 ----
 
 class Input {
     public static float $mouseX = 0.0;
@@ -75,10 +21,9 @@ class Input {
     public static string $textInput = "";
 }
 
-// ---- Theme（设计令牌，CPUI 模式） ----
+// ---- 主题（设计令牌） ----
 
 class Theme {
-    // 设计令牌（语义化命名，控件按语义取色）
     public static u32 $background = 0;
     public static u32 $foreground = 0;
     public static u32 $surface = 0;
@@ -91,15 +36,6 @@ class Theme {
     public static u32 $accentForeground = 0;
     public static u32 $danger = 0;
     public static u32 $ring = 0;
-    // 兼容别名（旧 API）
-    public static u32 $bgColor = 0;
-    public static u32 $textColor = 0;
-    public static u32 $accentColor = 0;
-    public static u32 $buttonBg = 0;
-    public static u32 $buttonHover = 0;
-    public static u32 $buttonActive = 0;
-    public static u32 $panelBg = 0;
-    public static u32 $borderColor = 0;
 
     public static function dark(): void {
         self::$background = rgb(32, 32, 32);
@@ -114,14 +50,6 @@ class Theme {
         self::$accentForeground = rgb(255, 255, 255);
         self::$danger = rgb(220, 80, 80);
         self::$ring = rgb(80, 160, 255);
-        self::$bgColor = self::$background;
-        self::$textColor = self::$foreground;
-        self::$accentColor = self::$accent;
-        self::$buttonBg = self::$surface;
-        self::$buttonHover = self::$muted;
-        self::$buttonActive = self::$borderStrong;
-        self::$panelBg = self::$surface;
-        self::$borderColor = self::$border;
     }
 
     public static function light(): void {
@@ -137,27 +65,16 @@ class Theme {
         self::$accentForeground = rgb(255, 255, 255);
         self::$danger = rgb(200, 60, 60);
         self::$ring = rgb(50, 120, 220);
-        self::$bgColor = self::$background;
-        self::$textColor = self::$foreground;
-        self::$accentColor = self::$accent;
-        self::$buttonBg = self::$muted;
-        self::$buttonHover = self::$border;
-        self::$buttonActive = self::$borderStrong;
-        self::$panelBg = self::$surface;
-        self::$borderColor = self::$border;
     }
 }
 
-// ---- Gui 状态 ----
+// ---- Gui 核心 ----
 
 class Gui {
     public static ?Framebuffer $fb = null;
     public static int $windowW = 800;
     public static int $windowH = 600;
     public static bool $shouldClose = false;
-    public static int $hotId = 0;
-    public static int $activeId = 0;
-    public static int $nextId = 1;
 
     public static function init(int $w, int $h, string $title): !void {
         self::$windowW = $w;
@@ -187,9 +104,6 @@ class Gui {
             self::processEvent();
         }
 
-        self::$hotId = 0;
-        self::$nextId = 1;
-
         $fb = self::$fb;
         if ($fb != null) {
             $dr = $fb->dirty;
@@ -203,82 +117,25 @@ class Gui {
 
     public static function endFrame(): void {
         $fb = self::$fb;
-        $dr = $fb != null ? $fb->dirty : null;
-        if ($fb != null && $dr != null && !$dr->isEmpty()) {
-            $d = $dr;
-            $x = $d->x;
-            $y = $d->y;
-            $w = $d->w;
-            $h = $d->h;
-            if ($x < 0) { $w = $w + $x; $x = 0; }
-            if ($y < 0) { $h = $h + $y; $y = 0; }
-            if ($x + $w > self::$windowW) { $w = self::$windowW - $x; }
-            if ($y + $h > self::$windowH) { $h = self::$windowH - $y; }
-            if ($w > 0 && $h > 0) {
-                $pixels = $fb->pixels;
-                C_gui_win_present_rect(&$pixels[0], $x, $y, $w, $h);
+        if ($fb != null) {
+            $dr = $fb->dirty;
+            if ($dr != null && !$dr->isEmpty()) {
+                $x = $dr->x;
+                $y = $dr->y;
+                $w = $dr->w;
+                $h = $dr->h;
+                if ($x < 0) { $w = $w + $x; $x = 0; }
+                if ($y < 0) { $h = $h + $y; $y = 0; }
+                if ($x + $w > self::$windowW) { $w = self::$windowW - $x; }
+                if ($y + $h > self::$windowH) { $h = self::$windowH - $y; }
+                if ($w > 0 && $h > 0) {
+                    $pixels = $fb->pixels;
+                    C_gui_win_present_rect(&$pixels[0], $x, $y, $w, $h);
+                }
+                $dr->clear();
             }
-            $dr->clear();
         }
     }
-
-    // ---- 控件 ----
-
-    /** 文本标签 */
-    public static function label(int $x, int $y, string $text): void {
-        $fb = self::$fb;
-        if ($fb != null) {
-            drawText($fb, $x, $y, $text, Theme::$foreground);
-        }
-    }
-
-    /** 按钮：返回 Response（CPUI 模式） */
-    public static function button(int $x, int $y, int $w, int $h, string $text): Response {
-        $id = self::$nextId;
-        self::$nextId = self::$nextId + 1;
-
-        $mx = (int)Input::$mouseX;
-        $my = (int)Input::$mouseY;
-        $hover = $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
-        if ($hover) {
-            self::$hotId = $id;
-        }
-
-        $fb = self::$fb;
-        if ($fb != null) {
-            $bg = Theme::$surface;
-            if ($hover && Input::$mouseDown) {
-                $bg = Theme::$borderStrong;
-                self::$activeId = $id;
-            } elseif ($hover) {
-                $bg = Theme::$muted;
-            }
-            $fb->fill($x, $y, $w, $h, $bg);
-            $fb->stroke($x, $y, $w, $h, Theme::$border);
-            $tw = textWidth($text);
-            $tx = $x + ($w - $tw) / 2;
-            $ty = $y + ($h - 8) / 2;
-            drawText($fb, (int)$tx, (int)$ty, $text, Theme::$foreground);
-        }
-
-        $clicked = $hover && Input::$mouseClicked;
-        $pressed = $hover && Input::$mouseDown;
-        return Response::make($id, $x, $y, $w, $h, $hover, $pressed, $clicked, false, false);
-    }
-
-    /** 进度条 */
-    public static function progressBar(int $x, int $y, int $w, int $h, float $pct, string $label): void {
-        $fb = self::$fb;
-        if ($fb != null) {
-            $fb->fill($x, $y, $w, $h, Theme::$surface);
-            $fillW = (int)((float)$w * $pct);
-            $fb->fill($x, $y, $fillW, $h, Theme::$accent);
-            $fb->stroke($x, $y, $w, $h, Theme::$border);
-            drawText($fb, $x + 4, $y + ($h - 8) / 2, $label, Theme::$foreground);
-        }
-    }
-
-    // ---- 内部 ----
 
     static function processEvent(): void {
         $et = C_gui_poll_type();
@@ -298,7 +155,6 @@ class Gui {
         } elseif ($et == EventType::KeyDown->value) {
             $vk = C_gui_poll_key();
             Input::$keyPressed = $vk;
-            // 小键盘数字 VK 码（NumLock 开）→ 插入数字字符
             if ($vk >= 96 && $vk <= 105) {
                 Input::$textInput = Input::$textInput + asciiChar($vk - 96 + 48);
             }
@@ -309,5 +165,128 @@ class Gui {
 
     public static function fb(): ?Framebuffer {
         return self::$fb;
+    }
+}
+
+function asciiChar(int $b): string {
+    if ($b < 32 || $b > 126) { return ""; }
+    if ($b == 32) { return " "; }
+    if ($b >= 48 && $b <= 57) { $d = "0123456789"; return $d->substr($b - 48, 1); }
+    if ($b >= 65 && $b <= 90) { $a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; return $a->substr($b - 65, 1); }
+    if ($b >= 97 && $b <= 122) { $a = "abcdefghijklmnopqrstuvwxyz"; return $a->substr($b - 97, 1); }
+    return "?";
+}
+
+// ---- 绘画原语（raylib 风格，全局函数） ----
+
+/** 画矩形填充 */
+function drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->fill($x, $y, $w, $h, $color);
+    }
+}
+
+/** 画矩形描边 */
+function drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->stroke($x, $y, $w, $h, $color);
+    }
+}
+
+/** 画实心圆（近似：用 fill 逐行） */
+function drawCircle(int $cx, int $cy, int $radius, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    $r2 = $radius * $radius;
+    for ($dy = -$radius; $dy <= $radius; $dy = $dy + 1) {
+        $dx = (int)(sqrt((float)($r2 - $dy * $dy)));
+        $fb->fill($cx - $dx, $cy + $dy, $dx * 2 + 1, 1, $color);
+    }
+}
+
+/** 画圆描边 */
+function drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    $r2 = $radius * $radius;
+    for ($dy = -$radius; $dy <= $radius; $dy = $dy + 1) {
+        $dx = (int)(sqrt((float)($r2 - $dy * $dy)));
+        $fb->setPixel($cx - $dx, $cy + $dy, $color);
+        $fb->setPixel($cx + $dx, $cy + $dy, $color);
+    }
+}
+
+/** 画水平线 */
+function drawLineH(int $x1, int $x2, int $y, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->drawHLine($x1, $x2, $y, $color);
+    }
+}
+
+/** 画垂直线 */
+function drawLineV(int $x, int $y1, int $y2, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->drawVLine($x, $y1, $y2, $color);
+    }
+}
+
+/** 画线（Bresenham） */
+function drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    $dx = $x2 > $x1 ? $x2 - $x1 : $x1 - $x2;
+    $dy = $y2 > $y1 ? $y2 - $y1 : $y1 - $y2;
+    $sx = $x1 < $x2 ? 1 : -1;
+    $sy = $y1 < $y2 ? 1 : -1;
+    $err = $dx - $dy;
+    $x = $x1;
+    $y = $y1;
+    for (true) {
+        $fb->setPixel($x, $y, $color);
+        if ($x == $x2 && $y == $y2) { break; }
+        $e2 = $err * 2;
+        if ($e2 > -$dy) { $err = $err - $dy; $x = $x + $sx; }
+        if ($e2 < $dx) { $err = $err + $dx; $y = $y + $sy; }
+    }
+}
+
+/** 画像素 */
+function drawPixel(int $x, int $y, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->setPixel($x, $y, $color);
+    }
+}
+
+/** 画文本（8×8 点阵） */
+function drawLabel(int $x, int $y, string $text, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        drawText($fb, $x, $y, $text, $color);
+    }
+}
+
+/** 文本像素宽度 */
+function labelWidth(string $text): int {
+    return textWidth($text);
+}
+
+/** 设置裁剪矩形 */
+function setClipRect(int $x, int $y, int $w, int $h): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->clipRect($x, $y, $w, $h);
+    }
+}
+
+/** 清除裁剪 */
+function clearClipRect(): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->clearClip();
     }
 }

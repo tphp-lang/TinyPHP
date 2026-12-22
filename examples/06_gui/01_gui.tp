@@ -1,187 +1,174 @@
-// TinyPHP Gui 全组件展示（06_gui）
-// 真机测试：按钮/输入/复选框/滑块/下拉/进度条/表格/树/对话框/Toast/Tooltip
+// TinyPHP Gui 纯绘画 API（raylib 风格）
+// 用户自己画一切——矩形/圆/线/文本/输入状态
 // 运行：cd examples/06_gui && php ../../main.php run ./01_gui.tp
 
 use Gui\Gui;
 use Gui\Theme;
-use Gui\TreeNode;
-use function Gui\input;
-use function Gui\checkbox;
-use function Gui\slider;
-use function Gui\dropdown;
-use function Gui\table;
-use function Gui\tree;
-use function Gui\dialog;
-use function Gui\toast;
-use function Gui\tooltip;
+use Gui\Input;
+use function Gui\drawRectangle;
+use function Gui\drawRectangleLines;
+use function Gui\drawCircle;
+use function Gui\drawLine;
+use function Gui\drawLabel;
+use function Gui\drawPixel;
+use function Gui\drawLineH;
+use function Gui\drawLineV;
 
 function main(): void
 {
-    Gui::init(900, 650, "TinyPHP Gui Demo");
+    Gui::init(900, 600, "TinyPHP Gui - Drawing API");
     Theme::dark();
 
-    // ---- 状态 ----
-    $name = "World";
-    $enabled = true;
-    $volume = 75.0;
-    $lang = 0;
     $count = 0;
-    $progress = 0.0;
-    $showDialog = false;
-    $toastFrames = 0;
-    $toastMsg = "";
+    $mouseTrailX = 0;
+    $mouseTrailY = 0;
 
-    // 表格数据
-    $cols: string[] = ["Name", "Age", "City"];
-    $row1: string[] = ["Alice", "30", "Beijing"];
-    $row2: string[] = ["Bob", "25", "Shanghai"];
-    $row3: string[] = ["Charlie", "35", "Shenzhen"];
-    $tableData: string[][] = [];
-    $tableData->push($row1);
-    $tableData->push($row2);
-    $tableData->push($row3);
-
-    // 树数据
-    $treeNodes: TreeNode[] = [];
-    $t0 = new TreeNode();
-    $t0->label = "src";
-    $t0->depth = 0;
-    $t0->expanded = true;
-    $t0->hasChildren = true;
-    $treeNodes->push($t0);
-    $t1 = new TreeNode();
-    $t1->label = "main.tp";
-    $t1->depth = 1;
-    $t1->expanded = false;
-    $t1->hasChildren = false;
-    $treeNodes->push($t1);
-    $t2 = new TreeNode();
-    $t2->label = "Gui";
-    $t2->depth = 1;
-    $t2->expanded = true;
-    $t2->hasChildren = true;
-    $treeNodes->push($t2);
-    $t3 = new TreeNode();
-    $t3->label = "Button.tp";
-    $t3->depth = 2;
-    $t3->expanded = false;
-    $t3->hasChildren = false;
-    $treeNodes->push($t3);
-    $t4 = new TreeNode();
-    $t4->label = "lib";
-    $t4->depth = 0;
-    $t4->expanded = false;
-    $t4->hasChildren = true;
-    $treeNodes->push($t4);
-
-    // 主循环
     for (!Gui::shouldClose()) {
         Gui::beginFrame();
 
-        // ===== 标题栏 =====
-        Gui::label(20, 12, "TinyPHP Gui - Widget Gallery");
-        Gui::label(20, 28, "Click / type to interact");
-        if ($toastFrames > 0) {
-            $toastFrames = $toastFrames - 1;
-        }
+        // ===== 背景 =====
+        drawRectangle(0, 0, 900, 600, Theme::$background);
 
-        // ===== 左列：表单控件 =====
-        Gui::label(20, 55, "Form Controls");
-        Gui::label(20, 75, "Name:");
-        $name = input(70, 71, 180, 20, "", $name);
+        // ===== 标题 =====
+        drawLabel(20, 20, "TinyPHP Gui - Drawing API", Theme::$foreground);
+        drawLabel(20, 36, "Raylib-style: draw everything yourself", Theme::$mutedForeground);
 
-        $rChk = checkbox(20, 105, "Enable feature", $enabled);
-        if ($rChk->clicked()) {
-            $enabled = !$enabled;
-        }
+        // ===== 绘画原语展示 =====
+        drawLabel(20, 70, "Primitives:", Theme::$foreground);
 
-        // 滑块（按钮微调演示）
-        Gui::label(20, 140, "Volume:");
-        $rVolD = Gui::button(80, 136, 20, 16, "-");
-        if ($rVolD->clicked()) {
-            $volume = $volume - 5.0;
-            if ($volume < 0.0) { $volume = 0.0; }
-        }
-        $rVolU = Gui::button(105, 136, 20, 16, "+");
-        if ($rVolU->clicked()) {
-            $volume = $volume + 5.0;
-            if ($volume > 100.0) { $volume = 100.0; }
-        }
-        Gui::label(135, 140, strval((int)$volume));
-        slider(20, 158, 200, 16, "", 0.0, 100.0, $volume);
+        // 矩形填充
+        drawRectangle(20, 90, 80, 50, Theme::$accent);
+        drawLabel(20, 148, "Rectangle", Theme::$mutedForeground);
 
-        // 下拉（点击循环切换）
-        $langs: string[] = ["PHP", "Go", "Rust", "Zig"];
-        $rDrop = dropdown(20, 185, 160, "Language", $langs, $lang);
-        if ($rDrop->clicked()) {
-            $lang = $lang + 1;
-            if ($lang >= $langs->length()) {
-                $lang = 0;
+        // 矩形描边
+        drawRectangleLines(120, 90, 80, 50, Theme::$accent);
+        drawLabel(120, 148, "RectLines", Theme::$mutedForeground);
+
+        // 圆
+        drawCircle(260, 115, 25, Theme::$danger);
+        drawLabel(235, 148, "Circle", Theme::$mutedForeground);
+
+        // 线
+        drawLine(340, 90, 420, 140, Theme::$accent);
+        drawLine(340, 140, 420, 90, Theme::$danger);
+        drawLabel(355, 148, "Lines", Theme::$mutedForeground);
+
+        // 像素点阵
+        for ($dy = 0; $dy < 8; $dy = $dy + 1) {
+            for ($dx = 0; $dx < 8; $dx = $dx + 1) {
+                drawPixel(460 + $dx * 4, 90 + $dy * 4, Theme::$accent);
             }
         }
-        Gui::label(190, 191, $langs[$lang]);
+        drawLabel(460, 148, "Pixels", Theme::$mutedForeground);
 
-        // 进度条
-        $rProg = Gui::button(20, 220, 60, 20, "Run");
-        if ($rProg->clicked()) {
-            $progress = $progress + 0.15;
-            if ($progress > 1.0) { $progress = 0.0; }
-        }
-        Gui::progressBar(90, 225, 150, 12, $progress, "Progress");
+        // ===== 颜色条 =====
+        drawLabel(20, 180, "Colors:", Theme::$foreground);
+        drawRectangle(20, 200, 40, 30, Theme::$background);
+        drawRectangle(70, 200, 40, 30, Theme::$foreground);
+        drawRectangle(120, 200, 40, 30, Theme::$surface);
+        drawRectangle(170, 200, 40, 30, Theme::$muted);
+        drawRectangle(220, 200, 40, 30, Theme::$accent);
+        drawRectangle(270, 200, 40, 30, Theme::$danger);
+        drawRectangle(320, 200, 40, 30, Theme::$border);
+        drawRectangle(370, 200, 40, 30, Theme::$borderStrong);
 
-        // 计数按钮 + Toast
-        $rCount = Gui::button(20, 255, 120, 28, "Count: " + strval($count));
-        if ($rCount->clicked()) {
+        // ===== 交互：鼠标状态 =====
+        drawLabel(540, 70, "Mouse:", Theme::$foreground);
+        $mx = (int)Input::$mouseX;
+        $my = (int)Input::$mouseY;
+        drawLabel(540, 90, "X: " + strval($mx), Theme::$foreground);
+        drawLabel(540, 106, "Y: " + strval($my), Theme::$foreground);
+        drawLabel(540, 122, "Down: " + strval(Input::$mouseDown), Theme::$foreground);
+        drawLabel(540, 138, "Clicked: " + strval(Input::$mouseClicked), Theme::$foreground);
+
+        // 鼠标位置画十字
+        drawLineH($mx - 10, $mx + 10, $my, Theme::$accent);
+        drawLineV($mx, $my - 10, $my + 10, Theme::$accent);
+
+        // 点击计数
+        if (Input::$mouseClicked) {
             $count = $count + 1;
-            $toastMsg = "Clicked " + strval($count) + " times";
-            $toastFrames = 60;
+        }
+        drawLabel(540, 160, "Clicks: " + strval($count), Theme::$foreground);
+
+        // ===== 简易按钮（用户自己画） =====
+        drawLabel(20, 260, "DIY Button:", Theme::$foreground);
+
+        // 按钮矩形（根据 hover 改颜色）
+        $bx = 20;
+        $by = 280;
+        $bw = 120;
+        $bh = 32;
+        $hover = $mx >= $bx && $mx < $bx + $bw && $my >= $by && $my < $by + $bh;
+        $btnColor = Theme::$accent;
+        if ($hover) {
+            $btnColor = Theme::$accentHover;
+        }
+        if ($hover && Input::$mouseDown) {
+            $btnColor = Theme::$borderStrong;
+        }
+        drawRectangle($bx, $by, $bw, $bh, $btnColor);
+        drawLabel($bx + 10, $by + 12, "Click me!", Theme::$accentForeground);
+
+        // 点击时画边框
+        if ($hover && Input::$mouseClicked) {
+            drawRectangleLines($bx - 2, $by - 2, $bw + 4, $bh + 4, Theme::$ring);
         }
 
-        // Tooltip
-        $rTip = Gui::button(150, 255, 100, 28, "Hover me");
-        tooltip(150, 283, "I am a tooltip!", $rTip->hovered());
+        // ===== 简易进度条（用户自己画） =====
+        drawLabel(20, 330, "DIY Progress:", Theme::$foreground);
+        $prog = ((float)($count % 20)) / 20.0;
+        drawRectangle(20, 350, 200, 12, Theme::$surface);
+        drawRectangle(20, 350, (int)(200.0 * $prog), 12, Theme::$accent);
+        drawRectangleLines(20, 350, 200, 12, Theme::$border);
 
-        // ===== 右列：数据展示 =====
-        Gui::label(340, 55, "Table");
-        table(340, 70, 320, 100, $cols, $tableData, 20);
-
-        Gui::label(340, 185, "Tree");
-        tree(340, 200, 200, 120, $treeNodes, 18);
-
-        // ===== 底部：对话框 =====
-        $rDlg = Gui::button(20, 320, 120, 28, "Open Dialog");
-        if ($rDlg->clicked()) {
-            $showDialog = true;
+        // ===== 简易滑块（用户自己画） =====
+        drawLabel(20, 385, "DIY Slider:", Theme::$foreground);
+        $sx = 20;
+        $sy = 405;
+        $sw = 200;
+        $sh = 10;
+        $shover = $mx >= $sx && $mx < $sx + $sw && $my >= $sy - 5 && $my < $sy + $sh + 5;
+        $sval = (float)($mx - $sx) / (float)$sw;
+        if ($sval < 0.0) { $sval = 0.0; }
+        if ($sval > 1.0) { $sval = 1.0; }
+        if (!$shover || !Input::$mouseDown) {
+            $sval = 0.5;  // 默认值
         }
+        drawRectangle($sx, $sy, $sw, $sh, Theme::$surface);
+        drawRectangle($sx, $sy, (int)((float)$sw * $sval), $sh, Theme::$accent);
+        // 手柄
+        $hx = $sx + (int)((float)$sw * $sval) - 5;
+        drawRectangle($hx, $sy - 3, 10, $sh + 6, Theme::$accentHover);
+        drawRectangleLines($hx, $sy - 3, 10, $sh + 6, Theme::$borderStrong);
 
-        $rQuit = Gui::button(150, 320, 80, 28, "Quit");
-        if ($rQuit->clicked()) {
-            Gui::$shouldClose = true;
+        // ===== 简易复选框（用户自己画） =====
+        drawLabel(20, 440, "DIY Checkbox:", Theme::$foreground);
+        $cbx = 20;
+        $cby = 460;
+        $cbS = 16;
+        $cbHover = $mx >= $cbx && $mx < $cbx + $cbS + 100 && $my >= $cby && $my < $cby + $cbS;
+        $checked = ($count % 2) == 0;
+        drawRectangle($cbx, $cby, $cbS, $cbS, $checked ? Theme::$accent : Theme::$surface);
+        drawRectangleLines($cbx, $cby, $cbS, $cbS, $cbHover ? Theme::$borderStrong : Theme::$border);
+        if ($checked) {
+            drawLine($cbx + 3, $cby + 8, $cbx + 7, $cby + 12, Theme::$accentForeground);
+            drawLine($cbx + 7, $cby + 12, $cbx + 13, $cby + 4, Theme::$accentForeground);
         }
+        drawLabel($cbx + $cbS + 6, $cby + 4, "Enable", Theme::$foreground);
 
-        // Toast
-        if ($toastFrames > 0) {
-            toast(900, 650, $toastMsg, $toastFrames);
-        }
-
-        // Dialog（模态）
-        if ($showDialog) {
-            $rD = dialog(900, 650, "Confirm", 280, 160);
-            Gui::label(330, 310, "Are you sure?");
-            $rYes = Gui::button(330, 335, 80, 24, "Yes");
-            if ($rYes->clicked()) {
-                $showDialog = false;
-                $toastMsg = "Confirmed!";
-                $toastFrames = 60;
-            }
-            $rNo = Gui::button(420, 335, 80, 24, "Cancel");
-            if ($rNo->clicked()) {
-                $showDialog = false;
-            }
-            if ($rD->clicked()) {
-                $showDialog = false;
-            }
-        }
+        // ===== 文本输入框（用户自己画） =====
+        drawLabel(20, 500, "DIY Input:", Theme::$foreground);
+        $ix = 20;
+        $iy = 520;
+        $iw = 200;
+        $ih = 20;
+        $iHover = $mx >= $ix && $mx < $ix + $iw && $my >= $iy && $my < $iy + $ih;
+        $inputBg = $iHover ? Theme::$muted : Theme::$surface;
+        $inputBorder = $iHover ? Theme::$accent : Theme::$border;
+        drawRectangle($ix, $iy, $iw, $ih, $inputBg);
+        drawRectangleLines($ix, $iy, $iw, $ih, $inputBorder);
+        drawLabel($ix + 4, $iy + 6, "Type here...", Theme::$mutedForeground);
 
         Gui::endFrame();
     }
