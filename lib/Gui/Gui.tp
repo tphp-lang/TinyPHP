@@ -1,13 +1,69 @@
 namespace Gui;
 
-// Gui 即时模式 GUI（doc/modules/Gui.md，P0）。
-// 每帧声明 UI，无保留控件树。Gui 层纯 TP 平台无关。
+// Gui 即时模式 GUI（doc/modules/Gui.md + gui-design-notes.md）。
+// Response 模式 + 设计令牌 Theme + 帧循环。
 
 use function Gui\rgb;
 use function Gui\drawText;
 use function Gui\textWidth;
 
-// ---- 输入状态（帧内快照） ----
+// ---- Response（交互返回值，CPUI 模式） ----
+
+struct Response {
+    public int $id;
+    public float $x;
+    public float $y;
+    public float $w;
+    public float $h;
+    public bool $hovered;
+    public bool $pressed;
+    public bool $clicked;
+    public bool $doubleClicked;
+    public bool $focused;
+    public bool $changed;
+    public bool $submitted;
+
+    public static function make(int $id, int $x, int $y, int $w, int $h,
+        bool $hovered, bool $pressed, bool $clicked, bool $dc, bool $focused): Response {
+        return Response{
+            id: $id,
+            x: (float)$x, y: (float)$y, w: (float)$w, h: (float)$h,
+            hovered: $hovered, pressed: $pressed, clicked: $clicked,
+            doubleClicked: $dc, focused: $focused,
+            changed: false, submitted: false
+        };
+    }
+
+    public function clicked(): bool {
+        return $this->clicked;
+    }
+
+    public function hovered(): bool {
+        return $this->hovered;
+    }
+
+    public function pressed(): bool {
+        return $this->pressed;
+    }
+
+    public function doubleClicked(): bool {
+        return $this->doubleClicked;
+    }
+
+    public function focused(): bool {
+        return $this->focused;
+    }
+
+    public function changed(): bool {
+        return $this->changed;
+    }
+
+    public function submitted(): bool {
+        return $this->submitted;
+    }
+}
+
+// ---- Input（帧内快照） ----
 
 class Input {
     public static float $mouseX = 0.0;
@@ -19,9 +75,23 @@ class Input {
     public static string $textInput = "";
 }
 
-// ---- 主题 ----
+// ---- Theme（设计令牌，CPUI 模式） ----
 
 class Theme {
+    // 设计令牌（语义化命名，控件按语义取色）
+    public static u32 $background = 0;
+    public static u32 $foreground = 0;
+    public static u32 $surface = 0;
+    public static u32 $muted = 0;
+    public static u32 $mutedForeground = 0;
+    public static u32 $border = 0;
+    public static u32 $borderStrong = 0;
+    public static u32 $accent = 0;
+    public static u32 $accentHover = 0;
+    public static u32 $accentForeground = 0;
+    public static u32 $danger = 0;
+    public static u32 $ring = 0;
+    // 兼容别名（旧 API）
     public static u32 $bgColor = 0;
     public static u32 $textColor = 0;
     public static u32 $accentColor = 0;
@@ -32,25 +102,49 @@ class Theme {
     public static u32 $borderColor = 0;
 
     public static function dark(): void {
-        self::$bgColor = rgb(32, 32, 32);
-        self::$textColor = rgb(220, 220, 220);
-        self::$accentColor = rgb(80, 160, 255);
-        self::$buttonBg = rgb(60, 60, 60);
-        self::$buttonHover = rgb(80, 80, 80);
-        self::$buttonActive = rgb(100, 100, 100);
-        self::$panelBg = rgb(45, 45, 45);
-        self::$borderColor = rgb(80, 80, 80);
+        self::$background = rgb(32, 32, 32);
+        self::$foreground = rgb(220, 220, 220);
+        self::$surface = rgb(45, 45, 45);
+        self::$muted = rgb(55, 55, 55);
+        self::$mutedForeground = rgb(140, 140, 140);
+        self::$border = rgb(70, 70, 70);
+        self::$borderStrong = rgb(100, 100, 100);
+        self::$accent = rgb(80, 160, 255);
+        self::$accentHover = rgb(110, 180, 255);
+        self::$accentForeground = rgb(255, 255, 255);
+        self::$danger = rgb(220, 80, 80);
+        self::$ring = rgb(80, 160, 255);
+        self::$bgColor = self::$background;
+        self::$textColor = self::$foreground;
+        self::$accentColor = self::$accent;
+        self::$buttonBg = self::$surface;
+        self::$buttonHover = self::$muted;
+        self::$buttonActive = self::$borderStrong;
+        self::$panelBg = self::$surface;
+        self::$borderColor = self::$border;
     }
 
     public static function light(): void {
-        self::$bgColor = rgb(240, 240, 240);
-        self::$textColor = rgb(30, 30, 30);
-        self::$accentColor = rgb(50, 120, 220);
-        self::$buttonBg = rgb(200, 200, 200);
-        self::$buttonHover = rgb(180, 180, 180);
-        self::$buttonActive = rgb(160, 160, 160);
-        self::$panelBg = rgb(255, 255, 255);
-        self::$borderColor = rgb(180, 180, 180);
+        self::$background = rgb(240, 240, 240);
+        self::$foreground = rgb(30, 30, 30);
+        self::$surface = rgb(255, 255, 255);
+        self::$muted = rgb(235, 235, 235);
+        self::$mutedForeground = rgb(120, 120, 120);
+        self::$border = rgb(200, 200, 200);
+        self::$borderStrong = rgb(160, 160, 160);
+        self::$accent = rgb(50, 120, 220);
+        self::$accentHover = rgb(30, 100, 200);
+        self::$accentForeground = rgb(255, 255, 255);
+        self::$danger = rgb(200, 60, 60);
+        self::$ring = rgb(50, 120, 220);
+        self::$bgColor = self::$background;
+        self::$textColor = self::$foreground;
+        self::$accentColor = self::$accent;
+        self::$buttonBg = self::$muted;
+        self::$buttonHover = self::$border;
+        self::$buttonActive = self::$borderStrong;
+        self::$panelBg = self::$surface;
+        self::$borderColor = self::$border;
     }
 }
 
@@ -89,7 +183,6 @@ class Gui {
         Input::$keyPressed = 0;
         Input::$textInput = "";
 
-        // 读事件
         for (C_gui_win_poll_event() != 0) {
             self::processEvent();
         }
@@ -99,7 +192,7 @@ class Gui {
 
         $fb = self::$fb;
         if ($fb != null) {
-            $fb->clear(Theme::$bgColor);
+            $fb->clear(Theme::$background);
         }
     }
 
@@ -117,12 +210,12 @@ class Gui {
     public static function label(int $x, int $y, string $text): void {
         $fb = self::$fb;
         if ($fb != null) {
-            drawText($fb, $x, $y, $text, Theme::$textColor);
+            drawText($fb, $x, $y, $text, Theme::$foreground);
         }
     }
 
-    /** 按钮：返回 true = 本帧被点击 */
-    public static function button(int $x, int $y, int $w, int $h, string $text): bool {
+    /** 按钮：返回 Response（CPUI 模式） */
+    public static function button(int $x, int $y, int $w, int $h, string $text): Response {
         $id = self::$nextId;
         self::$nextId = self::$nextId + 1;
 
@@ -135,34 +228,35 @@ class Gui {
 
         $fb = self::$fb;
         if ($fb != null) {
-            $bg = Theme::$buttonBg;
+            $bg = Theme::$surface;
             if ($hover && Input::$mouseDown) {
-                $bg = Theme::$buttonActive;
+                $bg = Theme::$borderStrong;
                 self::$activeId = $id;
             } elseif ($hover) {
-                $bg = Theme::$buttonHover;
+                $bg = Theme::$muted;
             }
             $fb->fill($x, $y, $w, $h, $bg);
-            $fb->stroke($x, $y, $w, $h, Theme::$borderColor);
+            $fb->stroke($x, $y, $w, $h, Theme::$border);
             $tw = textWidth($text);
             $tx = $x + ($w - $tw) / 2;
             $ty = $y + ($h - 8) / 2;
-            drawText($fb, (int)$tx, (int)$ty, $text, Theme::$textColor);
+            drawText($fb, (int)$tx, (int)$ty, $text, Theme::$foreground);
         }
 
         $clicked = $hover && Input::$mouseClicked;
-        return $clicked;
+        $pressed = $hover && Input::$mouseDown;
+        return Response::make($id, $x, $y, $w, $h, $hover, $pressed, $clicked, false, false);
     }
 
     /** 进度条 */
     public static function progressBar(int $x, int $y, int $w, int $h, float $pct, string $label): void {
         $fb = self::$fb;
         if ($fb != null) {
-            $fb->fill($x, $y, $w, $h, Theme::$buttonBg);
+            $fb->fill($x, $y, $w, $h, Theme::$surface);
             $fillW = (int)((float)$w * $pct);
-            $fb->fill($x, $y, $fillW, $h, Theme::$accentColor);
-            $fb->stroke($x, $y, $w, $h, Theme::$borderColor);
-            drawText($fb, $x + 4, $y + ($h - 8) / 2, $label, Theme::$textColor);
+            $fb->fill($x, $y, $fillW, $h, Theme::$accent);
+            $fb->stroke($x, $y, $w, $h, Theme::$border);
+            drawText($fb, $x + 4, $y + ($h - 8) / 2, $label, Theme::$foreground);
         }
     }
 
@@ -184,15 +278,13 @@ class Gui {
             Input::$mouseDown = false;
             Input::$mouseReleased = true;
         } elseif ($et == EventType::KeyDown->value) {
-            // VK 码：处理特殊键 + 小键盘数字（VK_NUMPAD0-9 = 96-105）
             $vk = C_gui_poll_key();
             Input::$keyPressed = $vk;
-            // 小键盘数字 VK 码（NumLock 开）→ 直接插入数字字符
+            // 小键盘数字 VK 码（NumLock 开）→ 插入数字字符
             if ($vk >= 96 && $vk <= 105) {
                 Input::$textInput = Input::$textInput + asciiChar($vk - 96 + 48);
             }
         } elseif ($et == EventType::Char->value) {
-            // 字符码（含 Shift/大小写/键盘布局）——存原始字符码，input() 直接用
             Input::$textInput = Input::$textInput + asciiChar(C_gui_poll_key());
         }
     }
