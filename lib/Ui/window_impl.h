@@ -251,8 +251,13 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
     if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
         int stride = buf.stride;
         for (int y = 0; y < h && y < buf.height; y++) {
-            memcpy((char *)buf.bits + (size_t)(y * stride * 4),
-                pixels + (size_t)(y * w), (size_t)(w * 4));
+            const uint32_t *src = pixels + (size_t)(y * w);
+            uint32_t *dst = (uint32_t *)((char *)buf.bits + (size_t)(y * stride * 4));
+            for (int x = 0; x < w && x < buf.stride; x++) {
+                uint32_t px = src[x];
+                // BGRA → RGBA（字节 0=B ↔ 字节 2=R）
+                dst[x] = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
+            }
         }
         ANativeWindow_unlockAndPost(gui_win);
     }
@@ -265,8 +270,12 @@ static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, in
     if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
         int stride = buf.stride;
         for (int iy = 0; iy < h && (y + iy) < buf.height; iy++) {
-            memcpy((char *)buf.bits + (size_t)((y + iy) * stride * 4) + (size_t)(x * 4),
-                pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
+            const uint32_t *src = pixels + (size_t)((y + iy) * w + x);
+            uint32_t *dst = (uint32_t *)((char *)buf.bits + (size_t)((y + iy) * stride * 4) + (size_t)(x * 4));
+            for (int ix = 0; ix < w && (x + ix) < buf.stride; ix++) {
+                uint32_t px = src[ix];
+                dst[ix] = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
+            }
         }
         ANativeWindow_unlockAndPost(gui_win);
     }
@@ -302,6 +311,8 @@ static void android_set_window(ANativeWindow *win)
     if (win) {
         gui_w = ANativeWindow_getWidth(win);
         gui_h = ANativeWindow_getHeight(win);
+        // 设置像素格式为 RGBA_8888（默认可能是 RGB_565）
+        ANativeWindow_setBuffersGeometry(win, gui_w, gui_h, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM);
     }
 }
 
