@@ -184,8 +184,13 @@ class Gui {
             Input::$mouseDown = false;
             Input::$mouseReleased = true;
         } elseif ($et == EventType::KeyDown->value) {
-            // VK 码：只处理特殊键（Backspace=8/Tab=9/Enter=13/Esc=27）
-            Input::$keyPressed = C_gui_poll_key();
+            // VK 码：处理特殊键 + 小键盘数字（VK_NUMPAD0-9 = 96-105）
+            $vk = C_gui_poll_key();
+            Input::$keyPressed = $vk;
+            // 小键盘数字 VK 码（NumLock 开）→ 直接插入数字字符
+            if ($vk >= 96 && $vk <= 105) {
+                Input::$textInput = Input::$textInput + asciiChar($vk - 96 + 48);
+            }
         } elseif ($et == EventType::Char->value) {
             // 字符码（含 Shift/大小写/键盘布局）——存原始字符码，input() 直接用
             Input::$textInput = Input::$textInput + asciiChar(C_gui_poll_key());
