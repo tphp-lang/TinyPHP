@@ -126,7 +126,7 @@ jobs:
             sleep 15
           done
           [ "$ok" = 1 ] || { echo "FAIL: apt-get update failed 3 times"; exit 1; }
-          sudo apt-get install -y clang gcc-arm-none-eabi qemu-system-arm
+          sudo apt-get install -y clang gcc-arm-none-eabi qemu-system-arm libx11-dev
 
       - name: embedded.php 全轨道（A 分配器 / B panic / C NO_TLS / D gcc+clang / E QEMU / F FreeRTOS）
         shell: bash

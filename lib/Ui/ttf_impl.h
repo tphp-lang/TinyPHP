@@ -59,7 +59,12 @@ static TtfFont *ttf_load(const char *path, int pixelHeight, int firstChar, int n
 
         data = (unsigned char *)malloc((size_t)sz);
         if (!data) { fclose(f); return NULL; }
-        fread(data, 1, (size_t)sz, f);
+        // 检查读取完整性（GCC 对 fread 有 warn_unused_result，截断视为加载失败）
+        if (fread(data, 1, (size_t)sz, f) != (size_t)sz) {
+            free(data);
+            fclose(f);
+            return NULL;
+        }
         fclose(f);
     }
 #ifdef __ANDROID__
