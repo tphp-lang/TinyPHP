@@ -244,7 +244,11 @@ final class Builder
                 require_once __DIR__ . '/../Android/ApkBuilder.php';
                 $apkB = new \Tphp\Android\ApkBuilder($sdk);
                 $outApk = $exe . '.apk';
-                if ($apkB->build($exe, $outApk)) {
+                // 入口 .tp 同目录的 assets/ 自动打进 APK（字体等资源：assets/fonts/…，
+                // C 桥 ttf_load fopen 失败时从 assets 读取，见 lib/Ui/ttf_impl.h）
+                $assetsDir = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/assets';
+                $assetsDir = is_dir($assetsDir) ? $assetsDir : null;
+                if ($apkB->build($exe, $outApk, 'com.tphp.app', 'TinyPHP App', '', '1.0', 1, $assetsDir)) {
                     echo "APK generated: {$outApk}\n";
                 }
             } else {

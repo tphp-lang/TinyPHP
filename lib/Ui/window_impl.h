@@ -220,6 +220,8 @@ static int gui_screen_height(void) { return 0; }
 
 static ANativeWindow *gui_win;
 static struct android_app *gui_app;
+/* APK assets 访问器（android_main 设置；ttf_impl.h 的字体加载回退用，非 static 以便跨头文件共享） */
+AAssetManager *gui_asset_mgr = NULL;
 static int gui_w, gui_h;
 static int gui_screen_w, gui_screen_h;   /* ANativeWindow 实际尺寸（分辨率适配用） */
 static int gui_android_closed = 0;
@@ -390,6 +392,7 @@ static int32_t android_handle_input(struct android_app *app, AInputEvent *event)
 void android_main(struct android_app *app)
 {
     gui_app = app;
+    gui_asset_mgr = app->activity->assetManager;
     app->onAppCmd = android_handle_cmd;
     app->onInputEvent = android_handle_input;
 

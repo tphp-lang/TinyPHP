@@ -1,5 +1,5 @@
 // TinyPHP Ui 中文字体渲染测试
-// 系统字体回退链：Android(/system/fonts) → Windows(雅黑/宋体/黑体) → Linux(Noto CJK)
+// 系统字体回退链：APK assets(NotoSansSC glyf 静态) → Android(/system/fonts) → Windows(雅黑/宋体/黑体) → Linux(Noto CJK)
 // 运行：cd examples/06_ui && php ../../main.php run ./02_chinese.tp
 
 use Ui\Window;
@@ -26,9 +26,11 @@ function main(): void
 
     // 系统中文字体回退链（跨平台顺序探测，第一个成功的生效）
     $loaded = false;
-    // Android：/system/fonts（MuMu/主流中文 ROM 常见候选）
+    // Android：APK 内置 assets（fonts/NotoSansSC-Regular.ttf 随包分发，glyf 静态字体——
+    // 系统 ROM 的 NotoSansCJK 是 CFF2 可变字体，stb_truetype 不支持，见 doc/modules/Ui.md）
+    if (!$loaded) { $loaded = loadTtf("fonts/NotoSansSC-Regular.ttf", 24, 32, 65536); }
+    // Android：/system/fonts（部分 ROM 可能存在 glyf 轮廓的备选）
     if (!$loaded) { $loaded = loadTtf("/system/fonts/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
-    if (!$loaded) { $loaded = loadTtf("/system/fonts/NotoSansSC-Regular.otf", 24, 32, 65536); }
     if (!$loaded) { $loaded = loadTtf("/system/fonts/DroidSansFallback.ttf", 24, 32, 65536); }
     // Windows：微软雅黑 / 宋体 / 黑体
     if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536); }

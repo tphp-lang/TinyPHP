@@ -167,8 +167,9 @@ app.tp → [tphp 编译] → app.c → [NDK clang] → libapp.so
 | --- | --- | --- |
 | 编译 .tp → .c → .so | tphp + NDK clang | `ANDROID_NDK` |
 | 资源/清单 | aapt2（SDK build-tools） | `ANDROID_SDK` |
+| assets 注入 | PHP ZipArchive（入口 .tp 同目录 `assets/` 递归，条目名统一正斜杠；**不用 aapt2 -A**——Windows 版把反斜杠写进 zip 条目名，AAssetManager 找不到） | — |
 | 对齐 | zipalign | `ANDROID_SDK` |
-| 签名 | apksigner | `ANDROID_SDK`；debug keystore 自动创建 |
+| 签名 | apksigner | `ANDROID_SDK`；debug keystore 持久化于 `~/.android/debug.keystore`（覆盖安装签名稳定） |
 
 **依赖策略**：`ANDROID_NDK` + `ANDROID_SDK` 任一缺失 → 显式报错 + 指引安装。
 不静默跳过打包步骤。

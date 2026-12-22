@@ -3,6 +3,7 @@
 .workbuddy/
 .trae/
 .screenshots/
+.loomy*/
 
 # 编辑器
 .vscode
@@ -45,3 +46,6 @@ lib/o-cache/
 *.o
 *.o.args
 nul
+
+# 示例 assets 内置字体（OFL 可分发但体积大，不入库——见 doc/modules/Ui.md 字体段）
+examples/06_ui/assets/fonts/*.ttf

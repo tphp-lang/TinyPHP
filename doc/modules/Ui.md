@@ -152,17 +152,26 @@ use function Ui\drawTextTtf;
 use function Ui\measureTtf;
 
 // 系统字体回退链（跨平台顺序探测）：
-// Android /system/fonts（NotoSansCJK/NotoSansSC/DroidSansFallback）
+// Android APK assets（fonts/NotoSansSC-Regular.ttf，随包分发）
+// → Android /system/fonts（部分 ROM 存 glyf 轮廓时命中）
 // → Windows（雅黑 → 宋体 → 黑体）→ Linux（Noto CJK 常见安装位）
-$loaded = loadTtf("/system/fonts/NotoSansCJK-Regular.ttc", 24, 32, 65536);
+$loaded = loadTtf("fonts/NotoSansSC-Regular.ttf", 24, 32, 65536);
 if (!$loaded) {
     $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536);
 }
 drawTextTtf("你好，TinyPHP", 20, 60, rgb(255, 255, 255));
 ```
 
+**Android 字体源**：主流 ROM 的 CJK 字体（`NotoSansCJK-Regular.ttc` 等）是
+**CFF2 轮廓的可变字体**（表清单 `CFF2`/`fvar`/`STAT`），stb_truetype 只认
+`glyf`/`CFF `表，**无法加载**——所以 Android 靠 APK 内置字体：入口 `.tp`
+同目录放 `assets/fonts/<name>.ttf`（glyf 轮廓静态字体，如 Google Fonts 的
+NotoSansSC instancer 静态化产物），ApkBuilder 自动打进 APK，
+`ttf_load` fopen 失败时经 AAssetManager 回退读取（正斜杠条目名）。
+`examples/06_ui/assets/fonts/` 已备（.ttf 不入库，10MB；获取方式见该目录）。
+
 完整回退链示例见 `examples/06_ui/02_chinese.tp`（含 init(0,0) 全屏自适应 +
-内容垂直居中）。TTF 中文渲染已在真机验证通过。
+内容垂直居中）。TTF 中文渲染已在真机验证通过（MuMu/Android 15，含触摸计数）。
 
 ## 9. 平台桥（`window_impl.h`）
 

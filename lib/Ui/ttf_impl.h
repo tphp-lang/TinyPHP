@@ -8,6 +8,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#ifdef __ANDROID__
+#include <android/asset_manager.h>
+// window_impl.h android 分支定义（android_main 设置）；assets 字体回退用
+extern AAssetManager *gui_asset_mgr;
+#endif
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "Ui/stb_truetype.h"
@@ -19,27 +25,13 @@ typedef struct {
     float scale;
 } TtfFont;
 
-// 加载 TTF 文件（NULL 失败）
-static TtfFont *ttf_load(const char *path, int pixelHeight, int firstChar, int numChars)
+// 从内存数据初始化（文件系统与 APK assets 共用）
+static TtfFont *ttf_init_from_mem(unsigned char *data, int pixelHeight)
 {
-    (void)firstChar; (void)numChars;  // 按需光栅化，不需要范围
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 50 * 1024 * 1024) { fclose(f); return NULL; }
-
-    unsigned char *data = (unsigned char *)malloc((size_t)sz);
-    if (!data) { fclose(f); return NULL; }
-    fread(data, 1, (size_t)sz, f);
-    fclose(f);
-
     TtfFont *font = (TtfFont *)calloc(1, sizeof(TtfFont));
     if (!font) { free(data); return NULL; }
     font->data = data;
     font->size = pixelHeight;
-
     if (!stbtt_InitFont(&font->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
         free(data);
         free(font);
@@ -47,6 +39,46 @@ static TtfFont *ttf_load(const char *path, int pixelHeight, int firstChar, int n
     }
     font->scale = stbtt_ScaleForPixelHeight(&font->info, (float)pixelHeight);
     return font;
+}
+
+// 加载 TTF（NULL 失败）：先文件系统；Android 下 fopen 失败回退 APK assets——
+// loadTtf("fonts/xxx.ttf") 自动尝试打包时放进 assets/fonts 的内置字体。
+// 注意：系统 ROM 的 CJK 字体（NotoSansCJK-Regular.ttc 等）是 CFF2 轮廓的可变字体，
+// stb_truetype 不支持（只认 glyf/CFF 表），需自备 glyf 静态字体（如 NotoSansSC-Regular.ttf）。
+static TtfFont *ttf_load(const char *path, int pixelHeight, int firstChar, int numChars)
+{
+    (void)firstChar; (void)numChars;  // 按需光栅化，不需要范围
+    unsigned char *data = NULL;
+
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0 || sz > 50 * 1024 * 1024) { fclose(f); return NULL; }
+
+        data = (unsigned char *)malloc((size_t)sz);
+        if (!data) { fclose(f); return NULL; }
+        fread(data, 1, (size_t)sz, f);
+        fclose(f);
+    }
+#ifdef __ANDROID__
+    else if (gui_asset_mgr != NULL) {
+        AAsset *a = AAssetManager_open(gui_asset_mgr, path, AASSET_MODE_BUFFER);
+        if (a) {
+            off_t sz = AAsset_getLength(a);
+            if (sz > 0 && sz <= 50 * 1024 * 1024) {
+                data = (unsigned char *)malloc((size_t)sz);
+                if (data && AAsset_read(a, data, (size_t)sz) != (size_t)sz) {
+                    free(data); data = NULL;
+                }
+            }
+            AAsset_close(a);
+        }
+    }
+#endif
+    if (!data) return NULL;
+    return ttf_init_from_mem(data, pixelHeight);
 }
 
 static void ttf_free(TtfFont *font)

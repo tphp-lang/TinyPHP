@@ -33,11 +33,14 @@ final class ApkBuilder
      * @param string $pkgName  包名（如 com.tphp.app）
      * @param string $appName  应用名
      * @param string $workDir  临时工作目录
+     * @param string $version  版本名
+     * @param int $versionCode 版本号
+     * @param string|null $assetsDir assets 目录（原样打包进 APK assets/；null 跳过）
      * @return bool 成功返回 true
      */
     public function build(string $soPath, string $outApk, string $pkgName = 'com.tphp.app',
         string $appName = 'TinyPHP App', string $workDir = '',
-        string $version = '1.0', int $versionCode = 1): bool
+        string $version = '1.0', int $versionCode = 1, ?string $assetsDir = null): bool
     {
         if (!file_exists($soPath)) {
             fwrite(STDERR, "TinyPHP: .so not found: {$soPath}\n");
@@ -55,23 +58,30 @@ final class ApkBuilder
         $this->writeManifest($manifest, $pkgName, $appName, $version, $versionCode);
 
         // 2. aapt2 链接（生成 base APK）
+        //    注：不用 aapt2 -A 打 assets——Windows 版会把反斜杠写进 zip 条目名，
+        //    Android 端 AAssetManager 找不到；改用 injectAssets 自写条目
         $baseApk = $workDir . '/base.apk';
         if (!$this->aapt2Link($manifest, $baseApk)) {
             return false;
         }
 
-        // 3. 注入 .so
+        // 3. 注入 assets（字体等，assetsDir null 时跳过）
+        if ($assetsDir !== null && is_dir($assetsDir) && !$this->injectAssets($baseApk, $assetsDir)) {
+            return false;
+        }
+
+        // 4. 注入 .so
         if (!$this->injectSo($baseApk, $soPath, $workDir)) {
             return false;
         }
 
-        // 4. zipalign
+        // 5. zipalign
         $aligned = $workDir . '/aligned.apk';
         if (!$this->zipalign($baseApk, $aligned)) {
             return false;
         }
 
-        // 5. 签名（debug keystore）
+        // 6. 签名（debug keystore）
         if (!$this->sign($aligned, $outApk, $workDir)) {
             return false;
         }
@@ -236,6 +246,41 @@ XML;
         $crc = pack("N", crc32($type . $data));
         return $len . $type . $data . $crc;
     }
+    /**
+     * 注入 assets 目录（递归，条目名统一正斜杠；DEFLATE 压缩）。
+     * 不用 aapt2 -A：Windows 版 aapt2 把反斜杠写进 zip 条目名，
+     * Android 端 AAssetManager_open 用正斜杠查不到。
+     */
+    private function injectAssets(string $apkPath, string $assetsDir): bool
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($apkPath) !== true) {
+            fwrite(STDERR, "TinyPHP: cannot open APK: {$apkPath}\n");
+            return false;
+        }
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($assetsDir, \FilesystemIterator::SKIP_DOTS)
+        );
+        $count = 0;
+        foreach ($it as $file) {
+            /** @var \SplFileInfo $file */
+            if (!$file->isFile()) {
+                continue;
+            }
+            $rel = str_replace('\\', '/', substr($file->getPathname(), strlen(rtrim($assetsDir, '/\\')) + 1));
+            $data = file_get_contents($file->getPathname());
+            if ($data === false || !$zip->addFromString('assets/' . $rel, $data)) {
+                $zip->close();
+                fwrite(STDERR, "TinyPHP: cannot add asset: {$rel}\n");
+                return false;
+            }
+            $count++;
+        }
+        $zip->close();
+        fwrite(STDERR, "TinyPHP: assets injected: {$count} file(s)\n");
+        return true;
+    }
+
     private function injectSo(string $apkPath, string $soPath, string $workDir): bool
     {
         // PHP ZipArchive 注入 .so（STORE 模式，不压缩——Android 要求）
