@@ -26,6 +26,14 @@ extern fn C_gui_poll_x(): int;
 extern fn C_gui_poll_y(): int;
 extern fn C_gui_poll_key(): int;
 
+// ---- TTF 字体（stb_truetype） ----
+#include "Ui/ttf_impl.h"
+extern fn C_ttf_load(voidptr $path, int $pixelHeight, int $firstChar, int $numChars): ?voidptr;
+extern fn C_ttf_free(voidptr $font): void;
+extern fn C_ttf_render_char(voidptr $font, int $codepoint, voidptr $outBuf, int $bufW, int $bufH, voidptr $outX, voidptr $outY, voidptr $outW, voidptr $outH): int;
+extern fn C_ttf_char_advance(voidptr $font, int $codepoint): int;
+extern fn C_ttf_line_height(voidptr $font): int;
+
 // 事件类型（与 window_impl.h GuiEventType 对齐）
 enum EventType {
     case None = 0;

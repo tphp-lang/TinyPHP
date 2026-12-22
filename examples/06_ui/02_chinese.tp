@@ -1,0 +1,96 @@
+// TinyPHP Ui 中文字体渲染测试
+// 使用系统字体（Windows 微软雅黑）渲染中文
+// 运行：cd examples/06_ui && php ../../main.php run ./02_chinese.tp
+
+use Ui\Window;
+use Ui\Theme;
+use Ui\Input;
+use function Ui\loadTtf;
+use function Ui\freeTtf;
+use function Ui\drawTextTtf;
+use function Ui\measureTtf;
+use function Ui\ttfLineHeight;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawLabel;
+use function Ui\colorWhite;
+use function Ui\colorBlack;
+use function Ui\colorRed;
+use function Ui\colorBlue;
+
+function main(): void
+{
+    Window::init(900, 600, "TinyPHP - Chinese Font");
+    Theme::dark();
+
+    // 加载系统中文字体（Windows 微软雅黑）
+    // 如果加载失败，回退到其他字体
+    $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 20000);
+    if (!$loaded) {
+        $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 20000);
+    }
+    if (!$loaded) {
+        $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 20000);
+    }
+
+    if (!$loaded) {
+        // 字体加载失败，显示错误
+        Window::beginFrame();
+        drawLabel(20, 20, "Font load failed!", colorRed());
+        Window::endFrame();
+        for (false) { }
+        Window::shutdown();
+        return;
+    }
+
+    $count = 0;
+
+    for (!Window::shouldClose()) {
+        Window::beginFrame();
+
+        // 背景
+        drawRectangle(0, 0, 900, 600, Theme::$background);
+
+        // 标题
+        drawTextTtf("TinyPHP 中文字体渲染", 20, 20, colorWhite());
+        drawTextTtf("系统字体加载 + TTF 光栅化", 20, 55, Theme::$mutedForeground);
+
+        // 中文正文
+        drawTextTtf("你好，世界！", 20, 100, colorWhite());
+        drawTextTtf("这是一个 TinyPHP 的中文渲染测试。", 20, 135, colorWhite());
+        drawTextTtf("支持 Unicode 字符集，包括汉字、标点、数字。", 20, 170, colorWhite());
+        drawTextTtf("Hello World! 你好世界！", 20, 205, Theme::$accent);
+
+        // 不同颜色
+        drawTextTtf("红色文字", 20, 250, colorRed());
+        drawTextTtf("蓝色文字", 20, 285, colorBlue());
+        drawTextTtf("白色文字", 20, 320, colorWhite());
+
+        // 文本宽度测量
+        $tw = measureTtf("中文文本宽度测试");
+        drawTextTtf("中文文本宽度测试 = " + strval($tw) + "px", 20, 365, Theme::$foreground);
+
+        // 行高
+        $lh = ttfLineHeight();
+        drawTextTtf("行高 = " + strval($lh) + "px", 20, 400, Theme::$foreground);
+
+        // 交互：点击计数
+        drawTextTtf("点击次数: " + strval($count), 20, 445, Theme::$foreground);
+        if (Input::$mouseClicked) {
+            $count = $count + 1;
+        }
+
+        // 鼠标位置（中文标签）
+        $mx = (int)Input::$mouseX;
+        $my = (int)Input::$mouseY;
+        drawTextTtf("鼠标位置: (" + strval($mx) + ", " + strval($my) + ")", 20, 480, Theme::$foreground);
+
+        // 边框
+        drawRectangleLines(15, 95, 860, 350, Theme::$border);
+
+        Window::endFrame();
+    }
+
+    freeTtf();
+    Window::shutdown();
+}

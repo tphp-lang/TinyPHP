@@ -1,0 +1,108 @@
+namespace Ui;
+
+// TTF 字体光栅化（stb_truetype）——支持中文/任意 Unicode。
+// 需要系统字体文件（如 Windows 微软雅黑、Linux Noto Sans CJK）。
+
+class TtfFontHandle {
+    public static ?voidptr $handle = null;
+}
+
+function utf8Decode(string $s, int $i): int[] {
+    $out: int[] = [];
+    $ch = $s->byteAt($i);
+    if ($ch >= 192 && $ch < 224) {
+        $cp = ((int)$ch - 192) * 64 + ((int)$s->byteAt($i + 1) - 128);
+        $out->push($cp);
+        $out->push(2);
+    } elseif ($ch >= 224 && $ch < 240) {
+        $cp = ((int)$ch - 224) * 4096 + ((int)$s->byteAt($i + 1) - 128) * 64 + ((int)$s->byteAt($i + 2) - 128);
+        $out->push($cp);
+        $out->push(3);
+    } else {
+        $out->push((int)$ch);
+        $out->push(1);
+    }
+    return $out;
+}
+
+function loadTtf(string $path, int $pixelHeight, int $firstChar, int $numChars): bool {
+    $h = C_ttf_load(cStr($path), $pixelHeight, $firstChar, $numChars);
+    if ($h == null) {
+        return false;
+    }
+    TtfFontHandle::$handle = $h;
+    return true;
+}
+
+function freeTtf(): void {
+    if (TtfFontHandle::$handle != null) {
+        C_ttf_free(TtfFontHandle::$handle);
+        TtfFontHandle::$handle = null;
+    }
+}
+
+function drawTextTtf(string $text, int $x, int $y, u32 $color): int {
+    $fbOpt = Window::$fb;
+    $hOpt = TtfFontHandle::$handle;
+    if ($fbOpt != null && $hOpt != null) {
+        $cx = $x;
+        $len = $text->length();
+        $buf: u8[] = [];
+        for ($k = 0; $k < 256 * 256; $k = $k + 1) {
+            $buf->push(0);
+        }
+        $i = 0;
+        for ($i < $len) {
+            $info = utf8Decode($text, $i);
+            $codepoint = $info[0];
+            $bytes = $info[1];
+            $outX = 0;
+            $outY = 0;
+            $outW = 0;
+            $outH = 0;
+            $ok = C_ttf_render_char($hOpt, $codepoint, &$buf[0], 256, 256, &$outX, &$outY, &$outW, &$outH);
+            if ($ok != 0) {
+                for ($gy = 0; $gy < $outH; $gy = $gy + 1) {
+                    for ($gx = 0; $gx < $outW; $gx = $gx + 1) {
+                        $alpha = (int)$buf[$gy * 256 + $gx];
+                        if ($alpha > 0) {
+                            $fbOpt->blendPixel($cx + $outX + $gx, $y + $outY + $gy, $color, $alpha);
+                        }
+                    }
+                }
+            }
+            $adv = C_ttf_char_advance($hOpt, $codepoint);
+            $cx = $cx + $adv;
+            $i = $i + $bytes;
+        }
+        return $cx - $x;
+    }
+    return 0;
+}
+
+function measureTtf(string $text): int {
+    $hOpt = TtfFontHandle::$handle;
+    if ($hOpt != null) {
+        $total = 0;
+        $len = $text->length();
+        $i = 0;
+        for ($i < $len) {
+            $info = utf8Decode($text, $i);
+            $codepoint = $info[0];
+            $bytes = $info[1];
+            $adv = C_ttf_char_advance($hOpt, $codepoint);
+            $total = $total + $adv;
+            $i = $i + $bytes;
+        }
+        return $total;
+    }
+    return 0;
+}
+
+function ttfLineHeight(): int {
+    $hOpt = TtfFontHandle::$handle;
+    if ($hOpt != null) {
+        return C_ttf_line_height($hOpt);
+    }
+    return 0;
+}
