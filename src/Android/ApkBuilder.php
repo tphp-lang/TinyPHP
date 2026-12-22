@@ -1,0 +1,292 @@
+<?php
+declare(strict_types=1);
+
+namespace Tphp\Android;
+
+/**
+ * APK 打包器：aapt2 + zipalign + apksigner。
+ *
+ * 产物形态：完整 APK（自绘 UI，NativeActivity）。
+ * 外部依赖：ANDROID_SDK 环境变量（build-tools）。
+ * 签名：debug keystore（自动生成，开发用）。
+ */
+final class ApkBuilder
+{
+    private string $sdkPath;
+    private string $buildTools;
+
+    public function __construct(string $sdkPath)
+    {
+        $this->sdkPath = $sdkPath;
+        // 优先取最高版本 build-tools
+        $btDir = $sdkPath . '/build-tools';
+        $versions = glob($btDir . '/3*') ?: [];
+        rsort($versions);
+        $this->buildTools = $versions[0] ?? ($btDir . '/34.0.0');
+    }
+
+    /**
+     * 打包 APK。
+     *
+     * @param string $soPath   .so 文件路径（lib/arm64-v8a/libapp.so）
+     * @param string $outApk   输出 APK 路径
+     * @param string $pkgName  包名（如 com.tphp.app）
+     * @param string $appName  应用名
+     * @param string $workDir  临时工作目录
+     * @return bool 成功返回 true
+     */
+    public function build(string $soPath, string $outApk, string $pkgName = 'com.tphp.app',
+        string $appName = 'TinyPHP App', string $workDir = ''): bool
+    {
+        if (!file_exists($soPath)) {
+            fwrite(STDERR, "TinyPHP: .so not found: {$soPath}\n");
+            return false;
+        }
+        if ($workDir === '') {
+            $workDir = sys_get_temp_dir() . '/tphp_apk_' . getmypid();
+        }
+        if (!is_dir($workDir)) {
+            mkdir($workDir, 0777, true);
+        }
+
+        // 1. 生成 AndroidManifest.xml
+        $manifest = $workDir . '/AndroidManifest.xml';
+        $this->writeManifest($manifest, $pkgName, $appName);
+
+        // 2. aapt2 链接（生成 base APK）
+        $baseApk = $workDir . '/base.apk';
+        if (!$this->aapt2Link($manifest, $baseApk)) {
+            return false;
+        }
+
+        // 3. 注入 .so
+        if (!$this->injectSo($baseApk, $soPath, $workDir)) {
+            return false;
+        }
+
+        // 4. zipalign
+        $aligned = $workDir . '/aligned.apk';
+        if (!$this->zipalign($baseApk, $aligned)) {
+            return false;
+        }
+
+        // 5. 签名（debug keystore）
+        if (!$this->sign($aligned, $outApk, $workDir)) {
+            return false;
+        }
+
+        // 清理临时目录
+        $this->removeDir($workDir);
+
+        fwrite(STDERR, "TinyPHP: APK generated: {$outApk}\n");
+        return true;
+    }
+
+    private function writeManifest(string $path, string $pkgName, string $appName): void
+    {
+        $xml = <<<XML
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{$pkgName}"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>
+    <application
+        android:label="{$appName}"
+        android:hasCode="false"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity
+            android:name="android.app.NativeActivity"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <meta-data android:name="android.app.lib_name" android:value="app"/>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+XML;
+        file_put_contents($path, $xml);
+    }
+
+    private function aapt2Link(string $manifest, string $outApk): bool
+    {
+        $aapt2 = $this->buildTools . '/aapt2.exe';
+        if (!file_exists($aapt2)) {
+            $aapt2 = $this->buildTools . '/aapt2';
+        }
+        $cmd = escapeshellarg($aapt2) . ' link'
+            . ' --manifest ' . escapeshellarg($manifest)
+            . ' -o ' . escapeshellarg($outApk)
+            . ' -I ' . escapeshellarg($this->sdkPath . '/platforms/android-35/android.jar')
+            . ' --min-sdk-version 21 --target-sdk-version 35';
+        exec($cmd, $output, $code);
+        if ($code !== 0) {
+            fwrite(STDERR, "TinyPHP: aapt2 link failed (exit {$code})\n" . implode("\n", $output) . "\n");
+            return false;
+        }
+        return file_exists($outApk);
+    }
+
+    private function injectSo(string $apkPath, string $soPath, string $workDir): bool
+    {
+        // 解压 base.apk → 注入 lib/arm64-v8a/libapp.so → 重打包
+        $extractDir = $workDir . '/apk_extract';
+        if (!is_dir($extractDir)) {
+            mkdir($extractDir, 0777, true);
+        }
+        // 用 PHP ZipArchive 解压/重打包
+        $zip = new \ZipArchive();
+        if ($zip->open($apkPath) !== true) {
+            fwrite(STDERR, "TinyPHP: cannot open APK: {$apkPath}\n");
+            return false;
+        }
+        // 提取所有文件
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i);
+            $dir = dirname($extractDir . '/' . $name);
+            if (!is_dir($dir)) {
+                mkdir($dir, 0777, true);
+            }
+            file_put_contents($extractDir . '/' . $name, $zip->getFromIndex($i));
+        }
+        $zip->close();
+
+        // 复制 .so
+        $soDir = $extractDir . '/lib/arm64-v8a';
+        if (!is_dir($soDir)) {
+            mkdir($soDir, 0777, true);
+        }
+        copy($soPath, $soDir . '/libapp.so');
+
+        // 重新打包
+        $zip = new \ZipArchive();
+        if ($zip->open($apkPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            fwrite(STDERR, "TinyPHP: cannot repack APK\n");
+            return false;
+        }
+        $iter = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($extractDir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::LEAVES_ONLY
+        );
+        foreach ($iter as $file) {
+            $filePath = $file->getRealPath();
+            $relative = substr($filePath, strlen($extractDir) + 1);
+            $zip->addFile($filePath, str_replace('\\', '/', $relative));
+        }
+        $zip->close();
+
+        // 清理提取目录
+        $this->removeDir($extractDir);
+        return true;
+    }
+
+    private function zipalign(string $inApk, string $outApk): bool
+    {
+        $zipalign = $this->buildTools . '/zipalign.exe';
+        if (!file_exists($zipalign)) {
+            $zipalign = $this->buildTools . '/zipalign';
+        }
+        $cmd = escapeshellarg($zipalign) . ' -f 4 ' . escapeshellarg($inApk) . ' ' . escapeshellarg($outApk);
+        exec($cmd, $output, $code);
+        return $code === 0 && file_exists($outApk);
+    }
+
+    private function sign(string $inApk, string $outApk, string $workDir): bool
+    {
+        // debug keystore（自动生成）
+        $keystore = $workDir . '/debug.keystore';
+        if (!file_exists($keystore)) {
+            $keytool = $this->findKeytool();
+            if ($keytool === null) {
+                fwrite(STDERR, "TinyPHP: keytool not found (need JDK)\n");
+                return false;
+            }
+            $cmd = escapeshellarg($keytool)
+                . ' -genkeypair -v'
+                . ' -keystore ' . escapeshellarg($keystore)
+                . ' -alias androiddebugkey'
+                . ' -keypass android -storepass android'
+                . ' -keyalg RSA -keysize 2048 -validity 10000'
+                . ' -dname "CN=Android Debug,O=Android,C=US"';
+            exec($cmd, $output, $code);
+            if ($code !== 0) {
+                fwrite(STDERR, "TinyPHP: keytool failed (exit {$code})\n");
+                return false;
+            }
+        }
+
+        // apksigner 签名
+        $apksigner = $this->buildTools . '/apksigner.bat';
+        if (!file_exists($apksigner)) {
+            $apksigner = $this->buildTools . '/apksigner';
+        }
+        fwrite(STDERR, 'TinyPHP: apksigner: ' . $apksigner . "\n");
+        fwrite(STDERR, 'TinyPHP: inApk: ' . $inApk . "\n");
+        fwrite(STDERR, 'TinyPHP: outApk: ' . $outApk . "\n");
+        $cmd = escapeshellarg($apksigner) . ' sign'
+            . ' --ks ' . escapeshellarg($keystore)
+            . ' --ks-pass pass:android'
+            . ' --ks-key-alias androiddebugkey'
+            . ' --key-pass pass:android'
+            . ' --out ' . escapeshellarg($outApk)
+            . ' ' . escapeshellarg($inApk);
+        // 用 proc_open 直接执行（cmd //c 在 exec 里会开新提示符）
+        $descriptors = [1 => ["pipe", "w"], 2 => ["pipe", "w"]];
+        $proc = proc_open($cmd, $descriptors, $pipes);
+        if (!is_resource($proc)) {
+            fwrite(STDERR, "TinyPHP: proc_open failed\n");
+            return false;
+        }
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        if ($code !== 0) {
+            fwrite(STDERR, "TinyPHP: apksigner failed (exit {$code})\n{$stdout}\n{\}\n");
+            return false;
+        }
+        return file_exists($outApk);
+    }
+
+    private function findKeytool(): ?string
+    {
+        // 优先从 JAVA_HOME 找
+        $javaHome = getenv('JAVA_HOME');
+        if ($javaHome !== false && $javaHome !== '') {
+            $kt = $javaHome . '/bin/keytool.exe';
+            if (file_exists($kt)) {
+                return $kt;
+            }
+            $kt = $javaHome . '/bin/keytool';
+            if (file_exists($kt)) {
+                return $kt;
+            }
+        }
+        // PATH 里找
+        $kt = trim((string)shell_exec('where keytool 2>/dev/null || which keytool 2>/dev/null'));
+        return $kt !== '' ? $kt : null;
+    }
+
+    private function removeDir(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $iter = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iter as $file) {
+            if ($file->isDir()) {
+                rmdir($file->getRealPath());
+            } else {
+                unlink($file->getRealPath());
+            }
+        }
+        rmdir($dir);
+    }
+}

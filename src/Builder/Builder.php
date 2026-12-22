@@ -232,6 +232,24 @@ final class Builder
         }
         echo "Build finished: {$exe}\n";
 
+        // Android 目标：.so → APK 打包（NativeActivity）
+        if ($this->pref->os === 'android' && !$this->pref->shared) {
+            $sdk = getenv('ANDROID_SDK');
+            if ($sdk === false || $sdk === '' || !is_dir($sdk)) {
+                $sdk = getenv('ANDROID_HOME');
+            }
+            if ($sdk !== false && $sdk !== '' && is_dir($sdk)) {
+                require_once __DIR__ . '/../Android/ApkBuilder.php';
+                $apkB = new \Tphp\Android\ApkBuilder($sdk);
+                $outApk = $exe . '.apk';
+                if ($apkB->build($exe, $outApk)) {
+                    echo "APK generated: {$outApk}\n";
+                }
+            } else {
+                fwrite(STDERR, 'TinyPHP: APK packaging requires ANDROID_SDK (set ANDROID_SDK=C:////env////android-sdk)//n');
+            }
+        }
+
         if ($this->pref->run) {
             if (!$this->canRunHere()) {
                 fwrite(STDERR, "TinyPHP: cannot run target {$this->pref->os}/{$this->pref->arch} output on this host\n");
