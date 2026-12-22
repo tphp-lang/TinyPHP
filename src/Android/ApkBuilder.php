@@ -92,6 +92,7 @@ final class ApkBuilder
     android:versionName="1.0">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="{$appName}"
         android:hasCode="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -113,15 +114,37 @@ XML;
 
     private function aapt2Link(string $manifest, string $outApk): bool
     {
-        $aapt2 = $this->buildTools . '/aapt2.exe';
+        $aapt2 = $this->buildTools . "/aapt2.exe";
         if (!file_exists($aapt2)) {
-            $aapt2 = $this->buildTools . '/aapt2';
+            $aapt2 = $this->buildTools . "/aapt2";
         }
-        $cmd = escapeshellarg($aapt2) . ' link'
-            . ' --manifest ' . escapeshellarg($manifest)
-            . ' -o ' . escapeshellarg($outApk)
-            . ' -I ' . escapeshellarg($this->sdkPath . '/platforms/android-35/android.jar')
-            . ' --min-sdk-version 21 --target-sdk-version 35';
+        $workDir = dirname($manifest);
+        $resDir = $workDir . "/res";
+        $compiledRes = $workDir . "/compiled_res";
+        if (!is_dir($compiledRes)) {
+            mkdir($compiledRes, 0777, true);
+        }
+        // 生成图标资源
+        $this->generateIcons($resDir);
+        // compile 资源
+        $cmd = escapeshellarg($aapt2) . " compile --dir " . escapeshellarg($resDir) . " -o " . escapeshellarg($compiledRes);
+        exec($cmd, $output, $code);
+        if ($code !== 0) {
+            fwrite(STDERR, "TinyPHP: aapt2 compile failed (exit {$code})\n" . implode("\n", $output) . "\n");
+            return false;
+        }
+        // link 生成 APK
+        $cmd = escapeshellarg($aapt2) . " link"
+            . " --manifest " . escapeshellarg($manifest)
+            . " -o " . escapeshellarg($outApk)
+            . " -I " . escapeshellarg($this->sdkPath . "/platforms/android-35/android.jar")
+            . " --min-sdk-version 21 --target-sdk-version 35"
+            . " --auto-add-overlay";
+        // 逐个添加编译后的资源文件
+        $flatFiles = glob($compiledRes . "/*.flat");
+        foreach ($flatFiles as $ff) {
+            $cmd .= " -R " . escapeshellarg($ff);
+        }
         exec($cmd, $output, $code);
         if ($code !== 0) {
             fwrite(STDERR, "TinyPHP: aapt2 link failed (exit {$code})\n" . implode("\n", $output) . "\n");
@@ -130,6 +153,48 @@ XML;
         return file_exists($outApk);
     }
 
+
+    /** 生成应用图标（纯 PHP 最小 PNG，不依赖 GD） */
+    private function generateIcons(string $resDir): void
+    {
+        $mipmapDirs = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
+        $sizes = [48, 72, 96, 144, 192];
+        foreach ($mipmapDirs as $idx => $dir) {
+            $fullDir = $resDir . "/" . $dir;
+            if (!is_dir($fullDir)) {
+                mkdir($fullDir, 0777, true);
+            }
+            $png = $this->makeSimplePng($sizes[$idx], 33, 150, 243);
+            file_put_contents($fullDir . "/ic_launcher.png", $png);
+        }
+    }
+
+    /** 生成纯色 PNG（最小有效 PNG，无依赖） */
+    private function makeSimplePng(int $size, int $r, int $g, int $b): string
+    {
+        $ihdr = pack("NN", $size, $size) . chr(8) . chr(6) . chr(0) . chr(0) . chr(0);
+        $raw = "";
+        for ($y = 0; $y < $size; $y++) {
+            $raw .= chr(0);
+            for ($x = 0; $x < $size; $x++) {
+                $raw .= chr($r) . chr($g) . chr($b) . chr(255);
+            }
+        }
+        $idat = gzcompress($raw, 9);
+        return "�PNG
+
+"
+            . $this->pngChunk("IHDR", $ihdr)
+            . $this->pngChunk("IDAT", $idat)
+            . $this->pngChunk("IEND", "");
+    }
+
+    private function pngChunk(string $type, string $data): string
+    {
+        $len = pack("N", strlen($data));
+        $crc = pack("N", crc32($type . $data));
+        return $len . $type . $data . $crc;
+    }
     private function injectSo(string $apkPath, string $soPath, string $workDir): bool
     {
         // 解压 base.apk → 注入 lib/arm64-v8a/libapp.so → 重打包
