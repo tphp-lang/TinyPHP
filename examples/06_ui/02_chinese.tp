@@ -25,12 +25,12 @@ function main(): void
 
     // 加载系统中文字体（Windows 微软雅黑）
     // 如果加载失败，回退到其他字体
-    $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 20000);
+    $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536);
     if (!$loaded) {
-        $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 20000);
+        $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 65536);
     }
     if (!$loaded) {
-        $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 20000);
+        $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 65536);
     }
 
     if (!$loaded) {
