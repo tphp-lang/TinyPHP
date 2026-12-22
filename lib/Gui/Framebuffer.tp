@@ -35,6 +35,8 @@ class Framebuffer {
     public int $clipY;
     public int $clipW;
     public int $clipH;
+    // 脏区追踪（CPUI 脏区优化）
+    public ?Region $dirty = null;
 
     public function __construct(int $w, int $h) {
         $this->width = $w;
@@ -49,10 +51,15 @@ class Framebuffer {
         $this->clipY = 0;
         $this->clipW = $w;
         $this->clipH = $h;
+        $this->dirty = Region::make();
     }
 
     /** 清全帧 */
     public function clear(u32 $color): void {
+        $d = $this->dirty;
+        if ($d != null) {
+            $d->add(0, 0, $this->width, $this->height);
+        }
         $n = $this->width * $this->height;
         for ($i = 0; $i < $n; $i = $i + 1) {
             $this->pixels[$i] = $color;
@@ -84,6 +91,10 @@ class Framebuffer {
             return;
         }
         $this->pixels[$y * $this->width + $x] = $color;
+        $d = $this->dirty;
+        if ($d != null) {
+            $d->add($x, $y, 1, 1);
+        }
     }
 
     /** 读单像素（无裁剪检查） */
@@ -93,6 +104,10 @@ class Framebuffer {
 
     /** 矩形填充 */
     public function fill(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+        $d = $this->dirty;
+        if ($d != null) {
+            $d->add($rx, $ry, $rw, $rh);
+        }
         $yEnd = $ry + $rh;
         $xEnd = $rx + $rw;
         for ($y = $ry; $y < $yEnd; $y = $y + 1) {
@@ -104,6 +119,10 @@ class Framebuffer {
 
     /** 矩形描边 */
     public function stroke(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+        $d = $this->dirty;
+        if ($d != null) {
+            $d->add($rx, $ry, $rw, $rh);
+        }
         $xEnd = $rx + $rw - 1;
         $yEnd = $ry + $rh - 1;
         for ($x = $rx; $x <= $xEnd; $x = $x + 1) {
@@ -154,5 +173,64 @@ class Framebuffer {
     public function fillRound(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
         $this->fill($rx + 1, $ry, $rw - 2, $rh, $color);
         $this->fill($rx, $ry + 1, $rw, $rh - 2, $color);
+    }
+}
+
+// ---- 脏区（Region：单矩形 P0，CPUI 最多 3 矩形） ----
+
+class Region {
+    public int $x;
+    public int $y;
+    public int $w;
+    public int $h;
+    public bool $empty;
+
+    public static function make(): Region {
+        $r = new Region();
+        $r->x = 0;
+        $r->y = 0;
+        $r->w = 0;
+        $r->h = 0;
+        $r->empty = true;
+        return $r;
+    }
+
+    /** 扩展脏区（并入新矩形） */
+    public function add(int $rx, int $ry, int $rw, int $rh): void {
+        if ($rw <= 0 || $rh <= 0) {
+            return;
+        }
+        if ($this->empty) {
+            $this->x = $rx;
+            $this->y = $ry;
+            $this->w = $rw;
+            $this->h = $rh;
+            $this->empty = false;
+            return;
+        }
+        // 求并集包围盒
+        $x2 = $rx + $rw;
+        $y2 = $ry + $rh;
+        $cx2 = $this->x + $this->w;
+        $cy2 = $this->y + $this->h;
+        if ($rx < $this->x) { $this->x = $rx; }
+        if ($ry < $this->y) { $this->y = $ry; }
+        if ($x2 > $cx2) { $cx2 = $x2; }
+        if ($y2 > $cy2) { $cy2 = $y2; }
+        $this->w = $cx2 - $this->x;
+        $this->h = $cy2 - $this->y;
+    }
+
+    /** 清空脏区 */
+    public function clear(): void {
+        $this->x = 0;
+        $this->y = 0;
+        $this->w = 0;
+        $this->h = 0;
+        $this->empty = true;
+    }
+
+    public function isEmpty(): bool {
+        return $this->empty;
     }
 }

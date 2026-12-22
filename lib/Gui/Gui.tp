@@ -192,15 +192,33 @@ class Gui {
 
         $fb = self::$fb;
         if ($fb != null) {
-            $fb->clear(Theme::$background);
+            $dr = $fb->dirty;
+            if ($dr != null && !$dr->isEmpty()) {
+                $fb->fill($dr->x, $dr->y, $dr->w, $dr->h, Theme::$background);
+            } else {
+                $fb->clear(Theme::$background);
+            }
         }
     }
 
     public static function endFrame(): void {
         $fb = self::$fb;
-        if ($fb != null) {
-            $pixels = $fb->pixels;
-            C_gui_win_present(&$pixels[0], self::$windowW, self::$windowH);
+        $dr = $fb != null ? $fb->dirty : null;
+        if ($fb != null && $dr != null && !$dr->isEmpty()) {
+            $d = $dr;
+            $x = $d->x;
+            $y = $d->y;
+            $w = $d->w;
+            $h = $d->h;
+            if ($x < 0) { $w = $w + $x; $x = 0; }
+            if ($y < 0) { $h = $h + $y; $y = 0; }
+            if ($x + $w > self::$windowW) { $w = self::$windowW - $x; }
+            if ($y + $h > self::$windowH) { $h = self::$windowH - $y; }
+            if ($w > 0 && $h > 0) {
+                $pixels = $fb->pixels;
+                C_gui_win_present_rect(&$pixels[0], $x, $y, $w, $h);
+            }
+            $dr->clear();
         }
     }
 

@@ -399,3 +399,34 @@ static int gui_poll_y(void) { return gui_last_event.y; }
 static int gui_poll_key(void) { return gui_last_event.key; }
 
 #endif /* GUI_WINDOW_IMPL_H */
+
+// ---- 脏区推屏（只推矩形区域，CPUI 脏区优化） ----
+
+#if defined(_WIN32)
+static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
+{
+    if (!gui_hwnd) return;
+    HDC hdc = GetDC(gui_hwnd);
+    // 脏区：源偏移 (x,y)，目标 (x,y)，尺寸 w×h
+    StretchDIBits(hdc, x, y, w, h, x, y, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
+    ReleaseDC(gui_hwnd, hdc);
+}
+#elif defined(__linux__) && defined(__has_include) && __has_include(<X11/Xlib.h>)
+static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
+{
+    if (!gui_dpy || !gui_img) return;
+    // 拷贝脏区到 XImage，只推脏区
+    int iy;
+    for (iy = 0; iy < h; iy++) {
+        memcpy(gui_img->data + (size_t)((y + iy) * gui_w * 4) + (size_t)(x * 4),
+            pixels + (size_t)((y + iy) * gui_w + x), (size_t)(w * 4));
+    }
+    XPutImage(gui_dpy, gui_win, gui_gc, gui_img, x, y, x, y, w, h);
+    XFlush(gui_dpy);
+}
+#else
+static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
+{
+    (void)pixels; (void)x; (void)y; (void)w; (void)h;
+}
+#endif

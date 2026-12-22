@@ -16,6 +16,7 @@ namespace Gui;
 extern fn C_gui_win_open(int $w, int $h, voidptr $title): int;
 extern fn C_gui_win_close(): void;
 extern fn C_gui_win_present(voidptr $pixels, int $w, int $h): void;
+extern fn C_gui_win_present_rect(voidptr $pixels, int $x, int $y, int $w, int $h): void;
 extern fn C_gui_win_should_close(): int;
 
 // ---- 事件（逐值 getter，避免 struct 指针过桥）----
