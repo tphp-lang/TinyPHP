@@ -5,8 +5,8 @@
 > ANativeWindow + 软件帧缓冲，不走 JNI/WebView 混合。
 > CLI：`-os android`（与 `windows`/`linux`/`darwin`/`freestanding` 同族）。
 >
-> 实现差异：UI 层复用 `Ui` 库——ANativeWindow 桥在 `lib/Ui/window_impl.h` 的
-> `__ANDROID__` 分支，NativeActivity 入口在 `lib/Ui/android_main.h`；
+> 实现差异：UI 层复用 `Ui` 库——ANativeWindow 桥与 NativeActivity 入口都在
+> `lib/Ui/window_impl.h` 的 `__ANDROID__` 分支（含 `android_main()`，无独立入口头文件）；
 > APK 打包器为 `src/Android/ApkBuilder.php`。不建独立 `lib/Android/` 库，
 > TP 侧无 `Android\Screen` API（用户代码与桌面 Ui 代码完全一致）。
 > 打包期已修：`.so`/`resources.arsc` STORE 模式、图标资源 aapt2 compile、
@@ -103,14 +103,15 @@ android_handle_touch(action, x, y);       // 触摸 → Ui\Input 快照
 // 推屏：ANativeWindow_lock + 写像素（BGRA→RGBA 字节序已适配）+ unlock
 ```
 
-TP 侧与桌面完全一致——用 `Ui` 库帧循环（见 [doc/modules/Ui.md](../modules/Ui.md)）：
+TP 侧与桌面完全一致——用 `Ui` 库帧循环（见 [doc/modules/Ui.md](../modules/Ui.md)），
+`init(0, 0)` 取 ANativeWindow 实际尺寸全屏建帧缓冲：
 
 ```php
 use Ui\Window;
 use function Ui\drawRectangle;
 use function Ui\drawTextTtf;
 
-Window::init(720, 1280, "app");          // 尺寸随 ANativeWindow
+Window::init(0, 0, "app");               // 0 = ANativeWindow 实际尺寸（全屏）
 for (!Window::shouldClose()) {
     Window::beginFrame();                // 泵触摸事件 → Ui\Input
     // ... 同桌面代码 ...
@@ -129,8 +130,12 @@ Window::shutdown();
 | `APP_CMD_TERM_WINDOW` | `android_set_window(NULL)`，暂停绘制 |
 | `APP_CMD_DESTROY` | 置关闭标志，退出主循环 |
 
-生命周期处理在 `android_main.h` 的 C 层完成（`android_handle_cmd`）；
+生命周期处理在 `window_impl.h` 的 C 层完成（`android_handle_cmd`）；
 TP 侧回调（`onResume/onPause/onDestroy` 零捕获闭包）待 P1。
+
+**事件泵**：TP 帧循环（`tphp_android_main` 一旦进入便不再返回，android_main
+外层不再泵 looper）——`gui_win_poll_event` 在队列空时泵 `ALooper_pollOnce`，
+触摸与生命周期事件由此进入队列（`destroyRequested` 置关闭标志）。
 
 ### 4.4 输入事件
 
@@ -248,7 +253,7 @@ lib/Ui/               # Android 桥并入 Ui 库（与 Win32/X11 同文件）
 | 期 | 交付 | 状态 |
 | --- | --- | --- |
 | **P0** | `-os android` 编译 → libapp.so + APK 打包；ANativeWindow 帧缓冲 + 触摸事件；debug 签名 | ✅ 已落地（MuMu 真机验证） |
-| **P1** | TTF 字体（已随 Ui 落地）；键盘/返回键、生命周期回调、旋转处理、GPU 后端（EGL/GLES） | ⬜ 部分（TTF ✅，其余未启动） |
+| **P1** | TTF 字体（已随 Ui 落地）；**init(0,0) 全屏适配 + 触摸事件泵**（已落地）；键盘/返回键、生命周期回调、旋转处理、GPU 后端（EGL/GLES） | ⬜ 部分（TTF ✅，全屏适配+事件泵 ✅，其余未启动） |
 | **P2** | 传感器/相机/网络、JNI 桥（调 Java API）、`--shared` .so 输出（外部打包）、音频 | ⬜ 未启动 |
 
 ## 10. 测试计划

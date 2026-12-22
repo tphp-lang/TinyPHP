@@ -28,7 +28,7 @@ final class Cc
     public static function compile(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], array $sourceFlags = [], array $libRoots = [], ?string $ccOverride = null): ?string
     {
         $tcc = null;
-        if ($pref->cc === 'tcc') {
+        if ($pref->cc === 'tcc' && $pref->os !== 'android') {
             $tcc = self::tccBinary($pref);
             if ($tcc === null) {
                 return null;
@@ -59,6 +59,9 @@ final class Cc
         }
 
         $cmd = self::buildCommand($pref, $cFile, $exeFile, $runtimeDir, $cflags, $extraSources, $tcc, $ccOverride);
+        if ($cmd === null) {
+            return null;
+        }
         $escaped = implode(' ', array_map('escapeshellarg', $cmd));
         echo "> {$escaped}\n";
 
@@ -322,7 +325,7 @@ final class Cc
     }
 
     /** @return list<string> */
-    private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null, ?string $ccOverride = null): array
+    private static function buildCommand(Pref $pref, string $cFile, string $exeFile, string $runtimeDir, array $cflags = [], array $extraSources = [], ?string $tcc = null, ?string $ccOverride = null): ?array
     {
         $cmd = [$ccOverride ?? ($pref->cc === 'tcc' ? ($tcc ?? 'tcc') : $pref->cc)];
         if ($pref->cc !== 'tcc') {
@@ -333,25 +336,21 @@ final class Cc
             $cmd[] = '-Wno-incompatible-pointer-types';
         }
         if ($pref->os === 'android') {
-            // Android 目标：NDK clang + bionic libc + 共享库
+            // Android 目标：NDK clang + bionic libc + 共享库（NativeActivity）
             $ndk = self::ndkClang($pref->arch);
-            if ($ndk !== null) {
-                $cmd[0] = $ndk;  // 替换编译器为 NDK clang
+            if ($ndk === null) {
+                return null;   // 原因已由 ndkClang 打印
             }
+            $cmd[0] = $ndk;
             $cmd[] = '-fPIC';
             $cmd[] = '-shared';  // NativeActivity 需要 .so
             $cmd[] = '-landroid';
             $cmd[] = '-llog';
-            fwrite(STDERR, 'TinyPHP: android buildCommand reached\n');
             $ndkRoot = getenv('ANDROID_NDK');
-            fwrite(STDERR, 'TinyPHP: ANDROID_NDK=' . var_export($ndkRoot, true) . "\n");
             if ($ndkRoot !== false && $ndkRoot !== '' && is_dir($ndkRoot)) {
                 $glueDir = $ndkRoot . '/sources/android/native_app_glue';
                 $cmd[] = '-I' . $glueDir;
                 $cmd[] = $glueDir . '/android_native_app_glue.c';
-                fwrite(STDERR, 'TinyPHP: added glue: ' . $glueDir . "\n");
-            } else {
-                fwrite(STDERR, 'TinyPHP: glue dir not found\n');
             }
         }
         if ($pref->os === 'freestanding') {
@@ -419,34 +418,8 @@ final class Cc
         $suffix = $hostOs === 'windows' ? '.exe' : '';
         $target = $pref->os . '/' . $pref->arch;
 
-        if ($pref->os === 'android') {
-            // Android 目标：NDK clang + bionic libc + 共享库
-            $ndk = self::ndkClang($pref->arch);
-            if ($ndk !== null) {
-                $cmd[0] = $ndk;  // 替换编译器为 NDK clang
-            }
-            $cmd[] = '-fPIC';
-            $cmd[] = '-shared';  // NativeActivity 需要 .so
-            $cmd[] = '-landroid';
-            $cmd[] = '-llog';
-            fwrite(STDERR, 'TinyPHP: android buildCommand reached\n');
-            $ndkRoot = getenv('ANDROID_NDK');
-            fwrite(STDERR, 'TinyPHP: ANDROID_NDK=' . var_export($ndkRoot, true) . "\n");
-            if ($ndkRoot !== false && $ndkRoot !== '' && is_dir($ndkRoot)) {
-                $glueDir = $ndkRoot . '/sources/android/native_app_glue';
-                $cmd[] = '-I' . $glueDir;
-                $cmd[] = $glueDir . '/android_native_app_glue.c';
-                fwrite(STDERR, 'TinyPHP: added glue: ' . $glueDir . "\n");
-            } else {
-                fwrite(STDERR, 'TinyPHP: glue dir not found\n');
-            }
-        }
         if ($pref->os === 'freestanding') {
             return self::noTcc($target, $hostOs, 'freestanding targets need arm-none-eabi-gcc or gcc (use --cc)');
-        }
-
-        if ($pref->os === 'android') {
-            return self::noTcc($target, $hostOs, 'android targets need NDK clang (use --cc clang or set ANDROID_NDK)');
         }
 
         if ($pref->os === 'windows') {
@@ -500,7 +473,9 @@ final class Cc
         $api = 21;
         // 目标三元组
         $triple = $arch === 'arm64' ? 'aarch64-linux-android' : 'armv7a-linux-androideabi';
-        $clang = $binDir . '/' . $triple . $api . '-clang';
+        // Windows 的 NDK wrapper 是 .cmd（无后缀同名文件是 sh 脚本，CreateProcess 执行不了）
+        $suffix = PHP_OS_FAMILY === 'Windows' ? '.cmd' : '';
+        $clang = $binDir . '/' . $triple . $api . '-clang' . $suffix;
         if (!file_exists($clang)) {
             fwrite(STDERR, 'TinyPHP: NDK clang not found: ' . $clang . "\n");
             return null;

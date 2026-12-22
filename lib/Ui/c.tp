@@ -19,6 +19,10 @@ extern fn C_gui_win_present(voidptr $pixels, int $w, int $h): void;
 extern fn C_gui_win_present_rect(voidptr $pixels, int $x, int $y, int $w, int $h): void;
 extern fn C_gui_win_should_close(): int;
 
+// ---- 屏幕尺寸（Android：ANativeWindow 实际尺寸，INIT_WINDOW 后有效；桌面返回 0 = 未知）----
+extern fn C_gui_screen_width(): int;
+extern fn C_gui_screen_height(): int;
+
 // ---- 事件（逐值 getter，避免 struct 指针过桥）----
 extern fn C_gui_win_poll_event(): int;    // 返回事件类型（0=无事件），并缓存到 gui_last_event
 extern fn C_gui_poll_type(): int;

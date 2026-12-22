@@ -59,7 +59,7 @@ use Ui\Theme;
 
 function main(): void
 {
-    Window::init(900, 600, "My App");   // 建帧缓冲 + 默认暗色主题 + 开窗
+    Window::init(0, 0, "My App");      // 0 = 尺寸自适应：Android 全屏 / 桌面 800×600；也可指定如 (900, 600)
     Theme::dark();                      // 或 Theme::light()
 
     for (!Window::shouldClose()) {
@@ -75,9 +75,9 @@ function main(): void
 
 | API | 说明 |
 | --- | --- |
-| `Window::init(w, h, title): !void` | 建帧缓冲、开窗；失败走 `!void` 显式报错 |
+| `Window::init(w, h, title): !void` | 建帧缓冲、开窗；失败走 `!void` 显式报错。`w`/`h` 传 `0` = 平台屏幕实际尺寸（Android 取 ANativeWindow 全屏，`APP_CMD_INIT_WINDOW` 后有效）；桌面无实际值可用，回退默认 800×600 |
 | `Window::shouldClose(): bool` | 关闭请求（Quit 事件/平台关闭） |
-| `Window::beginFrame(): void` | 泵事件到 `Input` 快照；清帧——有脏区只清脏矩形 |
+| `Window::beginFrame(): void` | 泵事件到 `Input` 快照；清帧——有脏区只清脏矩形。**Android 上每次 poll 顺带泵 ALooper**（触摸/生命周期事件由此进队列——TP 主循环内 android_main 外层不再泵） |
 | `Window::endFrame(): void` | 脏区裁剪后 `present_rect` 推屏，清空脏区 |
 | `Window::fb(): ?Framebuffer` | 取帧缓冲（直接操作像素） |
 
@@ -172,11 +172,13 @@ Linux 侧用 Noto Sans CJK 等系统字体文件。TTF 中文渲染已在真机�
 
 对外统一接口（`C_gui_win_*` extern 面，`lib/Ui/c.tp`）：`win_open / win_close /
 win_present / win_present_rect / win_should_close / win_poll_event` + 逐值
-getter（`poll_type/x/y/key`，事件不用 struct 指针过桥）。
+getter（`poll_type/x/y/key`，事件不用 struct 指针过桥）+ 屏幕尺寸
+（`C_gui_screen_width/height`：Android 返回 ANativeWindow 实际尺寸，桌面返回 0）。
 
-Android 走 NativeActivity：入口 `lib/Ui/android_main.h`（native_app_glue），
-生命周期 `APP_CMD_INIT_WINDOW/TERM_WINDOW` 驱动窗口挂接；编译、APK 打包与
-真机验收见 [doc/ops/android-target.md](../ops/android-target.md)。
+Android 走 NativeActivity：入口 `android_main()`（`window_impl.h` 的
+`__ANDROID__` 分支自带，native_app_glue），生命周期 `APP_CMD_INIT_WINDOW/
+TERM_WINDOW` 驱动窗口挂接；编译、APK 打包与真机验收见
+[doc/ops/android-target.md](../ops/android-target.md)。
 
 ## 10. 目录格式（实际）
 
@@ -187,8 +189,7 @@ lib/Ui/
   Framebuffer.tp      # 像素数组 + fill/stroke/clip/blend + Region 脏区 + rgb/rgba
   font.tp             # Font 类（8×8 点阵，内置 + 自定义）
   ttf.tp              # loadTtf/drawTextTtf/measureTtf（utf8Decode）
-  window_impl.h       # 平台窗口桥（Win32/X11/Android 分支）
-  android_main.h      # NativeActivity 入口（native_app_glue）
+  window_impl.h       # 平台窗口桥（Win32/X11/Android 分支）+ android_main 入口
   ttf_impl.h          # stb_truetype 装载/光栅化（按需，无 atlas）
   stb_truetype.h      # 第三方单头字体库
 ```
@@ -199,6 +200,7 @@ lib/Ui/
 | --- | --- | --- |
 | **P0** | Win32/Linux 窗口桥 + Framebuffer/脏区 + Input/Theme + 点阵字体 + 20+ 绘画原语 | ✅ 已落地 |
 | **Android 桥** | `__ANDROID__` 分支 + NativeActivity 入口 + `-os android` APK 打包 | ✅ 已落地（MuMu 真机验证） |
+| **Android P1** | init(0,0) 全屏适配 + 触摸事件泵（TP 帧循环内泵 ALooper） | ✅ 已落地（真机验证待复测满屏效果） |
 | **TTF 中文** | stb_truetype 按需光栅化 + 系统字体回退链 | ✅ 已落地（真机验证） |
 | **P2** | macOS Cocoa 桥、控件库（如有需要）、GPU 后端（OpenGL/EGL） | ⬜ 未启动 |
 
@@ -213,7 +215,7 @@ lib/Ui/
 
 | 项 | 关系 |
 | --- | --- |
-| **Android（-os android）** | `window_impl.h` 的 `__ANDROID__` 分支 + `android_main.h` 入口；Ui 代码零改动跑在 APK 里 |
+| **Android（-os android）** | `window_impl.h` 的 `__ANDROID__` 分支（含 android_main 入口）；Ui 代码零改动跑在 APK 里，`init(0,0)` 全屏适配 |
 | **Threads** | 单线程帧循环，不依赖 |
 | **BunnyUI（HTMX）** | Web 层，不同范式（即时模式 vs DOM） |
 | **PebView** | 桌面 webview，不同范式 |

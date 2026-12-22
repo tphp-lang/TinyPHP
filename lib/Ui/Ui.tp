@@ -77,6 +77,16 @@ class Window {
     public static bool $shouldClose = false;
 
     public static function init(int $w, int $h, string $title): !void {
+        // 0 = 按平台屏幕实际尺寸建帧缓冲（Android 全屏适配，取 ANativeWindow 尺寸；
+        //     桌面无实际值可用，回退默认 800×600）
+        if ($w == 0 || $h == 0) {
+            $w = C_gui_screen_width();
+            $h = C_gui_screen_height();
+            if ($w == 0 || $h == 0) {
+                $w = 800;
+                $h = 600;
+            }
+        }
         self::$windowW = $w;
         self::$windowH = $h;
         self::$fb = new Framebuffer($w, $h);

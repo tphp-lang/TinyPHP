@@ -199,6 +199,10 @@ static int gui_win_should_close(void)
     return gui_closed;
 }
 
+/* 屏幕实际尺寸：桌面无全屏概念（窗口大小由用户 init 决定），返回 0 = 未知 */
+static int gui_screen_width(void) { return 0; }
+static int gui_screen_height(void) { return 0; }
+
 /* ============================================================
  * Android（ANativeWindow + NativeActivity + native_app_glue）
  * 必须在 __linux__ 之前：Android 同时定义 __linux__ 和 __ANDROID__
@@ -215,7 +219,9 @@ static int gui_win_should_close(void)
 #include <string.h>
 
 static ANativeWindow *gui_win;
+static struct android_app *gui_app;
 static int gui_w, gui_h;
+static int gui_screen_w, gui_screen_h;   /* ANativeWindow 实际尺寸（分辨率适配用） */
 static int gui_android_closed = 0;
 
 static GuiEvent android_pending[64];
@@ -283,6 +289,21 @@ static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, in
 
 static int gui_win_poll_event(void)
 {
+    // TP 帧循环内泵 ALooper：触摸/生命周期事件由此进入队列。
+    // （tphp_android_main 一旦进入 TP 主循环便不再返回，android_main 外层不再泵）
+    if (gui_app != NULL) {
+        int events;
+        struct android_poll_source *source;
+        while (ALooper_pollOnce(0, NULL, &events, (void **)&source) >= 0) {
+            if (source != NULL) {
+                source->process(gui_app, source);
+            }
+            if (gui_app->destroyRequested) {
+                gui_android_closed = 1;
+                break;
+            }
+        }
+    }
     if (android_pending_head != android_pending_tail) {
         gui_last_event = android_pending[android_pending_head];
         android_pending_head = (android_pending_head + 1) % 64;
@@ -311,10 +332,16 @@ static void android_set_window(ANativeWindow *win)
     if (win) {
         gui_w = ANativeWindow_getWidth(win);
         gui_h = ANativeWindow_getHeight(win);
+        gui_screen_w = gui_w;
+        gui_screen_h = gui_h;
         // 设置像素格式为 RGBA_8888（默认可能是 RGB_565）
         ANativeWindow_setBuffersGeometry(win, gui_w, gui_h, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM);
     }
 }
+
+/* 屏幕实际尺寸（APP_CMD_INIT_WINDOW 后有效）：Window::init(0, 0) 全屏适配用 */
+static int gui_screen_width(void) { return gui_screen_w; }
+static int gui_screen_height(void) { return gui_screen_h; }
 
 static void android_handle_touch(int action, float x, float y)
 {
@@ -362,6 +389,7 @@ static int32_t android_handle_input(struct android_app *app, AInputEvent *event)
 
 void android_main(struct android_app *app)
 {
+    gui_app = app;
     app->onAppCmd = android_handle_cmd;
     app->onInputEvent = android_handle_input;
 
@@ -521,6 +549,10 @@ static int gui_win_should_close(void)
     return gui_closed;
 }
 
+/* 屏幕实际尺寸：桌面无全屏概念（窗口大小由用户 init 决定），返回 0 = 未知 */
+static int gui_screen_width(void) { return 0; }
+static int gui_screen_height(void) { return 0; }
+
 #else /* __linux__ 无 X11 头：降级 stub（纯 TP 测试可用） */
 
 static int gui_w, gui_h;
@@ -532,6 +564,8 @@ static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, in
 static int gui_win_poll_event(void) { gui_last_event.type = GUI_EVENT_NONE; return 0; }
 static void gui_win_size(int *w, int *h) { *w = gui_w; *h = gui_h; }
 static int gui_win_should_close(void) { return 1; }
+static int gui_screen_width(void) { return 0; }
+static int gui_screen_height(void) { return 0; }
 
 #endif /* __has_include(<X11/Xlib.h>) */
 
@@ -549,6 +583,8 @@ static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, in
 static int gui_win_poll_event(void) { gui_last_event.type = GUI_EVENT_NONE; return 0; }
 static void gui_win_size(int *w, int *h) { *w = gui_w; *h = gui_h; }
 static int gui_win_should_close(void) { return 1; }
+static int gui_screen_width(void) { return 0; }
+static int gui_screen_height(void) { return 0; }
 
 #endif /* _WIN32 / __ANDROID__ / __linux__ / fallback */
 

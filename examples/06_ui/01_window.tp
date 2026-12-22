@@ -16,7 +16,8 @@ use function Ui\drawLineV;
 
 function main(): void
 {
-    Window::init(900, 600, "TinyPHP Gui - Drawing API");
+    // 0 = 尺寸自适应：Android 取 ANativeWindow 实际尺寸（全屏）；桌面回退 800×600
+    Window::init(0, 0, "TinyPHP Gui - Drawing API");
     Theme::dark();
 
     $count = 0;
@@ -27,7 +28,7 @@ function main(): void
         Window::beginFrame();
 
         // ===== 背景 =====
-        drawRectangle(0, 0, 900, 600, Theme::$background);
+        drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
 
         // ===== 标题 =====
         drawLabel(20, 20, "TinyPHP Gui - Drawing API", Theme::$foreground);
@@ -73,13 +74,14 @@ function main(): void
         drawRectangle(370, 200, 40, 30, Theme::$borderStrong);
 
         // ===== 交互：鼠标状态 =====
-        drawLabel(540, 70, "Mouse:", Theme::$foreground);
+        $panelX = Window::$windowW - 200;   // 右上角自适应
+        drawLabel($panelX, 70, "Mouse:", Theme::$foreground);
         $mx = (int)Input::$mouseX;
         $my = (int)Input::$mouseY;
-        drawLabel(540, 90, "X: " + strval($mx), Theme::$foreground);
-        drawLabel(540, 106, "Y: " + strval($my), Theme::$foreground);
-        drawLabel(540, 122, "Down: " + strval(Input::$mouseDown), Theme::$foreground);
-        drawLabel(540, 138, "Clicked: " + strval(Input::$mouseClicked), Theme::$foreground);
+        drawLabel($panelX, 90, "X: " + strval($mx), Theme::$foreground);
+        drawLabel($panelX, 106, "Y: " + strval($my), Theme::$foreground);
+        drawLabel($panelX, 122, "Down: " + strval(Input::$mouseDown), Theme::$foreground);
+        drawLabel($panelX, 138, "Clicked: " + strval(Input::$mouseClicked), Theme::$foreground);
 
         // 鼠标位置画十字
         drawLineH($mx - 10, $mx + 10, $my, Theme::$accent);
@@ -89,7 +91,7 @@ function main(): void
         if (Input::$mouseClicked) {
             $count = $count + 1;
         }
-        drawLabel(540, 160, "Clicks: " + strval($count), Theme::$foreground);
+        drawLabel($panelX, 160, "Clicks: " + strval($count), Theme::$foreground);
 
         // ===== 简易按钮（用户自己画） =====
         drawLabel(20, 260, "DIY Button:", Theme::$foreground);
