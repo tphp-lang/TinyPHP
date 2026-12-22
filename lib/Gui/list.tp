@@ -146,18 +146,24 @@ function tree(int $x, int $y, int $w, int $h,
             $indent = $x + $node->depth * 12 + 4;
             if ($node->hasChildren) {
                 $arrowX = $indent;
-                $arrowY = (int)$ry + 6;
+                $arrowY = (int)$ry + 5;
                 if ($node->expanded) {
-                    // ▼
-                    $fb->drawHLine($arrowX, $arrowX + 6, $arrowY + 4, Theme::$mutedForeground);
-                    $fb->drawHLine($arrowX + 1, $arrowX + 5, $arrowY + 2, Theme::$mutedForeground);
-                    $fb->drawHLine($arrowX + 2, $arrowX + 4, $arrowY, Theme::$mutedForeground);
+                    // ▼ 大三角（填充画法，清晰可辨）
+                    $fb->fill($arrowX + 3, $arrowY, 4, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 2, $arrowY + 2, 6, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 4, 8, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX, $arrowY + 6, 10, 2, Theme::$mutedForeground);
                 } else {
-                    // ▶
-                    $fb->drawVLine($arrowX + 2, $arrowY, $arrowY + 4, Theme::$mutedForeground);
-                    $fb->drawHLine($arrowX, $arrowX + 2, $arrowY + 2, Theme::$mutedForeground);
+                    // ▶ 大三角（填充画法，指向右）
+                    $fb->fill($arrowX + 1, $arrowY, 2, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 2, 4, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 4, 6, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 6, 8, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 8, 6, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 10, 4, 2, Theme::$mutedForeground);
+                    $fb->fill($arrowX + 1, $arrowY + 12, 2, 2, Theme::$mutedForeground);
                 }
-                $indent = $indent + 12;
+                $indent = $indent + 14;
             }
             // 标签
             $tc = $r == TreeState::$selected ? Theme::$accentForeground : Theme::$foreground;

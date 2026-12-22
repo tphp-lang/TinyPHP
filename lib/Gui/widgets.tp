@@ -40,13 +40,19 @@ function checkbox(int $x, int $y, string $label, bool $checked): Response {
         $fb->fill($x, $y, $boxSize, $boxSize, $bg);
         $fb->stroke($x, $y, $boxSize, $boxSize,
             $hover ? Theme::$borderStrong : Theme::$border);
-        // 勾选标记（对勾）
+        // 勾选标记（清晰对勾：短横+长斜）
         if ($newChecked) {
             $cx = $x + 3;
             $cy = $y + 7;
-            $fb->drawHLine($cx, $cx + 2, $cy + 2, Theme::$accentForeground);
-            $fb->drawHLine($cx + 2, $cx + 4, $cy, Theme::$accentForeground);
-            $fb->drawVLine($cx + 4, $y + 3, $y + 10, Theme::$accentForeground);
+            // 短横（左半）
+            $fb->fill($cx, $cy + 2, 4, 2, Theme::$accentForeground);
+            // 斜线（右半，从下往上）
+            $fb->fill($cx + 3, $cy - 1, 2, 2, Theme::$accentForeground);
+            $fb->fill($cx + 4, $cy + 1, 2, 2, Theme::$accentForeground);
+            $fb->fill($cx + 5, $cy + 3, 2, 2, Theme::$accentForeground);
+            $fb->fill($cx + 6, $cy + 5, 2, 2, Theme::$accentForeground);
+            $fb->fill($cx + 7, $cy + 7, 2, 2, Theme::$accentForeground);
+            $fb->fill($cx + 8, $cy + 9, 2, 2, Theme::$accentForeground);
         }
         // 标签
         drawText($fb, $x + $boxSize + 4, $y + 3, $label, Theme::$foreground);
@@ -157,12 +163,13 @@ function dropdown(int $x, int $y, int $w, string $label,
         $fb->stroke($x, $y, $w, $headerH,
             $hover ? Theme::$borderStrong : Theme::$border);
         drawText($fb, $x + 4, $y + 6, $current, Theme::$foreground);
-        // 下拉箭头（简单三角）
-        $ax = $x + $w - 12;
-        $ay = $y + 8;
-        $fb->drawHLine($ax, $ax + 6, $ay, Theme::$mutedForeground);
-        $fb->drawHLine($ax + 1, $ax + 5, $ay + 2, Theme::$mutedForeground);
-        $fb->drawHLine($ax + 2, $ax + 4, $ay + 4, Theme::$mutedForeground);
+        // 下拉箭头（大三角，清晰可辨）
+        $ax = $x + $w - 14;
+        $ay = $y + 6;
+        $fb->fill($ax + 4, $ay, 4, 2, Theme::$mutedForeground);
+        $fb->fill($ax + 3, $ay + 2, 6, 2, Theme::$mutedForeground);
+        $fb->fill($ax + 2, $ay + 4, 8, 2, Theme::$mutedForeground);
+        $fb->fill($ax + 1, $ay + 6, 10, 2, Theme::$mutedForeground);
     }
 
     $pressed = $hover && Input::$mouseDown;
