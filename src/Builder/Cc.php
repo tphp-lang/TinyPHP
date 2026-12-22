@@ -342,6 +342,17 @@ final class Cc
             $cmd[] = '-shared';  // NativeActivity 需要 .so
             $cmd[] = '-landroid';
             $cmd[] = '-llog';
+            fwrite(STDERR, 'TinyPHP: android buildCommand reached\n');
+            $ndkRoot = getenv('ANDROID_NDK');
+            fwrite(STDERR, 'TinyPHP: ANDROID_NDK=' . var_export($ndkRoot, true) . "\n");
+            if ($ndkRoot !== false && $ndkRoot !== '' && is_dir($ndkRoot)) {
+                $glueDir = $ndkRoot . '/sources/android/native_app_glue';
+                $cmd[] = '-I' . $glueDir;
+                $cmd[] = $glueDir . '/android_native_app_glue.c';
+                fwrite(STDERR, 'TinyPHP: added glue: ' . $glueDir . "\n");
+            } else {
+                fwrite(STDERR, 'TinyPHP: glue dir not found\n');
+            }
         }
         if ($pref->os === 'freestanding') {
             // M2 §3.1：freestanding 变体——免 libc 头假设（自供内存函数/输出钩子）；
@@ -418,6 +429,17 @@ final class Cc
             $cmd[] = '-shared';  // NativeActivity 需要 .so
             $cmd[] = '-landroid';
             $cmd[] = '-llog';
+            fwrite(STDERR, 'TinyPHP: android buildCommand reached\n');
+            $ndkRoot = getenv('ANDROID_NDK');
+            fwrite(STDERR, 'TinyPHP: ANDROID_NDK=' . var_export($ndkRoot, true) . "\n");
+            if ($ndkRoot !== false && $ndkRoot !== '' && is_dir($ndkRoot)) {
+                $glueDir = $ndkRoot . '/sources/android/native_app_glue';
+                $cmd[] = '-I' . $glueDir;
+                $cmd[] = $glueDir . '/android_native_app_glue.c';
+                fwrite(STDERR, 'TinyPHP: added glue: ' . $glueDir . "\n");
+            } else {
+                fwrite(STDERR, 'TinyPHP: glue dir not found\n');
+            }
         }
         if ($pref->os === 'freestanding') {
             return self::noTcc($target, $hostOs, 'freestanding targets need arm-none-eabi-gcc or gcc (use --cc)');

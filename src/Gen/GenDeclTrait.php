@@ -1354,10 +1354,15 @@ trait GenDeclTrait
         }
         // 宿主 main 收 argc/argv 存起来（Os\args）；freestanding 宿主可能只要
         // int main(void)，不接参数——两条路径签名分开
+        // Android 目标：入口改 tphp_android_main（window_impl.h 的 android_main 包装）
         $hostedMain = $this->targetOs !== 'freestanding';
-        $this->w($hostedMain ? 'int main(int argc, char **argv)' : 'int main(void)');
+        if ($this->targetOs === 'android') {
+            $this->w('int tphp_android_main(void)');
+        } else {
+            $this->w($hostedMain ? 'int main(int argc, char **argv)' : 'int main(void)');
+        }
         $this->w('{');
-        if ($hostedMain) {
+        if ($hostedMain && $this->targetOs !== 'android') {
             $this->w('    tphp_set_args(argc, argv);');
         }
         if ($this->staticPropInits !== []) {

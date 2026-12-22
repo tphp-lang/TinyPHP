@@ -233,7 +233,9 @@ final class Builder
         echo "Build finished: {$exe}\n";
 
         // Android 目标：.so → APK 打包（NativeActivity）
+        fwrite(STDERR, 'TinyPHP: build finished, checking android APK...' . PHP_EOL);
         if ($this->pref->os === 'android' && !$this->pref->shared) {
+            fwrite(STDERR, 'TinyPHP: starting APK packaging...' . PHP_EOL);
             $sdk = getenv('ANDROID_SDK');
             if ($sdk === false || $sdk === '' || !is_dir($sdk)) {
                 $sdk = getenv('ANDROID_HOME');

@@ -1,12 +1,14 @@
 /*
- * Gui 平台窗口桥（lib/Gui/c.tp #include 进生成代码；static 免符号冲突）。
- * 同一文件四分支编译（_WIN32 / __linux__ / __APPLE__ / __ANDROID__），
- * 对外统一接口。每平台 ~100 行，GUI 层代码平台无关。
+ * Ui 平台窗口桥（lib/Ui/c.tp #include 进生成代码；static 免符号冲突）。
+ * 四分支编译：_WIN32 → __ANDROID__ → __linux__ → fallback。
  *
- * 职责：窗口创建 / 帧缓冲推屏 / 事件轮询。无业务逻辑。
+ * 注意：__ANDROID__ 必须在 __linux__ 之前检查——Android 同时定义两者，
+ * 如果 __linux__ 排在前面，Android 分支永远走不到（真机崩溃实测教训）。
+ *
+ * 职责：窗口创建 / 帧缓冲推屏（全帧+脏区）/ 事件轮询。无业务逻辑。
  */
-#ifndef GUI_WINDOW_IMPL_H
-#define GUI_WINDOW_IMPL_H
+#ifndef UI_WINDOW_IMPL_H
+#define UI_WINDOW_IMPL_H
 
 #include <stdint.h>
 
@@ -25,15 +27,22 @@ typedef enum {
 
 typedef struct {
     GuiEventType type;
-    int x, y;           // 鼠标坐标
-    int key;            // 键码（ASCII 或特殊键）
-    int width, height;  // RESIZE 事件
+    int x, y;
+    int key;
+    int width, height;
 } GuiEvent;
 
 static GuiEvent gui_last_event;
 
-/* ---- 平台实现 ---- */
+/* 统一事件字段访问（避免 struct 指针过桥） */
+static int gui_poll_type(void) { return (int)gui_last_event.type; }
+static int gui_poll_x(void) { return gui_last_event.x; }
+static int gui_poll_y(void) { return gui_last_event.y; }
+static int gui_poll_key(void) { return gui_last_event.key; }
 
+/* ============================================================
+ * Windows（Win32 GDI + StretchDIBits）
+ * ============================================================ */
 #if defined(_WIN32)
 
 #include <windows.h>
@@ -72,7 +81,6 @@ static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             e.type = GUI_EVENT_MOUSE_DOWN;
             e.x = LOWORD(lp);
             e.y = HIWORD(lp);
-            e.key = 0;
             break;
         case WM_LBUTTONUP:
             e.type = GUI_EVENT_MOUSE_UP;
@@ -85,6 +93,10 @@ static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case WM_KEYUP:
             e.type = GUI_EVENT_KEY_UP;
+            e.key = (int)wp;
+            break;
+        case WM_CHAR:
+            e.type = GUI_EVENT_CHAR;
             e.key = (int)wp;
             break;
         case WM_SIZE:
@@ -109,13 +121,13 @@ static int gui_win_open(int w, int h, const char *title)
     wc.lpfnWndProc = gui_wndproc;
     wc.hInstance = hi;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.lpszClassName = "TphpGuiWindow";
+    wc.lpszClassName = "TphpUiWindow";
     RegisterClassA(&wc);
 
     DWORD style = WS_OVERLAPPEDWINDOW;
     RECT r = {0, 0, w, h};
     AdjustWindowRect(&r, style, 0);
-    gui_hwnd = CreateWindowA("TphpGuiWindow", title, style,
+    gui_hwnd = CreateWindowA("TphpUiWindow", title, style,
         CW_USEDEFAULT, CW_USEDEFAULT,
         r.right - r.left, r.bottom - r.top, NULL, NULL, hi, NULL);
     if (!gui_hwnd) return -1;
@@ -128,7 +140,7 @@ static int gui_win_open(int w, int h, const char *title)
     memset(&gui_bmi, 0, sizeof(gui_bmi));
     gui_bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     gui_bmi.bmiHeader.biWidth = w;
-    gui_bmi.bmiHeader.biHeight = -h;  // top-down
+    gui_bmi.bmiHeader.biHeight = -h;
     gui_bmi.bmiHeader.biPlanes = 1;
     gui_bmi.bmiHeader.biBitCount = 32;
     gui_bmi.bmiHeader.biCompression = BI_RGB;
@@ -150,6 +162,14 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
     if (!gui_hwnd) return;
     HDC hdc = GetDC(gui_hwnd);
     StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
+    ReleaseDC(gui_hwnd, hdc);
+}
+
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
+{
+    if (!gui_hwnd) return;
+    HDC hdc = GetDC(gui_hwnd);
+    StretchDIBits(hdc, x, y, w, h, x, y, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(gui_hwnd, hdc);
 }
 
@@ -179,6 +199,183 @@ static int gui_win_should_close(void)
     return gui_closed;
 }
 
+/* ============================================================
+ * Android（ANativeWindow + NativeActivity + native_app_glue）
+ * 必须在 __linux__ 之前：Android 同时定义 __linux__ 和 __ANDROID__
+ * ============================================================ */
+#elif defined(__ANDROID__)
+
+#include <android/native_window.h>
+#include <android/native_activity.h>
+#include <android/input.h>
+#include <android/looper.h>
+#include <android/log.h>
+#include <android_native_app_glue.h>
+#include <stdlib.h>
+#include <string.h>
+
+static ANativeWindow *gui_win;
+static int gui_w, gui_h;
+static int gui_android_closed = 0;
+
+static GuiEvent android_pending[64];
+static int android_pending_head, android_pending_tail;
+
+static void android_push_event(GuiEventType type, int x, int y, int key)
+{
+    GuiEvent e = { type, x, y, key, 0, 0 };
+    android_pending[android_pending_tail] = e;
+    android_pending_tail = (android_pending_tail + 1) % 64;
+}
+
+static int gui_win_open(int w, int h, const char *title)
+{
+    (void)title;
+    gui_w = w;
+    gui_h = h;
+    gui_android_closed = 0;
+    android_pending_head = android_pending_tail = 0;
+    return 0;
+}
+
+static void gui_win_close(void)
+{
+    gui_win = NULL;
+    gui_android_closed = 1;
+}
+
+static void gui_win_present(const uint32_t *pixels, int w, int h)
+{
+    if (!gui_win) return;
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
+        int stride = buf.stride;
+        for (int y = 0; y < h && y < buf.height; y++) {
+            memcpy((char *)buf.bits + (size_t)(y * stride * 4),
+                pixels + (size_t)(y * w), (size_t)(w * 4));
+        }
+        ANativeWindow_unlockAndPost(gui_win);
+    }
+}
+
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
+{
+    if (!gui_win) return;
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
+        int stride = buf.stride;
+        for (int iy = 0; iy < h && (y + iy) < buf.height; iy++) {
+            memcpy((char *)buf.bits + (size_t)((y + iy) * stride * 4) + (size_t)(x * 4),
+                pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
+        }
+        ANativeWindow_unlockAndPost(gui_win);
+    }
+}
+
+static int gui_win_poll_event(void)
+{
+    if (android_pending_head != android_pending_tail) {
+        gui_last_event = android_pending[android_pending_head];
+        android_pending_head = (android_pending_head + 1) % 64;
+        return 1;
+    }
+    gui_last_event.type = GUI_EVENT_NONE;
+    return 0;
+}
+
+static void gui_win_size(int *w, int *h)
+{
+    *w = gui_w;
+    *h = gui_h;
+}
+
+static int gui_win_should_close(void)
+{
+    return gui_android_closed;
+}
+
+/* ---- NativeActivity 生命周期（由 android_main 驱动） ---- */
+
+static void android_set_window(ANativeWindow *win)
+{
+    gui_win = win;
+    if (win) {
+        gui_w = ANativeWindow_getWidth(win);
+        gui_h = ANativeWindow_getHeight(win);
+    }
+}
+
+static void android_handle_touch(int action, float x, float y)
+{
+    int ix = (int)x;
+    int iy = (int)y;
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        android_push_event(GUI_EVENT_MOUSE_DOWN, ix, iy, 0);
+    } else if (action == AMOTION_EVENT_ACTION_UP) {
+        android_push_event(GUI_EVENT_MOUSE_UP, ix, iy, 0);
+    } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+        android_push_event(GUI_EVENT_MOUSE_MOVE, ix, iy, 0);
+    }
+}
+
+/* TP 生成的入口（Android 目标不生成标准 main） */
+extern int tphp_android_main(void);
+
+static void android_handle_cmd(struct android_app *app, int32_t cmd)
+{
+    switch (cmd) {
+        case APP_CMD_INIT_WINDOW:
+            if (app->window != NULL) {
+                android_set_window(app->window);
+            }
+            break;
+        case APP_CMD_TERM_WINDOW:
+            android_set_window(NULL);
+            break;
+        case APP_CMD_DESTROY:
+            break;
+    }
+}
+
+static int32_t android_handle_input(struct android_app *app, AInputEvent *event)
+{
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION) {
+        int action = AMotionEvent_getAction(event);
+        float x = AMotionEvent_getX(event, 0);
+        float y = AMotionEvent_getY(event, 0);
+        android_handle_touch(action & AMOTION_EVENT_ACTION_MASK, x, y);
+        return 1;
+    }
+    return 0;
+}
+
+void android_main(struct android_app *app)
+{
+    app->onAppCmd = android_handle_cmd;
+    app->onInputEvent = android_handle_input;
+
+    while (!gui_android_closed) {
+        int events;
+        struct android_poll_source *source;
+        while (ALooper_pollOnce(0, NULL, &events, (void **)&source) >= 0) {
+            if (source != NULL) {
+                source->process(app, source);
+            }
+            if (app->destroyRequested) {
+                gui_android_closed = 1;
+                break;
+            }
+        }
+        if (gui_android_closed) break;
+        if (gui_win != NULL) {
+            tphp_android_main();
+        }
+    }
+}
+
+/* ============================================================
+ * Linux（X11 + XPutImage，需要 libx11-dev）
+ * ============================================================ */
 #elif defined(__linux__)
 #if defined(__has_include) && __has_include(<X11/Xlib.h>)
 
@@ -238,6 +435,17 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
     if (!gui_dpy || !gui_img) return;
     memcpy(gui_img->data, pixels, (size_t)(w * h * 4));
     XPutImage(gui_dpy, gui_win, gui_gc, gui_img, 0, 0, 0, 0, w, h);
+    XFlush(gui_dpy);
+}
+
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
+{
+    if (!gui_dpy || !gui_img) return;
+    for (int iy = 0; iy < h; iy++) {
+        memcpy(gui_img->data + (size_t)((y + iy) * gui_w * 4) + (size_t)(x * 4),
+            pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
+    }
+    XPutImage(gui_dpy, gui_win, gui_gc, gui_img, x, y, x, y, w, h);
     XFlush(gui_dpy);
 }
 
@@ -303,201 +511,34 @@ static int gui_win_should_close(void)
 }
 
 #else /* __linux__ 无 X11 头：降级 stub（纯 TP 测试可用） */
+
 static int gui_w, gui_h;
+
 static int gui_win_open(int w, int h, const char *title) { (void)title; gui_w = w; gui_h = h; return 0; }
 static void gui_win_close(void) {}
 static void gui_win_present(const uint32_t *pixels, int w, int h) { (void)pixels; (void)w; (void)h; }
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h) { (void)pixels; (void)x; (void)y; (void)w; (void)h; }
 static int gui_win_poll_event(void) { gui_last_event.type = GUI_EVENT_NONE; return 0; }
 static void gui_win_size(int *w, int *h) { *w = gui_w; *h = gui_h; }
 static int gui_win_should_close(void) { return 1; }
+
 #endif /* __has_include(<X11/Xlib.h>) */
 
-#elif defined(__ANDROID__)
-
-#include <android/native_window.h>
-#include <android/native_activity.h>
-#include <android/input.h>
-#include <android/looper.h>
-#include <pthread.h>
-#include <stdlib.h>
-#include <string.h>
-
-static ANativeWindow *gui_win;
-static int gui_w, gui_h;
-static int gui_android_closed = 0;
-
-// 事件队列（触摸/按键/生命周期）
-static GuiEvent android_pending[64];
-static int android_pending_head, android_pending_tail;
-
-static void android_push_event(GuiEventType type, int x, int y, int key)
-{
-    GuiEvent e = { type, x, y, key, 0, 0 };
-    android_pending[android_pending_tail] = e;
-    android_pending_tail = (android_pending_tail + 1) % 64;
-}
-
-// ---- 窗口 ----
-
-static int gui_win_open(int w, int h, const char *title)
-{
-    gui_w = w;
-    gui_h = h;
-    gui_android_closed = 0;
-    android_pending_head = android_pending_tail = 0;
-    return 0;
-}
-
-static void gui_win_close(void)
-{
-    gui_win = NULL;
-    gui_android_closed = 1;
-}
-
-// ---- 推屏（全帧 + 脏区） ----
-
-static void gui_win_present(const uint32_t *pixels, int w, int h)
-{
-    if (!gui_win) return;
-    ANativeWindow_Buffer buf;
-    if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
-        int stride = buf.stride;
-        int y;
-        for (y = 0; y < h && y < buf.height; y++) {
-            memcpy((char *)buf.bits + (size_t)(y * stride * 4),
-                pixels + (size_t)(y * w), (size_t)(w * 4));
-        }
-        ANativeWindow_unlockAndPost(gui_win);
-    }
-}
-
-static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
-{
-    if (!gui_win) return;
-    ANativeWindow_Buffer buf;
-    if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
-        int stride = buf.stride;
-        int iy;
-        for (iy = 0; iy < h && (y + iy) < buf.height; iy++) {
-            memcpy((char *)buf.bits + (size_t)((y + iy) * stride * 4) + (size_t)(x * 4),
-                pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
-        }
-        ANativeWindow_unlockAndPost(gui_win);
-    }
-}
-
-// ---- 事件 ----
-
-static int gui_win_poll_event(void)
-{
-    if (android_pending_head != android_pending_tail) {
-        gui_last_event = android_pending[android_pending_head];
-        android_pending_head = (android_pending_head + 1) % 64;
-        return 1;
-    }
-    gui_last_event.type = GUI_EVENT_NONE;
-    return 0;
-}
-
-static void gui_win_size(int *w, int *h)
-{
-    *w = gui_w;
-    *h = gui_h;
-}
-
-static int gui_win_should_close(void)
-{
-    return gui_android_closed;
-}
-
-// ---- NativeActivity 入口（native_app_glue） ----
-#include "Ui/android_main.h"
-
-// 设置窗口（由 NativeActivity 生命周期调用）
-static void android_set_window(ANativeWindow *win)
-{
-    gui_win = win;
-    if (win) {
-        gui_w = ANativeWindow_getWidth(win);
-        gui_h = ANativeWindow_getHeight(win);
-    }
-}
-
-// 处理触摸事件（由 native_app_glue 输入回调调用）
-static void android_handle_touch(int action, float x, float y)
-{
-    int ix = (int)x;
-    int iy = (int)y;
-    if (action == AMOTION_EVENT_ACTION_DOWN) {
-        android_push_event(GUI_EVENT_MOUSE_DOWN, ix, iy, 0);
-    } else if (action == AMOTION_EVENT_ACTION_UP) {
-        android_push_event(GUI_EVENT_MOUSE_UP, ix, iy, 0);
-    } else if (action == AMOTION_EVENT_ACTION_MOVE) {
-        android_push_event(GUI_EVENT_MOUSE_MOVE, ix, iy, 0);
-    }
-}
-
-#else  /* macOS / fallback */
+/* ============================================================
+ * macOS / 其他（fallback stub）
+ * ============================================================ */
+#else
 
 static int gui_w, gui_h;
 
-static int gui_win_open(int w, int h, const char *title)
-{
-    gui_w = w;
-    gui_h = h;
-    return 0;
-}
-
+static int gui_win_open(int w, int h, const char *title) { (void)title; gui_w = w; gui_h = h; return 0; }
 static void gui_win_close(void) {}
-static void gui_win_present(const uint32_t *pixels, int w, int h)
-{
-    (void)pixels; (void)w; (void)h;
-}
-static int gui_win_poll_event(void)
-{
-    gui_last_event.type = GUI_EVENT_NONE;
-    return 0;
-}
+static void gui_win_present(const uint32_t *pixels, int w, int h) { (void)pixels; (void)w; (void)h; }
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h) { (void)pixels; (void)x; (void)y; (void)w; (void)h; }
+static int gui_win_poll_event(void) { gui_last_event.type = GUI_EVENT_NONE; return 0; }
 static void gui_win_size(int *w, int *h) { *w = gui_w; *h = gui_h; }
 static int gui_win_should_close(void) { return 1; }
 
-#endif
+#endif /* _WIN32 / __ANDROID__ / __linux__ / fallback */
 
-/* ---- 统一事件字段访问（避免 struct 指针过桥） ---- */
-static int gui_poll_type(void) { return (int)gui_last_event.type; }
-static int gui_poll_x(void) { return gui_last_event.x; }
-static int gui_poll_y(void) { return gui_last_event.y; }
-static int gui_poll_key(void) { return gui_last_event.key; }
-
-#endif /* GUI_WINDOW_IMPL_H */
-
-// ---- 脏区推屏（只推矩形区域，CPUI 脏区优化） ----
-
-#if defined(_WIN32)
-static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
-{
-    if (!gui_hwnd) return;
-    HDC hdc = GetDC(gui_hwnd);
-    // 脏区：源偏移 (x,y)，目标 (x,y)，尺寸 w×h
-    StretchDIBits(hdc, x, y, w, h, x, y, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
-    ReleaseDC(gui_hwnd, hdc);
-}
-#elif defined(__linux__) && defined(__has_include) && __has_include(<X11/Xlib.h>)
-static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
-{
-    if (!gui_dpy || !gui_img) return;
-    // 拷贝脏区到 XImage，只推脏区
-    int iy;
-    for (iy = 0; iy < h; iy++) {
-        memcpy(gui_img->data + (size_t)((y + iy) * gui_w * 4) + (size_t)(x * 4),
-            pixels + (size_t)((y + iy) * gui_w + x), (size_t)(w * 4));
-    }
-    XPutImage(gui_dpy, gui_win, gui_gc, gui_img, x, y, x, y, w, h);
-    XFlush(gui_dpy);
-}
-#else
-static void gui_win_present_rect(const unsigned int *pixels, int x, int y, int w, int h)
-{
-    (void)pixels; (void)x; (void)y; (void)w; (void)h;
-}
-#endif
+#endif /* UI_WINDOW_IMPL_H */

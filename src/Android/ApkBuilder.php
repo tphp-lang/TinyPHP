@@ -100,7 +100,8 @@ final class ApkBuilder
         <activity
             android:name="android.app.NativeActivity"
             android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="app"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
