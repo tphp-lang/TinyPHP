@@ -1,183 +1,165 @@
 namespace Gui;
 
-// 8×8 ASCII 点阵字体（纯 TP，零 C）。
-// P0 极简版：数字/大写/常用标点。每字符 8 行（bit7=最左像素）。
-// 扩展到 32-126 只需加字形函数。
+// Font 系统（raylib 风格）：可加载自定义字体 + 缩放绘制。
+// P0：8×8 点阵字体（内置 + 自定义）。
 
-class FontData {
-    public static function glyph(int $ch): int[] {
-        $out: int[] = [];
-        if ($ch == 32) {
-            for ($i = 0; $i < 8; $i = $i + 1) { $out->push(0); }
-        } elseif ($ch >= 48 && $ch <= 57) {
-            $out = digitGlyph($ch - 48);
-        } elseif ($ch >= 65 && $ch <= 90) {
-            $out = letterGlyph($ch - 65);
-        } elseif ($ch >= 97 && $ch <= 122) {
-            // 小写复用大写字形（P0 简化；P1 加专用小写字形）
-            $out = letterGlyph($ch - 97);
-        } elseif ($ch == 46) {
-            $out->push(0); $out->push(0); $out->push(0); $out->push(0);
-            $out->push(0); $out->push(24); $out->push(24); $out->push(0);
-        } elseif ($ch == 58) {
-            $out->push(0); $out->push(24); $out->push(24); $out->push(0);
-            $out->push(24); $out->push(24); $out->push(0); $out->push(0);
-        } elseif ($ch == 45) {
-            $out->push(0); $out->push(0); $out->push(0); $out->push(126);
-            $out->push(0); $out->push(0); $out->push(0); $out->push(0);
-        } else {
-            $out->push(126); $out->push(66); $out->push(66); $out->push(66);
-            $out->push(66); $out->push(66); $out->push(126); $out->push(0);
+class Font {
+    public string $name;
+    public int $glyphW;
+    public int $glyphH;
+    public u8[] $glyphs = [];
+    public int $firstChar;
+    public int $lastChar;
+
+    public static function make(string $name, int $glyphW, int $glyphH,
+        u8[] $glyphs, int $firstChar, int $lastChar): Font {
+        $f = new Font();
+        $f->name = $name;
+        $f->glyphW = $glyphW;
+        $f->glyphH = $glyphH;
+        $f->glyphs = $glyphs;
+        $f->firstChar = $firstChar;
+        $f->lastChar = $lastChar;
+        return $f;
+    }
+
+    public function glyph(int $ch): u8[] {
+        $out: u8[] = [];
+        $g = $this->glyphs;
+        if ($g->length() == 0 || $ch < $this->firstChar || $ch > $this->lastChar) {
+            for ($i = 0; $i < $this->glyphH; $i = $i + 1) {
+                $out->push(0x7E);
+            }
+            return $out;
+        }
+        $idx = ($ch - $this->firstChar) * $this->glyphH;
+        for ($i = 0; $i < $this->glyphH; $i = $i + 1) {
+            $out->push($g[$idx + $i]);
         }
         return $out;
     }
 }
 
-function digitGlyph(int $d): int[] {
-    $out: int[] = [];
-    if ($d == 0) {
-        $out->push(28); $out->push(34); $out->push(34); $out->push(34);
-        $out->push(34); $out->push(34); $out->push(28); $out->push(0);
-    } elseif ($d == 1) {
-        $out->push(24); $out->push(56); $out->push(24); $out->push(24);
-        $out->push(24); $out->push(24); $out->push(126); $out->push(0);
-    } elseif ($d == 2) {
-        $out->push(60); $out->push(66); $out->push(8); $out->push(16);
-        $out->push(32); $out->push(126); $out->push(0); $out->push(0);
-    } elseif ($d == 3) {
-        $out->push(60); $out->push(66); $out->push(8); $out->push(52);
-        $out->push(66); $out->push(60); $out->push(0); $out->push(0);
-    } elseif ($d == 4) {
-        $out->push(8); $out->push(24); $out->push(40); $out->push(72);
-        $out->push(126); $out->push(8); $out->push(0); $out->push(0);
-    } elseif ($d == 5) {
-        $out->push(126); $out->push(64); $out->push(124); $out->push(2);
-        $out->push(2); $out->push(124); $out->push(0); $out->push(0);
-    } elseif ($d == 6) {
-        $out->push(28); $out->push(32); $out->push(60); $out->push(66);
-        $out->push(66); $out->push(28); $out->push(0); $out->push(0);
-    } elseif ($d == 7) {
-        $out->push(126); $out->push(2); $out->push(4); $out->push(8);
-        $out->push(16); $out->push(16); $out->push(0); $out->push(0);
-    } elseif ($d == 8) {
-        $out->push(28); $out->push(34); $out->push(28); $out->push(34);
-        $out->push(34); $out->push(28); $out->push(0); $out->push(0);
-    } else {
-        $out->push(28); $out->push(34); $out->push(30); $out->push(2);
-        $out->push(2); $out->push(60); $out->push(0); $out->push(0);
+function defaultFont(): Font {
+    $g: u8[] = [];
+    for ($i = 0; $i < 8; $i = $i + 1) { $g->push(0); }
+    $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(0); $g->push(24); $g->push(0);
+    $g->push(108); $g->push(108); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(36); $g->push(126); $g->push(36); $g->push(36); $g->push(126); $g->push(36); $g->push(0);
+    $g->push(24); $g->push(62); $g->push(28); $g->push(6); $g->push(120); $g->push(24); $g->push(0); $g->push(0);
+    $g->push(100); $g->push(100); $g->push(8); $g->push(16); $g->push(32); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(28); $g->push(36); $g->push(28); $g->push(46); $g->push(76); $g->push(56); $g->push(0); $g->push(0);
+    $g->push(24); $g->push(24); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(8); $g->push(16); $g->push(32); $g->push(32); $g->push(32); $g->push(16); $g->push(8); $g->push(0);
+    $g->push(32); $g->push(16); $g->push(8); $g->push(8); $g->push(8); $g->push(16); $g->push(32); $g->push(0);
+    $g->push(0); $g->push(108); $g->push(56); $g->push(254); $g->push(56); $g->push(108); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(24); $g->push(24); $g->push(126); $g->push(24); $g->push(24); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(24); $g->push(24); $g->push(48);
+    $g->push(0); $g->push(0); $g->push(0); $g->push(126); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(24); $g->push(24); $g->push(0);
+    $g->push(0); $g->push(4); $g->push(8); $g->push(16); $g->push(32); $g->push(64); $g->push(0); $g->push(0);
+    $g->push(28); $g->push(34); $g->push(42); $g->push(50); $g->push(36); $g->push(28); $g->push(0); $g->push(0);
+    $g->push(24); $g->push(56); $g->push(24); $g->push(24); $g->push(24); $g->push(126); $g->push(0); $g->push(0);
+    $g->push(60); $g->push(66); $g->push(8); $g->push(16); $g->push(32); $g->push(126); $g->push(0); $g->push(0);
+    $g->push(60); $g->push(66); $g->push(8); $g->push(52); $g->push(66); $g->push(60); $g->push(0); $g->push(0);
+    $g->push(8); $g->push(24); $g->push(40); $g->push(72); $g->push(126); $g->push(8); $g->push(0); $g->push(0);
+    $g->push(126); $g->push(64); $g->push(124); $g->push(2); $g->push(2); $g->push(124); $g->push(0); $g->push(0);
+    $g->push(28); $g->push(32); $g->push(60); $g->push(66); $g->push(66); $g->push(28); $g->push(0); $g->push(0);
+    $g->push(126); $g->push(2); $g->push(4); $g->push(8); $g->push(16); $g->push(16); $g->push(0); $g->push(0);
+    $g->push(28); $g->push(34); $g->push(28); $g->push(34); $g->push(34); $g->push(28); $g->push(0); $g->push(0);
+    $g->push(28); $g->push(34); $g->push(30); $g->push(2); $g->push(2); $g->push(60); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(24); $g->push(24); $g->push(0); $g->push(24); $g->push(24); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(24); $g->push(24); $g->push(0); $g->push(24); $g->push(24); $g->push(48); $g->push(0);
+    $g->push(8); $g->push(16); $g->push(32); $g->push(16); $g->push(8); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(0); $g->push(126); $g->push(0); $g->push(126); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(32); $g->push(16); $g->push(8); $g->push(16); $g->push(32); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(60); $g->push(66); $g->push(8); $g->push(16); $g->push(0); $g->push(16); $g->push(0); $g->push(0);
+    $g->push(28); $g->push(34); $g->push(42); $g->push(46); $g->push(32); $g->push(28); $g->push(0); $g->push(0);
+    $g->push(24); $g->push(60); $g->push(102); $g->push(102); $g->push(126); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(124); $g->push(102); $g->push(102); $g->push(124); $g->push(102); $g->push(102); $g->push(124); $g->push(0);
+    $g->push(60); $g->push(102); $g->push(96); $g->push(96); $g->push(96); $g->push(102); $g->push(60); $g->push(0);
+    $g->push(120); $g->push(108); $g->push(102); $g->push(102); $g->push(102); $g->push(108); $g->push(120); $g->push(0);
+    $g->push(126); $g->push(96); $g->push(96); $g->push(124); $g->push(96); $g->push(96); $g->push(126); $g->push(0);
+    $g->push(126); $g->push(96); $g->push(96); $g->push(124); $g->push(96); $g->push(96); $g->push(96); $g->push(0);
+    $g->push(60); $g->push(102); $g->push(96); $g->push(110); $g->push(102); $g->push(102); $g->push(62); $g->push(0);
+    $g->push(102); $g->push(102); $g->push(102); $g->push(126); $g->push(102); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(60); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(60); $g->push(0);
+    $g->push(30); $g->push(12); $g->push(12); $g->push(12); $g->push(12); $g->push(108); $g->push(56); $g->push(0);
+    $g->push(102); $g->push(108); $g->push(120); $g->push(112); $g->push(120); $g->push(108); $g->push(102); $g->push(0);
+    $g->push(96); $g->push(96); $g->push(96); $g->push(96); $g->push(96); $g->push(96); $g->push(126); $g->push(0);
+    $g->push(99); $g->push(119); $g->push(127); $g->push(107); $g->push(99); $g->push(99); $g->push(99); $g->push(0);
+    $g->push(102); $g->push(118); $g->push(126); $g->push(110); $g->push(102); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(60); $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(60); $g->push(0);
+    $g->push(124); $g->push(102); $g->push(102); $g->push(124); $g->push(96); $g->push(96); $g->push(96); $g->push(0);
+    $g->push(60); $g->push(102); $g->push(102); $g->push(102); $g->push(110); $g->push(108); $g->push(54); $g->push(0);
+    $g->push(124); $g->push(102); $g->push(102); $g->push(124); $g->push(108); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(62); $g->push(96); $g->push(96); $g->push(60); $g->push(2); $g->push(2); $g->push(124); $g->push(0);
+    $g->push(126); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(0);
+    $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(60); $g->push(0);
+    $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(102); $g->push(60); $g->push(24); $g->push(0);
+    $g->push(99); $g->push(99); $g->push(99); $g->push(107); $g->push(127); $g->push(119); $g->push(99); $g->push(0);
+    $g->push(102); $g->push(102); $g->push(60); $g->push(24); $g->push(60); $g->push(102); $g->push(102); $g->push(0);
+    $g->push(102); $g->push(102); $g->push(102); $g->push(60); $g->push(24); $g->push(24); $g->push(24); $g->push(0);
+    $g->push(126); $g->push(2); $g->push(4); $g->push(8); $g->push(16); $g->push(32); $g->push(126); $g->push(0);
+    $g->push(56); $g->push(48); $g->push(48); $g->push(48); $g->push(48); $g->push(48); $g->push(56); $g->push(0);
+    $g->push(0); $g->push(64); $g->push(32); $g->push(16); $g->push(8); $g->push(4); $g->push(0); $g->push(0);
+    $g->push(56); $g->push(8); $g->push(8); $g->push(8); $g->push(8); $g->push(8); $g->push(56); $g->push(0);
+    $g->push(16); $g->push(40); $g->push(68); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+    $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(255);
+    $g->push(24); $g->push(24); $g->push(8); $g->push(0); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+    for ($c = 0; $c < 26; $c = $c + 1) {
+        $idx = (65 - 32) * 8 + $c * 8;
+        for ($i = 0; $i < 8; $i = $i + 1) {
+            $g->push($g[$idx + $i]);
+        }
     }
-    return $out;
+    $g->push(12); $g->push(24); $g->push(24); $g->push(96); $g->push(24); $g->push(24); $g->push(12); $g->push(0);
+    $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(24); $g->push(0);
+    $g->push(96); $g->push(24); $g->push(24); $g->push(12); $g->push(24); $g->push(24); $g->push(96); $g->push(0);
+    $g->push(0); $g->push(0); $g->push(28); $g->push(42); $g->push(0); $g->push(0); $g->push(0); $g->push(0);
+
+    return Font::make("default", 8, 8, $g, 32, 126);
 }
 
-function letterGlyph(int $c): int[] {
-    $out: int[] = [];
-    // 8x8 标准字体（A-Z，索引 0-25）
-    if ($c == 0) {
-        $out->push(24); $out->push(60); $out->push(102); $out->push(102);
-        $out->push(126); $out->push(102); $out->push(102); $out->push(0);
-    } elseif ($c == 1) {
-        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
-        $out->push(102); $out->push(102); $out->push(124); $out->push(0);
-    } elseif ($c == 2) {
-        $out->push(60); $out->push(102); $out->push(96); $out->push(96);
-        $out->push(96); $out->push(102); $out->push(60); $out->push(0);
-    } elseif ($c == 3) {
-        $out->push(120); $out->push(108); $out->push(102); $out->push(102);
-        $out->push(102); $out->push(108); $out->push(120); $out->push(0);
-    } elseif ($c == 4) {
-        $out->push(126); $out->push(96); $out->push(96); $out->push(124);
-        $out->push(96); $out->push(96); $out->push(126); $out->push(0);
-    } elseif ($c == 5) {
-        $out->push(126); $out->push(96); $out->push(96); $out->push(124);
-        $out->push(96); $out->push(96); $out->push(96); $out->push(0);
-    } elseif ($c == 6) {
-        $out->push(60); $out->push(102); $out->push(96); $out->push(110);
-        $out->push(102); $out->push(102); $out->push(62); $out->push(0);
-    } elseif ($c == 7) {
-        $out->push(102); $out->push(102); $out->push(102); $out->push(126);
-        $out->push(102); $out->push(102); $out->push(102); $out->push(0);
-    } elseif ($c == 8) {
-        $out->push(60); $out->push(24); $out->push(24); $out->push(24);
-        $out->push(24); $out->push(24); $out->push(60); $out->push(0);
-    } elseif ($c == 9) {
-        $out->push(30); $out->push(12); $out->push(12); $out->push(12);
-        $out->push(12); $out->push(108); $out->push(56); $out->push(0);
-    } elseif ($c == 10) {
-        $out->push(102); $out->push(108); $out->push(120); $out->push(112);
-        $out->push(120); $out->push(108); $out->push(102); $out->push(0);
-    } elseif ($c == 11) {
-        $out->push(96); $out->push(96); $out->push(96); $out->push(96);
-        $out->push(96); $out->push(96); $out->push(126); $out->push(0);
-    } elseif ($c == 12) {
-        $out->push(99); $out->push(119); $out->push(127); $out->push(107);
-        $out->push(99); $out->push(99); $out->push(99); $out->push(0);
-    } elseif ($c == 13) {
-        $out->push(102); $out->push(118); $out->push(126); $out->push(110);
-        $out->push(102); $out->push(102); $out->push(102); $out->push(0);
-    } elseif ($c == 14) {
-        $out->push(60); $out->push(102); $out->push(102); $out->push(102);
-        $out->push(102); $out->push(102); $out->push(60); $out->push(0);
-    } elseif ($c == 15) {
-        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
-        $out->push(96); $out->push(96); $out->push(96); $out->push(0);
-    } elseif ($c == 16) {
-        $out->push(60); $out->push(102); $out->push(102); $out->push(102);
-        $out->push(110); $out->push(108); $out->push(54); $out->push(0);
-    } elseif ($c == 17) {
-        $out->push(124); $out->push(102); $out->push(102); $out->push(124);
-        $out->push(108); $out->push(102); $out->push(102); $out->push(0);
-    } elseif ($c == 18) {
-        $out->push(62); $out->push(96); $out->push(96); $out->push(60);
-        $out->push(2); $out->push(2); $out->push(124); $out->push(0);
-    } elseif ($c == 19) {
-        $out->push(126); $out->push(24); $out->push(24); $out->push(24);
-        $out->push(24); $out->push(24); $out->push(24); $out->push(0);
-    } elseif ($c == 20) {
-        $out->push(102); $out->push(102); $out->push(102); $out->push(102);
-        $out->push(102); $out->push(102); $out->push(60); $out->push(0);
-    } elseif ($c == 21) {
-        $out->push(102); $out->push(102); $out->push(102); $out->push(102);
-        $out->push(102); $out->push(60); $out->push(24); $out->push(0);
-    } elseif ($c == 22) {
-        $out->push(99); $out->push(99); $out->push(99); $out->push(107);
-        $out->push(127); $out->push(119); $out->push(99); $out->push(0);
-    } elseif ($c == 23) {
-        $out->push(102); $out->push(102); $out->push(60); $out->push(24);
-        $out->push(60); $out->push(102); $out->push(102); $out->push(0);
-    } elseif ($c == 24) {
-        $out->push(102); $out->push(102); $out->push(102); $out->push(60);
-        $out->push(24); $out->push(24); $out->push(24); $out->push(0);
-    } else {
-        // Z
-        $out->push(126); $out->push(2); $out->push(4); $out->push(8);
-        $out->push(16); $out->push(32); $out->push(126); $out->push(0);
-    }
-    return $out;
-}
-function drawText(Framebuffer $fb, int $x, int $y, string $text, u32 $color): int {
+function drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
     $cx = $x;
     $len = $text->length();
     for ($i = 0; $i < $len; $i = $i + 1) {
         $ch = $text->byteAt($i);
         if ($ch == 10) {
             $cx = $x;
-            $y = $y + 8;
+            $y = $y + $font->glyphH * $scale;
             continue;
         }
-        $rows = FontData::glyph((int)$ch);
-        for ($row = 0; $row < 8; $row = $row + 1) {
+        $rows = $font->glyph((int)$ch);
+        for ($row = 0; $row < $font->glyphH; $row = $row + 1) {
             $bits = $rows[$row];
             $mask = 128;
-            for ($col = 0; $col < 8; $col = $col + 1) {
+            for ($col = 0; $col < $font->glyphW; $col = $col + 1) {
                 if (($bits / $mask) % 2 == 1) {
-                    $fb->setPixel($cx + $col, $y + $row, $color);
+                    for ($sy = 0; $sy < $scale; $sy = $sy + 1) {
+                        for ($sx = 0; $sx < $scale; $sx = $sx + 1) {
+                            $fb->setPixel($cx + $col * $scale + $sx, $y + $row * $scale + $sy, $color);
+                        }
+                    }
                 }
                 $mask = $mask / 2;
             }
         }
-        $cx = $cx + 8;
+        $cx = $cx + $font->glyphW * $scale;
     }
-    return $cx - $x;
+}
+
+function measureTextEx(Font $font, string $text, int $scale): int {
+    return $text->length() * $font->glyphW * $scale;
+}
+
+function drawText(int $x, int $y, string $text, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    drawTextEx(defaultFont(), $text, $x, $y, 1, $color);
 }
 
 function textWidth(string $text): int {

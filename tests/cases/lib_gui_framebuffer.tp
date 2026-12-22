@@ -8,6 +8,7 @@
 // text-ok
 // clip-ok
 
+use Gui\Gui;
 use Gui\Framebuffer;
 use Gui\rgb;
 use Gui\drawText;
@@ -16,6 +17,7 @@ use Gui\textWidth;
 function main(): void
 {
     $fb = new Framebuffer(20, 10);
+    Gui::$fb = $fb;
     if ($fb->width == 20 && $fb->height == 10 && $fb->pixels->length() == 200) {
         println("fb-size");
     }
@@ -55,7 +57,7 @@ function main(): void
 
     // text
     $fb->clear(rgb(0, 0, 0));
-    drawText($fb, 0, 0, "Hi", rgb(255, 255, 255));
+    drawText( 0, 0, "Hi", rgb(255, 255, 255));
     // "H" 的第 0 行 bit7=1（左上角）
     $tp = $fb->getPixel(1, 0);  // H 第 0 行 bit6=1（第 1 列）
     $tw = textWidth("Hi");

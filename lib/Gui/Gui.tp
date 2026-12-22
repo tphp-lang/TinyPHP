@@ -266,7 +266,7 @@ function drawPixel(int $x, int $y, u32 $color): void {
 function drawLabel(int $x, int $y, string $text, u32 $color): void {
     $fb = Gui::$fb;
     if ($fb != null) {
-        drawText($fb, $x, $y, $text, $color);
+        drawText( $x, $y, $text, $color);
     }
 }
 
