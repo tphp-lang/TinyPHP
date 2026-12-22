@@ -1,0 +1,38 @@
+// Gui P1 组件：Checkbox / Slider / Dropdown（纯 TP，无窗口——CI 可测）
+// expect:
+// checkbox-ok
+// slider-ok
+// dropdown-ok
+
+use Gui\Gui;
+use Gui\Theme;
+use Gui\Framebuffer;
+use function Gui\checkbox;
+use function Gui\slider;
+use function Gui\dropdown;
+
+function main(): void
+{
+    // 初始化（无窗口模式：只用 Framebuffer）
+    Gui::$fb = new Framebuffer(200, 100);
+    Theme::dark();
+
+    // Checkbox：构造即渲染
+    $r1 = checkbox(10, 10, "Enable", false);
+    if ($r1->hovered() == false) {
+        println("checkbox-ok");
+    }
+
+    // Slider
+    $r2 = slider(10, 40, 150, 20, "Volume", 0.0, 100.0, 50.0);
+    if ($r2->hovered() == false) {
+        println("slider-ok");
+    }
+
+    // Dropdown
+    $items: string[] = ["PHP", "Go", "Rust"];
+    $r3 = dropdown(10, 70, 120, "Lang", $items, 0);
+    if ($r3->hovered() == false) {
+        println("dropdown-ok");
+    }
+}
