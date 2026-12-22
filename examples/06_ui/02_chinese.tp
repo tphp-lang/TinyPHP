@@ -1,5 +1,5 @@
 // TinyPHP Ui 中文字体渲染测试
-// 使用系统字体（Windows 微软雅黑）渲染中文
+// 系统字体回退链：Android(/system/fonts) → Windows(雅黑/宋体/黑体) → Linux(Noto CJK)
 // 运行：cd examples/06_ui && php ../../main.php run ./02_chinese.tp
 
 use Ui\Window;
@@ -20,18 +20,24 @@ use function Ui\colorBlue;
 
 function main(): void
 {
-    Window::init(900, 600, "TinyPHP - Chinese Font");
+    // 0 = 尺寸自适应：Android 取 ANativeWindow 全屏 / 桌面回退 800×600
+    Window::init(0, 0, "TinyPHP - Chinese Font");
     Theme::dark();
 
-    // 加载系统中文字体（Windows 微软雅黑）
-    // 如果加载失败，回退到其他字体
-    $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536);
-    if (!$loaded) {
-        $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 65536);
-    }
-    if (!$loaded) {
-        $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 65536);
-    }
+    // 系统中文字体回退链（跨平台顺序探测，第一个成功的生效）
+    $loaded = false;
+    // Android：/system/fonts（MuMu/主流中文 ROM 常见候选）
+    if (!$loaded) { $loaded = loadTtf("/system/fonts/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/system/fonts/NotoSansSC-Regular.otf", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/system/fonts/DroidSansFallback.ttf", 24, 32, 65536); }
+    // Windows：微软雅黑 / 宋体 / 黑体
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 65536); }
+    // Linux：Noto CJK 常见安装位（Debian/Arch/手动）
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
 
     if (!$loaded) {
         // 字体加载失败，显示错误
@@ -44,38 +50,43 @@ function main(): void
     }
 
     $count = 0;
+    // 内容整体垂直居中（全屏观感均衡；窗口较矮时贴顶）
+    $y0 = 20;
+    if (Window::$windowH > 560) {
+        $y0 = (int)((Window::$windowH - 520) / 2);
+    }
 
     for (!Window::shouldClose()) {
         Window::beginFrame();
 
         // 背景
-        drawRectangle(0, 0, 900, 600, Theme::$background);
+        drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
 
         // 标题
-        drawTextTtf("TinyPHP 中文字体渲染", 20, 20, colorWhite());
-        drawTextTtf("系统字体加载 + TTF 光栅化", 20, 55, Theme::$mutedForeground);
+        drawTextTtf("TinyPHP 中文字体渲染", 20, $y0, colorWhite());
+        drawTextTtf("系统字体加载 + TTF 光栅化", 20, $y0 + 35, Theme::$mutedForeground);
 
         // 中文正文
-        drawTextTtf("你好，世界！", 20, 100, colorWhite());
-        drawTextTtf("这是一个 TinyPHP 的中文渲染测试。", 20, 135, colorWhite());
-        drawTextTtf("支持 Unicode 字符集，包括汉字、标点、数字。", 20, 170, colorWhite());
-        drawTextTtf("Hello World! 你好世界！", 20, 205, Theme::$accent);
+        drawTextTtf("你好，世界！", 20, $y0 + 80, colorWhite());
+        drawTextTtf("这是一个 TinyPHP 的中文渲染测试。", 20, $y0 + 115, colorWhite());
+        drawTextTtf("支持 Unicode 字符集，包括汉字、标点、数字。", 20, $y0 + 150, colorWhite());
+        drawTextTtf("Hello World! 你好世界！", 20, $y0 + 185, Theme::$accent);
 
         // 不同颜色
-        drawTextTtf("红色文字", 20, 250, colorRed());
-        drawTextTtf("蓝色文字", 20, 285, colorBlue());
-        drawTextTtf("白色文字", 20, 320, colorWhite());
+        drawTextTtf("红色文字", 20, $y0 + 230, colorRed());
+        drawTextTtf("蓝色文字", 20, $y0 + 265, colorBlue());
+        drawTextTtf("白色文字", 20, $y0 + 300, colorWhite());
 
         // 文本宽度测量
         $tw = measureTtf("中文文本宽度测试");
-        drawTextTtf("中文文本宽度测试 = " + strval($tw) + "px", 20, 365, Theme::$foreground);
+        drawTextTtf("中文文本宽度测试 = " + strval($tw) + "px", 20, $y0 + 345, Theme::$foreground);
 
         // 行高
         $lh = ttfLineHeight();
-        drawTextTtf("行高 = " + strval($lh) + "px", 20, 400, Theme::$foreground);
+        drawTextTtf("行高 = " + strval($lh) + "px", 20, $y0 + 380, Theme::$foreground);
 
         // 交互：点击计数
-        drawTextTtf("点击次数: " + strval($count), 20, 445, Theme::$foreground);
+        drawTextTtf("点击次数: " + strval($count), 20, $y0 + 425, Theme::$foreground);
         if (Input::$mouseClicked) {
             $count = $count + 1;
         }
@@ -83,10 +94,10 @@ function main(): void
         // 鼠标位置（中文标签）
         $mx = (int)Input::$mouseX;
         $my = (int)Input::$mouseY;
-        drawTextTtf("鼠标位置: (" + strval($mx) + ", " + strval($my) + ")", 20, 480, Theme::$foreground);
+        drawTextTtf("鼠标位置: (" + strval($mx) + ", " + strval($my) + ")", 20, $y0 + 460, Theme::$foreground);
 
-        // 边框
-        drawRectangleLines(15, 95, 860, 350, Theme::$border);
+        // 边框（宽度自适应）
+        drawRectangleLines(15, $y0 + 75, Window::$windowW - 30, 350, Theme::$border);
 
         Window::endFrame();
     }

@@ -151,15 +151,18 @@ use function Ui\loadTtf;
 use function Ui\drawTextTtf;
 use function Ui\measureTtf;
 
-// 系统字体（Windows 微软雅黑 → 宋体 → 黑体依次回退）
-$loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536);
+// 系统字体回退链（跨平台顺序探测）：
+// Android /system/fonts（NotoSansCJK/NotoSansSC/DroidSansFallback）
+// → Windows（雅黑 → 宋体 → 黑体）→ Linux（Noto CJK 常见安装位）
+$loaded = loadTtf("/system/fonts/NotoSansCJK-Regular.ttc", 24, 32, 65536);
 if (!$loaded) {
-    $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 65536);
+    $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536);
 }
 drawTextTtf("你好，TinyPHP", 20, 60, rgb(255, 255, 255));
 ```
 
-Linux 侧用 Noto Sans CJK 等系统字体文件。TTF 中文渲染已在真机验证通过。
+完整回退链示例见 `examples/06_ui/02_chinese.tp`（含 init(0,0) 全屏自适应 +
+内容垂直居中）。TTF 中文渲染已在真机验证通过。
 
 ## 9. 平台桥（`window_impl.h`）
 
@@ -208,8 +211,8 @@ lib/Ui/
 
 | 示例 | 覆盖 |
 | --- | --- |
-| `examples/06_ui/01_window.tp` | 帧循环 + 全部绘画原语 + DIY Button/Slider/Checkbox/Input（纯绘画造控件） |
-| `examples/06_ui/02_chinese.tp` | TTF 中文字体加载（系统字体回退链）+ 中文渲染 |
+| `examples/06_ui/01_window.tp` | 帧循环 + 全部绘画原语 + DIY Button/Slider/Checkbox/Input（纯绘画造控件），init(0,0) 全屏自适应 |
+| `examples/06_ui/02_chinese.tp` | TTF 中文字体（Android/Windows/Linux 系统字体回退链）+ 中文渲染 + 点击计数 |
 
 ## 13. 与生态的关系
 
