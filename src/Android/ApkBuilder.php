@@ -93,14 +93,14 @@ final class ApkBuilder
         return true;
     }
 
-    private function writeManifest(string $path, string $pkgName, string $appName): void
+    private function writeManifest(string $path, string $pkgName, string $appName, string $version, int $versionCode): void
     {
         $xml = <<<XML
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="{$pkgName}"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="{$versionCode}"
+    android:versionName="{$version}">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>
     <application
         android:icon="@mipmap/ic_launcher"
@@ -215,26 +215,6 @@ XML;
         $idat = gzcompress($raw, 9);
         $ihdr = pack("NN", $w, $h) . chr(8) . chr(6) . chr(0) . chr(0) . chr(0);
         return "\x89PNG\r\n\x1a\n"
-            . $this->pngChunk("IHDR", $ihdr)
-            . $this->pngChunk("IDAT", $idat)
-            . $this->pngChunk("IEND", "");
-    }
-
-    /** 生成纯色 PNG（最小有效 PNG，无依赖） */
-    private function makeSimplePng(int $size, int $r, int $g, int $b): string
-    {
-        $ihdr = pack("NN", $size, $size) . chr(8) . chr(6) . chr(0) . chr(0) . chr(0);
-        $raw = "";
-        for ($y = 0; $y < $size; $y++) {
-            $raw .= chr(0);
-            for ($x = 0; $x < $size; $x++) {
-                $raw .= chr($r) . chr($g) . chr($b) . chr(255);
-            }
-        }
-        $idat = gzcompress($raw, 9);
-        return "�PNG
-
-"
             . $this->pngChunk("IHDR", $ihdr)
             . $this->pngChunk("IDAT", $idat)
             . $this->pngChunk("IEND", "");
