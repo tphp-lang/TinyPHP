@@ -316,22 +316,45 @@ static int gui_win_should_close(void) { return 1; }
 
 #include <android/native_window.h>
 #include <android/native_activity.h>
+#include <android/input.h>
+#include <android/looper.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 
 static ANativeWindow *gui_win;
 static int gui_w, gui_h;
+static int gui_android_closed = 0;
+
+// 事件队列（触摸/按键/生命周期）
+static GuiEvent android_pending[64];
+static int android_pending_head, android_pending_tail;
+
+static void android_push_event(GuiEventType type, int x, int y, int key)
+{
+    GuiEvent e = { type, x, y, key, 0, 0 };
+    android_pending[android_pending_tail] = e;
+    android_pending_tail = (android_pending_tail + 1) % 64;
+}
+
+// ---- 窗口 ----
 
 static int gui_win_open(int w, int h, const char *title)
 {
-    // Android 窗口由 NativeActivity 提供，此处只记尺寸
     gui_w = w;
     gui_h = h;
+    gui_android_closed = 0;
+    android_pending_head = android_pending_tail = 0;
     return 0;
 }
 
 static void gui_win_close(void)
 {
     gui_win = NULL;
+    gui_android_closed = 1;
 }
+
+// ---- 推屏（全帧 + 脏区） ----
 
 static void gui_win_present(const uint32_t *pixels, int w, int h)
 {
@@ -348,9 +371,30 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
     }
 }
 
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
+{
+    if (!gui_win) return;
+    ANativeWindow_Buffer buf;
+    if (ANativeWindow_lock(gui_win, &buf, NULL) == 0) {
+        int stride = buf.stride;
+        int iy;
+        for (iy = 0; iy < h && (y + iy) < buf.height; iy++) {
+            memcpy((char *)buf.bits + (size_t)((y + iy) * stride * 4) + (size_t)(x * 4),
+                pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
+        }
+        ANativeWindow_unlockAndPost(gui_win);
+    }
+}
+
+// ---- 事件 ----
+
 static int gui_win_poll_event(void)
 {
-    // Android 事件经 native_app_glue 回调，此处为桩
+    if (android_pending_head != android_pending_tail) {
+        gui_last_event = android_pending[android_pending_head];
+        android_pending_head = (android_pending_head + 1) % 64;
+        return 1;
+    }
     gui_last_event.type = GUI_EVENT_NONE;
     return 0;
 }
@@ -363,7 +407,34 @@ static void gui_win_size(int *w, int *h)
 
 static int gui_win_should_close(void)
 {
-    return 0;
+    return gui_android_closed;
+}
+
+// ---- NativeActivity 入口（native_app_glue） ----
+#include "Ui/android_main.h"
+
+// 设置窗口（由 NativeActivity 生命周期调用）
+static void android_set_window(ANativeWindow *win)
+{
+    gui_win = win;
+    if (win) {
+        gui_w = ANativeWindow_getWidth(win);
+        gui_h = ANativeWindow_getHeight(win);
+    }
+}
+
+// 处理触摸事件（由 native_app_glue 输入回调调用）
+static void android_handle_touch(int action, float x, float y)
+{
+    int ix = (int)x;
+    int iy = (int)y;
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        android_push_event(GUI_EVENT_MOUSE_DOWN, ix, iy, 0);
+    } else if (action == AMOTION_EVENT_ACTION_UP) {
+        android_push_event(GUI_EVENT_MOUSE_UP, ix, iy, 0);
+    } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+        android_push_event(GUI_EVENT_MOUSE_MOVE, ix, iy, 0);
+    }
 }
 
 #else  /* macOS / fallback */
