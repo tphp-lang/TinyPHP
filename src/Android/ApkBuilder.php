@@ -36,7 +36,8 @@ final class ApkBuilder
      * @return bool 成功返回 true
      */
     public function build(string $soPath, string $outApk, string $pkgName = 'com.tphp.app',
-        string $appName = 'TinyPHP App', string $workDir = ''): bool
+        string $appName = 'TinyPHP App', string $workDir = '',
+        string $version = '1.0', int $versionCode = 1): bool
     {
         if (!file_exists($soPath)) {
             fwrite(STDERR, "TinyPHP: .so not found: {$soPath}\n");
@@ -51,7 +52,7 @@ final class ApkBuilder
 
         // 1. 生成 AndroidManifest.xml
         $manifest = $workDir . '/AndroidManifest.xml';
-        $this->writeManifest($manifest, $pkgName, $appName);
+        $this->writeManifest($manifest, $pkgName, $appName, $version, $versionCode);
 
         // 2. aapt2 链接（生成 base APK）
         $baseApk = $workDir . '/base.apk';
@@ -154,7 +155,7 @@ XML;
     }
 
 
-    /** 生成应用图标（纯 PHP 最小 PNG，不依赖 GD） */
+    /** 生成应用图标（TinyPHP 蓝底白 T 字） */
     private function generateIcons(string $resDir): void
     {
         $mipmapDirs = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
@@ -164,9 +165,48 @@ XML;
             if (!is_dir($fullDir)) {
                 mkdir($fullDir, 0777, true);
             }
-            $png = $this->makeSimplePng($sizes[$idx], 33, 150, 243);
+            $png = $this->makeTinyphpIcon($sizes[$idx]);
             file_put_contents($fullDir . "/ic_launcher.png", $png);
         }
+    }
+
+    /** TinyPHP 图标：蓝底 + 白色 T 字 */
+    private function makeTinyphpIcon(int $size): string
+    {
+        $w = $size;
+        $h = $size;
+        $raw = "";
+        for ($y = 0; $y < $h; $y++) {
+            $raw .= chr(0); // filter none
+            for ($x = 0; $x < $w; $x++) {
+                // 蓝色渐变背景
+                $bgR = 25; $bgG = 118; $bgB = 210;
+                // 白色 T 字（居中，宽度 ~60%，高度 ~70%）
+                $isT = false;
+                $tx = ($x - $w * 0.2) / ($w * 0.6);  // 0..1
+                $ty = ($y - $h * 0.15) / ($h * 0.7); // 0..1
+                if ($tx >= 0 && $tx <= 1 && $ty >= 0 && $ty <= 1) {
+                    if ($ty < 0.25) {
+                        // T 的横线
+                        $isT = true;
+                    } elseif ($tx >= 0.35 && $tx <= 0.65) {
+                        // T 的竖线
+                        $isT = true;
+                    }
+                }
+                if ($isT) {
+                    $raw .= chr(255) . chr(255) . chr(255) . chr(255);
+                } else {
+                    $raw .= chr($bgR) . chr($bgG) . chr($bgB) . chr(255);
+                }
+            }
+        }
+        $idat = gzcompress($raw, 9);
+        $ihdr = pack("NN", $w, $h) . chr(8) . chr(6) . chr(0) . chr(0) . chr(0);
+        return "\x89PNG\r\n\x1a\n"
+            . $this->pngChunk("IHDR", $ihdr)
+            . $this->pngChunk("IDAT", $idat)
+            . $this->pngChunk("IEND", "");
     }
 
     /** 生成纯色 PNG（最小有效 PNG，无依赖） */
@@ -197,54 +237,29 @@ XML;
     }
     private function injectSo(string $apkPath, string $soPath, string $workDir): bool
     {
-        // 解压 base.apk → 注入 lib/arm64-v8a/libapp.so → 重打包
-        $extractDir = $workDir . '/apk_extract';
-        if (!is_dir($extractDir)) {
-            mkdir($extractDir, 0777, true);
-        }
-        // 用 PHP ZipArchive 解压/重打包
+        // PHP ZipArchive 注入 .so（STORE 模式，不压缩——Android 要求）
         $zip = new \ZipArchive();
         if ($zip->open($apkPath) !== true) {
             fwrite(STDERR, "TinyPHP: cannot open APK: {$apkPath}\n");
             return false;
         }
-        // 提取所有文件
-        for ($i = 0; $i < $zip->numFiles; $i++) {
+        // 删除旧的 lib 条目
+        for ($i = $zip->numFiles - 1; $i >= 0; $i--) {
             $name = $zip->getNameIndex($i);
-            $dir = dirname($extractDir . '/' . $name);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0777, true);
+            if (str_starts_with($name, "lib/")) {
+                $zip->deleteName($name);
             }
-            file_put_contents($extractDir . '/' . $name, $zip->getFromIndex($i));
         }
-        $zip->close();
-
-        // 复制 .so
-        $soDir = $extractDir . '/lib/arm64-v8a';
-        if (!is_dir($soDir)) {
-            mkdir($soDir, 0777, true);
-        }
-        copy($soPath, $soDir . '/libapp.so');
-
-        // 重新打包
-        $zip = new \ZipArchive();
-        if ($zip->open($apkPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-            fwrite(STDERR, "TinyPHP: cannot repack APK\n");
+        // 添加 .so（STORE 模式 = 不压缩）
+        $soData = file_get_contents($soPath);
+        if ($soData === false) {
+            $zip->close();
             return false;
         }
-        $iter = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($extractDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::LEAVES_ONLY
-        );
-        foreach ($iter as $file) {
-            $filePath = $file->getRealPath();
-            $relative = substr($filePath, strlen($extractDir) + 1);
-            $zip->addFile($filePath, str_replace('\\', '/', $relative));
-        }
+        $zip->addFromString("lib/arm64-v8a/libapp.so", $soData);
+        // 设置 STORE 模式（不压缩）
+        $zip->setCompressionName("lib/arm64-v8a/libapp.so", \ZipArchive::CM_STORE);
         $zip->close();
-
-        // 清理提取目录
-        $this->removeDir($extractDir);
         return true;
     }
 
