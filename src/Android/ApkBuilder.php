@@ -222,7 +222,7 @@ XML;
             }
         }
         $idat = gzcompress($raw, 9);
-        return "�PNG
+        return "�PNG
 
 "
             . $this->pngChunk("IHDR", $ihdr)
@@ -277,13 +277,20 @@ XML;
 
     private function sign(string $inApk, string $outApk, string $workDir): bool
     {
-        // debug keystore（自动生成）
-        $keystore = $workDir . '/debug.keystore';
+        // debug keystore：持久化到 ~/.android/debug.keystore（Android SDK 标准位置）——
+        // 每次打包复用同一把，签名稳定，覆盖安装不再报
+        // INSTALL_FAILED_UPDATE_INCOMPATIBLE(-7)。（旧方案在临时目录随机生成，
+        // 临时目录随打包丢弃，重装必须先卸载）
+        $home = getenv('USERPROFILE') ?: (getenv('HOME') ?: $workDir);
+        $keystore = $home . '/.android/debug.keystore';
         if (!file_exists($keystore)) {
             $keytool = $this->findKeytool();
             if ($keytool === null) {
                 fwrite(STDERR, "TinyPHP: keytool not found (need JDK)\n");
                 return false;
+            }
+            if (!is_dir(dirname($keystore))) {
+                mkdir(dirname($keystore), 0777, true);
             }
             $cmd = escapeshellarg($keytool)
                 . ' -genkeypair -v'
@@ -297,6 +304,7 @@ XML;
                 fwrite(STDERR, "TinyPHP: keytool failed (exit {$code})\n");
                 return false;
             }
+            fwrite(STDERR, "TinyPHP: debug keystore generated: {$keystore}\n");
         }
 
         // apksigner 签名
@@ -304,9 +312,6 @@ XML;
         if (!file_exists($apksigner)) {
             $apksigner = $this->buildTools . '/apksigner';
         }
-        fwrite(STDERR, 'TinyPHP: apksigner: ' . $apksigner . "\n");
-        fwrite(STDERR, 'TinyPHP: inApk: ' . $inApk . "\n");
-        fwrite(STDERR, 'TinyPHP: outApk: ' . $outApk . "\n");
         $cmd = escapeshellarg($apksigner) . ' sign'
             . ' --ks ' . escapeshellarg($keystore)
             . ' --ks-pass pass:android'
