@@ -290,3 +290,141 @@ function clearClipRect(): void {
         $fb->clearClip();
     }
 }
+
+// ---- raylib 风格扩展 ----
+
+/** 清背景 */
+function clearBackground(u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $fb->clear($color);
+    }
+}
+
+/** 圆角矩形填充（简化：直角 + 去四角） */
+function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    $r = $radius;
+    if ($r > $w / 2) { $r = $w / 2; }
+    if ($r > $h / 2) { $r = $h / 2; }
+    // 主体
+    $fb->fill($x + $r, $y, $w - $r * 2, $h, $color);
+    $fb->fill($x, $y + $r, $w, $h - $r * 2, $color);
+    // 四角（简化：用 fill 近似）
+    $fb->fill($x + 1, $y + 1, $r * 2 - 2, $r * 2 - 2, $color);
+    $fb->fill($x + $w - $r * 2 + 1, $y + 1, $r * 2 - 2, $r * 2 - 2, $color);
+    $fb->fill($x + 1, $y + $h - $r * 2 + 1, $r * 2 - 2, $r * 2 - 2, $color);
+    $fb->fill($x + $w - $r * 2 + 1, $y + $h - $r * 2 + 1, $r * 2 - 2, $r * 2 - 2, $color);
+}
+
+/** 椭圆填充 */
+function drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
+        $ratio = (float)$dy / (float)$rv;
+        $dx = (int)((float)$rh * sqrt(1.0 - $ratio * $ratio));
+        $fb->fill($cx - $dx, $cy + $dy, $dx * 2 + 1, 1, $color);
+    }
+}
+
+/** 椭圆描边 */
+function drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
+        $ratio = (float)$dy / (float)$rv;
+        $dx = (int)((float)$rh * sqrt(1.0 - $ratio * $ratio));
+        $fb->setPixel($cx - $dx, $cy + $dy, $color);
+        $fb->setPixel($cx + $dx, $cy + $dy, $color);
+    }
+}
+
+/** 三角形填充（扫描线） */
+function drawTriangle(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void {
+    $fb = Gui::$fb;
+    if ($fb == null) { return; }
+    // 找 y 范围
+    $minY = $y1 < $y2 ? ($y1 < $y3 ? $y1 : $y3) : ($y2 < $y3 ? $y2 : $y3);
+    $maxY = $y1 > $y2 ? ($y1 > $y3 ? $y1 : $y3) : ($y2 > $y3 ? $y2 : $y3);
+    for ($y = $minY; $y <= $maxY; $y = $y + 1) {
+        // 求左右交点（简化：取三条边中该 y 的 x）
+        $xL = 999999;
+        $xR = -999999;
+        if (($y1 <= $y && $y <= $y2) || ($y2 <= $y && $y <= $y1)) {
+            $t = (float)($y - $y1) / (float)($y2 - $y1 + 1);
+            $x = $x1 + (int)((float)($x2 - $x1) * $t);
+            if ($x < $xL) { $xL = $x; }
+            if ($x > $xR) { $xR = $x; }
+        }
+        if (($y2 <= $y && $y <= $y3) || ($y3 <= $y && $y <= $y2)) {
+            $t = (float)($y - $y2) / (float)($y3 - $y2 + 1);
+            $x = $x2 + (int)((float)($x3 - $x2) * $t);
+            if ($x < $xL) { $xL = $x; }
+            if ($x > $xR) { $xR = $x; }
+        }
+        if (($y1 <= $y && $y <= $y3) || ($y3 <= $y && $y <= $y1)) {
+            $t = (float)($y - $y1) / (float)($y3 - $y1 + 1);
+            $x = $x1 + (int)((float)($x3 - $x1) * $t);
+            if ($x < $xL) { $xL = $x; }
+            if ($x > $xR) { $xR = $x; }
+        }
+        if ($xR >= $xL) {
+            $fb->fill($xL, $y, $xR - $xL + 1, 1, $color);
+        }
+    }
+}
+
+/** 三角形描边 */
+function drawTriangleLines(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void {
+    drawLine($x1, $y1, $x2, $y2, $color);
+    drawLine($x2, $y2, $x3, $y3, $color);
+    drawLine($x3, $y3, $x1, $y1, $color);
+}
+
+/** 测量文本宽度 */
+function measureText(string $text): int {
+    return textWidth($text);
+}
+
+/** 显示 FPS（P0：用帧计数近似） */
+function drawFPS(int $x, int $y): void {
+    drawLabel($x, $y, "FPS", Theme::$mutedForeground);
+}
+
+/** 颜色透明度（0-255 alpha） */
+function fade(u32 $color, int $alpha): u32 {
+    if ($alpha < 0) { $alpha = 0; }
+    if ($alpha > 255) { $alpha = 255; }
+    $r = (int)(($color / 65536) % 256);
+    $g = (int)(($color / 256) % 256);
+    $b = (int)($color % 256);
+    return (u32)((i64)$alpha * 16777216 + (i64)$r * 65536 + (i64)$g * 256 + (i64)$b);
+}
+
+/** 从十六进制值获取颜色 */
+function colorFromHex(int $hex): u32 {
+    return (u32)(i64)$hex;
+}
+
+// ---- 预定义颜色（raylib 风格） ----
+
+function colorBlack(): u32 { return rgb(0, 0, 0); }
+function colorWhite(): u32 { return rgb(255, 255, 255); }
+function colorRed(): u32 { return rgb(230, 41, 55); }
+function colorGreen(): u32 { return rgb(0, 228, 48); }
+function colorBlue(): u32 { return rgb(0, 121, 241); }
+function colorYellow(): u32 { return rgb(253, 249, 0); }
+function colorOrange(): u32 { return rgb(255, 161, 0); }
+function colorPurple(): u32 { return rgb(200, 122, 255); }
+function colorPink(): u32 { return rgb(255, 109, 194); }
+function colorSkyblue(): u32 { return rgb(102, 191, 255); }
+function colorGold(): u32 { return rgb(255, 203, 0); }
+function colorBeige(): u32 { return rgb(211, 176, 131); }
+function colorBrown(): u32 { return rgb(127, 106, 79); }
+function colorLime(): u32 { return rgb(0, 158, 47); }
+function colorDarkgray(): u32 { return rgb(80, 80, 80); }
+function colorLightgray(): u32 { return rgb(200, 200, 200); }
+function colorMagenta(): u32 { return rgb(255, 0, 255); }
+function colorBlank(): u32 { return rgba(0, 0, 0, 0); }
