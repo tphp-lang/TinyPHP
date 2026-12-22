@@ -2,29 +2,29 @@
 // 用户自己画一切——矩形/圆/线/文本/输入状态
 // 运行：cd examples/06_gui && php ../../main.php run ./01_gui.tp
 
-use Gui\Gui;
-use Gui\Theme;
-use Gui\Input;
-use function Gui\drawRectangle;
-use function Gui\drawRectangleLines;
-use function Gui\drawCircle;
-use function Gui\drawLine;
-use function Gui\drawLabel;
-use function Gui\drawPixel;
-use function Gui\drawLineH;
-use function Gui\drawLineV;
+use Ui\Window;
+use Ui\Theme;
+use Ui\Input;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawCircle;
+use function Ui\drawLine;
+use function Ui\drawLabel;
+use function Ui\drawPixel;
+use function Ui\drawLineH;
+use function Ui\drawLineV;
 
 function main(): void
 {
-    Gui::init(900, 600, "TinyPHP Gui - Drawing API");
+    Window::init(900, 600, "TinyPHP Gui - Drawing API");
     Theme::dark();
 
     $count = 0;
     $mouseTrailX = 0;
     $mouseTrailY = 0;
 
-    for (!Gui::shouldClose()) {
-        Gui::beginFrame();
+    for (!Window::shouldClose()) {
+        Window::beginFrame();
 
         // ===== 背景 =====
         drawRectangle(0, 0, 900, 600, Theme::$background);
@@ -170,7 +170,7 @@ function main(): void
         drawRectangleLines($ix, $iy, $iw, $ih, $inputBorder);
         drawLabel($ix + 4, $iy + 6, "Type here...", Theme::$mutedForeground);
 
-        Gui::endFrame();
+        Window::endFrame();
     }
-    Gui::shutdown();
+    Window::shutdown();
 }

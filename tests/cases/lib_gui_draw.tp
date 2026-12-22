@@ -3,20 +3,20 @@
 // draw-ok
 // input-ok
 
-use Gui\Gui;
-use Gui\Theme;
-use Gui\Framebuffer;
-use function Gui\drawRectangle;
-use function Gui\drawRectangleLines;
-use function Gui\drawCircle;
-use function Gui\drawLine;
-use function Gui\drawLabel;
-use function Gui\labelWidth;
-use function Gui\asciiChar;
+use Ui\Window;
+use Ui\Theme;
+use Ui\Framebuffer;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawCircle;
+use function Ui\drawLine;
+use function Ui\drawLabel;
+use function Ui\labelWidth;
+use function Ui\asciiChar;
 
 function main(): void
 {
-    Gui::$fb = new Framebuffer(100, 60);
+    Window::$fb = new Framebuffer(100, 60);
     Theme::dark();
 
     // 绘画原语

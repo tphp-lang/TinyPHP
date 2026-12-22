@@ -1,4 +1,4 @@
-namespace Gui;
+namespace Ui;
 
 // Framebuffer：u32 像素数组（RGBA8888，行优先）+ 绘制原语。
 // 纯 TP、零 C。Gui 层 100% 平台无关。

@@ -1,13 +1,13 @@
-namespace Gui;
+namespace Ui;
 
 // Gui 纯绘画 API（raylib 风格）。
 // 不做预制控件——用户用绘图原语自己画一切。
 // 帧循环：beginFrame() → 绘画/输入 → endFrame()
 
-use function Gui\rgb;
+use function Ui\rgb;
 use function Math\sqrt;
-use function Gui\drawText;
-use function Gui\textWidth;
+use function Ui\drawText;
+use function Ui\textWidth;
 
 // ---- 输入状态 ----
 
@@ -70,7 +70,7 @@ class Theme {
 
 // ---- Gui 核心 ----
 
-class Gui {
+class Window {
     public static ?Framebuffer $fb = null;
     public static int $windowW = 800;
     public static int $windowH = 600;
@@ -181,7 +181,7 @@ function asciiChar(int $b): string {
 
 /** 画矩形填充 */
 function drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->fill($x, $y, $w, $h, $color);
     }
@@ -189,7 +189,7 @@ function drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void {
 
 /** 画矩形描边 */
 function drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->stroke($x, $y, $w, $h, $color);
     }
@@ -197,7 +197,7 @@ function drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void {
 
 /** 画实心圆（近似：用 fill 逐行） */
 function drawCircle(int $cx, int $cy, int $radius, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     $r2 = $radius * $radius;
     for ($dy = -$radius; $dy <= $radius; $dy = $dy + 1) {
@@ -208,7 +208,7 @@ function drawCircle(int $cx, int $cy, int $radius, u32 $color): void {
 
 /** 画圆描边 */
 function drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     $r2 = $radius * $radius;
     for ($dy = -$radius; $dy <= $radius; $dy = $dy + 1) {
@@ -220,7 +220,7 @@ function drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void {
 
 /** 画水平线 */
 function drawLineH(int $x1, int $x2, int $y, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->drawHLine($x1, $x2, $y, $color);
     }
@@ -228,7 +228,7 @@ function drawLineH(int $x1, int $x2, int $y, u32 $color): void {
 
 /** 画垂直线 */
 function drawLineV(int $x, int $y1, int $y2, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->drawVLine($x, $y1, $y2, $color);
     }
@@ -236,7 +236,7 @@ function drawLineV(int $x, int $y1, int $y2, u32 $color): void {
 
 /** 画线（Bresenham） */
 function drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     $dx = $x2 > $x1 ? $x2 - $x1 : $x1 - $x2;
     $dy = $y2 > $y1 ? $y2 - $y1 : $y1 - $y2;
@@ -256,7 +256,7 @@ function drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void {
 
 /** 画像素 */
 function drawPixel(int $x, int $y, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->setPixel($x, $y, $color);
     }
@@ -264,7 +264,7 @@ function drawPixel(int $x, int $y, u32 $color): void {
 
 /** 画文本（8×8 点阵） */
 function drawLabel(int $x, int $y, string $text, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         drawText( $x, $y, $text, $color);
     }
@@ -277,7 +277,7 @@ function labelWidth(string $text): int {
 
 /** 设置裁剪矩形 */
 function setClipRect(int $x, int $y, int $w, int $h): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->clipRect($x, $y, $w, $h);
     }
@@ -285,7 +285,7 @@ function setClipRect(int $x, int $y, int $w, int $h): void {
 
 /** 清除裁剪 */
 function clearClipRect(): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->clearClip();
     }
@@ -295,7 +295,7 @@ function clearClipRect(): void {
 
 /** 清背景 */
 function clearBackground(u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb != null) {
         $fb->clear($color);
     }
@@ -303,7 +303,7 @@ function clearBackground(u32 $color): void {
 
 /** 圆角矩形填充（简化：直角 + 去四角） */
 function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     $r = $radius;
     if ($r > $w / 2) { $r = $w / 2; }
@@ -320,7 +320,7 @@ function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $
 
 /** 椭圆填充 */
 function drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
         $ratio = (float)$dy / (float)$rv;
@@ -331,7 +331,7 @@ function drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
 
 /** 椭圆描边 */
 function drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
         $ratio = (float)$dy / (float)$rv;
@@ -343,7 +343,7 @@ function drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void 
 
 /** 三角形填充（扫描线） */
 function drawTriangle(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     // 找 y 范围
     $minY = $y1 < $y2 ? ($y1 < $y3 ? $y1 : $y3) : ($y2 < $y3 ? $y2 : $y3);

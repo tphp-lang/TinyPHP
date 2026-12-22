@@ -1,4 +1,4 @@
-namespace Gui;
+namespace Ui;
 
 // Gui 即时模式 GUI 库的 C 互操作声明面。
 // Win32 窗口桥需链 user32/gdi32（窗口创建/绘制/事件）。
@@ -10,7 +10,7 @@ namespace Gui;
     #flag -lX11;
 }
 // 平台窗口桥（window_impl.h）四分支编译，对外统一接口。
-#include "Gui/window_impl.h"
+#include "Ui/window_impl.h"
 
 // ---- 窗口 ----
 extern fn C_gui_win_open(int $w, int $h, voidptr $title): int;

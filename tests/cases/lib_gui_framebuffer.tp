@@ -8,16 +8,16 @@
 // text-ok
 // clip-ok
 
-use Gui\Gui;
-use Gui\Framebuffer;
-use Gui\rgb;
-use Gui\drawText;
-use Gui\textWidth;
+use Ui\Window;
+use Ui\Framebuffer;
+use Ui\rgb;
+use Ui\drawText;
+use Ui\textWidth;
 
 function main(): void
 {
     $fb = new Framebuffer(20, 10);
-    Gui::$fb = $fb;
+    Window::$fb = $fb;
     if ($fb->width == 20 && $fb->height == 10 && $fb->pixels->length() == 200) {
         println("fb-size");
     }

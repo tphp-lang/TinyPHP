@@ -1,4 +1,4 @@
-namespace Gui;
+namespace Ui;
 
 // Font 系统（raylib 风格）：可加载自定义字体 + 缩放绘制。
 // P0：8×8 点阵字体（内置 + 自定义）。
@@ -122,7 +122,7 @@ function defaultFont(): Font {
 }
 
 function drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     $cx = $x;
     $len = $text->length();
@@ -157,7 +157,7 @@ function measureTextEx(Font $font, string $text, int $scale): int {
 }
 
 function drawText(int $x, int $y, string $text, u32 $color): void {
-    $fb = Gui::$fb;
+    $fb = Window::$fb;
     if ($fb == null) { return; }
     drawTextEx(defaultFont(), $text, $x, $y, 1, $color);
 }
