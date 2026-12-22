@@ -1,6 +1,6 @@
 # Android 目标（`-os android`）
 
-> 状态：**P0 已实现**（2026-12-22，MuMu 模拟器真机运行验证通过）。
+> 状态：**P0 + P1 关键项已实现**（2026-12-22，MuMu/Android 15 真机验证：满屏渲染、触摸计数、TTF 中文/APK 内置字体）。
 > 产物形态：**完整 APK（自绘 UI）**（用户选定）——TinyPHP 直接控制屏幕，
 > ANativeWindow + 软件帧缓冲，不走 JNI/WebView 混合。
 > CLI：`-os android`（与 `windows`/`linux`/`darwin`/`freestanding` 同族）。
@@ -254,7 +254,7 @@ lib/Ui/               # Android 桥并入 Ui 库（与 Win32/X11 同文件）
 | 期 | 交付 | 状态 |
 | --- | --- | --- |
 | **P0** | `-os android` 编译 → libapp.so + APK 打包；ANativeWindow 帧缓冲 + 触摸事件；debug 签名 | ✅ 已落地（MuMu 真机验证） |
-| **P1** | TTF 字体（已随 Ui 落地）；**init(0,0) 全屏适配 + 触摸事件泵**（已落地）；键盘/返回键、生命周期回调、旋转处理、GPU 后端（EGL/GLES） | ⬜ 部分（TTF ✅，全屏适配+事件泵 ✅，其余未启动） |
+| **P1** | TTF 字体（APK assets 内置 NotoSansSC + AAssetManager 回退）；**init(0,0) 全屏适配 + 触摸事件泵**；键盘/返回键、生命周期回调、旋转处理、GPU 后端（EGL/GLES） | ⬜ 部分（TTF+assets ✅、全屏适配+事件泵 ✅，均真机验证；键盘/生命周期/旋转/GPU 未启动） |
 | **P2** | 传感器/相机/网络、JNI 桥（调 Java API）、`--shared` .so 输出（外部打包）、音频 | ⬜ 未启动 |
 
 ## 10. 测试计划
@@ -264,7 +264,7 @@ lib/Ui/               # Android 桥并入 Ui 库（与 Win32/X11 同文件）
 | `android_compile.tp` | 编译产出 .so（CI 有 NDK 时跑，无则 SKIP） |
 | `android_screen.tp` | 帧缓冲写入/绘制原语（单元级，mock ANativeWindow） |
 | `android_event.tp` | 触摸事件解析（mock 输入流） |
-| 真机/模拟器 | adb install + am start 手动验收 |
+| 真机/模拟器 | adb install + am start 验收——2026-12-22 MuMu/Android 15 已通过：满屏渲染（01_window）、触摸计数（input tap ×2）、TTF 中文（02_chinese，assets 字体） |
 
 CI 矩阵：有 `ANDROID_NDK` 的 runner 跑编译冒烟；无则 SKIP（对齐 C++ 工具链策略）。
 

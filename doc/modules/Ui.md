@@ -1,6 +1,6 @@
 # Ui 即时模式绘图库
 
-> 状态：**P0 + Android 桥 + TTF 中文已落地**（2026-12-22 真机验证）。
+> 状态：**P0 + Android 桥 + TTF 中文全落地**（2026-12-22，Win/Linux 桌面 + MuMu/Android 15 真机验证：满屏渲染、触摸计数、中文 TTF）。
 > 范式：**即时模式**（每帧声明画面，无保留控件树），**raylib 风格纯绘画 API**——
 > 不做预制控件，用户用绘图原语自己画一切。
 > 渲染：**软件帧缓冲**（零外部依赖），平台窗口桥自建——**不依赖 raylib**。
@@ -211,9 +211,9 @@ lib/Ui/
 | 期 | 交付 | 状态 |
 | --- | --- | --- |
 | **P0** | Win32/Linux 窗口桥 + Framebuffer/脏区 + Input/Theme + 点阵字体 + 20+ 绘画原语 | ✅ 已落地 |
-| **Android 桥** | `__ANDROID__` 分支 + NativeActivity 入口 + `-os android` APK 打包 | ✅ 已落地（MuMu 真机验证） |
-| **Android P1** | init(0,0) 全屏适配 + 触摸事件泵（TP 帧循环内泵 ALooper） | ✅ 已落地（真机验证待复测满屏效果） |
-| **TTF 中文** | stb_truetype 按需光栅化 + 系统字体回退链 | ✅ 已落地（真机验证） |
+| **Android 桥** | `__ANDROID__` 分支 + NativeActivity 入口 + `-os android` APK 打包 | ✅ 已落地（MuMu/Android 15 真机验证） |
+| **Android P1** | init(0,0) 全屏适配 + 触摸事件泵（TP 帧循环内泵 ALooper） | ✅ 已落地（真机验证：满屏渲染 + 触摸计数） |
+| **TTF 中文** | stb_truetype 按需光栅化 + 跨平台字体回退链（Android 走 APK assets 内置 glyf 字体，ROM CJK 为 CFF2 不可用） | ✅ 已落地（MuMu/Android 15 真机验证：中文渲染 + 宽度测量 + 触摸计数） |
 | **P2** | macOS Cocoa 桥、控件库（如有需要）、GPU 后端（OpenGL/EGL） | ⬜ 未启动 |
 
 ## 12. 示例

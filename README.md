@@ -69,7 +69,8 @@ php tests/pkg.php                        # 包管理端到端测试
 | [doc/guide/type.md](doc/guide/type.md) | 类型系统与 C 层映射 |
 | [doc/guide/closure.md](doc/guide/closure.md) / [function.md](doc/guide/function.md) | 闭包语义 / 内置函数 |
 | [doc/guide/memory.md](doc/guide/memory.md) | 内存安全模型 |
-| [doc/modules/](doc/modules/) | 标准库（Os / Http / Json / Db / Sleep） |
+| [doc/modules/](doc/modules/) | 标准库与 Ui 图形库（Os / Http / Json / Db / Ui / Math / Time …） |
+| [doc/ops/android-target.md](doc/ops/android-target.md) | Android 目标（`-os android` → APK）与真机验收 |
 | [doc/ops/compiler.md](doc/ops/compiler.md) / [release.md](doc/ops/release.md) | CLI 指令 / 打包分发 |
 
 ## 交叉编译
@@ -77,6 +78,7 @@ php tests/pkg.php                        # 包管理端到端测试
 ```bash
 tphp build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl 静态，可直接上板）
 tphp build main.tp -os windows -arch i386  # → 32 位 Windows exe
+tphp build app.tp -os android -arch arm64  # → 签名 APK（NativeActivity 自绘 UI，需 ANDROID_NDK/SDK）
 ```
 
 `--no-main` 库模式（只出 C，宿主直接调用）；`--cc` / `--cflag` 透传编译参数。

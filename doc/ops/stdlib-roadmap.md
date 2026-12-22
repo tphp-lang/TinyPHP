@@ -292,7 +292,7 @@ $p->parse(Os\args()) or { error(ERR); };
 与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
 **Ui** P0+P1 已落地：纯绘画 API（Window/Input/Theme + 20+ 绘图原语）、TTF 中文字体（stb_truetype 按需光栅化）、脏区优化，Win32+Linux+Android 窗口桥；设计稿见 `doc/modules/Ui.md`。中文渲染真机验证通过。
-**Android（-os android）** 已落地：NDK clang 编译链路 + APK 打包（aapt2/zipalign/apksigner）+ ANativeWindow 桥 + NativeActivity 入口，MuMu 模拟器真机运行验证通过；P1 全屏适配（init(0,0)）与触摸事件泵已落地（含 Windows NDK .cmd 后缀修复）。
+**Android（-os android）** 已落地：NDK clang 编译链路 + APK 打包（aapt2/zipalign/apksigner + assets 注入）+ ANativeWindow 桥 + NativeActivity 入口，MuMu/Android 15 真机验证通过；P1 全屏适配（init(0,0)）、触摸事件泵、TTF 中文（APK assets 内置 NotoSansSC——ROM CJK 字体是 CFF2 可变字体，stb 不支持）全部落地并真机验证。
 
 ## 6. 命名与目录约定（沿用既有）
 
