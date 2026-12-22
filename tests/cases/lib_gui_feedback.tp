@@ -1,0 +1,32 @@
+// Gui P1 反馈组件：Dialog / Toast / Tooltip（纯 TP，无窗口——CI 可测）
+// expect:
+// dialog-ok
+// toast-ok
+// tooltip-ok
+
+use Gui\Gui;
+use Gui\Theme;
+use Gui\Framebuffer;
+use function Gui\dialog;
+use function Gui\toast;
+use function Gui\tooltip;
+
+function main(): void
+{
+    Gui::$fb = new Framebuffer(400, 300);
+    Theme::dark();
+
+    // Dialog
+    $r = dialog(400, 300, "Confirm", 200, 150);
+    if ($r->hovered() == false) {
+        println("dialog-ok");
+    }
+
+    // Toast
+    toast(400, 300, "Saved!", 10);
+    println("toast-ok");
+
+    // Tooltip
+    tooltip(50, 50, "Click me", true);
+    println("tooltip-ok");
+}
