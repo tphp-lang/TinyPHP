@@ -46,13 +46,12 @@ static TtfFont *ttf_load(const char *path, int pixelHeight, int firstChar, int n
     font->size = pixelHeight;
     font->firstChar = firstChar;
     font->numChars = numChars;
-    font->scale = stbtt_ScaleForPixelHeight(&font->info, (float)pixelHeight);
-
     if (!stbtt_InitFont(&font->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
         free(data);
         free(font);
         return NULL;
     }
+    font->scale = stbtt_ScaleForPixelHeight(&font->info, (float)pixelHeight);
 
     // 打包 ASCII + CJK 常用区（firstChar..firstChar+numChars）
     font->chars = (stbtt_packedchar *)calloc((size_t)numChars, sizeof(stbtt_packedchar));
