@@ -97,7 +97,7 @@ Checker 标注类型、Gen 纯消费；类型单一事实来源在 `Table`；分
 ## 测试
 
 ```bash
-php tests/run.php    # 全量（197 用例，断言 leaks=0）
+php tests/run.php    # 全量（207 用例，断言 leaks=0）
 php tests/cross.php  # 交叉编译
 php tests/dot.php    # 目录输入
 php tests/pkg.php    # 包管理端到端

@@ -286,13 +286,13 @@ $p->parse(Os\args()) or { error(ERR); };
 | --- | --- | --- |
 | **Threads** | 设计定稿 v2 | `doc/modules/Threads.md` |
 | **Ui** | **P0+P1 落地** | 纯绘画 API（raylib 风格）+ TTF 中文字体（stb_truetype）+ 脏区优化，真机已跑 |
-| **Android（-os android）** | 设计定稿 | `doc/ops/android-target.md` |
-| 测试规模 | 158 → 205 | P0+P1 新增 47 用例，全绿 |
+| **Android（-os android）** | **已落地**（MuMu 真机验证） | `doc/ops/android-target.md` |
+| 测试规模 | 158 → 207 | P0+P1 新增 47 用例；Ui/Android 阶段补齐至 207 |
 
 与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
-**Ui** P0+P1 已落地：纯绘画 API（Window/Input/Theme + 20+ 绘图原语）、TTF 中文字体（stb_truetype 按需光栅化）、脏区优化、Win32+Linux 窗口桥。真机中文渲染验证通过。
-**Android（-os android）** 待开工（编译链路+APK 打包）。
+**Ui** P0+P1 已落地：纯绘画 API（Window/Input/Theme + 20+ 绘图原语）、TTF 中文字体（stb_truetype 按需光栅化）、脏区优化，Win32+Linux+Android 窗口桥；设计稿见 `doc/modules/Ui.md`。中文渲染真机验证通过。
+**Android（-os android）** 已落地：NDK clang 编译链路 + APK 打包（aapt2/zipalign/apksigner）+ ANativeWindow 桥 + NativeActivity 入口，MuMu 模拟器真机运行验证通过。
 
 ## 6. 命名与目录约定（沿用既有）
 

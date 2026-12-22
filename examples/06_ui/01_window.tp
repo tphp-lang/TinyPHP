@@ -1,6 +1,6 @@
 // TinyPHP Gui 纯绘画 API（raylib 风格）
 // 用户自己画一切——矩形/圆/线/文本/输入状态
-// 运行：cd examples/06_gui && php ../../main.php run ./01_gui.tp
+// 运行：cd examples/06_ui && php ../../main.php run ./01_window.tp
 
 use Ui\Window;
 use Ui\Theme;

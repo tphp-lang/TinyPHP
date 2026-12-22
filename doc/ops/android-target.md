@@ -1,9 +1,16 @@
 # Android 目标（`-os android`）
 
-> 状态：设计定稿，未实现（2026-12-21）。
+> 状态：**P0 已实现**（2026-12-22，MuMu 模拟器真机运行验证通过）。
 > 产物形态：**完整 APK（自绘 UI）**（用户选定）——TinyPHP 直接控制屏幕，
 > ANativeWindow + 软件帧缓冲，不走 JNI/WebView 混合。
 > CLI：`-os android`（与 `windows`/`linux`/`darwin`/`freestanding` 同族）。
+>
+> 实现差异：UI 层复用 `Ui` 库——ANativeWindow 桥在 `lib/Ui/window_impl.h` 的
+> `__ANDROID__` 分支，NativeActivity 入口在 `lib/Ui/android_main.h`；
+> APK 打包器为 `src/Android/ApkBuilder.php`。不建独立 `lib/Android/` 库，
+> TP 侧无 `Android\Screen` API（用户代码与桌面 Ui 代码完全一致）。
+> 打包期已修：`.so`/`resources.arsc` STORE 模式、图标资源 aapt2 compile、
+> 颜色字节序 BGRA→RGBA。
 
 ## 1. 定位
 
@@ -86,85 +93,61 @@ Java Activity
                  └─ tphp_main()   ← 生成的 TP 入口
 ```
 
-### 4.2 帧缓冲绘制（P0）
+### 4.2 帧缓冲绘制
+
+桥接函数（`window_impl.h` 的 `__ANDROID__` 分支）：
 
 ```c
-// android_impl.h
-static void tphp_draw_init(void);              // 获取 ANativeWindow
-static void tphp_draw_frame(u32 *pixels, int w, int h); // 锁/写/解锁
-static int  tphp_poll_event(TphpEvent *e);     // 触摸/按键/生命周期
+android_set_window(ANativeWindow *win);   // APP_CMD_INIT_WINDOW 挂接
+android_handle_touch(action, x, y);       // 触摸 → Ui\Input 快照
+// 推屏：ANativeWindow_lock + 写像素（BGRA→RGBA 字节序已适配）+ unlock
 ```
 
-TP 侧：
+TP 侧与桌面完全一致——用 `Ui` 库帧循环（见 [doc/modules/Ui.md](../modules/Ui.md)）：
 
 ```php
-use Android\Screen;
+use Ui\Window;
+use function Ui\drawRectangle;
+use function Ui\drawTextTtf;
 
-Screen::open();                          // 获取窗口
-$s = new Screen(720, 1280);              // 按屏幕尺寸建缓冲
-
-for (true) {
-    $ev = Screen::pollEvent();           // 触摸/退出
-    if ($ev->type == Android\EVENT_QUIT) {
-        break;
-    }
-    $s->clear();
-    $s->drawRect(100, 200, 200, 200, Android\rgb(255, 0, 0));
-    $s->drawText(50, 50, "Hello Android", Android\rgb(255, 255, 255));
-    Screen::present($s);                 // 帧缓冲 → ANativeWindow
+Window::init(720, 1280, "app");          // 尺寸随 ANativeWindow
+for (!Window::shouldClose()) {
+    Window::beginFrame();                // 泵触摸事件 → Ui\Input
+    // ... 同桌面代码 ...
+    Window::endFrame();                  // 脏区推屏 → ANativeWindow
 }
-Screen::close();
+Window::shutdown();
 ```
+
+原设计稿的 `Android\Screen` 独立 API 未采用——Ui 层跨平台统一是既定目标。
 
 ### 4.3 生命周期
 
 | 事件 | 行为 |
 | --- | --- |
-| `APP_CMD_INIT_WINDOW` | 获取 ANativeWindow，开始绘制 |
-| `APP_CMD_TERM_WINDOW` | 窗口销毁，暂停绘制 |
-| `APP_CMD_GAINED_FOCUS` / `LOST_FOCUS` | 可见性变化 |
-| `APP_CMD_DESTROY` | 退出，清理资源 |
+| `APP_CMD_INIT_WINDOW` | `android_set_window()` 挂接 ANativeWindow，开始绘制 |
+| `APP_CMD_TERM_WINDOW` | `android_set_window(NULL)`，暂停绘制 |
+| `APP_CMD_DESTROY` | 置关闭标志，退出主循环 |
 
-TP 侧回调（零捕获闭包）：
-
-```php
-Android\onResume(fn () => { ... });
-Android\onPause(fn () => { ... });
-Android\onDestroy(fn () => { ... });
-```
+生命周期处理在 `android_main.h` 的 C 层完成（`android_handle_cmd`）；
+TP 侧回调（`onResume/onPause/onDestroy` 零捕获闭包）待 P1。
 
 ### 4.4 输入事件
 
-| TP 结构 | 说明 |
-| --- | --- |
-| `TouchEvent { x, y, action }` | ACTION_DOWN/MOVE/UP |
-| `KeyEvent { keyCode, action }` | 物理/虚拟按键 |
-| `QuitEvent` | 返回键/系统销毁 |
+触摸事件由 `android_handle_input` 解析（ACTION_DOWN/MOVE/UP），经
+`android_handle_touch` 写入 `Ui\Input` 快照——帧内读 `Input::$mouseX/
+$mouseY/$mouseDown/$mouseClicked`，与桌面鼠标同构。
 
-```php
-$ev = Android\pollEvent();
-if ($ev->type == Android\EVENT_TOUCH) {
-    $tx = $ev->x;
-    $ty = $ev->y;
-}
-```
+物理/虚拟按键、返回键事件分发待 P1（现阶段返回键触发退出）。
 
-## 5. 屏幕绘制 API（Android\Screen）
-
-```php
-$s = new Screen(width, height);    // 像素尺寸（自动从窗口获取）
-$s->clear(rgb(0, 0, 0));
-$s->fill(x, y, w, h, rgb(r, g, b));
-$s->drawText(x, y, str, color);    // 内置 8x16 点阵字体（P0）
-$s->present();                     // 推到 ANativeWindow
-```
+## 5. 绘制规格
 
 | 说明 | 详情 |
 | --- | --- |
-| 像素格式 | RGBA8888（`u32`/像素，行优先） |
-| 字体 | 内置 8×16 ASCII 点阵（~2KB TP 常量表）；TTF P2 |
-| 帧率 | `pollEvent` + `present` 构成主循环，不强制 60fps |
-| 旋转 | P0 竖屏锁定（Manifest `screenOrientation`）；P1 处理旋转 |
+| 像素格式 | RGBA8888（`u32`/像素，行优先）；ANativeWindow 侧 BGRA 字节序已适配 |
+| 字体 | 点阵 `drawLabel` + TTF `drawTextTtf`（随 Ui 落地，真机中文验证通过） |
+| 帧率 | `beginFrame` + `endFrame` 主循环，不强制 60fps；脏区推屏 |
+| 旋转 | 竖屏锁定（Manifest `screenOrientation`）；旋转处理待 P1 |
 
 ## 6. APK 打包链路
 
@@ -201,7 +184,7 @@ app.tp → [tphp 编译] → app.c → [NDK clang] → libapp.so
 
 `android:hasCode="false"` = 纯 native APK（无 Java 类）。
 
-## 6.2 用户环境准备（开发者指南）
+### 6.2 用户环境准备（开发者指南）
 
 `-os android` 需要 **Android 开发环境**——TinyPHP 不替用户安装 NDK/SDK。
 这是外部依赖，与 `Db\Mysql` 缺 libmysqlclient 同策略：**显式报错 + 指引安装**。
@@ -246,30 +229,27 @@ export ANDROID_SDK=$HOME/Android/Sdk
 | 文件 IO | 受 Android 权限/sandbox 限制——文档明示 |
 | 信号 | 部分信号被 Android 运行时拦截 |
 
-## 8. 目录格式
+## 8. 目录格式（实际）
 
 ```
-lib/Android/          # 目标平台库（安装库）
-  c.tp                # extern 面 + #include "Android/android_impl.h"
-  android_impl.h      # NativeActivity 桥 + 帧缓冲 + 事件循环
-  Screen.tp           # 像素绘制（clear/fill/drawText/present）
-  Event.tp            # 触摸/按键/生命周期事件
-  main_entry.tp       # android_main → tphp_main 桥（--no-main 场景）
+lib/Ui/               # Android 桥并入 Ui 库（与 Win32/X11 同文件）
+  window_impl.h       # __ANDROID__ 分支：ANativeWindow lock/unlock + 触摸
+  android_main.h      # native_app_glue 入口：android_main → 事件循环
 ```
 
 同时 `src/` 侧：
-- `Pref.php`：注册 `android` 目标
+- `Pref/Pref.php`：注册 `android` 目标（arm64/arm）
 - `Cc.php`：NDK clang 工具链选择
 - `Gen.php`：`TPHP_OS = "android"` 预定义
-- `apk-builder`：aapt2/zipalign/apksigner 编排（`src/Android/ApkBuilder.php`）
+- `Android/ApkBuilder.php`：aapt2/zipalign/apksigner 编排（debug keystore 自动生成）
 
 ## 9. 分期
 
-| 期 | 交付 |
-| --- | --- |
-| **P0** | `-os android` 编译 → libapp.so + APK 打包；ANativeWindow 帧缓冲 + 触摸事件；`Screen` 绘制 API；debug 签名 |
-| **P1** | 键盘/返回键、生命周期回调、旋转处理、256 色/渐变、TTF 字体、GPU 后端（EGL/GLES） |
-| **P2** | 传感器/相机/网络、JNI 桥（调 Java API）、`--shared` .so 输出（外部打包）、音频 |
+| 期 | 交付 | 状态 |
+| --- | --- | --- |
+| **P0** | `-os android` 编译 → libapp.so + APK 打包；ANativeWindow 帧缓冲 + 触摸事件；debug 签名 | ✅ 已落地（MuMu 真机验证） |
+| **P1** | TTF 字体（已随 Ui 落地）；键盘/返回键、生命周期回调、旋转处理、GPU 后端（EGL/GLES） | ⬜ 部分（TTF ✅，其余未启动） |
+| **P2** | 传感器/相机/网络、JNI 桥（调 Java API）、`--shared` .so 输出（外部打包）、音频 | ⬜ 未启动 |
 
 ## 10. 测试计划
 
@@ -286,7 +266,7 @@ CI 矩阵：有 `ANDROID_NDK` 的 runner 跑编译冒烟；无则 SKIP（对齐 
 
 | 库 | 关系 |
 | --- | --- |
-| **TUI** | 同期设计——TUI 管终端、Android 管移动，两套 UI 范式 |
+| **Ui** | Android 桥是 `window_impl.h` 的一个分支——APK 里跑的与桌面同一份 Ui 代码 |
 | **Os** | `android` 是新 `TPHP_OS` 值；文件 IO 受 sandbox 约束 |
 | **Threads** | pthread 可用，无需改动 |
 | **Time / Math / Rand** | 完全兼容 |

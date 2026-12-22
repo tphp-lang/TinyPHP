@@ -1,5 +1,8 @@
 # Gui 纯绘画 API 对照（raylib 6.2 参考）
 
+> 注（2026-12-22）：命名空间定案 `Gui` → `Ui`，主类 `Gui` → `Window`；
+> 现状见 `doc/modules/Ui.md`。下表 `Gui::init/shutdown/...` 对应 `Ui\Window::*`。
+>
 > 参考：`raylib-6.2/src/raylib.h`。Gui 定位 = **raylib 的 TP 版**（软件帧缓冲替代 GPU）。
 
 ## 1. API 对照表
