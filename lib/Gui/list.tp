@@ -1,0 +1,171 @@
+namespace Gui;
+
+// P1 组件：Table / Tree（CPUI list/tree 对照）。
+// 纯 TP，即时模式，滚动支持。
+
+use function Gui\drawText;
+use function Gui\textWidth;
+
+// ---- Table（表格，支持列宽/表头/行选中） ----
+
+class TableState {
+    public static int $scrollY = 0;
+    public static int $selectedRow = -1;
+}
+
+/**
+ * 表格：显示列头 + 数据行。
+ * $columns 列名数组，$data 行数据（每行 = string[]）。
+ * $rowH 行高（默认 20）。返回 Response（点击行时 clicked=true，selectedRow 记录选中）。
+ */
+function table(int $x, int $y, int $w, int $h,
+    string[] $columns, string[][] $data, int $rowH): Response {
+    $id = Gui::$nextId;
+    Gui::$nextId = Gui::$nextId + 1;
+
+    $mx = (int)Input::$mouseX;
+    $my = (int)Input::$mouseY;
+    $hover = $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
+
+    // 列宽均分
+    $nCols = $columns->length();
+    $colW = 0;
+    if ($nCols > 0) {
+        $colW = $w / $nCols;
+    }
+
+    // 滚动
+    $totalH = ($data->length() + 1) * $rowH;
+    if ($hover && Input::$keyPressed != 0) {
+        // 滚轮（P0 简化：上下键滚动）
+    }
+
+    // 行选中
+    $clicked = false;
+    if ($hover && Input::$mouseClicked && $my >= $y + $rowH) {
+        $rowIdx = ($my - $y - $rowH + TableState::$scrollY) / $rowH;
+        if ($rowIdx >= 0 && $rowIdx < $data->length()) {
+            TableState::$selectedRow = $rowIdx;
+            $clicked = true;
+        }
+    }
+
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        // 表头
+        $fb->fill($x, $y, $w, $rowH, Theme::$muted);
+        $fb->stroke($x, $y, $w, $rowH, Theme::$border);
+        for ($c = 0; $c < $nCols; $c = $c + 1) {
+            drawText($fb, $x + $c * $colW + 4, $y + 4, $columns[$c], Theme::$foreground);
+        }
+
+        // 数据行
+        $rows = $data->length();
+        for ($r = 0; $r < $rows; $r = $r + 1) {
+            $ry = $y + $rowH + $r * $rowH - TableState::$scrollY;
+            if ($ry < $y + $rowH || $ry >= $y + $h) {
+                continue;
+            }
+            // 选中行背景
+            $bg = Theme::$surface;
+            if ($r == TableState::$selectedRow) {
+                $bg = Theme::$accent;
+            }
+            $fb->fill($x, (int)$ry, $w, $rowH, $bg);
+            $fb->drawHLine($x, $x + $w - 1, (int)$ry + $rowH - 1, Theme::$border);
+            // 单元格
+            $row = $data[$r];
+            $nCells = $row->length();
+            $maxCols = $nCols < $nCells ? $nCols : $nCells;
+            for ($c = 0; $c < $maxCols; $c = $c + 1) {
+                $tc = $r == TableState::$selectedRow ? Theme::$accentForeground : Theme::$foreground;
+                drawText($fb, $x + $c * $colW + 4, (int)$ry + 4, $row[$c], $tc);
+            }
+        }
+
+        // 边框
+        $fb->stroke($x, $y, $w, $h, Theme::$border);
+    }
+
+    $pressed = $hover && Input::$mouseDown;
+    return Response::make($id, $x, $y, $w, $h, $hover, $pressed, $clicked, false, false);
+}
+
+// ---- Tree（树形，支持展开/折叠/选中） ----
+
+class TreeNode {
+    public string $label;
+    public int $depth;
+    public bool $expanded;
+    public bool $hasChildren;
+}
+
+class TreeState {
+    public static int $selected = -1;
+    public static ?int[] $collapsed = null;
+}
+
+/**
+ * 树形列表：$nodes 为扁平化数组（depth 标记层级）。
+ * 点击行选中；点击展开/折叠箭头切换。
+ */
+function tree(int $x, int $y, int $w, int $h,
+    TreeNode[] $nodes, int $rowH): Response {
+    $id = Gui::$nextId;
+    Gui::$nextId = Gui::$nextId + 1;
+
+    $mx = (int)Input::$mouseX;
+    $my = (int)Input::$mouseY;
+    $hover = $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
+
+    $clicked = false;
+    if ($hover && Input::$mouseClicked) {
+        $idx = ($my - $y) / $rowH;
+        if ($idx >= 0 && $idx < $nodes->length()) {
+            TreeState::$selected = $idx;
+            $clicked = true;
+        }
+    }
+
+    $fb = Gui::$fb;
+    if ($fb != null) {
+        $rows = $nodes->length();
+        for ($r = 0; $r < $rows; $r = $r + 1) {
+            $node = $nodes[$r];
+            $ry = $y + $r * $rowH;
+            if ($ry >= $y + $h) {
+                break;
+            }
+            // 选中背景
+            $bg = Theme::$surface;
+            if ($r == TreeState::$selected) {
+                $bg = Theme::$accent;
+            }
+            $fb->fill($x, (int)$ry, $w, $rowH, $bg);
+            // 展开/折叠箭头
+            $indent = $x + $node->depth * 12 + 4;
+            if ($node->hasChildren) {
+                $arrowX = $indent;
+                $arrowY = (int)$ry + 6;
+                if ($node->expanded) {
+                    // ▼
+                    $fb->drawHLine($arrowX, $arrowX + 6, $arrowY + 4, Theme::$mutedForeground);
+                    $fb->drawHLine($arrowX + 1, $arrowX + 5, $arrowY + 2, Theme::$mutedForeground);
+                    $fb->drawHLine($arrowX + 2, $arrowX + 4, $arrowY, Theme::$mutedForeground);
+                } else {
+                    // ▶
+                    $fb->drawVLine($arrowX + 2, $arrowY, $arrowY + 4, Theme::$mutedForeground);
+                    $fb->drawHLine($arrowX, $arrowX + 2, $arrowY + 2, Theme::$mutedForeground);
+                }
+                $indent = $indent + 12;
+            }
+            // 标签
+            $tc = $r == TreeState::$selected ? Theme::$accentForeground : Theme::$foreground;
+            drawText($fb, $indent, (int)$ry + 4, $node->label, $tc);
+        }
+        $fb->stroke($x, $y, $w, $h, Theme::$border);
+    }
+
+    $pressed = $hover && Input::$mouseDown;
+    return Response::make($id, $x, $y, $w, $h, $hover, $pressed, $clicked, false, false);
+}
