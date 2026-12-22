@@ -180,6 +180,7 @@ static int gui_win_should_close(void)
 }
 
 #elif defined(__linux__)
+#if defined(__has_include) && __has_include(<X11/Xlib.h>)
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -300,6 +301,16 @@ static int gui_win_should_close(void)
 {
     return gui_closed;
 }
+
+#else /* __linux__ 无 X11 头：降级 stub（纯 TP 测试可用） */
+static int gui_w, gui_h;
+static int gui_win_open(int w, int h, const char *title) { (void)title; gui_w = w; gui_h = h; return 0; }
+static void gui_win_close(void) {}
+static void gui_win_present(const uint32_t *pixels, int w, int h) { (void)pixels; (void)w; (void)h; }
+static int gui_win_poll_event(void) { gui_last_event.type = GUI_EVENT_NONE; return 0; }
+static void gui_win_size(int *w, int *h) { *w = gui_w; *h = gui_h; }
+static int gui_win_should_close(void) { return 1; }
+#endif /* __has_include(<X11/Xlib.h>) */
 
 #elif defined(__ANDROID__)
 
