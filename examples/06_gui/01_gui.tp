@@ -1,0 +1,189 @@
+// TinyPHP Gui 全组件展示（06_gui）
+// 真机测试：按钮/输入/复选框/滑块/下拉/进度条/表格/树/对话框/Toast/Tooltip
+// 运行：cd examples/06_gui && php ../../main.php run ./01_gui.tp
+
+use Gui\Gui;
+use Gui\Theme;
+use Gui\TreeNode;
+use function Gui\input;
+use function Gui\checkbox;
+use function Gui\slider;
+use function Gui\dropdown;
+use function Gui\table;
+use function Gui\tree;
+use function Gui\dialog;
+use function Gui\toast;
+use function Gui\tooltip;
+
+function main(): void
+{
+    Gui::init(900, 650, "TinyPHP Gui Demo");
+    Theme::dark();
+
+    // ---- 状态 ----
+    $name = "World";
+    $enabled = true;
+    $volume = 75.0;
+    $lang = 0;
+    $count = 0;
+    $progress = 0.0;
+    $showDialog = false;
+    $toastFrames = 0;
+    $toastMsg = "";
+
+    // 表格数据
+    $cols: string[] = ["Name", "Age", "City"];
+    $row1: string[] = ["Alice", "30", "Beijing"];
+    $row2: string[] = ["Bob", "25", "Shanghai"];
+    $row3: string[] = ["Charlie", "35", "Shenzhen"];
+    $tableData: string[][] = [];
+    $tableData->push($row1);
+    $tableData->push($row2);
+    $tableData->push($row3);
+
+    // 树数据
+    $treeNodes: TreeNode[] = [];
+    $t0 = new TreeNode();
+    $t0->label = "src";
+    $t0->depth = 0;
+    $t0->expanded = true;
+    $t0->hasChildren = true;
+    $treeNodes->push($t0);
+    $t1 = new TreeNode();
+    $t1->label = "main.tp";
+    $t1->depth = 1;
+    $t1->expanded = false;
+    $t1->hasChildren = false;
+    $treeNodes->push($t1);
+    $t2 = new TreeNode();
+    $t2->label = "Gui";
+    $t2->depth = 1;
+    $t2->expanded = true;
+    $t2->hasChildren = true;
+    $treeNodes->push($t2);
+    $t3 = new TreeNode();
+    $t3->label = "Button.tp";
+    $t3->depth = 2;
+    $t3->expanded = false;
+    $t3->hasChildren = false;
+    $treeNodes->push($t3);
+    $t4 = new TreeNode();
+    $t4->label = "lib";
+    $t4->depth = 0;
+    $t4->expanded = false;
+    $t4->hasChildren = true;
+    $treeNodes->push($t4);
+
+    // 主循环
+    for (!Gui::shouldClose()) {
+        Gui::beginFrame();
+
+        // ===== 标题栏 =====
+        Gui::label(20, 12, "TinyPHP Gui - Widget Gallery");
+        Gui::label(20, 28, "Click / type to interact");
+        if ($toastFrames > 0) {
+            $toastFrames = $toastFrames - 1;
+        }
+
+        // ===== 左列：表单控件 =====
+        Gui::label(20, 55, "Form Controls");
+        Gui::label(20, 75, "Name:");
+        $name = input(70, 71, 180, 20, "", $name);
+
+        $rChk = checkbox(20, 105, "Enable feature", $enabled);
+        if ($rChk->clicked()) {
+            $enabled = !$enabled;
+        }
+
+        // 滑块（按钮微调演示）
+        Gui::label(20, 140, "Volume:");
+        $rVolD = Gui::button(80, 136, 20, 16, "-");
+        if ($rVolD->clicked()) {
+            $volume = $volume - 5.0;
+            if ($volume < 0.0) { $volume = 0.0; }
+        }
+        $rVolU = Gui::button(105, 136, 20, 16, "+");
+        if ($rVolU->clicked()) {
+            $volume = $volume + 5.0;
+            if ($volume > 100.0) { $volume = 100.0; }
+        }
+        Gui::label(135, 140, strval((int)$volume));
+        slider(20, 158, 200, 16, "", 0.0, 100.0, $volume);
+
+        // 下拉（点击循环切换）
+        $langs: string[] = ["PHP", "Go", "Rust", "Zig"];
+        $rDrop = dropdown(20, 185, 160, "Language", $langs, $lang);
+        if ($rDrop->clicked()) {
+            $lang = $lang + 1;
+            if ($lang >= $langs->length()) {
+                $lang = 0;
+            }
+        }
+        Gui::label(190, 191, $langs[$lang]);
+
+        // 进度条
+        $rProg = Gui::button(20, 220, 60, 20, "Run");
+        if ($rProg->clicked()) {
+            $progress = $progress + 0.15;
+            if ($progress > 1.0) { $progress = 0.0; }
+        }
+        Gui::progressBar(90, 225, 150, 12, $progress, "Progress");
+
+        // 计数按钮 + Toast
+        $rCount = Gui::button(20, 255, 120, 28, "Count: " + strval($count));
+        if ($rCount->clicked()) {
+            $count = $count + 1;
+            $toastMsg = "Clicked " + strval($count) + " times";
+            $toastFrames = 60;
+        }
+
+        // Tooltip
+        $rTip = Gui::button(150, 255, 100, 28, "Hover me");
+        tooltip(150, 283, "I am a tooltip!", $rTip->hovered());
+
+        // ===== 右列：数据展示 =====
+        Gui::label(340, 55, "Table");
+        table(340, 70, 320, 100, $cols, $tableData, 20);
+
+        Gui::label(340, 185, "Tree");
+        tree(340, 200, 200, 120, $treeNodes, 18);
+
+        // ===== 底部：对话框 =====
+        $rDlg = Gui::button(20, 320, 120, 28, "Open Dialog");
+        if ($rDlg->clicked()) {
+            $showDialog = true;
+        }
+
+        $rQuit = Gui::button(150, 320, 80, 28, "Quit");
+        if ($rQuit->clicked()) {
+            Gui::$shouldClose = true;
+        }
+
+        // Toast
+        if ($toastFrames > 0) {
+            toast(900, 650, $toastMsg, $toastFrames);
+        }
+
+        // Dialog（模态）
+        if ($showDialog) {
+            $rD = dialog(900, 650, "Confirm", 280, 160);
+            Gui::label(330, 310, "Are you sure?");
+            $rYes = Gui::button(330, 335, 80, 24, "Yes");
+            if ($rYes->clicked()) {
+                $showDialog = false;
+                $toastMsg = "Confirmed!";
+                $toastFrames = 60;
+            }
+            $rNo = Gui::button(420, 335, 80, 24, "Cancel");
+            if ($rNo->clicked()) {
+                $showDialog = false;
+            }
+            if ($rD->clicked()) {
+                $showDialog = false;
+            }
+        }
+
+        Gui::endFrame();
+    }
+    Gui::shutdown();
+}
