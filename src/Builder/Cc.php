@@ -332,6 +332,17 @@ final class Cc
             // 一致），tcc 主线同宽松——gcc/clang 轨道对齐 tcc，不作阻断
             $cmd[] = '-Wno-incompatible-pointer-types';
         }
+        if ($pref->os === 'android') {
+            // Android 目标：NDK clang + bionic libc + 共享库
+            $ndk = self::ndkClang($pref->arch);
+            if ($ndk !== null) {
+                $cmd[0] = $ndk;  // 替换编译器为 NDK clang
+            }
+            $cmd[] = '-fPIC';
+            $cmd[] = '-shared';  // NativeActivity 需要 .so
+            $cmd[] = '-landroid';
+            $cmd[] = '-llog';
+        }
         if ($pref->os === 'freestanding') {
             // M2 §3.1：freestanding 变体——免 libc 头假设（自供内存函数/输出钩子）；
             // arm-none-eabi + rdimon（semihosting）：_write/_exit 直通 QEMU -semihosting 控制台。
@@ -397,8 +408,23 @@ final class Cc
         $suffix = $hostOs === 'windows' ? '.exe' : '';
         $target = $pref->os . '/' . $pref->arch;
 
+        if ($pref->os === 'android') {
+            // Android 目标：NDK clang + bionic libc + 共享库
+            $ndk = self::ndkClang($pref->arch);
+            if ($ndk !== null) {
+                $cmd[0] = $ndk;  // 替换编译器为 NDK clang
+            }
+            $cmd[] = '-fPIC';
+            $cmd[] = '-shared';  // NativeActivity 需要 .so
+            $cmd[] = '-landroid';
+            $cmd[] = '-llog';
+        }
         if ($pref->os === 'freestanding') {
             return self::noTcc($target, $hostOs, 'freestanding targets need arm-none-eabi-gcc or gcc (use --cc)');
+        }
+
+        if ($pref->os === 'android') {
+            return self::noTcc($target, $hostOs, 'android targets need NDK clang (use --cc clang or set ANDROID_NDK)');
         }
 
         if ($pref->os === 'windows') {
@@ -429,6 +455,35 @@ final class Cc
         }
 
         return self::noTcc($target, $hostOs, 'unsupported target system');
+    }
+
+    /**
+     * 检测 NDK clang 路径（Android 目标）。
+     * 环境变量 ANDROID_NDK 指向 NDK 根目录。
+     * 返回 clang 可执行文件路径，失败返回 null（显式报错）。
+     */
+    private static function ndkClang(string $arch): ?string
+    {
+        $ndk = getenv('ANDROID_NDK');
+        if ($ndk === false || $ndk === '' || !is_dir($ndk)) {
+            fwrite(STDERR, 'TinyPHP: -os android requires ANDROID_NDK environment variable\n');
+            fwrite(STDERR, '  -> install Android NDK: https://developer.android.com/ndk\n');
+            fwrite(STDERR, '  -> set ANDROID_NDK=C:////env////android-ndk (or your NDK path)\n');
+            return null;
+        }
+        // NDK 工具链路径：toolchains/llvm/prebuilt/<host>/bin/
+        $hostTag = PHP_OS_FAMILY === 'Windows' ? 'windows-x86_64' : (PHP_OS_FAMILY === 'Darwin' ? 'darwin-x86_64' : 'linux-x86_64');
+        $binDir = $ndk . '/toolchains/llvm/prebuilt/' . $hostTag . '/bin';
+        // API 级别（最低 21）
+        $api = 21;
+        // 目标三元组
+        $triple = $arch === 'arm64' ? 'aarch64-linux-android' : 'armv7a-linux-androideabi';
+        $clang = $binDir . '/' . $triple . $api . '-clang';
+        if (!file_exists($clang)) {
+            fwrite(STDERR, 'TinyPHP: NDK clang not found: ' . $clang . "\n");
+            return null;
+        }
+        return $clang;
     }
 
     private static function noTcc(string $target, string $host, string $why): null

@@ -23,6 +23,7 @@ final class Pref
         'windows' => ['x86_64', 'i386'],
         'linux' => ['x86_64', 'arm64'],
         'freestanding' => ['arm', 'arm64', 'x86_64'], // 裸机/RTOS（M2 §3.1）：arm = armv7 32 位（newlib 常见目标）
+        'android' => ['arm64', 'arm'], // Android（doc/ops/android-target.md）：arm64 = arm64-v8a，arm = armeabi-v7a
         'darwin' => ['x86_64', 'arm64'],
     ];
 
