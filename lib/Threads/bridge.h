@@ -74,6 +74,18 @@ int64_t threads_atomic_swap(int64_t slot, int64_t v);  /* 返回旧值 */
  *（成功 = 旧值 == expect，且此时才发生写入——CAS 循环契约）。 */
 int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v);
 
+/* ---- ThreadPool（P3，Threads.md §11）----
+ * 闭包任务队列 + N 工人线程——**队列与工人全在 C**：fn 类型不能作字段/数组
+ * 元素（实测：$this->f() 解析为方法调用、fn[] 元素类型非法），TPHP 层存不了
+ * 闭包队列，故此 C 岛是语言边界所迫（非平台分叉）。TPHP 侧 ThreadPool 薄封装。
+ * submit 收 Callable 双字（同 spawn 借用契约——C 立即拷入队列节点）。 */
+int64_t threads_pool_new(int64_t workers);            /* 0 = 失败（起不了工人） */
+int threads_pool_submit(int64_t slot, void *callable); /* 0 = ok；1 = shutting（停收） */
+int threads_pool_shutdown(int64_t slot);              /* 停收 + 等队列排空 + 工人退出；0 = ok */
+void threads_pool_wait_idle(int64_t slot);            /* 阻塞至队列与运行中任务全清 */
+int64_t threads_pool_active(int64_t slot);            /* 诊断：队列中 + 运行中任务数 */
+void threads_pool_destroy(int64_t slot);              /* 释放池（未 shutdown 则内部先停收；幂等） */
+
 #ifdef __cplusplus
 }
 #endif

@@ -2,9 +2,9 @@
 
 线程与同步标准库（`lib/Threads/`，安装库——`use Threads\Mutex;` 等按命名空间激活）。
 
-> **状态：设计定案 v2.1；P0 + P1 + P2 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
-> 200 线程压测 + TSan 轨道入 CI；P1 五构件随 5 用例、P2 Channel/返回值通道/
-> env 任务回收随 2 用例进 run.php 全量；P3 线程池/命名/RTOS 不预设计）。
+> **状态：设计定案 v2.1；P0 + P1 + P2 + P3 线程池已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
+> 200 线程压测 + TSan 轨道入 CI；P1 五构件、P2 Channel/返回值通道/env 任务回收、
+> P3 ThreadPool 各随用例进 run.php 全量；P3 余命名与 RTOS 后端不预设计）。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
@@ -161,6 +161,8 @@ lib/Threads/
   RwLock.tp / Once.tp / Semaphore.tp / Event.tp
   # ── P2（已实现） ──
   IntChan.tp / StrChan.tp / IntTask.tp / StrTask.tp
+  # ── P3（线程池已实现；命名/RTOS 不预设计） ──
+  ThreadPool.tp
 ```
 
 约定：
@@ -432,6 +434,34 @@ Go `sync.RWMutex` 的 writerPending 同思想）。
 **命名警示**：`release($n)` 是**归还许可**（`sem_post` 同款）——与
 `Mutex.release`/`CondVar.release`（毁清槽）语义不同；本类毁清叫 `close()`。
 
+### 6.11 `ThreadPool`（ThreadPool.tp，P3 已实现）——线程池
+
+固定 N 工人常驻 + 任务队列（Go worker pool / Java ExecutorService 同位）。
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `__construct(int $workers)` | | 起 N 个工作线程（≥1）；创建失败 C 侧 panic（构造器不能 `!T`，15 章） |
+| `submit(fn (): void $task)` | `!void` | 提交任务（**无界队列**，停收前立即返回）；已 shutdown → error |
+| `shutdown()` | `!void` | 停止接收 + **等已提交任务全部完成** + 工人退出；幂等、阻塞至完成 |
+| `waitIdle()` | `void` | 阻塞至队列与运行中任务全清（诊断/同步；不停止接收） |
+| `activeCount()` | `i64` | 诊断：队列中 + 运行中任务数 |
+| `release()` | `void` | 销毁（未 shutdown 则内部先停收——工人不悬空）；幂等 |
+
+实现与限制：
+
+- **队列与工人全在 C**（bridge pool 段）——**fn 类型不能作字段**（`$this->f()`
+  被解析为方法调用）**也不能作数组元素**（`fn[]` 元素类型非法，实测），
+  TPHP 层存不了闭包队列：此下沉是**语言边界所迫**，非平台分叉（与 Mutex 的
+  性质不同）。TPHP 侧是薄封装；
+- 任务契约与 `spawn` 相同：`fn (): void`、错误与主线程同规则（未 `or{}` 即
+  panic）、任务内不得逃逸其入口闭包（§7.1 env 生命周期）；
+- **忘记 shutdown**：池计入退出检查（§9.1）——main 返回时 panic 提示；
+- **首版限制（待续）**：`submit` 的字面量闭包 env 走全局链（Gen 的 taskEnv
+  置标只覆盖 `spawn*` 自由函数名，方法调用 `->submit` 的 callee 形态未接入）——
+  池的高频短命任务 env 仍累积到进程退出，与 §7.1 P2 旁路的目标有差距；
+- 结果返回用 `spawnInt`/`spawnStr` 或 `Channel` 组合（池不带返回值通道）；
+  有界背压（队列满阻塞 submit）按需后续。
+
 ## 7. 带捕获闭包作线程入口（已验证，零编译器改动）
 
 闭包值是 `Callable { void *fn; void *env; }`，调用约定 `fn(env)`。
@@ -589,11 +619,11 @@ Http 计数、任务队列两大场景）。
 | **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | ✅ **已实现**（2026-12-23；7 用例进 run.php 全量，三编译轨道 Windows 全绿，200 线程压测精确，TSan 轨道 `tests/threads_tsan.sh` 入 CI linux-x86_64·clang） |
 | **P1** ✅ | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | ✅ **已实现**（2026-12-23；5 用例进 run.php 全量，phpstan 清零；§6.6–6.10 API 定案随实现入档） |
 | **P2** ✅ | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | ✅ **已实现**（2026-12-23；2 用例进全量、phpstan 清零。env 回收走 §7.1 任务专属旁路（spawn* 直传字面量不入链、trampoline 收尾释放），spawn 用例含 32 次循环泄漏断言；原子调优评估：load/store 已是三级 seq_cst 真原子，槽表定位为 18 章约束必经开销——无明显慢路径，按需求驱动不动） |
-| **P3** | 线程池、命名、**RTOS 后端**（§5.1） | 不预设计 |
+| **P3** 部分 ✅ | 线程池（**已实现** 2026-12-23）、命名、**RTOS 后端**（§5.1） | 线程池见 §6.11（C 队列+工人 + TP 薄封装，1 用例进全量；fn 语言边界记档）；命名/RTOS 不预设计 |
 
 ## 12. 测试计划
 
-`tests/cases/lib_threads_*.tp`（14 用例已落地，run.php 自动收集），`// expect:` 头断言
+`tests/cases/lib_threads_*.tp`（15 用例已落地，run.php 自动收集），`// expect:` 头断言
 + `--mem-stats` 下 `leaks=0`：
 
 | 用例 | 覆盖 |
@@ -612,6 +642,7 @@ Http 计数、任务队列两大场景）。
 | `lib_threads_semaphore.tp`（P1） | permits=2 限流峰值、tryAcquire 三态、acquire 阻塞 + release 唤醒 |
 | `lib_threads_chan.tp`（P2） | 基本收发、StrChan 同形、trySend 三态、满阻塞被 recv 放行、close 排空→null 且 send→error 兜底 |
 | `lib_threads_ret.tp`（P2） | spawnInt 并行分片求和聚合、spawnStr、多任务独立 |
+| `lib_threads_pool.tp`（P3） | 4 工人 32 任务精确汇合（shutdown 返回即全完成）、waitIdle 同步、shutdown 后 submit→error 兜底 + 幂等 |
 
 **TSan 轨道**（v2.1 新增，对齐 Go `-race`/V `-race` 的文化）：
 gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 threads 套件
@@ -654,6 +685,12 @@ gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 thr
    - 实现期发现：**下标写仅限已有元素**（`tphp_arr_set` bounds 检查不扩容）——
      环形缓冲须构造时 push 预填；`??` 运算符不支持（14 章 null 语义）；
      `or` 块末须 void 表达式；`?int == 值` 须先判 null 收窄。
+7. ✅ P3 线程池（2026-12-23）：`ThreadPool`（§6.11）——**C 队列 + N 工人**
+   （fn 类型不能作字段/数组元素的语言边界所迫，记档 §6.11）+ TP 薄封装
+   （submit 无界队列 / shutdown 停收等完成 / waitIdle / activeCount /
+   release 幂等销毁）+ 1 用例；池计入退出检查（未 shutdown 忘了 → main
+   返回 panic）。**待续**：submit 字面量闭包 env 的 taskEnv 置标（方法调用
+   callee 形态未接入，池任务 env 暂走全局链）；有界背压；命名/RTOS 不预设计。
 
 ---
 

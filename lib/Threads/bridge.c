@@ -179,7 +179,7 @@ static int64_t tatomic_add(int64_t *p, int64_t d)
 
 #define TPHP_THREADS_SLOT_MAX 4096
 
-enum { SLOT_THREAD = 1, SLOT_MUTEX = 2, SLOT_COND = 3, SLOT_ATOMIC = 4 };
+enum { SLOT_THREAD = 1, SLOT_MUTEX = 2, SLOT_COND = 3, SLOT_ATOMIC = 4, SLOT_POOL = 5 };
 
 typedef struct {
     int used;
@@ -715,4 +715,259 @@ int64_t threads_atomic_swap(int64_t slot, int64_t v)
 int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v)
 {
     return tatomic_rmw_cas(atomic_of(slot), expect, v);
+}
+
+/* ============================================================
+ * 5. ThreadPool（P3，Threads.md §11）
+ *    闭包任务队列 + N 工人线程。**队列与工人全在 C**——fn 类型不能作字段
+ *    （$this->f() 解析为方法调用）也不能作数组元素（实测），TPHP 层存不了
+ *    闭包队列，此 C 岛是语言边界所迫（非平台分叉）。TPHP 侧 ThreadPool 薄封装。
+ * ============================================================ */
+
+typedef struct PoolTask {
+    void *fn;
+    void *env;
+    struct PoolTask *next;
+} PoolTask;
+
+typedef struct {
+    TphpMutex qm;        /* 队列 + 状态锁 */
+    TphpCond qNotEmpty;  /* 任务到达 → 唤醒工人 */
+    TphpCond qDrained;   /* pending 归零 → 唤醒 waitIdle/shutdown 等待方 */
+    PoolTask *head;
+    PoolTask *tail;
+    int64_t pending;     /* 队列中 + 运行中（qm 保护） */
+    int shutting;        /* 1 = 停收（qm 保护） */
+    int shut_done;       /* shutdown 已完成（幂等，免重复 join） */
+    int nworkers;
+#if defined(_WIN32)
+    uintptr_t *handles;
+#else
+    pthread_t *handles;
+#endif
+    int64_t slot_id;
+} Pool;
+
+/* 工人循环：取任务 → 跑 → env 收尾 → pending--。shutting 且队空 → 退出。 */
+#if defined(_WIN32)
+static unsigned __stdcall pool_worker(void *arg)
+#else
+static void *pool_worker(void *arg)
+#endif
+{
+    Pool *p = (Pool *)arg;
+    for (;;) {
+        TMUTEX_LOCK(&p->qm);
+        while (p->head == NULL && !p->shutting) {
+            TCOND_WAIT(&p->qNotEmpty, &p->qm);
+        }
+        if (p->head == NULL) { /* shutting 且队空（pending>0 = 任务都在别的工人手里，本工人可退） */
+            TMUTEX_UNLOCK(&p->qm);
+            break;
+        }
+        PoolTask *t = p->head;
+        p->head = t->next;
+        if (p->head == NULL) {
+            p->tail = NULL;
+        }
+        TMUTEX_UNLOCK(&p->qm);
+
+        ((void (*)(void *))t->fn)(t->env); /* 线程体与主线程同规则（§9.3：未 or{} 即 panic） */
+        tphp_env_on_task_exit(t->env);      /* 任务型 env 收尾；全局链 env no-op */
+        free(t);
+
+        TMUTEX_LOCK(&p->qm);
+        p->pending--;
+        if (p->pending == 0) {
+            TCOND_SIGNAL(&p->qDrained);
+        }
+        TMUTEX_UNLOCK(&p->qm);
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static Pool *pool_of(int64_t slot)
+{
+    SLOT_LOCK_ENTER();
+    Slot *s = slot_get(slot, SLOT_POOL);
+    SLOT_LOCK_LEAVE();
+    if (s == NULL || s->res == NULL) {
+        fprintf(stderr, "panic: Threads: pool slot %lld is released\n", (long long)slot);
+        exit(1);
+    }
+    return (Pool *)s->res;
+}
+
+int64_t threads_pool_new(int64_t workers)
+{
+    if (workers < 1) {
+        workers = 1;
+    }
+    Pool *p = (Pool *)malloc(sizeof(Pool));
+    if (p == NULL) {
+        goto fail_oom;
+    }
+    memset(p, 0, sizeof(Pool));
+    TMUTEX_INIT(&p->qm);
+    TCOND_INIT(&p->qNotEmpty);
+    TCOND_INIT(&p->qDrained);
+    p->nworkers = (int)workers;
+#if defined(_WIN32)
+    p->handles = (uintptr_t *)malloc(sizeof(uintptr_t) * (size_t)workers);
+#else
+    p->handles = (pthread_t *)malloc(sizeof(pthread_t) * (size_t)workers);
+#endif
+    if (p->handles == NULL) {
+        TMUTEX_DESTROY(&p->qm);
+        free(p);
+        goto fail_oom;
+    }
+    for (int i = 0; i < p->nworkers; i++) {
+#if defined(_WIN32)
+        p->handles[i] = _beginthreadex(NULL, 0, pool_worker, p, 0, NULL);
+        if (p->handles[i] == 0) {
+#else
+        if (pthread_create(&p->handles[i], NULL, pool_worker, p) != 0) {
+#endif
+            /* 起一半失败：停收 + join 已起工人 + 清理 → panic（构造器无 !T） */
+            TMUTEX_LOCK(&p->qm);
+            p->shutting = 1;
+            TCOND_BROADCAST(&p->qNotEmpty);
+            TMUTEX_UNLOCK(&p->qm);
+            for (int j = 0; j < i; j++) {
+#if defined(_WIN32)
+                WaitForSingleObject((HANDLE)p->handles[j], INFINITE);
+                CloseHandle((HANDLE)p->handles[j]);
+#else
+                pthread_join(p->handles[j], NULL);
+#endif
+            }
+            TMUTEX_DESTROY(&p->qm);
+            free(p->handles);
+            free(p);
+            goto fail_oom;
+        }
+    }
+    p->slot_id = slot_alloc(SLOT_POOL, p);
+    /* 计入退出检查（§9.1）：main 返回时池未 shutdown → panic 提示 */
+    tatomic_add(&pending_count, 1);
+    return p->slot_id;
+
+fail_oom:
+    fprintf(stderr, "panic: Threads: cannot create thread pool workers\n");
+    exit(1);
+}
+
+int threads_pool_submit(int64_t slot, void *callable)
+{
+    void **c = (void **)callable;
+    Pool *p = pool_of(slot);
+    PoolTask *t = (PoolTask *)malloc(sizeof(PoolTask));
+    if (t == NULL) {
+        fprintf(stderr, "panic: Threads: pool task alloc failed\n");
+        exit(1);
+    }
+    t->fn = c[0];
+    t->env = c[1];
+    t->next = NULL;
+    TMUTEX_LOCK(&p->qm);
+    if (p->shutting) {
+        TMUTEX_UNLOCK(&p->qm);
+        free(t);
+        return 1; /* 停收 */
+    }
+    if (p->tail != NULL) {
+        p->tail->next = t;
+    } else {
+        p->head = t;
+    }
+    p->tail = t;
+    p->pending++;
+    TCOND_SIGNAL(&p->qNotEmpty);
+    TMUTEX_UNLOCK(&p->qm);
+    return 0;
+}
+
+int threads_pool_shutdown(int64_t slot)
+{
+    Pool *p = pool_of(slot);
+    TMUTEX_LOCK(&p->qm);
+    if (p->shut_done) {
+        TMUTEX_UNLOCK(&p->qm);
+        return 0; /* 幂等 */
+    }
+    p->shutting = 1;
+    TCOND_BROADCAST(&p->qNotEmpty);
+    while (p->pending > 0) {
+        TCOND_WAIT(&p->qDrained, &p->qm); /* 等已提交任务全部完成 */
+    }
+    p->shut_done = 1;
+    TMUTEX_UNLOCK(&p->qm);
+    for (int i = 0; i < p->nworkers; i++) { /* 工人见 shutting+队空逐个退出 */
+#if defined(_WIN32)
+        WaitForSingleObject((HANDLE)p->handles[i], INFINITE);
+        CloseHandle((HANDLE)p->handles[i]);
+#else
+        pthread_join(p->handles[i], NULL);
+#endif
+    }
+    return 0;
+}
+
+void threads_pool_wait_idle(int64_t slot)
+{
+    Pool *p = pool_of(slot);
+    TMUTEX_LOCK(&p->qm);
+    while (p->pending > 0 && !p->shutting) {
+        TCOND_WAIT(&p->qDrained, &p->qm);
+    }
+    TMUTEX_UNLOCK(&p->qm);
+}
+
+int64_t threads_pool_active(int64_t slot)
+{
+    Pool *p = pool_of(slot);
+    TMUTEX_LOCK(&p->qm);
+    int64_t n = p->pending;
+    TMUTEX_UNLOCK(&p->qm);
+    return n;
+}
+
+void threads_pool_destroy(int64_t slot)
+{
+    SLOT_LOCK_ENTER();
+    Slot *s = slot_get(slot, SLOT_POOL);
+    if (s != NULL && s->res != NULL) {
+        Pool *p = (Pool *)s->res;
+        /* 未 shutdown 的池：先停收 + join（免工人持悬空指针）——destroy 幂等 */
+        if (!p->shut_done) {
+            TMUTEX_LOCK(&p->qm);
+            p->shutting = 1;
+            TCOND_BROADCAST(&p->qNotEmpty);
+            while (p->pending > 0) {
+                TCOND_WAIT(&p->qDrained, &p->qm);
+            }
+            p->shut_done = 1;
+            TMUTEX_UNLOCK(&p->qm);
+            for (int i = 0; i < p->nworkers; i++) {
+#if defined(_WIN32)
+                WaitForSingleObject((HANDLE)p->handles[i], INFINITE);
+                CloseHandle((HANDLE)p->handles[i]);
+#else
+                pthread_join(p->handles[i], NULL);
+#endif
+            }
+        }
+        TMUTEX_DESTROY(&p->qm);
+        free(p->handles);
+        free(p);
+        s->res = NULL;
+    }
+    SLOT_LOCK_LEAVE();
+    slot_free(slot);
+    tatomic_add(&pending_count, -1); /* 退出检查配平（pool_new 计入的 1） */
 }

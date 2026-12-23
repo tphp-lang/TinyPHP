@@ -1,0 +1,45 @@
+// expect:
+// pool-count = 32
+// pool-idle = ok
+// pool-shutdown-done = ok
+
+// ThreadPool P3（Threads.md §11）：N 工人跑 32 任务精确汇合、waitIdle 同步、
+// shutdown 停收后 submit → error 兜底
+use Threads\AtomicInt;
+use Threads\ThreadPool;
+
+function main(): void {
+    // 1. 4 工人 32 任务：shutdown 返回时全部完成（计数精确）
+    $pool = new ThreadPool(4);
+    $n = new AtomicInt(0);
+    for (0..31 as $i) {
+        $pool->submit(function () use ($n): void {
+            $n->inc();
+        }) or { error(ERR); };
+    }
+    $pool->shutdown();
+    println("pool-count = " + strval($n->load()));
+
+    // 2. waitIdle：队列与运行中任务全清后返回
+    $p2 = new ThreadPool(2);
+    $m = new AtomicInt(0);
+    for (0..7 as $i) {
+        $p2->submit(function () use ($m): void {
+            sleep(10);
+            $m->inc();
+        }) or { error(ERR); };
+    }
+    $p2->waitIdle();
+    $idleOk = $m->load() == 8;
+    $p2->shutdown();
+    println("pool-idle = " + ($idleOk ? "ok" : "miss"));
+
+    // 3. shutdown 后 submit → error 兜底；重复 shutdown 幂等
+    $afterErr = false;
+    $pool->submit(function (): void {}) or { $afterErr = true; $pool->release(); };
+    $pool->shutdown(); // 幂等（stopped 后直接返回）
+    println("pool-shutdown-done = " + ($afterErr ? "ok" : "miss"));
+
+    $pool->release();
+    $p2->release();
+}

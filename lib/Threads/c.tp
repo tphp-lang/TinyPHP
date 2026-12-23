@@ -44,3 +44,11 @@ extern fn C_threads_atomic_store(i64 $slot, i64 $v): void;
 extern fn C_threads_atomic_add(i64 $slot, i64 $d): i64;   // 返回新值
 extern fn C_threads_atomic_swap(i64 $slot, i64 $v): i64;  // 返回旧值
 extern fn C_threads_atomic_cas(i64 $slot, i64 $expect, i64 $v): i64; // 真比较交换：返回实际旧值（成功 ⇔ 旧值==expect，此时才发生写入）
+
+// ---- ThreadPool（P3；队列与工人在 C——fn 类型不能作字段/数组元素） ----
+extern fn C_threads_pool_new(i64 $workers): i64;           // 0 = 失败
+extern fn C_threads_pool_submit(i64 $slot, voidptr $callable): int; // 0=ok，1=停收
+extern fn C_threads_pool_shutdown(i64 $slot): int;         // 0=ok（幂等）
+extern fn C_threads_pool_wait_idle(i64 $slot): void;
+extern fn C_threads_pool_active(i64 $slot): i64;
+extern fn C_threads_pool_destroy(i64 $slot): void;
