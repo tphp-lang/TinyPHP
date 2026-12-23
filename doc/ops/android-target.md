@@ -51,8 +51,9 @@ tphp build app.tp -os android -arch arm64 -o app
 ### 3.5 配置文件 android.json
 
 APK 的包名/应用名/版本/图标/签名/权限由用户配置，不用内置占位值。
-**零配置可打包**（全默认值 = 原 `com.tphp.app` 行为）；所有字段可选，
-校验失败显式报错不静默降级（对齐 `Pkg\Manifest` 风格）。
+`--config` **可选**：不传且无配置文件 = 全默认值（原 `com.tphp.app` 行为，
+零配置可打包）；所有字段可选，校验失败显式报错不静默降级
+（对齐 `Pkg\Manifest` 风格）。
 
 ```json
 {
@@ -94,8 +95,16 @@ APK 的包名/应用名/版本/图标/签名/权限由用户配置，不用内�
 签名密钥不变、`versionCode` 单调递增——任一变化系统视为新应用或拒绝覆盖
 （`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 
-加载顺序：`--config <path>` 显式指定 > 入口 `.tp` 同目录 `android.json`
-自动探测 > 无配置。相对路径（icon/keystore）以配置文件所在目录为基准。
+加载顺序（定案 2026-12-23，保留自动探测）：
+
+| 用户行为 | 结果 |
+| --- | --- |
+| 不传 `--config`，目录无 android.json | 全默认值打包（实测 badging：`com.tphp.app` / v1.0） |
+| 不传 `--config`，入口 `.tp` 同目录有 android.json | 自动应用（约定优于配置，Cargo.toml 同款） |
+| 显式 `--config <path>` | 用指定文件；缺失/非法显式报错 |
+
+相对路径（icon/keystore）以配置文件所在目录为基准；想纯默认打包时
+临时移开 android.json 即可。
 
 ### 3.2 目标注册（Pref.php）
 
@@ -315,6 +324,7 @@ lib/Ui/               # Android 桥并入 Ui 库（与 Win32/X11 同文件）
 | `android_screen.tp` | 帧缓冲写入/绘制原语（单元级，mock ANativeWindow） |
 | `android_event.tp` | 触摸事件解析（mock 输入流） |
 | 真机/模拟器 | adb install + am start 验收——2026-12-22 MuMu/Android 15 已通过：满屏渲染（01_window）、触摸计数（input tap ×2）、TTF 中文（02_chinese，assets 字体） |
+| android.json 配置链路 | 2026-12-23 双路实测：默认路径（无 --config）badging `com.tphp.app`/v1.0 ✓；配置路径 `com.kingbes.demo`/versionCode=12/`INTERNET` 权限/自定义图标/证书 `CN=KingBes Demo`（env 密码 release keystore）✓；MuMu 装机 dumpsys `versionCode=12` ✓ |
 
 CI 矩阵：有 `ANDROID_NDK` 的 runner 跑编译冒烟；无则 SKIP（对齐 C++ 工具链策略）。
 
