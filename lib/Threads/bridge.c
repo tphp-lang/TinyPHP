@@ -187,6 +187,9 @@ typedef struct {
     void *res;   /* Task / MutexStruct / CondStruct / int64_t*（atomic 值） */
     int state;   /* thread 专用：0 = active，1 = joined，2 = detached */
     int running; /* thread 专用：trampoline 运行中（诊断级，isAlive 用） */
+    int64_t handle; /* thread 专用：OS 线程句柄（Win HANDLE / pthread_t 位转）——
+                     * Task 由 trampoline free，join/detach 需要的句柄存静态槽，
+                     * 不得再读 Task（TSan heap-use-after-free 实证） */
 } Slot;
 
 static Slot slots[TPHP_THREADS_SLOT_MAX];
@@ -244,6 +247,7 @@ static int64_t slot_alloc(int kind, void *res)
     s->res = res;
     s->state = 0;
     s->running = 0;
+    s->handle = 0;
     SLOT_LOCK_LEAVE();
     return id;
 }
@@ -269,6 +273,7 @@ static void slot_free(int64_t id)
         slots[id].res = NULL;
         slots[id].state = 0;
         slots[id].running = 0;
+        slots[id].handle = 0;
     }
     SLOT_LOCK_LEAVE();
 }
@@ -280,12 +285,9 @@ static void slot_free(int64_t id)
 typedef struct {
     void *fn;  /* TPHP 生成的 thunk */
     void *env; /* 捕获环境（可为 NULL）；进程退出统一回收（closure.md §5） */
-#if defined(_WIN32)
-    uintptr_t handle;
-#else
-    pthread_t handle;
-#endif
     int64_t slot_id; /* 归属槽（trampoline 尾清 running 标志用） */
+    /* OS 线程句柄不在 Task——trampoline 尾部 free(Task) 后 join/detach 仍要
+     * 用句柄，存槽 Slot.handle（静态表），本结构只活在线程自己手里 */
 } Task;
 
 static int64_t pending_count = 0; /* spawn 起、join/detach 止（始终经原子原语访问） */
@@ -365,10 +367,11 @@ int64_t threads_thread_spawn(void *callable)
     tatomic_add(&pending_count, 1);
 
 #if defined(_WIN32)
-    t->handle = _beginthreadex(NULL, 0, trampoline, t, 0, NULL);
-    if (t->handle == 0) {
+    uintptr_t h = _beginthreadex(NULL, 0, trampoline, t, 0, NULL);
+    if (h == 0) {
 #else
-    if (pthread_create(&t->handle, NULL, trampoline, t) != 0) {
+    pthread_t h;
+    if (pthread_create(&h, NULL, trampoline, t) != 0) {
 #endif
         /* 创建失败：回滚槽与计数，Task 归还方释放 */
         tatomic_add(&pending_count, -1);
@@ -376,6 +379,14 @@ int64_t threads_thread_spawn(void *callable)
         free(t);
         return 0;
     }
+    /* 句柄入槽（锁内写）：id 由本函数返回后才可能被 join/detach 读到——
+     * 程序序（同线程）或传 id 的同步原语保证 happens-before，读侧无锁安全 */
+    SLOT_LOCK_ENTER();
+    Slot *s = slot_get(id, SLOT_THREAD);
+    if (s != NULL) {
+        s->handle = (int64_t)h;
+    }
+    SLOT_LOCK_LEAVE();
     return id;
 }
 
@@ -391,14 +402,14 @@ int64_t threads_thread_join(int64_t slot)
     if (s->state == 1) {
         return 0; /* 幂等：已 join */
     }
-    Task *t = (Task *)s->res;
+    /* 句柄在静态槽——Task 可能已被 trampoline free，绝不读 s->res
+     *（TSan heap-use-after-free：join 读 t->handle 撞 trampoline free(t)） */
 #if defined(_WIN32)
-    WaitForSingleObject((HANDLE)t->handle, INFINITE);
-    CloseHandle((HANDLE)t->handle);
+    WaitForSingleObject((HANDLE)s->handle, INFINITE);
+    CloseHandle((HANDLE)s->handle);
 #else
-    pthread_join(t->handle, NULL);
+    pthread_join((pthread_t)s->handle, NULL);
 #endif
-    /* Task 由 trampoline 自 free——这里不 free（无竞争）。 */
     s->state = 1;
     tatomic_add(&pending_count, -1);
     return 0;
@@ -413,11 +424,11 @@ int64_t threads_thread_detach(int64_t slot)
     if (s->state != 0) {
         return 1; /* 已 join/已 detach：重复 detach */
     }
-    Task *t = (Task *)s->res;
+    /* 同 join：句柄在静态槽，不读 Task */
 #if defined(_WIN32)
-    CloseHandle((HANDLE)t->handle); /* 句柄即引用；Close = 分离，线程照跑 */
+    CloseHandle((HANDLE)s->handle); /* 句柄即引用；Close = 分离，线程照跑 */
 #else
-    pthread_detach(t->handle);
+    pthread_detach((pthread_t)s->handle);
 #endif
     s->state = 2;
     tatomic_add(&pending_count, -1);
