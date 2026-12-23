@@ -1875,11 +1875,19 @@ trait GenExprTrait
             }
             if (isset($map[$p->name])) {
                 $arg = $map[$p->name];
-                $text = $this->isFreshProducer($arg) && $this->isHeapType($arg->type)
+                $moved = $this->isFreshProducer($arg) && $this->isHeapType($arg->type);
+                $text = $moved
                     ? $this->rcHoist($arg, null, false)
                     : $this->genExpr($arg);
                 if ($this->table->isNullable($p->type)) {
                     $text = $this->nullableWrap($text, $p->type, $arg);
+                }
+                // 借用源位拷贝进 struct = 新增持有者，与 rcAssignText 同规则补
+                // incref（fresh 源已 move 不再 ref）。缺失 → 语句尾放掉源后字段
+                // 悬垂 → 调用方 unref 字段 = 二次 free（Os\execute ProcessResult
+                // 实证：页堆下 AV 于 tphp_str_unref、普通堆下退出期 heap corruption）
+                if (!$moved && $this->isHeapType($p->type)) {
+                    $text = '(' . $this->rcRefText($text, $p->type) . ', ' . $text . ')';
                 }
                 $parts[] = '.' . Names::localVar($p->name) . ' = ' . $text;
             } else {
