@@ -23,7 +23,8 @@
 #include <process.h> /* _beginthreadex */
 #else
 #include <pthread.h>
-#include <time.h> /* clock_gettime：cond timedwait 绝对时间 */
+#include <time.h>   /* clock_gettime：cond timedwait 绝对时间 */
+#include <unistd.h> /* _exit：活线程 panic 立即死（不跑 atexit 清理） */
 #endif
 
 /* env 块布局与任务收尾（Threads.md 使用须知）：与生成代码共享
@@ -306,7 +307,10 @@ static void threads_exit_check(void)
         fprintf(stderr,
                 "panic: %lld thread(s) still running at exit - join or detach first\n",
                 (long long)pending);
-        exit(1);
+        /* _exit 而非 exit：此刻必有活线程，跑 atexit 清理（静态属性/env 回收）
+         * 会与它们并发竞争（TSan data race 实证）——panic 即死不清理（§9.3
+         * 同哲学），进程由 OS 整体回收；stderr无缓冲，报告已刷出 */
+        _exit(1);
     }
 }
 
