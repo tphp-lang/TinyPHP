@@ -1,6 +1,7 @@
 # 标准库版图：缺口分析与路线
 
-> 状态：**P0 + P1 已全部落地**（2026-12-21）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
+> 状态：**P0 + P1 已全部落地**（2026-12-21）；**P2 首项 Uuid 已落地**（2026-12-23，
+> 含新增纯 TP `Hash\sha1`）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
 > Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，给出「还缺哪些基础库」。
 > 原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
 
@@ -272,11 +273,12 @@ $p->parse(Os\args()) or { error(ERR); };
 | ⑦ | Hash | `526978e` | C 核心（位运算 TP 缺失） | ✅ |
 | ⑧ | Flag | `526978e` | 纯 TP（Go flag） | ✅ |
 
-### P2 —— 待启动
+### P2 —— 进行中
 
 | # | 内容 | 依赖 | 状态 |
 | --- | --- | --- | --- |
-| ⑨ | Uuid / Semver 提取 / Channel 特化 / 作业队列 | — | ⬜ |
+| ⑨ | Uuid（v4/v5） | Rand + 新增纯 TP `Hash\sha1` | ✅ 2026-12-23，见 `doc/modules/Uuid.md` |
+| ⑨b | Semver 提取 / Channel 特化 / 作业队列 | — | 部分 ⬜：Channel 特化（StrChan/IntChan）与作业队列（ThreadPool）已随 Threads P2/P3 落地，仅剩 Semver 提取 |
 | ⑩ | Crypto（HMAC/CSPRNG） | Hash 已有 | ⬜ |
 | ⑪ | Net TCP | — | ⬜ |
 

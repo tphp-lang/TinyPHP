@@ -1,0 +1,207 @@
+namespace Hash;
+
+// SHA-1（FIPS 180-4，20 字节摘要）——纯 TP 算术实现，零 C（Uuid v5 依赖）。
+//
+// 规范 16 章未引入位运算（<< >> & | ^），32 位逻辑用逐位循环辅助函数模拟。
+// 类型要点：int 是 i32 别名（规范 05 章），32 位字运算全程显式 i64——
+// 消息字装载 4.29e9 超 i32 值域，逐位循环的位权 2^31 同样超界。
+// 所有中间量保持非负 i64 且 < 2^35，乘法上界 (2^32-1) × 2^31 < 2^63，不溢出。
+// 性能取向：每 64 字节约数万次循环——短消息（UUID v5、摘要校验）足够；
+// 大吞吐校验仍走 C 核心的 sha256。
+//
+// 供 Uuid v5（RFC 4122 名字型 UUID）与遗留协议使用。
+
+/** 2^32（32 位模数） */
+SHA1_MOD:i64 = 4294967296;
+/** 2^32 - 1（按位取反值域） */
+SHA1_NOT:i64 = 4294967295;
+
+// ---- SHA-1（FIPS 180-4，20 字节摘要） ----
+
+/** SHA-1 摘要（20 字节） */
+function sha1(u8[] $data): u8[] {
+    // 填充：0x80 + 零至 len%64==56 + 64 位大端比特长度
+    $len = $data->length();
+    $msg: u8[] = [];
+    for (0..$len - 1 as $i) {
+        $msg->push($data[$i]);
+    }
+    $msg->push(128);
+    for ($msg->length() % 64 != 56) {
+        $msg->push(0);
+    }
+    $bits:i64 = (i64)$len * 8;
+    $hi = $bits / SHA1_MOD;
+    $lo = $bits % SHA1_MOD;
+    $msg->push((u8)(($hi / 16777216) % 256));
+    $msg->push((u8)(($hi / 65536) % 256));
+    $msg->push((u8)(($hi / 256) % 256));
+    $msg->push((u8)($hi % 256));
+    $msg->push((u8)(($lo / 16777216) % 256));
+    $msg->push((u8)(($lo / 65536) % 256));
+    $msg->push((u8)(($lo / 256) % 256));
+    $msg->push((u8)($lo % 256));
+
+    $h0:i64 = 1732584193;    // 0x67452301
+    $h1:i64 = 4023233417;    // 0xEFCDAB89
+    $h2:i64 = 2562383102;    // 0x98BADCFE
+    $h3:i64 = 271733878;     // 0x10325476
+    $h4:i64 = 3285377520;    // 0xC3D2E1F0
+
+    $blocks = $msg->length() / 64;
+    for (0..$blocks - 1 as $bi) {
+        $off = $bi * 64;
+        // 消息调度：前 16 字大端装载，w[t] = rol1(w[t-3] ^ w[t-8] ^ w[t-14] ^ w[t-16])
+        $w: i64[] = [];
+        for (0..15 as $t) {
+            $j = $off + $t * 4;
+            $w->push((i64)$msg[$j] * 16777216 + (i64)$msg[$j + 1] * 65536 + (i64)$msg[$j + 2] * 256 + (i64)$msg[$j + 3]);
+        }
+        for (16..79 as $t) {
+            $x = bitXor32($w[$t - 3], $w[$t - 8]);
+            $x = bitXor32($x, $w[$t - 14]);
+            $x = bitXor32($x, $w[$t - 16]);
+            $w->push(rol32($x, 1));
+        }
+
+        $a = $h0;
+        $b = $h1;
+        $c = $h2;
+        $d = $h3;
+        $e = $h4;
+        for (0..79 as $t) {
+            // 状态变量在分支前声明（分支内首赋值是块级声明，出分支不可见）
+            $f:i64 = 0;
+            $k:i64 = 0;
+            $tmp:i64 = 0;
+            if ($t < 20) {
+                $f = bitOr32(bitAnd32($b, $c), bitAnd32(bitNot32($b), $d));
+                $k = 1518500249;    // 0x5A827999
+            } elseif ($t < 40) {
+                $f = bitXor32(bitXor32($b, $c), $d);
+                $k = 1859775393;    // 0x6ED9EBA1
+            } elseif ($t < 60) {
+                $f = bitOr32(bitAnd32($b, $c), bitOr32(bitAnd32($b, $d), bitAnd32($c, $d)));
+                $k = 2400959708;    // 0x8F1BBCDC
+            } else {
+                $f = bitXor32(bitXor32($b, $c), $d);
+                $k = 3395469782;    // 0xCA62C1D6
+            }
+            // 五项和 < 5 × 2^32 < 2^35，一次归约不溢出
+            $tmp = (rol32($a, 5) + $f + $e + $w[$t] + $k) % SHA1_MOD;
+            $e = $d;
+            $d = $c;
+            $c = rol32($b, 30);
+            $b = $a;
+            $a = $tmp;
+        }
+        $h0 = ($h0 + $a) % SHA1_MOD;
+        $h1 = ($h1 + $b) % SHA1_MOD;
+        $h2 = ($h2 + $c) % SHA1_MOD;
+        $h3 = ($h3 + $d) % SHA1_MOD;
+        $h4 = ($h4 + $e) % SHA1_MOD;
+    }
+
+    $out: u8[] = [];
+    $hs: i64[] = [$h0, $h1, $h2, $h3, $h4];
+    for (0..4 as $i) {
+        $v = $hs[$i];
+        $out->push((u8)(($v / 16777216) % 256));
+        $out->push((u8)(($v / 65536) % 256));
+        $out->push((u8)(($v / 256) % 256));
+        $out->push((u8)($v % 256));
+    }
+    return $out;
+}
+
+/** SHA-1 摘要（按 UTF-8 字节；空串返回标准空摘要） */
+function sha1Str(string $s): u8[] {
+    $data: u8[] = [];
+    for (0..$s->length() - 1 as $i) {
+        $data->push($s->byteAt($i));
+    }
+    return sha1($data);
+}
+
+/** SHA-1 十六进制小写摘要（40 字符） */
+function sha1Hex(u8[] $data): string {
+    return toHex(sha1($data));
+}
+
+/** SHA-1 十六进制小写摘要（按 UTF-8 字节） */
+function sha1HexStr(string $s): string {
+    return toHex(sha1Str($s));
+}
+
+// ---- 内部：32 位算术位模拟（$a、$b ∈ [0, 2^32)，全程 i64） ----
+
+/** 内部：32 位按位与（逐位） */
+function bitAnd32(i64 $a, i64 $b): i64 {
+    $x = $a;
+    $y = $b;
+    $r:i64 = 0;
+    $m:i64 = 1;
+    for (0..31 as $i) {
+        if ($x % 2 == 1 && $y % 2 == 1) {
+            $r = $r + $m;
+        }
+        $x = $x / 2;
+        $y = $y / 2;
+        $m = $m * 2;
+    }
+    return $r;
+}
+
+/** 内部：32 位按位或（逐位） */
+function bitOr32(i64 $a, i64 $b): i64 {
+    $x = $a;
+    $y = $b;
+    $r:i64 = 0;
+    $m:i64 = 1;
+    for (0..31 as $i) {
+        if ($x % 2 == 1 || $y % 2 == 1) {
+            $r = $r + $m;
+        }
+        $x = $x / 2;
+        $y = $y / 2;
+        $m = $m * 2;
+    }
+    return $r;
+}
+
+/** 内部：32 位按位异或（逐位） */
+function bitXor32(i64 $a, i64 $b): i64 {
+    $x = $a;
+    $y = $b;
+    $r:i64 = 0;
+    $m:i64 = 1;
+    for (0..31 as $i) {
+        if ($x % 2 != $y % 2) {
+            $r = $r + $m;
+        }
+        $x = $x / 2;
+        $y = $y / 2;
+        $m = $m * 2;
+    }
+    return $r;
+}
+
+/** 内部：32 位按位取反 */
+function bitNot32(i64 $a): i64 {
+    return SHA1_NOT - $a;
+}
+
+/** 内部：32 位循环左移 $n 位（$n ∈ 0..31） */
+function rol32(i64 $x, int $n): i64 {
+    $pow:i64 = 1;
+    for (0..$n - 1 as $i) {
+        $pow = $pow * 2;
+    }
+    $invN = 32 - $n;
+    $inv:i64 = 1;
+    for (0..$invN - 1 as $i) {
+        $inv = $inv * 2;
+    }
+    // (x << n) | (x >> (32-n))：两段位不重叠，加法即按位或
+    return ($x * $pow + $x / $inv) % SHA1_MOD;
+}

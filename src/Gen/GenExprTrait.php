@@ -520,7 +520,7 @@ trait GenExprTrait
 
     // ------------------------------------------------------------------ 错误处理（or）
 
-    /** 传播错误：从当前函数返回（void 函数 return;，其余返回零值）。 */
+    /** 传播错误：从当前函数返回（void 函数 return;，其余返回失败零值）。 */
     private function propagateReturn(): string
     {
         // 软 raise 即函数退出：语句级 hoist 与本帧作用域在此一并释放——
@@ -534,7 +534,9 @@ trait GenExprTrait
             $cleanup[] = $this->rcCleanupScopeText($this->rcScopes[$i]);
         }
         $cleanupText = $cleanup === [] ? '' : implode(' ', $cleanup) . ' ';
-        $ret = $this->table->isVoid($this->curRet) ? 'return;' : 'return ' . $this->zeroValue($this->curRet) . ';';
+        // 失败返回值用 blankValue（零值若分配——数组/带默认值的 struct——会被调用点
+        // or 块的 re-raise/早退路径丢弃而泄漏；调用方按 err 标志判定失败，从不读该值）
+        $ret = $this->table->isVoid($this->curRet) ? 'return;' : 'return ' . $this->blankValue($this->curRet) . ';';
         $leave = $this->curDepthGuard ? 'tphp_depth_leave(); ' : '';
         return $cleanupText . $leave . $ret;
     }

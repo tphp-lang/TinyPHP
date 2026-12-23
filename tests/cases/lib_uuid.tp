@@ -1,0 +1,93 @@
+// UUID v4/v5（stdlib-roadmap §3 P2 ⑨）：Rand 随机 + Hash SHA-1，纯 TP
+// expect:
+// v4-shape
+// v4-unique
+// v5-vector
+// v5-url-ns
+// v5-deterministic
+// v5-longname
+// v5-bad-ns
+// ns-const
+
+use function Uuid\v4;
+use function Uuid\v5;
+use const Uuid\NS_DNS;
+use const Uuid\NS_URL;
+
+/** 规范形态：36 字符、8-4-4-4-12、全小写十六进制、版本/变体位正确 */
+function isCanon(string $s, string $ver): bool {
+    if ($s->length() != 36) {
+        return false;
+    }
+    if ($s[8] != "-" || $s[13] != "-" || $s[18] != "-" || $s[23] != "-") {
+        return false;
+    }
+    if ($s[14] != $ver) {
+        return false;
+    }
+    $v19 = $s[19];
+    if ($v19 != "8" && $v19 != "9" && $v19 != "a" && $v19 != "b") {
+        return false;
+    }
+    for (0..35 as $i) {
+        if ($i == 8 || $i == 13 || $i == 18 || $i == 23) {
+            continue;
+        }
+        $b = $s[$i]->byteAt(0);
+        if (!(($b >= 48 && $b <= 57) || ($b >= 97 && $b <= 102))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function main(): void
+{
+    // v4 形态：规范小写 + 版本 4 + 变体 10xx
+    $u1 = v4();
+    if (isCanon($u1, "4")) {
+        println("v4-shape");
+    }
+
+    // 两次随机不相同（碰撞概率可忽略）
+    $u2 = v4();
+    if ($u1 != $u2) {
+        println("v4-unique");
+    }
+
+    // RFC 4122 官方向量：v5(DNS, "www.example.com")
+    // 独立核验（PHP hash + 手工置位）：2ed6657d-e927-568b-95e1-2665a8aea6a2
+    $v = v5(NS_DNS, "www.example.com");
+    if ($v == "2ed6657d-e927-568b-95e1-2665a8aea6a2") {
+        println("v5-vector");
+    }
+
+    // 换命名空间 → 结果不同，且形态为版本 5
+    $u = v5(NS_URL, "www.example.com");
+    if ($u != $v && isCanon($u, "5")) {
+        println("v5-url-ns");
+    }
+
+    // 同输入 → 同结果（确定性）
+    $a = v5(NS_DNS, "www.example.com");
+    if ($a == $v) {
+        println("v5-deterministic");
+    }
+
+    // 长名字（43 字节 > 23B，覆盖堆串引用计数路径）
+    $long = v5(NS_DNS, "https://example.com/docs/uuid-v5-name-based");
+    if (isCanon($long, "5")) {
+        println("v5-longname");
+    }
+
+    // 非法命名空间 → error 由 or 兜底
+    $bad = v5("not-a-uuid", "name") or { "" };
+    if ($bad == "") {
+        println("v5-bad-ns");
+    }
+
+    // 预定义命名空间常量
+    if (NS_URL == "6ba7b811-9dad-11d1-80b4-00c04fd430c8") {
+        println("ns-const");
+    }
+}
