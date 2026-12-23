@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 条件变量（构件，doc/modules/Threads.md v2.1 §6.6）——给自建队列/条件等待用。
+// 条件变量（构件，doc/modules/Threads.md CondVar）——给自建队列/条件等待用。
 // 入门路径是 Mutex::with + WaitGroup；等待入口统一走 Mutex::waitFor(cv)。
 // 假性唤醒真实存在：`while (谓词) { $m->waitFor($cv); }` 由调用方负责。
 class CondVar {
@@ -22,7 +22,7 @@ class CondVar {
         C_threads_cond_broadcast($this->slot);
     }
 
-    /** 超时等待（P1，Threads.md §6.6）：同 waitFor（须已持有 $m、放锁等待、
+    /** 超时等待（Threads.md CondVar）：同 waitFor（须已持有 $m、放锁等待、
      * 唤醒后重新持锁），附超时；返回 false = 超时（调用方须复查谓词——
      * 假性唤醒与「超时瞬间恰好置位」都可能 false 但谓词已真）。
      * 谓词循环由调用方负责；超时按单次等待计（假性唤醒重入会重新计时）。 */

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Threads TSan 轨道（doc/modules/Threads.md §12）：clang -fsanitize=thread 全量
+# Threads TSan 轨道（tests/threads_tsan.sh）：clang -fsanitize=thread 全量
 # 插桩跑 threads 套件——生成的 C 与 bridge.c 同插桩，检测出的 race 即设计或实现
 # bug（P0 验收门槛，对齐 Go -race / V -race 文化）。
 #

@@ -2,7 +2,7 @@
 #define TPHP_THREADS_BRIDGE_H
 
 /*
- * Threads 桥（doc/modules/Threads.md v2.1 §4）：唯一的平台分叉 C 岛。
+ * Threads 桥（doc/modules/Threads.md）：唯一的平台分叉 C 岛。
  * 原型仅此一份；bridge.c 为唯一实现 TU（#flag 引号路径编译，走源旁 .o 缓存）。
  *
  * 约束（规范 18 章 §6）：所有资源活在 C 侧槽表，TPHP 侧只持 i64 slot id；
@@ -11,7 +11,7 @@
  * 多线程前提：TPHP_NO_TLS（单进入变体）与多线程互斥——直接编译错拦截。
  */
 #if defined(TPHP_NO_TLS)
-#error "Threads requires thread support (TLS); TPHP_NO_TLS / freestanding builds must not use Threads (doc/modules/Threads.md §5)"
+#error "Threads requires thread support (TLS); TPHP_NO_TLS / freestanding builds must not use Threads (doc/modules/Threads.md 使用须知)"
 #endif
 
 #include <stdint.h>
@@ -40,7 +40,7 @@ int64_t threads_thread_detach(int64_t slot);
 /* alive：未 join 未 detach 且仍在运行 → 1（诊断级；join/detach 后恒 0）。 */
 int threads_thread_alive(int64_t slot);
 
-/* 未收尾句柄数（spawn 起、join/detach 止）——退出检查用（Threads.md §9.1）。 */
+/* 未收尾句柄数（spawn 起、join/detach 止）——退出检查用（Threads.md 使用须知）。 */
 int64_t threads_thread_pending(void);
 
 /* 诊断用线程 id（非 OS tid 约定；Windows = GetCurrentThreadId，POSIX = pthread_self 转整）。 */
@@ -57,7 +57,7 @@ int threads_mutex_trylock(int64_t slot); /* 1 = 拿到 */
 int64_t threads_cond_new(void);
 void threads_cond_destroy(int64_t slot);
 void threads_cond_wait(int64_t cond_slot, int64_t mutex_slot);
-/* 超时等待（P1，Threads.md §6.6）：返回 0 = 被唤醒（含假性唤醒，谓词由
+/* 超时等待（Threads.md CondVar）：返回 0 = 被唤醒（含假性唤醒，谓词由
  * TPHP 复查）；1 = 超时。须先持有配套 mutex（与 wait 同契约）。 */
 int threads_cond_timedwait(int64_t cond_slot, int64_t mutex_slot, int64_t ms);
 void threads_cond_signal(int64_t slot);
@@ -74,7 +74,7 @@ int64_t threads_atomic_swap(int64_t slot, int64_t v);  /* 返回旧值 */
  *（成功 = 旧值 == expect，且此时才发生写入——CAS 循环契约）。 */
 int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v);
 
-/* ---- ThreadPool（P3，Threads.md §11）----
+/* ---- ThreadPool（Threads.md ThreadPool）----
  * 闭包任务队列 + N 工人线程——**队列与工人全在 C**：fn 类型不能作字段/数组
  * 元素（实测：$this->f() 解析为方法调用、fn[] 元素类型非法），TPHP 层存不了
  * 闭包队列，故此 C 岛是语言边界所迫（非平台分叉）。TPHP 侧 ThreadPool 薄封装。

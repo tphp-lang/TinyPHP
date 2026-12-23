@@ -18,7 +18,7 @@ typedef struct {
 typedef struct TphpEnvBlock {
     struct TphpEnvBlock *next;
     void (*dtor)(void *env); /* 可为 NULL */
-    int taskOwned; /* 1 = spawn 任务专属（Threads.md §7.1 P2 旁路：不入链，
+    int taskOwned; /* 1 = spawn 任务专属（Threads.md 使用须知：不入链，
                    * trampoline 收尾按 env 反查释放——高频短命任务不累积） */
 } TphpEnvBlock;
 
@@ -77,7 +77,7 @@ static void tphp_env_free_all(void)
     tphp_env_blocks = NULL;
 }
 
-/** 任务专属分配（Threads.md §7.1 P2 旁路）：不入全局链，块标 taskOwned——
+/** 任务专属分配（Threads.md 使用须知）：不入全局链，块标 taskOwned——
  *  spawn* 直传闭包字面量用（env 生命周期 = 任务生命周期，唯一使用者是该任务，
  *  无共享故无引用计数）。dtor 存块内，收尾经 env 反查。 */
 static void *tphp_env_alloc_task(size_t size, void (*dtor)(void *))

@@ -3,7 +3,7 @@
 // try-held = 0
 // try-free = 1
 
-// Mutex::with 并发精确 + tryLock（Threads.md §10）
+// Mutex::with 并发精确 + tryLock（Threads.md Mutex）
 use Threads\Mutex;
 use Threads\AtomicInt;
 use Threads\AtomicBool;

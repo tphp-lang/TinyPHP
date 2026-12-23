@@ -5,7 +5,7 @@
 // chan-block = ok
 // chan-closed = ok
 
-// Channel P2（Threads.md §10.1）：基本收发、trySend 三态、满阻塞被 recv 放行、
+// Channel（Threads.md Channel）：基本收发、trySend 三态、满阻塞被 recv 放行、
 // close 后 recv 排空 → null 且 send → error 兜底
 use Threads\IntChan;
 use Threads\StrChan;

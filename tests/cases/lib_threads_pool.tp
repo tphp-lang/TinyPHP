@@ -4,7 +4,7 @@
 // pool-shutdown-done = ok
 // pool-cap = ok
 
-// ThreadPool P3（Threads.md §11）：N 工人跑 32 任务精确汇合、waitIdle 同步、
+// ThreadPool（Threads.md ThreadPool）：N 工人跑 32 任务精确汇合、waitIdle 同步、
 // shutdown 停收后 submit → error 兜底、queueCap 有界背压
 use Threads\AtomicBool;
 use Threads\AtomicInt;

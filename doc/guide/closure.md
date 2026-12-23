@@ -70,7 +70,7 @@ typedef struct {
 ### 3.7 跨线程捕获契约（Threads P0，2026-12-23）
 
 闭包作线程入口（`Threads\spawn`）时，按捕获形态的共享语义分层（详见
-`doc/modules/Threads.md` §8 三层模型）：
+`doc/modules/Threads.md` 使用须知）：
 
 | 捕获形态 | 跨线程语义 |
 | --- | --- |
@@ -82,7 +82,7 @@ typedef struct {
 
 另注：闭包 env 随进程退出统一回收（§3.5）——`spawn` 的 env 不随 `join()` 释放，
 常驻服务的每任务一 `spawn` 会累积；循环任务写成**单 spawn 内 while 循环**
-（一次 env 服务整个生命周期），见 `doc/modules/Threads.md` §7.1。
+（一次 env 服务整个生命周期），见 `doc/modules/Threads.md` 使用须知。
 
 ## 4. 变量访问门控
 

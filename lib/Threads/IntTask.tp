@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 整型返回值任务句柄（doc/modules/Threads.md v2.1 §10.1 P2）——
+// 整型返回值任务句柄（doc/modules/Threads.md spawnInt）——
 // spawnInt 的返回值通道（Rust JoinHandle<T> / V spawn 返回值的功能位）：
 // 并行计算聚合场景免锁拿结果。join(): ?int——无值（线程未写入即终止）→ null。
 class IntTask {

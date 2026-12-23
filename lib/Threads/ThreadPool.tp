@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 线程池（doc/modules/Threads.md v2.1 §11 P3）——固定 N 工人常驻 + 任务队列。
+// 线程池（doc/modules/Threads.md ThreadPool）——固定 N 工人常驻 + 任务队列。
 // **队列与工人在 C**（bridge pool 段）：fn 类型不能作字段（$this->f() 解析为
 // 方法调用）也不能作数组元素——TPHP 层存不了闭包队列，此下沉是语言边界所迫
 //（非平台分叉，与 Mutex/CondVar 的平台分叉性质不同）。本类是薄封装。

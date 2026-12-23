@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 线程桥（bridge.c 单 C 岛，doc/modules/Threads.md v2.1 §4）：
+// 线程桥（bridge.c 单 C 岛，doc/modules/Threads.md）：
 // extern 面 + 链接旗标，零 TPHP 逻辑。
 // #include 相对 lib/ 根（-I{TPHP_LIB}）；#flag 引号路径相对本文件目录——勿混写。
 #flag "bridge.c";

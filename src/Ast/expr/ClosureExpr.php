@@ -38,7 +38,7 @@ final class ClosureExpr extends Expr
     /** Gen 回填：闭包编号（env 结构体 / thunk 命名用） */
     public ?int $closureId = null;
 
-    /** Gen 回填：任务专属 env（spawn* 直传字面量，Threads.md §7.1 P2 旁路——
+    /** Gen 回填：任务专属 env（spawn* 直传字面量，Threads.md 使用须知——
      *  不入全局链，trampoline 收尾释放；高频短命任务不累积到进程退出） */
     public bool $taskEnv = false;
 

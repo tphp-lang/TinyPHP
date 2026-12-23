@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 计数信号量（POSIX sem 同语义，纯 TP，doc/modules/Threads.md §6.10 P1）。
+// 计数信号量（POSIX sem 同语义，纯 TP，doc/modules/Threads.md Semaphore）。
 // **命名警示**：本类 release($n) = 归还许可（sem_post 同款）——与
 // Mutex.release / CondVar.release（毁清槽）语义不同；本类毁清叫 close()。
 class Semaphore {

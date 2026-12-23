@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 一次性事件（Zig ResetEvent 同构，纯 TP，doc/modules/Threads.md v2.1 §6.7 P1）。
+// 一次性事件（Zig ResetEvent 同构，纯 TP，doc/modules/Threads.md Event）。
 // 比 CondVar 好用的「完成信号」：一次设值、多方等待、可复位。
 // state 走 AtomicInt 是为 wait()/timedWait() 的**免锁快路径**（先查后等）——
 // 无锁读与 set 的写并发，普通字段会 data race（TSan 必抓），原子读则安全。

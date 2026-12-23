@@ -4,7 +4,7 @@
 // id-ok = 1
 // scoped = 4
 
-// spawn/scope/join 幂等/isAlive：并发 inc 精确汇合（Threads.md §10）
+// spawn/scope/join 幂等/isAlive：并发 inc 精确汇合（Threads.md spawn）
 use Threads\AtomicInt;
 use function Threads\spawn;
 use function Threads\scope;

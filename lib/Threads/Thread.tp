@@ -1,10 +1,10 @@
 namespace Threads;
 
-// 线程句柄（实体层，doc/modules/Threads.md v2.1 §6.2）。
+// 线程句柄（实体层，doc/modules/Threads.md Thread）。
 // spawn 是唯一创建入口（勿手工构造——无效 slot 在 C 侧 panic，同越界哲学）。
 // 错误模型：线程体与主线程同规则（!T 调用未 or{} 即 panic，§9.3）——
 // join 无错误重放（fn 类型不支持 !void，实测 2026-12-23；fn 类型引入 ! 后
-// 可演进为 join 传播，见 Threads.md §6.2 修订注记）。
+// 可演进为 join 传播，见 Threads.md Thread 节）。
 class Thread {
 
     private i64 $slot;

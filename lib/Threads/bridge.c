@@ -1,5 +1,5 @@
 /*
- * Threads 桥实现（doc/modules/Threads.md v2.1 §4）——唯一 C TU。
+ * Threads 桥实现（doc/modules/Threads.md）——唯一 C TU。
  *
  * 结构：
  *   1. 平台原子原语（三级：gcc/clang __atomic → tcc x86_64 内联汇编 → pthread 兜底）
@@ -7,7 +7,7 @@
  *      atomic 热路径免锁读；thread/mutex/cond 低频路径「锁内解析、锁外操作」）
  *   3. Thread（Task 由 trampoline 尾部统一 free——收尾路径无竞争）
  *   4. Mutex / CondVar（CRITICAL_SECTION+CONDITION_VARIABLE ↔ pthread）
- *   5. 退出检查（atexit：未 join/detach 句柄 > 0 → panic，Threads.md §9.1）
+ *   5. 退出检查（atexit：未 join/detach 句柄 > 0 → panic，Threads.md 使用须知）
  *
  * TPHP 约束（18 章 §6）：资源不借指针进 TPHP，槽表内 i64 id 引用。
  */
@@ -26,7 +26,7 @@
 #include <time.h> /* clock_gettime：cond timedwait 绝对时间 */
 #endif
 
-/* env 块布局与任务收尾（Threads.md §7.1 P2 旁路）：与生成代码共享
+/* env 块布局与任务收尾（Threads.md 使用须知）：与生成代码共享
  * tphp_callable.h 定义（-I runtime）。本独立 TU 的依赖桩走 libc + 本文件风格。 */
 #define TPHP_ALLOC(sz) malloc(sz)
 #define TPHP_FREE(p) free(p)
@@ -290,7 +290,7 @@ typedef struct {
 
 static int64_t pending_count = 0; /* spawn 起、join/detach 止（始终经原子原语访问） */
 
-/* ---- 退出检查（Threads.md §9.1）：main 返回时未收尾句柄 > 0 → panic ---- */
+/* ---- 退出检查（Threads.md 使用须知）：main 返回时未收尾句柄 > 0 → panic ---- */
 
 static void threads_exit_check(void)
 {
@@ -319,7 +319,7 @@ static void ensure_exit_check_registered(void)
     }
 }
 
-/* trampoline：TPHP 闭包入口。错误模型与主线程一致（Threads.md §9.3/§9.4）：
+/* trampoline：TPHP 闭包入口。错误模型与主线程一致（Threads.md 使用须知）：
  * !T 调用未 or{} 即 panic 进程；TLS 错误通道由 tphp_tls_state() 惰性建立。 */
 #if defined(_WIN32)
 static unsigned __stdcall trampoline(void *arg)
@@ -386,7 +386,7 @@ int64_t threads_thread_join(int64_t slot)
         return 1; /* 无效槽视为已不可 join */
     }
     if (s->state == 2) {
-        return 1; /* detached：不可 join（Threads.md §6.2） */
+        return 1; /* detached：不可 join（Threads.md Thread） */
     }
     if (s->state == 1) {
         return 0; /* 幂等：已 join */
@@ -718,7 +718,7 @@ int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v)
 }
 
 /* ============================================================
- * 5. ThreadPool（P3，Threads.md §11）
+ * 5. ThreadPool（Threads.md ThreadPool）
  *    闭包任务队列 + N 工人线程。**队列与工人全在 C**——fn 类型不能作字段
  *    （$this->f() 解析为方法调用）也不能作数组元素（实测），TPHP 层存不了
  *    闭包队列，此 C 岛是语言边界所迫（非平台分叉）。TPHP 侧 ThreadPool 薄封装。

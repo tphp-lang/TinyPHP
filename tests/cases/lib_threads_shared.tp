@@ -2,7 +2,7 @@
 // locked = 800
 // atomic = 800
 
-// Http 形态：静态计数器 + Mutex 并发精确；对照无锁 AtomicInt（Threads.md §10）
+// Http 形态：静态计数器 + Mutex 并发精确；对照无锁 AtomicInt（Threads.md AtomicInt）
 use Threads\Mutex;
 use Threads\AtomicInt;
 use function Threads\spawn;

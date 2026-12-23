@@ -1,7 +1,7 @@
 // expect:
 // slots = ok
 
-// 槽表配平：create/release 循环复用低位槽（固定 4096 表，Threads.md §4）
+// 槽表配平：create/release 循环复用低位槽（固定 4096 表，见 Threads.md）
 use Threads\Mutex;
 use Threads\AtomicInt;
 use Threads\CondVar;

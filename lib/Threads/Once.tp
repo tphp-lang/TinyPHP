@@ -1,7 +1,7 @@
 namespace Threads;
 
 // 一次性初始化（Go sync.Once 同语义——方法名用 run 对应其 Do，纯 TP，
-// doc/modules/Threads.md §6.9 P1）。
+// doc/modules/Threads.md Once）。
 // 首调执行 body，其余调用等到执行完成后直接返回（幂等）。
 // body 契约 fn (): void；**同实例递归 run = 死锁**（调用方契约，Go 同款）。
 class Once {

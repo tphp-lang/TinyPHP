@@ -247,7 +247,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Hash** | ⚠️ 可选 | CRC32/SHA256 纯 TP；要极致性能再 C |
 | **Os args/env** | ⚠️ 个别 | `getenv` 同名；`args` 视平台 |
 | **Flag** | ❌ 0 | 纯 TP |
-| **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic，见 Threads.md §4） |
+| **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic，见 Threads.md） |
 
 **结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
 比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。

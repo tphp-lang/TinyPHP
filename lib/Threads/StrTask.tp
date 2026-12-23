@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 字符串返回值任务句柄（doc/modules/Threads.md v2.1 §10.1 P2，与 IntTask 同形）。
+// 字符串返回值任务句柄（doc/modules/Threads.md spawnInt，与 IntTask 同形）。
 // spawnStr 的返回值通道；join(): ?string——无值 → null。
 class StrTask {
 

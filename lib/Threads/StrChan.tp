@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 有界字符串通道（doc/modules/Threads.md v2.1 §10.1 P2，与 IntChan 同形，纯 TP）。
+// 有界字符串通道（doc/modules/Threads.md Channel，与 IntChan 同形，纯 TP）。
 // 环形数组 + Mutex + CondVar×2（notFull/notEmpty）；recv() null = closed 且排空。
 class StrChan {
 

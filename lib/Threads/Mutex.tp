@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 互斥锁（非递归；同线程重入 = 死锁挂起，doc/modules/Threads.md v2.1 §6.3）。
+// 互斥锁（非递归；同线程重入 = 死锁挂起，doc/modules/Threads.md Mutex）。
 // 主 API 是 with（任何出口放锁）；lock/unlock 是底层出口——能用 with 就别用。
 // body 契约：fn (): void（不可软 raise）——body 内 !T 调用自行 or{} 处理
 //（与主线程同规则），错误不走 with 通道。

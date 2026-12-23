@@ -3,7 +3,7 @@
 // ret-str = hello world
 // ret-multi = 30
 
-// spawnInt / spawnStr 返回值通道（Threads.md §10.1 P2）——
+// spawnInt / spawnStr 返回值通道（Threads.md spawnInt）——
 // 并行计算聚合免锁拿结果
 use Threads\IntTask;
 use Threads\StrTask;

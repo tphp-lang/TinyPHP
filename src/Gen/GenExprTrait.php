@@ -1573,8 +1573,8 @@ trait GenExprTrait
 
     private function genCall(CallExpr $e): string
     {
-        // spawn/spawnInt/spawnStr 直传闭包字面量 = 任务专属 env（Threads.md §7.1
-        // P2 旁路）：不入全局链，trampoline 收尾释放——高频短命任务不累积。
+        // spawn/spawnInt/spawnStr 直传闭包字面量 = 任务专属 env（Threads.md
+        // 使用须知）：不入全局链，trampoline 收尾释放——高频短命任务不累积。
         // 裸名调用解析为 CallExpr（Parser:623 resolveFunctionName 取 FQ 名），故
         // 置标必须在此（genInvoke 只覆盖 $f(...) 变量调用形态，到不了 spawn）。
         // readonly $args 不可间接修改，先读入局部再对闭包对象打标。
@@ -2027,7 +2027,7 @@ trait GenExprTrait
 
     private function genMethodCall(MethodCall $e): string
     {
-        // ThreadPool::submit(字面量闭包) = 任务专属 env（Threads.md §7.1 P2 旁路
+        // ThreadPool::submit(字面量闭包) = 任务专属 env（Threads.md 使用须知
         // 同款，P3 接入方法调用形态——genInvoke 的 spawn* 置标只覆盖自由函数名）：
         // 池 worker 收尾 tphp_env_on_task_exit 回收，高频短命任务不累积到进程退出。
         // 判定收窄到 Threads\ThreadPool：用户同名类同名方法传字面量 → 不置标走

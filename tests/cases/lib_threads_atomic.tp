@@ -5,7 +5,7 @@
 // concurrent = 400
 // flag = 1
 
-// AtomicInt（load/store/add/swap/cas）+ AtomicBool 取消配方（Threads.md §6.5）
+// AtomicInt（load/store/add/swap/cas）+ AtomicBool 取消配方（Threads.md AtomicInt）
 use Threads\AtomicInt;
 use Threads\AtomicBool;
 use function Threads\spawn;

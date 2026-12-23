@@ -321,7 +321,7 @@ jobs:
         continue-on-error: true
         run: sh tests/native.sh
 
-      # Threads TSan 轨道（doc/modules/Threads.md §12）：clang -fsanitize=thread
+      # Threads TSan 轨道（tests/threads_tsan.sh）：clang -fsanitize=thread
       # 全量插桩跑 threads 套件（生成的 C + bridge.c 同插桩）——检测出的 race
       # 即设计或实现 bug，P0 验收门槛。tcc 无 TSan、Windows 无 TSan
       # → 仅 linux-x86_64 · clang 格入轨。

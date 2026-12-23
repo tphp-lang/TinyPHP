@@ -98,7 +98,7 @@ civetweb 工作线程并发执行 TPHP 代码时，runtime 的并发安全边界
   不会悬空/UAF，最后一个引用放哪儿都行；并发**写**同一对象的字段/元素仍需互斥
 - **库模式互斥（L2）已交付**：`Threads` 库 P0（2026-12-23）——`Mutex::with`
   主路径、`AtomicInt`/`AtomicBool` 原子计数与标志、`spawn`/`scope`/`WaitGroup`；
-  编译期强制（L3，Sendable 类比）另立 RFC——分层详见 `doc/modules/Threads.md` §8
+  编译期强制（L3，Sendable 类比）另立 RFC——分层详见 `doc/modules/Threads.md`
 - **仍需调用方自律**：静态成员 / 引用捕获变量的并发写须过 L2（`Mutex::with`/`Atomic`），
   **引用捕获（`use (&$a)`）禁止跨线程**（见 `doc/guide/closure.md` §3.7）；
   引用循环需 `weak<T>`（本节「已知例外」）

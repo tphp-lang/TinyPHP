@@ -1,6 +1,6 @@
 // expect-panic: still running at exit
 
-// 退出语义（Threads.md §9.1）：main 返回时存在未 join/detach 的线程 → panic。
+// 退出语义（Threads.md 使用须知）：main 返回时存在未 join/detach 的线程 → panic。
 // worker 不打印（stdout 顺序不定）；循环查标志 + sleep 保持存活。
 use Threads\AtomicBool;
 use function Threads\spawn;

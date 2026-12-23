@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 自由函数层（doc/modules/Threads.md v2.1 §6.1）：spawn / scope / currentId。
+// 自由函数层（doc/modules/Threads.md）：spawn / scope / currentId。
 // Os 的 os.tp 同位；实体类分文件（Thread.tp 等）。
 
 /** 起线程跑 $work（可带捕获，Callable 双字过桥）。系统失败 → error。 */
@@ -20,7 +20,7 @@ function currentId(): i64 {
     return C_threads_current_id();
 }
 
-/** 起线程跑 $f 并回传 int 结果（Threads.md §10.1 P2）：$task->join() 取值。 */
+/** 起线程跑 $f 并回传 int 结果（Threads.md spawnInt）：$task->join() 取值。 */
 function spawnInt(fn (): int $f): !IntTask {
     $task = new IntTask();
     $t = spawn(function () use ($f, $task): void {
@@ -30,7 +30,7 @@ function spawnInt(fn (): int $f): !IntTask {
     return $task;
 }
 
-/** 起线程跑 $f 并回传 string 结果（Threads.md §10.1 P2）。 */
+/** 起线程跑 $f 并回传 string 结果（Threads.md spawnInt）。 */
 function spawnStr(fn (): string $f): !StrTask {
     $task = new StrTask();
     $t = spawn(function () use ($f, $task): void {

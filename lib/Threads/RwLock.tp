@@ -1,6 +1,6 @@
 namespace Threads;
 
-// 读写锁（读多写少；纯 TP——Mutex+CondVar 组合，doc/modules/Threads.md §6.8 P1）。
+// 读写锁（读多写少；纯 TP——Mutex+CondVar 组合，doc/modules/Threads.md RwLock）。
 // **写者优先**防饿：写者等待期间新读者让路（Go sync.RWMutex 的 writerPending 同思想）。
 // 主路径 withRead/withWrite（body 契约 fn (): void，同 Mutex::with——
 // body 内 error 即 panic 进程终止，锁随进程消亡）；低层 lock/unlock 是出口。
