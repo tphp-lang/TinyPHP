@@ -5,10 +5,10 @@ namespace Threads;
 // 方法调用）也不能作数组元素——TPHP 层存不了闭包队列，此下沉是语言边界所迫
 //（非平台分叉，与 Mutex/CondVar 的平台分叉性质不同）。本类是薄封装。
 //
-// 生命周期：submit（无界队列，停收前不阻塞）→ shutdown（停收 + 等已提交任务
-// 全部完成 + 工人退出，幂等）→ release（销毁；未 shutdown 则内部先停收——
-// 但为清晰推荐显式 shutdown）。忘记 shutdown：池计入退出检查（§9.1），
-// main 返回时 panic 提示。
+// 生命周期：submit（queueCap <= 0 无界立即返回；> 0 队列满时阻塞——背压，
+// 停收唤醒拒收 error）→ shutdown（停收 + 等已提交任务全部完成 + 工人退出，
+// 幂等）→ release（销毁；未 shutdown 则内部先停收——但为清晰推荐显式
+// shutdown）。忘记 shutdown：池计入退出检查（§9.1），main 返回时 panic 提示。
 //
 // 任务契约与 spawn 相同：fn (): void，错误与主线程同规则（未 or{} 即 panic）；
 // 任务内不得逃逸其入口闭包（env 生命周期见 §7.1）。
@@ -19,13 +19,15 @@ class ThreadPool {
     private bool $released = false;
     private bool $stopped = false;
 
-    /** 起 N 个工作线程（≥1）。创建失败在 C 侧 panic（同 slot_nomem 哲学——
+    /** 起 N 个工作线程（≥1）+ 任务队列。queueCap <= 0 = 无界；> 0 = 队列容量
+     *（满时 submit 阻塞，背压）。创建失败在 C 侧 panic（同 slot_nomem 哲学——
      * 构造器不能是 !T，15 章）。 */
-    public function __construct(int $workers) {
-        $this->slot = C_threads_pool_new($workers);
+    public function __construct(int $workers, int $queueCap = 0) {
+        $this->slot = C_threads_pool_new($workers, $queueCap);
     }
 
-    /** 提交任务（无界队列，停收前立即返回）；已 shutdown → error。 */
+    /** 提交任务（无界立即返回；有界且队列满 → 阻塞至出队，停收唤醒拒收）；
+     * 已 shutdown → error。字面量闭包 env 任务专属（worker 收尾回收，§7.1）。 */
     public function submit(fn (): void $task): !void {
         if (C_threads_pool_submit($this->slot, &$task) != 0) {
             error("Threads\\ThreadPool: pool is shut down");

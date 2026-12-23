@@ -244,15 +244,9 @@ trait GenClosureTrait
     private function genInvoke(InvokeExpr $e): string
     {
         $sig = $e->sig;
-        // spawn/spawnInt/spawnStr 直传闭包字面量 = 任务专属 env（Threads.md
-        // §7.1 P2 旁路）：不入全局链，trampoline 收尾释放——高频短命任务不累积。
-        // 判定用 callee 名（用户自定义同名 spawn 传字面量会误判 → 该闭包 env
-        // 不回收仅泄漏，低概率；见 Threads.md §7.1 注记）。
-        if ($e->callee instanceof VarExpr
-            && in_array($e->callee->name, ['spawn', 'spawnInt', 'spawnStr'], true)
-            && isset($e->args[0]) && $e->args[0] instanceof ClosureExpr) {
-            $e->args[0]->taskEnv = true;
-        }
+        // spawn* 的 taskEnv 置标在 genCall（裸名 → CallExpr，FQ 名判定）；
+        // $f(...) 变量调用到不了 spawn 自由函数，这里不做置标（曾按 callee 名
+        // 误判 $spawn 变量 → 字面量 env 被标任务专属却无人回收，已移除）。
         $callee = $e->callee instanceof VarExpr
             ? $this->varReadText($e->callee)
             : $this->genExpr($e->callee);

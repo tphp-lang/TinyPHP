@@ -1573,6 +1573,17 @@ trait GenExprTrait
 
     private function genCall(CallExpr $e): string
     {
+        // spawn/spawnInt/spawnStr 直传闭包字面量 = 任务专属 env（Threads.md §7.1
+        // P2 旁路）：不入全局链，trampoline 收尾释放——高频短命任务不累积。
+        // 裸名调用解析为 CallExpr（Parser:623 resolveFunctionName 取 FQ 名），故
+        // 置标必须在此（genInvoke 只覆盖 $f(...) 变量调用形态，到不了 spawn）。
+        // readonly $args 不可间接修改，先读入局部再对闭包对象打标。
+        if (in_array($e->name, ['Threads\spawn', 'Threads\spawnInt', 'Threads\spawnStr'], true)
+            && isset($e->args[0]) && $e->args[0] instanceof ClosureExpr
+        ) {
+            $task = $e->args[0];
+            $task->taskEnv = true;
+        }
         // error(msg)（规范 15 章）：!T 函数体内 = 软 raise（err_set + 返回零值，可被
         // 调用点 or{} 捕获或就地 panic）；其余上下文 = 硬 panic 终止程序。
         if ($e->never) {
@@ -2008,6 +2019,19 @@ trait GenExprTrait
 
     private function genMethodCall(MethodCall $e): string
     {
+        // ThreadPool::submit(字面量闭包) = 任务专属 env（Threads.md §7.1 P2 旁路
+        // 同款，P3 接入方法调用形态——genInvoke 的 spawn* 置标只覆盖自由函数名）：
+        // 池 worker 收尾 tphp_env_on_task_exit 回收，高频短命任务不累积到进程退出。
+        // 判定收窄到 Threads\ThreadPool：用户同名类同名方法传字面量 → 不置标走
+        // 全局链（atexit 回收，仅晚不漏）；变量实参（$f 共享）不置标同理。
+        if ($e->name === 'submit'
+            && isset($e->args[0]) && $e->args[0] instanceof ClosureExpr
+            && $this->table->isClass($e->obj->type)
+            && $this->table->classByCode($e->obj->type)?->name === 'Threads\ThreadPool'
+        ) {
+            $task = $e->args[0]; // readonly $args 不可间接修改：读入局部再打标
+            $task->taskEnv = true;
+        }
         // 接收者是新鲜堆值产生式（如链式 $c->a()->b() 的中间结果）：hoist 入临时，语句尾释放
         $objText = $this->isFreshProducer($e->obj) && $this->isHeapType($e->obj->type)
             ? $this->rcHoist($e->obj)

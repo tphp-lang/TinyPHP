@@ -78,8 +78,9 @@ int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v);
  * 闭包任务队列 + N 工人线程——**队列与工人全在 C**：fn 类型不能作字段/数组
  * 元素（实测：$this->f() 解析为方法调用、fn[] 元素类型非法），TPHP 层存不了
  * 闭包队列，故此 C 岛是语言边界所迫（非平台分叉）。TPHP 侧 ThreadPool 薄封装。
- * submit 收 Callable 双字（同 spawn 借用契约——C 立即拷入队列节点）。 */
-int64_t threads_pool_new(int64_t workers);            /* 0 = 失败（起不了工人） */
+ * submit 收 Callable 双字（同 spawn 借用契约——C 立即拷入队列节点）；
+ * queueCap <= 0 = 无界，> 0 = 队列满时 submit 阻塞（有界背压），停收唤醒拒收。 */
+int64_t threads_pool_new(int64_t workers, int64_t queueCap); /*失败 C 侧 panic（构造器无 !T） */
 int threads_pool_submit(int64_t slot, void *callable); /* 0 = ok；1 = shutting（停收） */
 int threads_pool_shutdown(int64_t slot);              /* 停收 + 等队列排空 + 工人退出；0 = ok */
 void threads_pool_wait_idle(int64_t slot);            /* 阻塞至队列与运行中任务全清 */

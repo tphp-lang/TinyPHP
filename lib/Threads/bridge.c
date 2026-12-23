@@ -733,10 +733,13 @@ typedef struct PoolTask {
 typedef struct {
     TphpMutex qm;        /* 队列 + 状态锁 */
     TphpCond qNotEmpty;  /* 任务到达 → 唤醒工人 */
+    TphpCond qNotFull;   /* 队列出队 → 唤醒被背压阻塞的 submit（cap > 0 才有等待方） */
     TphpCond qDrained;   /* pending 归零 → 唤醒 waitIdle/shutdown 等待方 */
     PoolTask *head;
     PoolTask *tail;
     int64_t pending;     /* 队列中 + 运行中（qm 保护） */
+    int64_t queued;      /* 仅队列中（背压计数；pending 含运行中，二者语义不同） */
+    int64_t cap;         /* 队列容量：<= 0 = 无界；> 0 = 满时 submit 阻塞（背压） */
     int shutting;        /* 1 = 停收（qm 保护） */
     int shut_done;       /* shutdown 已完成（幂等，免重复 join） */
     int nworkers;
@@ -770,6 +773,10 @@ static void *pool_worker(void *arg)
         if (p->head == NULL) {
             p->tail = NULL;
         }
+        p->queued--; /* 出队即腾出队列位 → 放行被背压阻塞的 submit */
+        if (p->cap > 0) {
+            TCOND_SIGNAL(&p->qNotFull);
+        }
         TMUTEX_UNLOCK(&p->qm);
 
         ((void (*)(void *))t->fn)(t->env); /* 线程体与主线程同规则（§9.3：未 or{} 即 panic） */
@@ -802,7 +809,7 @@ static Pool *pool_of(int64_t slot)
     return (Pool *)s->res;
 }
 
-int64_t threads_pool_new(int64_t workers)
+int64_t threads_pool_new(int64_t workers, int64_t queueCap)
 {
     if (workers < 1) {
         workers = 1;
@@ -814,7 +821,9 @@ int64_t threads_pool_new(int64_t workers)
     memset(p, 0, sizeof(Pool));
     TMUTEX_INIT(&p->qm);
     TCOND_INIT(&p->qNotEmpty);
+    TCOND_INIT(&p->qNotFull);
     TCOND_INIT(&p->qDrained);
+    p->cap = queueCap < 0 ? 0 : queueCap; /* <= 0 = 无界（负值按无界，免构造器 !T） */
     p->nworkers = (int)workers;
 #if defined(_WIN32)
     p->handles = (uintptr_t *)malloc(sizeof(uintptr_t) * (size_t)workers);
@@ -875,8 +884,15 @@ int threads_pool_submit(int64_t slot, void *callable)
     t->env = c[1];
     t->next = NULL;
     TMUTEX_LOCK(&p->qm);
+    /* 有界背压（cap > 0）：队列满 → 阻塞至工人出队或停收唤醒 */
+    while (p->cap > 0 && p->queued >= p->cap && !p->shutting) {
+        TCOND_WAIT(&p->qNotFull, &p->qm);
+    }
     if (p->shutting) {
         TMUTEX_UNLOCK(&p->qm);
+        /* 拒收时释放任务专属 env（字面量提交被拒 → 未入队无人收尾；全局链 env
+         * 此处 no-op，仍由创建者持有到 atexit）——①置标通路的配套免漏 */
+        tphp_env_on_task_exit(t->env);
         free(t);
         return 1; /* 停收 */
     }
@@ -886,6 +902,7 @@ int threads_pool_submit(int64_t slot, void *callable)
         p->head = t;
     }
     p->tail = t;
+    p->queued++;
     p->pending++;
     TCOND_SIGNAL(&p->qNotEmpty);
     TMUTEX_UNLOCK(&p->qm);
@@ -902,6 +919,7 @@ int threads_pool_shutdown(int64_t slot)
     }
     p->shutting = 1;
     TCOND_BROADCAST(&p->qNotEmpty);
+    TCOND_BROADCAST(&p->qNotFull); /* 唤醒被背压阻塞的 submit → 见 shutting 拒收 */
     while (p->pending > 0) {
         TCOND_WAIT(&p->qDrained, &p->qm); /* 等已提交任务全部完成 */
     }
@@ -948,6 +966,7 @@ void threads_pool_destroy(int64_t slot)
             TMUTEX_LOCK(&p->qm);
             p->shutting = 1;
             TCOND_BROADCAST(&p->qNotEmpty);
+            TCOND_BROADCAST(&p->qNotFull); /* 同 shutdown：被阻塞的 submit 拒收取回 */
             while (p->pending > 0) {
                 TCOND_WAIT(&p->qDrained, &p->qm);
             }

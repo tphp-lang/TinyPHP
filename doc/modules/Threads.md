@@ -4,7 +4,8 @@
 
 > **状态：设计定案 v2.1；P0 + P1 + P2 + P3 线程池已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
 > 200 线程压测 + TSan 轨道入 CI；P1 五构件、P2 Channel/返回值通道/env 任务回收、
-> P3 ThreadPool 各随用例进 run.php 全量；P3 余命名与 RTOS 后端不预设计）。
+> P3 ThreadPool（含 submit 字面量 env 任务化 + 有界背压）各随用例进 run.php 全量；
+> P3 余命名与 RTOS 后端不预设计）。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
@@ -440,9 +441,9 @@ Go `sync.RWMutex` 的 writerPending 同思想）。
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(int $workers)` | | 起 N 个工作线程（≥1）；创建失败 C 侧 panic（构造器不能 `!T`，15 章） |
-| `submit(fn (): void $task)` | `!void` | 提交任务（**无界队列**，停收前立即返回）；已 shutdown → error |
-| `shutdown()` | `!void` | 停止接收 + **等已提交任务全部完成** + 工人退出；幂等、阻塞至完成 |
+| `__construct(int $workers, int $queueCap = 0)` | | 起 N 个工作线程（≥1）+ 任务队列；`queueCap <= 0` = 无界、`> 0` = 队列容量（满时 submit 阻塞，背压）；创建失败 C 侧 panic（构造器不能 `!T`，15 章） |
+| `submit(fn (): void $task)` | `!void` | 提交任务：无界立即返回；**有界且队列满 → 阻塞至工人出队**（停收唤醒 → 拒收 error）。字面量闭包 env 任务专属（worker 收尾回收，§7.1）；已 shutdown → error |
+| `shutdown()` | `!void` | 停止接收 + **等已提交任务全部完成** + 工人退出；幂等、阻塞至完成（同时广播唤醒被背压阻塞的 submit） |
 | `waitIdle()` | `void` | 阻塞至队列与运行中任务全清（诊断/同步；不停止接收） |
 | `activeCount()` | `i64` | 诊断：队列中 + 运行中任务数 |
 | `release()` | `void` | 销毁（未 shutdown 则内部先停收——工人不悬空）；幂等 |
@@ -456,11 +457,14 @@ Go `sync.RWMutex` 的 writerPending 同思想）。
 - 任务契约与 `spawn` 相同：`fn (): void`、错误与主线程同规则（未 `or{}` 即
   panic）、任务内不得逃逸其入口闭包（§7.1 env 生命周期）；
 - **忘记 shutdown**：池计入退出检查（§9.1）——main 返回时 panic 提示；
-- **首版限制（待续）**：`submit` 的字面量闭包 env 走全局链（Gen 的 taskEnv
-  置标只覆盖 `spawn*` 自由函数名，方法调用 `->submit` 的 callee 形态未接入）——
-  池的高频短命任务 env 仍累积到进程退出，与 §7.1 P2 旁路的目标有差距；
-- 结果返回用 `spawnInt`/`spawnStr` 或 `Channel` 组合（池不带返回值通道）；
-  有界背压（队列满阻塞 submit）按需后续。
+- **submit 字面量闭包 env 任务专属 ✅**（P3 收口）：Gen 置标接入方法调用形态
+  （`Threads\ThreadPool::submit` + 首参字面量 → `tphp_env_alloc_task`，worker
+  收尾 `tphp_env_on_task_exit` 回收；拒收路径 C 侧同步释放）——高频短命池任务
+  不再累积到进程退出，与 §7.1 P2 旁路同机制；
+- **有界背压 ✅**（P3 收口）：`queueCap > 0` 时队列满 → submit 阻塞于 `qNotFull`，
+  工人出队 signal、shutdown/destroy 广播唤醒（见 shutting 拒收 error）；阻塞中的
+  submit 不计入 pending（未入队），shutdown 等待不受影响；
+- 结果返回用 `spawnInt`/`spawnStr` 或 `Channel` 组合（池不带返回值通道）。
 
 ## 7. 带捕获闭包作线程入口（已验证，零编译器改动）
 
@@ -498,12 +502,19 @@ tphp_env_free_all`）——`join()` **不**回收捕获 env。
   按 env 反查释放（dtor 存块内，免任务槽挂指针、免摘链）。
   - **覆盖主场景**：高频短命任务的入口都是字面量（`spawn(function(){...})`、
     循环内字面量）——每任务 env 即刻回收，不再累积到进程退出；
-  - **共享场景安全**：`$f = function(){}; spawn($f); spawn($f)`——实参是
+  - **共享场景安全**：`f = function(){}; spawn($f); spawn($f)`——实参是
     变量非字面量 → 仍走全局链（atexit 统一回收，多次 spawn 同 env 无 double-free）；
   - **限制（捕获契约）**：任务专属 env 的生命周期 = 任务——**任务内不得逃逸
     其入口闭包**（存静态字段/全局再用 = UAF；与 Go goroutine 入口闭包同约束）；
-  - **误判注记**：Gen 按 callee 名判定 spawn*（用户自定义同名 spawn 传字面量
-    会误判为任务化 → 该闭包 env 不回收仅泄漏，低概率）。
+  - **置标通路（P3 收口时修正）**：裸名调用解析为 **CallExpr**（Parser
+    `resolveFunctionName` 取 FQ 名），置标在 **genCall** 按 `Threads\spawn*`
+    FQ 名判定——P2 原置标写在 genInvoke（`$f(...)` 变量调用形态）**到不了
+    裸名调用，实为死代码**（32 循环泄漏断言当时靠 atexit 回收空过）；已修复
+    并同步移除 genInvoke 按 callee 名的误判（`$spawn` 变量名会误标）。方法调用
+    形态由 genMethodCall 覆盖（`submit`，见 §6.11）；
+  - **误判注记**：genCall 按 FQ 函数名、genMethodCall 按「方法名 submit +
+    接收者类 `Threads\ThreadPool`」双重判定——用户自定义同名符号传字面量
+    会误判为任务化 → 该闭包 env 不回收仅泄漏，低概率。
 
 ## 8. 内存安全模型（v2.1 新增——本库的「话说清楚」章）
 
@@ -619,7 +630,7 @@ Http 计数、任务队列两大场景）。
 | **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | ✅ **已实现**（2026-12-23；7 用例进 run.php 全量，三编译轨道 Windows 全绿，200 线程压测精确，TSan 轨道 `tests/threads_tsan.sh` 入 CI linux-x86_64·clang） |
 | **P1** ✅ | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | ✅ **已实现**（2026-12-23；5 用例进 run.php 全量，phpstan 清零；§6.6–6.10 API 定案随实现入档） |
 | **P2** ✅ | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | ✅ **已实现**（2026-12-23；2 用例进全量、phpstan 清零。env 回收走 §7.1 任务专属旁路（spawn* 直传字面量不入链、trampoline 收尾释放），spawn 用例含 32 次循环泄漏断言；原子调优评估：load/store 已是三级 seq_cst 真原子，槽表定位为 18 章约束必经开销——无明显慢路径，按需求驱动不动） |
-| **P3** 部分 ✅ | 线程池（**已实现** 2026-12-23）、命名、**RTOS 后端**（§5.1） | 线程池见 §6.11（C 队列+工人 + TP 薄封装，1 用例进全量；fn 语言边界记档）；命名/RTOS 不预设计 |
+| **P3** 部分 ✅ | 线程池（**已实现** 2026-12-23；env 置标 + 有界背压收口同日）、命名、**RTOS 后端**（§5.1） | 线程池见 §6.11（C 队列+工人 + TP 薄封装，submit 字面量 env 任务化 + `queueCap` 背压，1 用例进全量；fn 语言边界记档）；命名/RTOS 不预设计 |
 
 ## 12. 测试计划
 
@@ -642,7 +653,7 @@ Http 计数、任务队列两大场景）。
 | `lib_threads_semaphore.tp`（P1） | permits=2 限流峰值、tryAcquire 三态、acquire 阻塞 + release 唤醒 |
 | `lib_threads_chan.tp`（P2） | 基本收发、StrChan 同形、trySend 三态、满阻塞被 recv 放行、close 排空→null 且 send→error 兜底 |
 | `lib_threads_ret.tp`（P2） | spawnInt 并行分片求和聚合、spawnStr、多任务独立 |
-| `lib_threads_pool.tp`（P3） | 4 工人 32 任务精确汇合（shutdown 返回即全完成）、waitIdle 同步、shutdown 后 submit→error 兜底 + 幂等 |
+| `lib_threads_pool.tp`（P3） | 4 工人 32 任务精确汇合（shutdown 返回即全完成）、waitIdle 同步、shutdown 后 submit→error 兜底 + 幂等、**有界背压**（queueCap=1 满 → submit 阻塞，停收广播唤醒拒收 error、被拒任务不执行） |
 
 **TSan 轨道**（v2.1 新增，对齐 Go `-race`/V `-race` 的文化）：
 gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 threads 套件
@@ -680,17 +691,23 @@ gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 thr
 6. ✅ P2（2026-12-23）：`IntChan`/`StrChan`（环形 + 双 CondVar）+
    `spawnInt`/`spawnStr`（`IntTask`/`StrTask` 纯 TP 返回值通道）+ **env 任务
    专属旁路**（`tphp_env_alloc_task` / `tphp_env_on_task_exit`，Gen 按
-   spawn* 直传字面量置标，trampoline 收尾释放——spawn 用例 32 次循环泄漏
+   spawn* 直传字面量置标——置标通路后经 P3 修正为 genCall（原 genInvoke
+   写法是死代码，见第 7 条），trampoline 收尾释放——spawn 用例 32 次循环泄漏
    断言）+ 2 用例；原子快路径评估为已达标（三级 seq_cst 真原子）。
    - 实现期发现：**下标写仅限已有元素**（`tphp_arr_set` bounds 检查不扩容）——
      环形缓冲须构造时 push 预填；`??` 运算符不支持（14 章 null 语义）；
      `or` 块末须 void 表达式；`?int == 值` 须先判 null 收窄。
 7. ✅ P3 线程池（2026-12-23）：`ThreadPool`（§6.11）——**C 队列 + N 工人**
    （fn 类型不能作字段/数组元素的语言边界所迫，记档 §6.11）+ TP 薄封装
-   （submit 无界队列 / shutdown 停收等完成 / waitIdle / activeCount /
+   （submit / shutdown 停收等完成 / waitIdle / activeCount /
    release 幂等销毁）+ 1 用例；池计入退出检查（未 shutdown 忘了 → main
-   返回 panic）。**待续**：submit 字面量闭包 env 的 taskEnv 置标（方法调用
-   callee 形态未接入，池任务 env 暂走全局链）；有界背压；命名/RTOS 不预设计。
+   返回 panic）。**收口（同日）**：① submit 字面量闭包 env 的 taskEnv 置标
+   ——genMethodCall 按「submit + `Threads\ThreadPool` 接收者」判定（readonly
+   `$args` 须读入局部再打标），拒收路径 C 侧同步 `tphp_env_on_task_exit`；
+   顺带修复 P2 遗留：spawn* 置标原写在 genInvoke（裸名走 CallExpr 到不了，
+   **死代码**）→ 移入 genCall 按 FQ 名判定（§7.1）；② 有界背压——`queueCap`
+   参数 + `qNotFull` 条件变量（满阻塞 submit、出队 signal、停收广播唤醒拒收），
+   用例补阻塞唤醒场景。**余**：命名/RTOS 不预设计。
 
 ---
 

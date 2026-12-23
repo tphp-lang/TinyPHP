@@ -2,11 +2,14 @@
 // pool-count = 32
 // pool-idle = ok
 // pool-shutdown-done = ok
+// pool-cap = ok
 
 // ThreadPool P3（Threads.md §11）：N 工人跑 32 任务精确汇合、waitIdle 同步、
-// shutdown 停收后 submit → error 兜底
+// shutdown 停收后 submit → error 兜底、queueCap 有界背压
+use Threads\AtomicBool;
 use Threads\AtomicInt;
 use Threads\ThreadPool;
+use function Threads\spawn;
 
 function main(): void {
     // 1. 4 工人 32 任务：shutdown 返回时全部完成（计数精确）
@@ -39,6 +42,29 @@ function main(): void {
     $pool->submit(function (): void {}) or { $afterErr = true; $pool->release(); };
     $pool->shutdown(); // 幂等（stopped 后直接返回）
     println("pool-shutdown-done = " + ($afterErr ? "ok" : "miss"));
+
+    // 4. 有界背压（queueCap=1）：队列满 → submit 阻塞；停收广播唤醒 → 拒收
+    //    error（被拒任务不执行）。判别力：无背压则 C 立即入队 → cBlocked=false
+    //    且 b=3 → miss。时序：A 睡 200ms 占住工人，helper 50ms 后 shutdown。
+    $p3 = new ThreadPool(1, 1);
+    $b = new AtomicInt(0);
+    $cBlocked = new AtomicBool(false);
+    $p3->submit(function () use ($b): void {
+        sleep(200);
+        $b->inc();
+    }) or { error(ERR); }; // A：占住唯一工人
+    $p3->submit(function () use ($b): void {
+        $b->inc();
+    }) or { error(ERR); }; // B：填满队列（queued = cap = 1）
+    $ht = spawn(function () use ($p3): void {
+        sleep(50); // 等主线程进入阻塞的 submit
+        $p3->shutdown() or { println("helper shutdown fail"); };
+    }) or { error(ERR); };
+    $p3->submit(function (): void {}) or { $cBlocked->store(true); }; // C：满 → 阻塞 → 停收唤醒拒收
+    $ht->join() or { println("helper join fail"); };
+    $capOk = $cBlocked->load() && $b->load() == 2;
+    println("pool-cap = " + ($capOk ? "ok" : "miss"));
+    $p3->release();
 
     $pool->release();
     $p2->release();
