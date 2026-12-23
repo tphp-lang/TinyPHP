@@ -24,6 +24,10 @@ chdir($root);
 $php = PHP_BINARY;
 $casesDir = $root . '/tests/cases';
 $filter = $argv[1] ?? null;
+// NO_TLS 单线程变体（TPHP_TEST_CFLAGS 注入）：Threads 设计不可用——
+// bridge.h #error 拦截（多线程与单进入冲突）——跳过其用例，
+// 本轨道验证 NO_TLS 变体本身（embedded.php C 轨道全量断言）
+$noTls = str_contains((string) getenv('TPHP_TEST_CFLAGS'), 'TPHP_NO_TLS');
 
 /** @var array<string, array{expected: string, inputs: list<string>}> 名字 → 用例 */
 $cases = [];
@@ -31,6 +35,9 @@ $cases = [];
 foreach (glob($casesDir . '/*.tp') ?: [] as $file) {
     $name = basename($file, '.tp');
     if ($filter !== null && !str_contains($name, $filter)) {
+        continue;
+    }
+    if ($noTls && str_starts_with($name, 'lib_threads')) {
         continue;
     }
     $cases[$name] = ['expected' => extractExpected($file), 'inputs' => [$file], 'expectError' => extractExpectError($file), 'expectPanic' => extractExpectPanic($file), 'expectWarning' => extractExpectWarning($file), 'expectNoWarning' => extractExpectNoWarning($file)];
@@ -54,6 +61,9 @@ function collectTpFiles(string $dir): array
 foreach (glob($casesDir . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
     $name = basename($dir);
     if ($filter !== null && !str_contains($name, $filter)) {
+        continue;
+    }
+    if ($noTls && str_starts_with($name, 'lib_threads')) {
         continue;
     }
     $main = $dir . '/main.tp';
