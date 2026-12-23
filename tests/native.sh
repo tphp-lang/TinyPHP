@@ -16,7 +16,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PHP=${PHP_BIN:-php}
 cd "$ROOT"
 
-for suite in run dot cross pkg; do
+for suite in run dot cross pkg android; do
     echo "===== tests/${suite}.php ====="
     "$PHP" "tests/${suite}.php"
 done

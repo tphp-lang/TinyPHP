@@ -78,7 +78,7 @@ php tests/pkg.php                        # 包管理端到端测试
 ```bash
 tphp build main.tp -os linux -arch arm64   # → Linux arm64 静态 ELF（musl 静态，可直接上板）
 tphp build main.tp -os windows -arch i386  # → 32 位 Windows exe
-tphp build app.tp -os android -arch arm64  # → 签名 APK（NativeActivity 自绘 UI，需 ANDROID_NDK/SDK）
+tphp build app.tp -os android -arch arm64  # → 签名 APK（NativeActivity 自绘 UI，需 ANDROID_NDK/SDK；--config android.json 自定义包名/应用名/版本/图标/签名/权限）
 ```
 
 `--no-main` 库模式（只出 C，宿主直接调用）；`--cc` / `--cflag` 透传编译参数。

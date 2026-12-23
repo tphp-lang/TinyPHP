@@ -24,6 +24,7 @@
   --no-main     不生成 main()（库模式，供固件/宿主程序调用）
   -shared       构建无依赖动态库（.so/.dll/.dylib，配合 #[export] 供 C 宿主链接，规范 18 章；兼容 --shared 别名）
   --cflag <arg> 透传参数给 C 编译器（可多次使用）
+  --config <path> APK 打包配置（android.json：包名/应用名/版本/图标/签名/权限；仅 -os android）
 
 帮助:
   -h, --help    显示帮助

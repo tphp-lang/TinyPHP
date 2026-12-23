@@ -242,13 +242,29 @@ final class Builder
             }
             if ($sdk !== false && $sdk !== '' && is_dir($sdk)) {
                 require_once __DIR__ . '/../Android/ApkBuilder.php';
+                // 打包配置：--config 显式指定 > 入口 .tp 同目录 android.json 自动探测 >
+                // 无配置（全默认值，零配置可打包）；校验失败显式报错不静默降级
+                $configErr = null;
+                $config = null;
+                if ($this->pref->config !== null) {
+                    $config = \Tphp\Android\AppConfig::tryLoad($this->pref->config, $configErr);
+                } else {
+                    $autoJson = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/android.json';
+                    if (is_file($autoJson)) {
+                        $config = \Tphp\Android\AppConfig::tryLoad($autoJson, $configErr);
+                    }
+                }
+                if ($config === null && $configErr !== null) {
+                    fwrite(STDERR, "TinyPHP: {$configErr}\n");
+                    return 1;
+                }
                 $apkB = new \Tphp\Android\ApkBuilder($sdk);
                 $outApk = $exe . '.apk';
                 // 入口 .tp 同目录的 assets/ 自动打进 APK（字体等资源：assets/fonts/…，
                 // C 桥 ttf_load fopen 失败时从 assets 读取，见 lib/Ui/ttf_impl.h）
                 $assetsDir = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/assets';
                 $assetsDir = is_dir($assetsDir) ? $assetsDir : null;
-                if ($apkB->build($exe, $outApk, 'com.tphp.app', 'TinyPHP App', '', '1.0', 1, $assetsDir)) {
+                if ($apkB->build($exe, $outApk, $config, '', $assetsDir)) {
                     echo "APK generated: {$outApk}\n";
                 }
             } else {

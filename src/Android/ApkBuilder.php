@@ -30,17 +30,13 @@ final class ApkBuilder
      *
      * @param string $soPath   .so 文件路径（lib/arm64-v8a/libapp.so）
      * @param string $outApk   输出 APK 路径
-     * @param string $pkgName  包名（如 com.tphp.app）
-     * @param string $appName  应用名
+     * @param AppConfig|null $config 打包配置（android.json，null = 全默认值）
      * @param string $workDir  临时工作目录
-     * @param string $version  版本名
-     * @param int $versionCode 版本号
      * @param string|null $assetsDir assets 目录（原样打包进 APK assets/；null 跳过）
      * @return bool 成功返回 true
      */
-    public function build(string $soPath, string $outApk, string $pkgName = 'com.tphp.app',
-        string $appName = 'TinyPHP App', string $workDir = '',
-        string $version = '1.0', int $versionCode = 1, ?string $assetsDir = null): bool
+    public function build(string $soPath, string $outApk, ?AppConfig $config = null,
+        string $workDir = '', ?string $assetsDir = null): bool
     {
         if (!file_exists($soPath)) {
             fwrite(STDERR, "TinyPHP: .so not found: {$soPath}\n");
@@ -53,15 +49,15 @@ final class ApkBuilder
             mkdir($workDir, 0777, true);
         }
 
-        // 1. 生成 AndroidManifest.xml
+        // 1. 生成 AndroidManifest.xml（字段来自 android.json，缺省同 AppConfig 默认值）
         $manifest = $workDir . '/AndroidManifest.xml';
-        $this->writeManifest($manifest, $pkgName, $appName, $version, $versionCode);
+        $this->writeManifest($manifest, $config);
 
         // 2. aapt2 链接（生成 base APK）
         //    注：不用 aapt2 -A 打 assets——Windows 版会把反斜杠写进 zip 条目名，
         //    Android 端 AAssetManager 找不到；改用 injectAssets 自写条目
         $baseApk = $workDir . '/base.apk';
-        if (!$this->aapt2Link($manifest, $baseApk)) {
+        if (!$this->aapt2Link($manifest, $baseApk, $config)) {
             return false;
         }
 
@@ -81,8 +77,8 @@ final class ApkBuilder
             return false;
         }
 
-        // 6. 签名（debug keystore）
-        if (!$this->sign($aligned, $outApk, $workDir)) {
+        // 6. 签名（android.json 的 release keystore，缺省 ~/.android/debug.keystore）
+        if (!$this->sign($aligned, $outApk, $workDir, $config)) {
             return false;
         }
 
@@ -93,15 +89,32 @@ final class ApkBuilder
         return true;
     }
 
-    private function writeManifest(string $path, string $pkgName, string $appName, string $version, int $versionCode): void
+    private function writeManifest(string $path, ?AppConfig $config): void
     {
+        // 配置缺省值：与 AppConfig 常量同源（零配置 = 原行为）
+        $pkgName = $config->package ?? AppConfig::DEFAULT_PACKAGE;
+        $appName = $config->label ?? AppConfig::DEFAULT_LABEL;
+        $version = $config->versionName ?? AppConfig::DEFAULT_VERSION_NAME;
+        $versionCode = $config->versionCode ?? AppConfig::DEFAULT_VERSION_CODE;
+        $minSdk = $config->minSdk ?? AppConfig::DEFAULT_MIN_SDK;
+        $targetSdk = $config->targetSdk ?? AppConfig::DEFAULT_TARGET_SDK;
+        $orientation = $config->orientation ?? 'portrait';
+        // label/versionName 是用户自由文本，写 XML 前转义（防 & < > 破坏清单）
+        $appName = htmlspecialchars($appName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $version = htmlspecialchars($version, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        // 权限行（短名已在 AppConfig 归一为 android.permission.*）
+        $permLines = '';
+        foreach ($config->permissions ?? [] as $perm) {
+            $permLines .= "    <uses-permission android:name=\"{$perm}\"/>\n";
+        }
+        $permBlock = $permLines !== '' ? "\n" . rtrim($permLines) : '';
         $xml = <<<XML
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="{$pkgName}"
     android:versionCode="{$versionCode}"
     android:versionName="{$version}">
-    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>
+    <uses-sdk android:minSdkVersion="{$minSdk}" android:targetSdkVersion="{$targetSdk}"/>{$permBlock}
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="{$appName}"
@@ -109,7 +122,7 @@ final class ApkBuilder
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity
             android:name="android.app.NativeActivity"
-            android:screenOrientation="portrait"
+            android:screenOrientation="{$orientation}"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="app"/>
@@ -124,7 +137,7 @@ XML;
         file_put_contents($path, $xml);
     }
 
-    private function aapt2Link(string $manifest, string $outApk): bool
+    private function aapt2Link(string $manifest, string $outApk, ?AppConfig $config = null): bool
     {
         $aapt2 = $this->buildTools . "/aapt2.exe";
         if (!file_exists($aapt2)) {
@@ -136,8 +149,8 @@ XML;
         if (!is_dir($compiledRes)) {
             mkdir($compiledRes, 0777, true);
         }
-        // 生成图标资源
-        $this->generateIcons($resDir);
+        // 生成图标资源（android.json 的 icon 优先，缺省 TinyPHP 图标）
+        $this->generateIcons($resDir, $config->icon ?? null);
         // compile 资源
         $cmd = escapeshellarg($aapt2) . " compile --dir " . escapeshellarg($resDir) . " -o " . escapeshellarg($compiledRes);
         exec($cmd, $output, $code);
@@ -166,17 +179,18 @@ XML;
     }
 
 
-    /** 生成应用图标（TinyPHP 蓝底白 T 字） */
-    private function generateIcons(string $resDir): void
+    /** 生成应用图标：用户 png（单张铺满各密度，Android 自动缩放）或内置 TinyPHP 图标 */
+    private function generateIcons(string $resDir, ?string $userIcon = null): void
     {
         $mipmapDirs = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
         $sizes = [48, 72, 96, 144, 192];
+        $userPng = $userIcon !== null ? (string)file_get_contents($userIcon) : null;
         foreach ($mipmapDirs as $idx => $dir) {
             $fullDir = $resDir . "/" . $dir;
             if (!is_dir($fullDir)) {
                 mkdir($fullDir, 0777, true);
             }
-            $png = $this->makeTinyphpIcon($sizes[$idx]);
+            $png = $userPng ?? $this->makeTinyphpIcon($sizes[$idx]);
             file_put_contents($fullDir . "/ic_launcher.png", $png);
         }
     }
@@ -300,12 +314,17 @@ XML;
         return $code === 0 && file_exists($outApk);
     }
 
-    private function sign(string $inApk, string $outApk, string $workDir): bool
+    private function sign(string $inApk, string $outApk, string $workDir, ?AppConfig $config = null): bool
     {
-        // debug keystore：持久化到 ~/.android/debug.keystore（Android SDK 标准位置）——
+        // 签名配置：android.json 的 signing 段优先（release keystore，密码 env 优先）；
+        // 未配置 = debug keystore：持久化到 ~/.android/debug.keystore（Android SDK 标准位置）——
         // 每次打包复用同一把，签名稳定，覆盖安装不再报
         // INSTALL_FAILED_UPDATE_INCOMPATIBLE(-7)。（旧方案在临时目录随机生成，
         // 临时目录随打包丢弃，重装必须先卸载）
+        if ($config !== null && $config->keystore !== null) {
+            return $this->signWith($inApk, $outApk, $config->keystore, (string)$config->alias,
+                $config->ksPassArg(), $config->keyPassArg());
+        }
         $home = getenv('USERPROFILE') ?: (getenv('HOME') ?: $workDir);
         $keystore = $home . '/.android/debug.keystore';
         if (!file_exists($keystore)) {
@@ -332,6 +351,13 @@ XML;
             fwrite(STDERR, "TinyPHP: debug keystore generated: {$keystore}\n");
         }
 
+        return $this->signWith($inApk, $outApk, $keystore, 'androiddebugkey', 'pass:android', 'pass:android');
+    }
+
+    /** apksigner 调用（keystore/别名/密码由调用方给定：debug 或 android.json release）。 */
+    private function signWith(string $inApk, string $outApk, string $keystore,
+        string $alias, string $ksPass, string $keyPass): bool
+    {
         // apksigner 签名
         $apksigner = $this->buildTools . '/apksigner.bat';
         if (!file_exists($apksigner)) {
@@ -339,9 +365,9 @@ XML;
         }
         $cmd = escapeshellarg($apksigner) . ' sign'
             . ' --ks ' . escapeshellarg($keystore)
-            . ' --ks-pass pass:android'
-            . ' --ks-key-alias androiddebugkey'
-            . ' --key-pass pass:android'
+            . ' --ks-pass ' . escapeshellarg($ksPass)
+            . ' --ks-key-alias ' . escapeshellarg($alias)
+            . ' --key-pass ' . escapeshellarg($keyPass)
             . ' --out ' . escapeshellarg($outApk)
             . ' ' . escapeshellarg($inApk);
         // 用 proc_open 直接执行（cmd //c 在 exec 里会开新提示符）

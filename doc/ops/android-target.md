@@ -46,6 +46,56 @@ tphp build app.tp -os android -arch arm64 -o app
 | `-arch` | `arm64`（默认）/ `arm` | 对应 arm64-v8a / armeabi-v7a |
 | `--cc` | `clang`（NDK） | 需设 `ANDROID_NDK` 环境变量 |
 | `-o` | | 输出 APK（默认）或 `.so`（`--shared`） |
+| `--config` | `android.json` 路径 | 打包配置（见 §3.5）；缺省自动探测入口 `.tp` 同目录的 `android.json` |
+
+### 3.5 配置文件 android.json
+
+APK 的包名/应用名/版本/图标/签名/权限由用户配置，不用内置占位值。
+**零配置可打包**（全默认值 = 原 `com.tphp.app` 行为）；所有字段可选，
+校验失败显式报错不静默降级（对齐 `Pkg\Manifest` 风格）。
+
+```json
+{
+  "package": "com.example.myapp",
+  "label": "My App",
+  "versionName": "1.2.0",
+  "versionCode": 12,
+  "icon": "assets/icon.png",
+  "orientation": "portrait",
+  "permissions": ["INTERNET"],
+  "minSdk": 21,
+  "targetSdk": 35,
+  "signing": {
+    "keystore": "release.keystore",
+    "alias": "upload",
+    "storePassEnv": "ANDROID_STORE_PASS",
+    "keyPassEnv": "ANDROID_KEY_PASS"
+  }
+}
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `package` | `com.tphp.app` | Android 应用 id，至少两段小写（`com.xxx.app`） |
+| `label` | `TinyPHP App` | 启动器应用名（写入清单前 XML 转义） |
+| `versionName` / `versionCode` | `1.0` / `1` | 版本名/号；`versionCode` 必须 ≥ 1 且升级时单调递增 |
+| `icon` | 内置 TinyPHP 图标 | png 路径（相对配置文件目录）；单张自动铺满各密度，Android 自动缩放 |
+| `orientation` | `portrait` | `portrait` / `landscape` / `sensor` / `unspecified` |
+| `permissions` | `[]` | 权限短名自动补 `android.permission.` 前缀（如 `INTERNET`；Http/MySQL 上 Android 需要） |
+| `minSdk` / `targetSdk` | `21` / `35` | `minSdk ≥ 21`（native_app_glue 基线）；`targetSdk ≥ minSdk` |
+| `signing` | debug keystore | 见下；密码推荐 env 引用避免明文入库 |
+
+**签名**：未配置 = `~/.android/debug.keystore`（自动生成，同机覆盖安装稳定）。
+配置 `signing` 段则用 release keystore：`keystore` + `alias` 必填，密码取
+`storePassEnv`/`keyPassEnv`（apksigner `env:VAR`）优先，`storePass`/`keyPass`
+明文次之；`keyPass` 缺省跟随 store 侧。
+
+**稳定性三规则**（升级安装的前提）：同一应用跨版本必须保持 `package` 与
+签名密钥不变、`versionCode` 单调递增——任一变化系统视为新应用或拒绝覆盖
+（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
+
+加载顺序：`--config <path>` 显式指定 > 入口 `.tp` 同目录 `android.json`
+自动探测 > 无配置。相对路径（icon/keystore）以配置文件所在目录为基准。
 
 ### 3.2 目标注册（Pref.php）
 
@@ -169,7 +219,7 @@ app.tp → [tphp 编译] → app.c → [NDK clang] → libapp.so
 | 资源/清单 | aapt2（SDK build-tools） | `ANDROID_SDK` |
 | assets 注入 | PHP ZipArchive（入口 .tp 同目录 `assets/` 递归，条目名统一正斜杠；**不用 aapt2 -A**——Windows 版把反斜杠写进 zip 条目名，AAssetManager 找不到） | — |
 | 对齐 | zipalign | `ANDROID_SDK` |
-| 签名 | apksigner | `ANDROID_SDK`；debug keystore 持久化于 `~/.android/debug.keystore`（覆盖安装签名稳定） |
+| 签名 | apksigner | `ANDROID_SDK`；keystore 来自 android.json `signing` 段（release）或 `~/.android/debug.keystore`（debug，自动生成） |
 
 **依赖策略**：`ANDROID_NDK` + `ANDROID_SDK` 任一缺失 → 显式报错 + 指引安装。
 不静默跳过打包步骤。

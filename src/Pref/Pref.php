@@ -47,6 +47,7 @@ final class Pref
         public readonly bool $memStats,
         public readonly bool $help,
         public readonly bool $version,
+        public readonly ?string $config,        // --config：APK 打包配置（android.json，Android 目标用）
         public readonly array $errors,
     ) {}
 
@@ -61,6 +62,7 @@ final class Pref
         $cc = 'tcc';
         $noMain = false;
         $shared = false;
+        $configPath = null;
         // 默认 -O2（发布级优化）：实测计算基准 tcc 默认无 -O 212ms → -O2 150ms
         //（-29%）；生成代码在 gcc -O2 下与手写 C 逐毫秒持平（38ms vs 38ms）。
         // 放数组头——--cflag 后传的 -O* 由 C 编译器按最后者生效，用户可覆盖（如 --cflag -O0）
@@ -107,6 +109,12 @@ final class Pref
                     break;
                 }
                 $cc = $args[++$i];
+            } elseif ($arg === '--config') {
+                if ($i + 1 >= $count) {
+                    $errors[] = '--config requires an argument: --config <android.json path>';
+                    break;
+                }
+                $configPath = $args[++$i];
             } elseif ($arg === '--cflag') {
                 if ($i + 1 >= $count) {
                     $errors[] = '--cflag requires an argument: --cflag <arg>';
@@ -172,6 +180,11 @@ final class Pref
             $errors[] = "target {$os} does not support architecture {$arch} (choose " . implode(' / ', self::TARGETS[$os]) . ')';
         }
 
+        // --config 只对 Android 目标有意义（APK 打包配置）；其他目标给了显式报错
+        if ($configPath !== null && $os !== 'android') {
+            $errors[] = "--config applies to -os android only (got -os {$os})";
+        }
+
         // freestanding 目标（M2，doc/ops/embedded.md §3.1）：默认对接
         // arm-none-eabi-gcc（newlib + semihosting，QEMU 冒烟直通控制台）；
         // x86_64 验证路径用宿主 gcc。tcc 编不了 bare-metal 目标——默认值
@@ -180,7 +193,7 @@ final class Pref
             $cc = $arch === 'x86_64' ? 'gcc' : 'arm-none-eabi-gcc';
         }
 
-        return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $shared, $cflags, $memStats, $help, $version, $errors);
+        return new self($action, $inputs, $output, $emitC, $runFlag, $cc, $os, $arch, $noMain, $shared, $cflags, $memStats, $help, $version, $configPath, $errors);
     }
 
     /**
@@ -279,6 +292,8 @@ Options:
     --no-main     do not generate main() (library mode, for firmware/host programs)
     -shared       build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18; --shared alias accepted)
     --cflag <arg> pass arguments through to the C compiler (may be repeated; default -O2, later -O* overrides)
+    --config <path> APK packaging config (android.json: package/label/version/icon/signing; -os android only;
+                    default: android.json beside the entry .tp if present, else built-in defaults)
 
 Help:
     -h, --help    show help
