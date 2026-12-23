@@ -1,0 +1,70 @@
+// expect:
+// chan-basic = 6
+// chan-str = hello
+// chan-try = ok
+// chan-block = ok
+// chan-closed = ok
+
+// Channel P2（Threads.md §10.1）：基本收发、trySend 三态、满阻塞被 recv 放行、
+// close 后 recv 排空 → null 且 send → error 兜底
+use Threads\IntChan;
+use Threads\StrChan;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    // 1. 基本收发：send 1/2/3 → recv 之和
+    $ch = new IntChan(4);
+    $ch->send(1);
+    $ch->send(2);
+    $ch->send(3);
+    $r1 = $ch->recv();
+    $r2 = $ch->recv();
+    $r3 = $ch->recv();
+    $sum = ($r1 != null ? $r1 : 0) + ($r2 != null ? $r2 : 0) + ($r3 != null ? $r3 : 0);
+    println("chan-basic = " + strval($sum));
+
+    // 2. StrChan 同形
+    $sc = new StrChan(2);
+    $sc->send("hello");
+    $sr = $sc->recv();
+    $s = $sr != null ? $sr : "miss";
+    println("chan-str = " + $s);
+
+    // 3. trySend：空位 true → 满 false → recv 后又 true
+    $t = new IntChan(1);
+    $a = $t->trySend(7);
+    $b = $t->trySend(8); // 满
+    $got = $t->recv();
+    $c = $t->trySend(9);
+    $tryOk = $a && !$b && $got != null && $got == 7 && $c;
+    println("chan-try = " + ($tryOk ? "ok" : "miss"));
+
+    // 4. 满阻塞：cap=1 填满后 spawn 的 send 阻塞，主线程 recv 放行
+    $bch = new IntChan(1);
+    $bch->send(1);
+    $done = false;
+    $t2 = spawn(function () use ($bch): void {
+        $bch->send(2); // 满 → 阻塞直到 recv
+    }) or { error(ERR); };
+    sleep(80);
+    $first = $bch->recv(); // 取 1 → 放行阻塞的 send(2)
+    $t2->join() or { error(ERR); };
+    $second = $bch->recv();
+    $blkOk = $first != null && $second != null && $first == 1 && $second == 2;
+    println("chan-block = " + ($blkOk ? "ok" : "miss"));
+
+    // 5. close：排空后 recv → null；send → error 兜底
+    $cch = new IntChan(2);
+    $cch->send(5);
+    $cch->close();
+    $left = $cch->recv(); // 已入队的仍可取
+    $empty = $cch->recv(); // 排空 → null
+    $sendErr = false;
+    $cch->send(6) or {
+        $sendErr = true;
+        $cch->close(); // 块末须 void 表达式（15 章求值规则）；close 幂等无害
+    };
+    $ok5 = $left != null && $left == 5 && $empty == null && $sendErr;
+    println("chan-closed = " + ($ok5 ? "ok" : "miss"));
+}

@@ -49,4 +49,13 @@ function main(): void {
         });
     });
     println("scoped = " + strval(Ctx::$m2->load()));
+
+    // 任务 env 按线程回收（§7.1 P2）：32 次字面量 spawn/join 循环——
+    // 任务专属 env 若不回收即累积泄漏，本段无输出、靠 leaks=0 断言
+    for (0..31 as $i) {
+        $t = spawn(function (): void {
+            Ctx::$m2->inc();
+        }) or { error(ERR); };
+        $t->join() or { error(ERR); };
+    }
 }

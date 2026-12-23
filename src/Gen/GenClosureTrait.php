@@ -211,6 +211,7 @@ trait GenClosureTrait
         // 局部变量名用 _envc<id>：与外层 thunk 的 __env 参数同名会遮蔽，
         // 使链上返回的 (__env->cN) 误解析到本创建点刚声明的 env。
         $envVar = '_envc' . $id;
+        $allocFn = $e->taskEnv ? 'tphp_env_alloc_task' : 'tphp_env_alloc';
         $init = '';
         foreach ($e->resolvedCaptures as $i => $c) {
             $fname = $c['name'] === 'this' ? 'self' : 'c' . $i;
@@ -233,7 +234,7 @@ trait GenClosureTrait
             }
         }
         return '({ ' . $envName . '* ' . $envVar . ' = (' . $envName
-            . '*)tphp_env_alloc(sizeof(' . $envName . '), ' . $dtorName . ");\n"
+            . '*)' . $allocFn . '(sizeof(' . $envName . '), ' . $dtorName . ");\n"
             . $init
             . '    (Callable){ .fn = (void*)' . $thunk . ', .env = ' . $envVar . " };\n})";
     }
@@ -243,6 +244,15 @@ trait GenClosureTrait
     private function genInvoke(InvokeExpr $e): string
     {
         $sig = $e->sig;
+        // spawn/spawnInt/spawnStr 直传闭包字面量 = 任务专属 env（Threads.md
+        // §7.1 P2 旁路）：不入全局链，trampoline 收尾释放——高频短命任务不累积。
+        // 判定用 callee 名（用户自定义同名 spawn 传字面量会误判 → 该闭包 env
+        // 不回收仅泄漏，低概率；见 Threads.md §7.1 注记）。
+        if ($e->callee instanceof VarExpr
+            && in_array($e->callee->name, ['spawn', 'spawnInt', 'spawnStr'], true)
+            && isset($e->args[0]) && $e->args[0] instanceof ClosureExpr) {
+            $e->args[0]->taskEnv = true;
+        }
         $callee = $e->callee instanceof VarExpr
             ? $this->varReadText($e->callee)
             : $this->genExpr($e->callee);

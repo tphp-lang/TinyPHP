@@ -26,6 +26,17 @@
 #include <time.h> /* clock_gettime：cond timedwait 绝对时间 */
 #endif
 
+/* env 块布局与任务收尾（Threads.md §7.1 P2 旁路）：与生成代码共享
+ * tphp_callable.h 定义（-I runtime）。本独立 TU 的依赖桩走 libc + 本文件风格。 */
+#define TPHP_ALLOC(sz) malloc(sz)
+#define TPHP_FREE(p) free(p)
+static void tphp_panic(const char *m)
+{
+    fprintf(stderr, "panic: %s\n", m);
+    exit(1);
+}
+#include "tphp_callable.h"
+
 /* ============================================================
  * 1. 平台原子原语（int64）
  *    语义对齐 C11 seq_cst；tcc x86_64 走内联汇编（prelude.h 同范式，
@@ -318,6 +329,9 @@ static void *trampoline(void *arg)
 {
     Task *t = (Task *)arg;
     ((void (*)(void *))t->fn)(t->env);
+    /* 任务专属 env 收尾释放（spawn* 字面量旁路；全局链 env 在此不动——
+     * 创建者持有，atexit 统一回收）。fn panic 即进程终止，无此路径。 */
+    tphp_env_on_task_exit(t->env);
     /* running 清零（诊断级）；Task 由本线程 free——join/detach 方不再碰。 */
     SLOT_LOCK_ENTER();
     Slot *s = slot_get(t->slot_id, SLOT_THREAD);

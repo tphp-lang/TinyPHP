@@ -20,6 +20,26 @@ function currentId(): i64 {
     return C_threads_current_id();
 }
 
+/** 起线程跑 $f 并回传 int 结果（Threads.md §10.1 P2）：$task->join() 取值。 */
+function spawnInt(fn (): int $f): !IntTask {
+    $task = new IntTask();
+    $t = spawn(function () use ($f, $task): void {
+        $task->store($f());
+    }) or { error(ERR); };
+    $task->bind($t);
+    return $task;
+}
+
+/** 起线程跑 $f 并回传 string 结果（Threads.md §10.1 P2）。 */
+function spawnStr(fn (): string $f): !StrTask {
+    $task = new StrTask();
+    $t = spawn(function () use ($f, $task): void {
+        $task->store($f());
+    }) or { error(ERR); };
+    $task->bind($t);
+    return $task;
+}
+
 /** 未收尾句柄数（诊断；main 收尾 > 0 将由运行期 panic，§9.1）。 */
 function pendingCount(): i64 {
     return C_threads_thread_pending();

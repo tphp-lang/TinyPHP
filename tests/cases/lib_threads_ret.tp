@@ -1,0 +1,55 @@
+// expect:
+// ret-int = 5050
+// ret-str = hello world
+// ret-multi = 30
+
+// spawnInt / spawnStr 返回值通道（Threads.md §10.1 P2）——
+// 并行计算聚合免锁拿结果
+use Threads\IntTask;
+use Threads\StrTask;
+use Threads\Thread;
+use function Threads\spawnInt;
+use function Threads\spawnStr;
+
+function main(): void {
+    // 1. 并行求和：4 段 1..100 分片 → join 取值相加
+    $tasks: IntTask[] = [];
+    for (0..3 as $seg) {
+        $lo = $seg * 25 + 1;
+        $hi = $lo + 24;
+        $tasks->push(spawnInt(function () use ($lo, $hi): int {
+            $s = 0;
+            for ($i = $lo; $i <= $hi; $i++) {
+                $s = $s + $i;
+            }
+            return $s;
+        }) or { error(ERR); });
+    }
+    $total = 0;
+    for ($tasks->length() > 0) {
+        $tk:?IntTask = $tasks->pop();
+        if ($tk != null) {
+            $v = $tk->join();
+            if ($v != null) {
+                $total = $total + $v;
+            }
+        }
+    }
+    println("ret-int = " + strval($total)); // 1..100 = 5050
+
+    // 2. spawnStr：字符串拼接结果
+    $st = spawnStr(function (): string {
+        return "hello" + " world";
+    }) or { error(ERR) };
+    $sv = $st->join();
+    println("ret-str = " + ($sv != null ? $sv : "miss"));
+
+    // 3. 多任务各自独立
+    $t1 = spawnInt(function (): int { return 10; }) or { error(ERR); };
+    $t2 = spawnInt(function (): int { return 20; }) or { error(ERR); };
+    $v1 = $t1->join();
+    $v2 = $t2->join();
+    $a = $v1 != null ? $v1 : 0;
+    $b = $v2 != null ? $v2 : 0;
+    println("ret-multi = " + strval($a + $b));
+}

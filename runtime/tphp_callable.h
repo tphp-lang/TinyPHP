@@ -18,6 +18,8 @@ typedef struct {
 typedef struct TphpEnvBlock {
     struct TphpEnvBlock *next;
     void (*dtor)(void *env); /* 可为 NULL */
+    int taskOwned; /* 1 = spawn 任务专属（Threads.md §7.1 P2 旁路：不入链，
+                   * trampoline 收尾按 env 反查释放——高频短命任务不累积） */
 } TphpEnvBlock;
 
 static TphpEnvBlock *tphp_env_blocks = NULL;
@@ -31,6 +33,7 @@ static void *tphp_env_alloc(size_t size, void (*dtor)(void *))
     }
     memset(b, 0, sizeof(TphpEnvBlock) + size);
     b->dtor = dtor;
+    b->taskOwned = 0;
     /* 并发安全头插（工作线程可动态创建闭包，如处理器内的高阶函数）：
      * lock cmpxchg 重试循环（tcc x86_64 内联汇编 / GNUC __atomic / 后备非原子）。
      * GNUC 分支排除 __TINYC__：macOS tcc 定义 __GNUC__ 但无 __atomic 内建
@@ -72,6 +75,38 @@ static void tphp_env_free_all(void)
         b = next;
     }
     tphp_env_blocks = NULL;
+}
+
+/** 任务专属分配（Threads.md §7.1 P2 旁路）：不入全局链，块标 taskOwned——
+ *  spawn* 直传闭包字面量用（env 生命周期 = 任务生命周期，唯一使用者是该任务，
+ *  无共享故无引用计数）。dtor 存块内，收尾经 env 反查。 */
+static void *tphp_env_alloc_task(size_t size, void (*dtor)(void *))
+{
+    TphpEnvBlock *b = (TphpEnvBlock *)TPHP_ALLOC(sizeof(TphpEnvBlock) + size);
+    if (b == NULL) {
+        tphp_panic("out of memory");
+    }
+    memset(b, 0, sizeof(TphpEnvBlock) + size);
+    b->dtor = dtor;
+    b->taskOwned = 1;
+    return (char *)b + sizeof(TphpEnvBlock);
+}
+
+/** 任务收尾（trampoline 尾调）：任务专属 → dtor + free；全局链上的不动
+ *（创建者持有，atexit 统一回收——闭包值 $f 多次 spawn 的共享场景走此路径）。 */
+static void tphp_env_on_task_exit(void *env)
+{
+    if (env == NULL) {
+        return;
+    }
+    TphpEnvBlock *b = (TphpEnvBlock *)((char *)env - sizeof(TphpEnvBlock));
+    if (!b->taskOwned) {
+        return;
+    }
+    if (b->dtor != NULL) {
+        b->dtor(env);
+    }
+    TPHP_FREE(b);
 }
 
 #endif /* TPHP_CALLABLE_H */

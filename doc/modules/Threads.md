@@ -2,9 +2,9 @@
 
 线程与同步标准库（`lib/Threads/`，安装库——`use Threads\Mutex;` 等按命名空间激活）。
 
-> **状态：设计定案 v2.1；P0 + P1 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
-> 200 线程压测 + TSan 轨道入 CI；P1 五构件 CondVar::timedWait / RwLock / Once /
-> Semaphore / Event 随 5 用例进 run.php 全量）。
+> **状态：设计定案 v2.1；P0 + P1 + P2 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
+> 200 线程压测 + TSan 轨道入 CI；P1 五构件随 5 用例、P2 Channel/返回值通道/
+> env 任务回收随 2 用例进 run.php 全量；P3 线程池/命名/RTOS 不预设计）。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
@@ -159,8 +159,8 @@ lib/Threads/
   CondVar.tp        # class CondVar（P0 作内部构件，P1 对外稳定）
   # ── P1（已实现） ──
   RwLock.tp / Once.tp / Semaphore.tp / Event.tp
-  # ── P2 ──
-  # IntChan.tp / StrChan.tp
+  # ── P2（已实现） ──
+  IntChan.tp / StrChan.tp / IntTask.tp / StrTask.tp
 ```
 
 约定：
@@ -462,9 +462,18 @@ tphp_env_free_all`）——`join()` **不**回收捕获 env。
   进程退出 → 长时间运行累积增长；
 - **P0 契约**：文档明示 + 配方——常驻循环任务写成**单 spawn 内 `while` 循环**
   （一次 env 服务整个生命周期），而非每轮循环一 spawn；
-- **P2 改进**：spawn 专用 env 登记旁路（任务槽挂 env 指针与 dtor，
-  trampoline 收尾释放），避免从全局原子链摘单节点的复杂度；需求驱动，
-  实现前先跑基准确认累积是否真成问题。
+- **P2 改进 ✅ 已落地**（2026-12-23）：**任务专属 env 旁路**——`spawn` /
+  `spawnInt` / `spawnStr` **直传闭包字面量**的 env 走 `tphp_env_alloc_task`
+  （不入全局链，块标 `taskOwned`），trampoline 尾部 `tphp_env_on_task_exit`
+  按 env 反查释放（dtor 存块内，免任务槽挂指针、免摘链）。
+  - **覆盖主场景**：高频短命任务的入口都是字面量（`spawn(function(){...})`、
+    循环内字面量）——每任务 env 即刻回收，不再累积到进程退出；
+  - **共享场景安全**：`$f = function(){}; spawn($f); spawn($f)`——实参是
+    变量非字面量 → 仍走全局链（atexit 统一回收，多次 spawn 同 env 无 double-free）；
+  - **限制（捕获契约）**：任务专属 env 的生命周期 = 任务——**任务内不得逃逸
+    其入口闭包**（存静态字段/全局再用 = UAF；与 Go goroutine 入口闭包同约束）；
+  - **误判注记**：Gen 按 callee 名判定 spawn*（用户自定义同名 spawn 传字面量
+    会误判为任务化 → 该闭包 env 不回收仅泄漏，低概率）。
 
 ## 8. 内存安全模型（v2.1 新增——本库的「话说清楚」章）
 
@@ -538,7 +547,7 @@ TP `panic` = `exit(1)` 立即、无栈展开 → **线程内 panic 同样立即�
 | 改 runtime（RC/TLS） | 已正确，本库只消费 |
 | 线程池 | P3，需求驱动（`Thread::Pool` 或作业队列配方） |
 
-### 10.1 具名 Channel 骨架（P2，语义先定案）
+### 10.1 具名 Channel 与返回值通道（P2 已实现）
 
 无泛型下的 message passing（Go/V 的 channel 是共享内存之外的另一条安全路径）：
 
@@ -567,9 +576,11 @@ $ch->close();
 **为什么具名**：无类型擦除（原则 7）；真实需求出现两类以上再扩（Str/Int 已覆盖
 Http 计数、任务队列两大场景）。
 
-**返回值通道**（Rust `JoinHandle<T>` / V spawn 返回值的功能位）：P2 增具名变体
-`spawnInt(fn (): int)` / `spawnStr(fn (): string)`——任务槽存返回值，`join()`
-返回 `?int`/`?string`（panic/无值 → null）。并行计算聚合场景免锁拿结果。
+**返回值通道**（Rust `JoinHandle<T>` / V spawn 返回值的功能位）**P2 已实现**：
+具名变体 `spawnInt(fn (): int): !IntTask` / `spawnStr(fn (): string): !StrTask`
+——`$task->join()` 返回 `?int`/`?string`（无值 → null）。实现为 `IntTask`/
+`StrTask` 类（Mutex + has/val 字段，线程体内 `store`、join 锁内取——纯 TP，
+免动任务槽 C 布局）。并行计算聚合场景免锁拿结果。
 
 ## 11. 分期
 
@@ -577,12 +588,12 @@ Http 计数、任务队列两大场景）。
 | --- | --- | --- |
 | **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | ✅ **已实现**（2026-12-23；7 用例进 run.php 全量，三编译轨道 Windows 全绿，200 线程压测精确，TSan 轨道 `tests/threads_tsan.sh` 入 CI linux-x86_64·clang） |
 | **P1** ✅ | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | ✅ **已实现**（2026-12-23；5 用例进 run.php 全量，phpstan 清零；§6.6–6.10 API 定案随实现入档） |
-| **P2** | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | 需求驱动 |
+| **P2** ✅ | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | ✅ **已实现**（2026-12-23；2 用例进全量、phpstan 清零。env 回收走 §7.1 任务专属旁路（spawn* 直传字面量不入链、trampoline 收尾释放），spawn 用例含 32 次循环泄漏断言；原子调优评估：load/store 已是三级 seq_cst 真原子，槽表定位为 18 章约束必经开销——无明显慢路径，按需求驱动不动） |
 | **P3** | 线程池、命名、**RTOS 后端**（§5.1） | 不预设计 |
 
 ## 12. 测试计划
 
-`tests/cases/lib_threads_*.tp`（7 用例已落地，run.php 自动收集），`// expect:` 头断言
+`tests/cases/lib_threads_*.tp`（14 用例已落地，run.php 自动收集），`// expect:` 头断言
 + `--mem-stats` 下 `leaks=0`：
 
 | 用例 | 覆盖 |
@@ -599,6 +610,8 @@ Http 计数、任务队列两大场景）。
 | `lib_threads_rwlock.tp`（P1） | 读并发峰值 2、写独占（写期间读者被挡）、写者等待期间新读者让路 |
 | `lib_threads_once.tp`（P1） | 并发 5 线程只执行一次、done 后再 run 直接返回 |
 | `lib_threads_semaphore.tp`（P1） | permits=2 限流峰值、tryAcquire 三态、acquire 阻塞 + release 唤醒 |
+| `lib_threads_chan.tp`（P2） | 基本收发、StrChan 同形、trySend 三态、满阻塞被 recv 放行、close 排空→null 且 send→error 兜底 |
+| `lib_threads_ret.tp`（P2） | spawnInt 并行分片求和聚合、spawnStr、多任务独立 |
 
 **TSan 轨道**（v2.1 新增，对齐 Go `-race`/V `-race` 的文化）：
 gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 threads 套件
@@ -628,12 +641,19 @@ gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 thr
    nested closures」（2026-12-23，线程闭包入口刚需）；
 4. ✅ TSan 轨道脚本 `tests/threads_tsan.sh` 入 CI（linux-x86_64·clang）——CI 首跑后转常绿；
 5. ✅ P1 按 §11 顺序（`CondVar::timedWait` 过桥 + `Event`/`RwLock`/`Once`/
-   `Semaphore` 四纯 TP 类 + 5 用例，2026-12-23）；P2（Channel / env 按线程回收 /
-   原子快路径调优）待需求驱动；文档同步随实现走。
+   `Semaphore` 四纯 TP 类 + 5 用例，2026-12-23）；文档同步随实现走。
    - 附带修复（P1 用例触发）：**Gen 嵌套闭包创建点**——外层 thunk 体内创建内层
      闭包时捕获源未走 `capLookup`（生成裸局部名 → C undeclared），且创建点局部
      `__env` 遮蔽外层 thunk 参数；已改走捕获链 + 创建点局部名 `_envc<id>`，
      byRef 补 box 指针形态（`raw`）。
+6. ✅ P2（2026-12-23）：`IntChan`/`StrChan`（环形 + 双 CondVar）+
+   `spawnInt`/`spawnStr`（`IntTask`/`StrTask` 纯 TP 返回值通道）+ **env 任务
+   专属旁路**（`tphp_env_alloc_task` / `tphp_env_on_task_exit`，Gen 按
+   spawn* 直传字面量置标，trampoline 收尾释放——spawn 用例 32 次循环泄漏
+   断言）+ 2 用例；原子快路径评估为已达标（三级 seq_cst 真原子）。
+   - 实现期发现：**下标写仅限已有元素**（`tphp_arr_set` bounds 检查不扩容）——
+     环形缓冲须构造时 push 预填；`??` 运算符不支持（14 章 null 语义）；
+     `or` 块末须 void 表达式；`?int == 值` 须先判 null 收窄。
 
 ---
 

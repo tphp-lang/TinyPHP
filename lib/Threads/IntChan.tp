@@ -1,0 +1,94 @@
+namespace Threads;
+
+// 有界整型通道（doc/modules/Threads.md v2.1 §10.1 P2，纯 TP ~60 行）。
+// 环形数组 + Mutex + CondVar×2（notFull/notEmpty）；具名（无类型擦除，原则 7）。
+// recv() 返回 null = closed 且已排空（V <-ch or{} 对齐）；send 对 closed → error。
+class IntChan {
+
+    private Mutex $m;
+    private CondVar $notFull;
+    private CondVar $notEmpty;
+    private int[] $buf;
+    private int $cap;
+    private int $head = 0;
+    private int $tail = 0;
+    private int $count = 0;
+    private bool $closed = false;
+
+    /** @param int $cap 有界容量（≥ 1） */
+    public function __construct(int $cap) {
+        $this->m = new Mutex();
+        $this->notFull = new CondVar();
+        $this->notEmpty = new CondVar();
+        $this->cap = $cap;
+        // 预填满环形缓冲：下标写仅限已有元素（tphp_arr_set bounds 检查不扩容）
+        $empty: int[] = [];
+        for ($i = 0; $i < $cap; $i++) {
+            $empty->push(0);
+        }
+        $this->buf = $empty;
+    }
+
+    /** 阻塞入队（满则等）；closed → error。 */
+    public function send(int $v): !void {
+        $this->m->lock();
+        for ($this->count == $this->cap && !$this->closed) {
+            $this->m->waitFor($this->notFull);
+        }
+        if ($this->closed) {
+            $this->m->unlock();
+            error("Threads\\IntChan::send: channel closed");
+        }
+        $this->buf[$this->tail] = $v;
+        $this->tail = ($this->tail + 1) % $this->cap;
+        $this->count = $this->count + 1;
+        $this->notEmpty->signal();
+        $this->m->unlock();
+    }
+
+    /** 非阻塞入队；满 → false；closed → error。 */
+    public function trySend(int $v): !bool {
+        $this->m->lock();
+        if ($this->closed) {
+            $this->m->unlock();
+            error("Threads\\IntChan::trySend: channel closed");
+        }
+        if ($this->count == $this->cap) {
+            $this->m->unlock();
+            return false;
+        }
+        $this->buf[$this->tail] = $v;
+        $this->tail = ($this->tail + 1) % $this->cap;
+        $this->count = $this->count + 1;
+        $this->notEmpty->signal();
+        $this->m->unlock();
+        return true;
+    }
+
+    /** 阻塞出队（空则等）；closed 且已排空 → null。 */
+    public function recv(): ?int {
+        $this->m->lock();
+        for ($this->count == 0 && !$this->closed) {
+            $this->m->waitFor($this->notEmpty);
+        }
+        if ($this->count == 0) {
+            $this->m->unlock();
+            return null;
+        }
+        $v = $this->buf[$this->head];
+        $this->head = ($this->head + 1) % $this->cap;
+        $this->count = $this->count - 1;
+        $this->notFull->signal();
+        $this->m->unlock();
+        return $v;
+    }
+
+    /** 关闭；唤醒全部等待者（已入队的仍可 recv 取走，之后 recv → null）。 */
+    public function close(): void {
+        $this->m->lock();
+        $this->closed = true;
+        $this->notFull->broadcast();
+        $this->notEmpty->broadcast();
+        $this->m->unlock();
+    }
+}

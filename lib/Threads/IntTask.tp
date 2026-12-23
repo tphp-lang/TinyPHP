@@ -1,0 +1,41 @@
+namespace Threads;
+
+// 整型返回值任务句柄（doc/modules/Threads.md v2.1 §10.1 P2）——
+// spawnInt 的返回值通道（Rust JoinHandle<T> / V spawn 返回值的功能位）：
+// 并行计算聚合场景免锁拿结果。join(): ?int——无值（线程未写入即终止）→ null。
+class IntTask {
+
+    private Mutex $m;
+    private bool $has = false;
+    private int $v = 0;
+    private ?Thread $t = null;
+
+    public function __construct() {
+        $this->m = new Mutex();
+    }
+
+    /** 库内部：spawn 后绑定线程（spawnInt 用）。 */
+    public function bind(Thread $t): void {
+        $this->t = $t;
+    }
+
+    /** 库内部：线程体写入结果（先值后标志，锁内）。 */
+    public function store(int $v): void {
+        $this->m->lock();
+        $this->v = $v;
+        $this->has = true;
+        $this->m->unlock();
+    }
+
+    /** 等待线程完成并取结果；无值 → null。 */
+    public function join(): ?int {
+        $t = $this->t;
+        if ($t != null) {
+            $t->join() or { error(ERR); };
+        }
+        $this->m->lock();
+        $r = $this->has ? $this->v : null;
+        $this->m->unlock();
+        return $r;
+    }
+}
