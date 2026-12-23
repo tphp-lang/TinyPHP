@@ -1,0 +1,85 @@
+namespace Threads;
+
+// 读写锁（读多写少；纯 TP——Mutex+CondVar 组合，doc/modules/Threads.md §6.8 P1）。
+// **写者优先**防饿：写者等待期间新读者让路（Go sync.RWMutex 的 writerPending 同思想）。
+// 主路径 withRead/withWrite（body 契约 fn (): void，同 Mutex::with——
+// body 内 error 即 panic 进程终止，锁随进程消亡）；低层 lock/unlock 是出口。
+// 条件等待一律 `while (谓词) { waitFor }`——假性唤醒由谓词循环复核。
+class RwLock {
+
+    private Mutex $m;
+    private CondVar $cv;
+    private int $readers = 0;
+    private bool $writer = false;
+    private bool $wWaiting = false; // 写者等待中——新读者让路（写优先）
+    private bool $released = false;
+
+    public function __construct() {
+        $this->m = new Mutex();
+        $this->cv = new CondVar();
+    }
+
+    /** 主路径：持读锁跑 body，出口放读锁。 */
+    public function withRead(fn (): void $body): void {
+        $this->readLock();
+        $body();
+        $this->readUnlock();
+    }
+
+    /** 主路径：持写锁跑 body（独占），出口放写锁。 */
+    public function withWrite(fn (): void $body): void {
+        $this->writeLock();
+        $body();
+        $this->writeUnlock();
+    }
+
+    /** 阻塞取读锁（有写者等待时让路）。 */
+    public function readLock(): void {
+        $this->m->lock();
+        for ($this->writer || $this->wWaiting) {
+            $this->m->waitFor($this->cv);
+        }
+        $this->readers = $this->readers + 1;
+        $this->m->unlock();
+    }
+
+    /** 放读锁；最后一个读者唤醒等待的写者。 */
+    public function readUnlock(): void {
+        $this->m->lock();
+        $this->readers = $this->readers - 1;
+        if ($this->readers == 0) {
+            $this->cv->broadcast();
+        }
+        $this->m->unlock();
+    }
+
+    /** 阻塞取写锁（独占：无写者、无读者）。 */
+    public function writeLock(): void {
+        $this->m->lock();
+        $this->wWaiting = true;
+        for ($this->writer || $this->readers > 0) {
+            $this->m->waitFor($this->cv);
+        }
+        $this->wWaiting = false;
+        $this->writer = true;
+        $this->m->unlock();
+    }
+
+    /** 放写锁，唤醒全部等待者。 */
+    public function writeUnlock(): void {
+        $this->m->lock();
+        $this->writer = false;
+        $this->cv->broadcast();
+        $this->m->unlock();
+    }
+
+    /** 毁清（要求无竞争方）。幂等。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        $this->cv->release();
+        $this->m->release();
+    }
+}

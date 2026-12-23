@@ -1,0 +1,50 @@
+// expect:
+// ev-timeout-before-set = false
+// ev-set-then-wait = ok
+// ev-multi = 3
+// ev-reset = ok
+
+// Event P1（Zig ResetEvent 同构）：set 前超时、set 后立即过、多方放行、reset 复用
+use Threads\AtomicInt;
+use Threads\Event;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    $e = new Event();
+
+    // 1. set 前 timedWait → 超时 false（wait 阻塞的侧证）
+    $t1 = $e->timedWait(80);
+    println("ev-timeout-before-set = " + ($t1 ? "true" : "false"));
+
+    // 2. set 后 wait 立即返回（免锁快路径 + 慢路径谓词都过）
+    $e->set();
+    $e->wait();
+    println("ev-set-then-wait = ok");
+
+    // 3. 多方放行：3 线程 wait，set 已置位 → 全部立即完成
+    $done = new AtomicInt(0);
+    $hs: Thread[] = [];
+    for (0..2 as $i) {
+        $hs->push(spawn(function () use ($e, $done): void {
+            $e->wait();
+            $done->inc();
+        }) or { error(ERR); });
+    }
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    println("ev-multi = " + strval($done->load()));
+
+    // 4. reset 复用：复位后再等 → 又超时；再 set → 过
+    $e->reset();
+    $t2 = $e->timedWait(80);
+    $e->set();
+    $e->wait();
+    println("ev-reset = " + ($t2 ? "miss" : "ok"));
+
+    $e->release();
+}

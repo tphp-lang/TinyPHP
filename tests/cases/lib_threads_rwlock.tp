@@ -1,0 +1,82 @@
+// expect:
+// rw-readers = 2
+// rw-write-exclusive = ok
+// rw-new-reader-held = 0
+
+// RwLock P1：读并发（两读者同持）、写独占（写期间读者被挡）、
+// 写者等待期间新读者让路（写优先防饿）
+use Threads\AtomicInt;
+use Threads\RwLock;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    $rw = new RwLock();
+
+    // 1. 读并发：两读者同时持锁（峰值 active == 2）
+    $active = new AtomicInt(0);
+    $peak = new AtomicInt(0);
+    $hs: Thread[] = [];
+    for (0..1 as $i) {
+        $hs->push(spawn(function () use ($rw, $active, $peak): void {
+            $rw->readLock();
+            $cur = $active->inc();
+            // 峰值更新（cas 自旋；i64 原子）
+            $p = $peak->load();
+            for ($cur > $p) {
+                if ($peak->cas($p, $cur)) {
+                    break;
+                }
+                $p = $peak->load();
+            }
+            sleep(120); // 保持持锁，确保两读者重叠
+            $active->dec();
+            $rw->readUnlock();
+        }) or { error(ERR); });
+    }
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    println("rw-readers = " + strval($peak->load()));
+
+    // 2. 写独占：主线程持写锁期间，读者线程进不来
+    $readerIn = new AtomicInt(0);
+    $rw->writeLock();
+    $r = spawn(function () use ($rw, $readerIn): void {
+        $rw->readLock();
+        $readerIn->store(1);
+        $rw->readUnlock();
+    }) or { error(ERR); };
+    sleep(100); // 读者应被写锁挡住
+    $blocked = $readerIn->load() == 0;
+    $rw->writeUnlock();
+    $r->join() or { error(ERR); };
+    println("rw-write-exclusive = " + ($blocked && $readerIn->load() == 1 ? "ok" : "miss"));
+
+    // 3. 写优先：主线程持写锁 + 写者2 等待中（wWaiting=true），
+    //    新读者应被挡（让路），写者释放后按写优先放行
+    $rw2 = new RwLock();
+    $newReaderIn = new AtomicInt(0);
+    $rw2->writeLock();
+    $w2 = spawn(function () use ($rw2): void {
+        $rw2->writeLock();
+        $rw2->writeUnlock();
+    }) or { error(ERR); };
+    sleep(60); // 写者2 进入等待（wWaiting）
+    $nr = spawn(function () use ($rw2, $newReaderIn): void {
+        $rw2->readLock();
+        $newReaderIn->store(1);
+        $rw2->readUnlock();
+    }) or { error(ERR); };
+    sleep(80); // 写者等待中——新读者应被挡
+    println("rw-new-reader-held = " + strval($newReaderIn->load()));
+    $rw2->writeUnlock();
+    $w2->join() or { error(ERR); };
+    $nr->join() or { error(ERR); };
+
+    $rw->release();
+    $rw2->release();
+}

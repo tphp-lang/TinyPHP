@@ -1,0 +1,68 @@
+// expect:
+// sem-limit = 2
+// sem-try = ok
+// sem-wakeup = ok
+
+// Semaphore P1（POSIX sem 同语义）：permits 限流、tryAcquire 非阻塞、
+// acquire 阻塞 + release 唤醒
+use Threads\AtomicInt;
+use Threads\Semaphore;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    // 1. 限流：permits=2，5 线程抢——并发峰值恰为 2
+    $sem = new Semaphore(2);
+    $active = new AtomicInt(0);
+    $peak = new AtomicInt(0);
+    $hs: Thread[] = [];
+    for (0..4 as $i) {
+        $hs->push(spawn(function () use ($sem, $active, $peak): void {
+            $sem->acquire();
+            $cur = $active->inc();
+            $p = $peak->load();
+            for ($cur > $p) {
+                if ($peak->cas($p, $cur)) {
+                    break;
+                }
+                $p = $peak->load();
+            }
+            sleep(100);
+            $active->dec();
+            $sem->release();
+        }) or { error(ERR); });
+    }
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    println("sem-limit = " + strval($peak->load()));
+
+    // 2. tryAcquire：拿 → 空 → false；release(1) → 又 true
+    $s2 = new Semaphore(1);
+    $a = $s2->tryAcquire();
+    $b = $s2->tryAcquire();
+    $s2->release(1);
+    $c = $s2->tryAcquire();
+    println("sem-try = " + ($a && !$b && $c ? "ok" : "miss"));
+
+    // 3. acquire 阻塞 + release 唤醒：permits=0 的线程卡住，归还后放行
+    $s3 = new Semaphore(0);
+    $passed = new AtomicInt(0);
+    $w = spawn(function () use ($s3, $passed): void {
+        $s3->acquire();
+        $passed->store(1);
+        $s3->release();
+    }) or { error(ERR); };
+    sleep(80);
+    $before = $passed->load() == 0; // 归还前确实阻塞
+    $s3->release(1);
+    $w->join() or { error(ERR); };
+    println("sem-wakeup = " + ($before && $passed->load() == 1 ? "ok" : "miss"));
+
+    $sem->close();
+    $s2->close();
+    $s3->close();
+}

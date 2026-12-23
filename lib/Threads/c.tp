@@ -32,6 +32,7 @@ extern fn C_threads_mutex_trylock(i64 $slot): int; // 1 = 拿到
 extern fn C_threads_cond_new(): i64;
 extern fn C_threads_cond_destroy(i64 $slot): void;
 extern fn C_threads_cond_wait(i64 $cond_slot, i64 $mutex_slot): void;
+extern fn C_threads_cond_timedwait(i64 $cond_slot, i64 $mutex_slot, i64 $ms): int; // 0=唤醒，1=超时（P1）
 extern fn C_threads_cond_signal(i64 $slot): void;
 extern fn C_threads_cond_broadcast(i64 $slot): void;
 

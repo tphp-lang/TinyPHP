@@ -2,8 +2,9 @@
 
 线程与同步标准库（`lib/Threads/`，安装库——`use Threads\Mutex;` 等按命名空间激活）。
 
-> **状态：设计定案 v2.1；P0 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
-> 200 线程压测 + TSan 轨道入 CI）。
+> **状态：设计定案 v2.1；P0 + P1 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
+> 200 线程压测 + TSan 轨道入 CI；P1 五构件 CondVar::timedWait / RwLock / Once /
+> Semaphore / Event 随 5 用例进 run.php 全量）。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
@@ -156,8 +157,8 @@ lib/Threads/
   AtomicInt.tp      # class AtomicInt
   AtomicBool.tp     # class AtomicBool（协作取消，P0）
   CondVar.tp        # class CondVar（P0 作内部构件，P1 对外稳定）
-  # ── P1 ──
-  # RwLock.tp / Once.tp / Semaphore.tp / Event.tp
+  # ── P1（已实现） ──
+  RwLock.tp / Once.tp / Semaphore.tp / Event.tp
   # ── P2 ──
   # IntChan.tp / StrChan.tp
 ```
@@ -365,14 +366,14 @@ class Hits {
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m`。**P0 实现形态**：入口在 `Mutex::waitFor($cv)`（锁持有方调用，语义同左） |
-| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时（Zig `timedWait`/C++ `wait_for` 同款；生产者-消费者与超时守卫刚需，v2.1 增）**——P1** |
+| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时（Zig `timedWait`/C++ `wait_for` 同款；生产者-消费者与超时守卫刚需，v2.1 增）**——P1 已实现**（入口 `CondVar::timedWait`，过桥 `threads_cond_timedwait`；超时按单次等待计） |
 | `signal()` / `broadcast()` | `void` | 唤醒 ≥1 / 全部 |
 | `release()` | `void` | 幂等 |
 
 给自建队列/条件等待用（WaitGroup/Semaphore/Event 内部也用）。
 入门路径是 `with` + `WaitGroup`，文档不把 CondVar 放示例区最前。
 
-### 6.7 `Event`（P1）——一次性事件（Zig ResetEvent 同构，纯 TP）
+### 6.7 `Event`（Event.tp，P1 已实现）——一次性事件（Zig ResetEvent 同构，纯 TP）
 
 比 CondVar 好用的「完成信号」：一次设值、多方等待、可复位。
 
@@ -380,10 +381,56 @@ class Hits {
 | --- | --- | --- |
 | `set()` | `void` | 置位并唤醒全部等待者 |
 | `wait()` | `!void` | 阻塞至置位（先查后等免锁快路径） |
-| `timedWait(int $ms)` | `!bool` | 超时返回 `false` |
+| `timedWait(int $ms)` | `!bool` | 超时返回 `false`（超时前复查一次置位，避免假超时） |
 | `reset()` | `void` | 复位 |
+| `release()` | `void` | 幂等毁清 |
 
-实现：`Mutex` + `CondVar` + `int state`，~25 行 TP（Zig ResetEvent 的 TP 化）。
+实现：`Mutex` + `CondVar` + `AtomicInt state`——**state 走原子**是免锁快路径的
+前提（无锁读与 `set` 的写并发，普通字段即 data race，TSan 必抓）。
+
+### 6.8 `RwLock`（RwLock.tp，P1）——读写锁（纯 TP）
+
+读多写少场景的读者/写者互斥；**写者优先防饿**（写者等待期间新读者让路，
+Go `sync.RWMutex` 的 writerPending 同思想）。
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `withRead(fn (): void $body)` | `void` | **主路径**：持读锁跑 body，出口放锁 |
+| `withWrite(fn (): void $body)` | `void` | **主路径**：持写锁（独占）跑 body，出口放锁 |
+| `readLock()` / `readUnlock()` | `void` | 低层：阻塞取读锁 / 放（最后读者唤醒写者） |
+| `writeLock()` / `writeUnlock()` | `void` | 低层：阻塞取写锁（独占）/ 放（唤醒全部） |
+| `release()` | `void` | 幂等毁清（要求无竞争方） |
+
+实现：自持 `Mutex` + `CondVar` + 读者计数 + 写者/写等待标志；body 契约
+`fn (): void`（同 `Mutex::with`）；谓词循环由本类负责（假性唤醒）。
+
+### 6.9 `Once`（Once.tp，P1）——一次性初始化（Go `sync.Once` 同语义，纯 TP）
+
+首调执行 body，其余调用**等到执行完成后**直接返回（幂等）。方法名 `run`
+对应 Go 的 `Do`（`do` 是语言关键字不可作方法名）。
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `run(fn (): void $body)` | `void` | 首调执行；并发调用等待完成；后续调用直接返回 |
+| `isDone()` | `bool` | 是否已执行（诊断级） |
+| `release()` | `void` | 幂等毁清 |
+
+实现：`Mutex` + `CondVar` + running/done 双标志——**占位在锁外、完成回锁内置位
+并 broadcast**（执行期间的并发调用进谓词等待）。**同实例递归 `run` = 死锁**
+（调用方契约，Go 同款）。
+
+### 6.10 `Semaphore`（Semaphore.tp，P1）——计数信号量（POSIX sem 同语义，纯 TP）
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `__construct(int $permits)` | | 初始许可数（≤0 = 初始即阻塞，靠 release 放行） |
+| `acquire()` | `void` | 阻塞取许可（拿到即减一） |
+| `tryAcquire()` | `bool` | 非阻塞尝试；true = 拿到 |
+| `release(int $n = 1)` | `void` | 归还 n 个许可并唤醒等待者 |
+| `close()` | `void` | 幂等毁清（要求无等待者） |
+
+**命名警示**：`release($n)` 是**归还许可**（`sem_post` 同款）——与
+`Mutex.release`/`CondVar.release`（毁清槽）语义不同；本类毁清叫 `close()`。
 
 ## 7. 带捕获闭包作线程入口（已验证，零编译器改动）
 
@@ -529,7 +576,7 @@ Http 计数、任务队列两大场景）。
 | 期 | 交付 | 说明 |
 | --- | --- | --- |
 | **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | ✅ **已实现**（2026-12-23；7 用例进 run.php 全量，三编译轨道 Windows 全绿，200 线程压测精确，TSan 轨道 `tests/threads_tsan.sh` 入 CI linux-x86_64·clang） |
-| **P1** | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | 构件与读多写少、一次性完成信号 |
+| **P1** ✅ | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | ✅ **已实现**（2026-12-23；5 用例进 run.php 全量，phpstan 清零；§6.6–6.10 API 定案随实现入档） |
 | **P2** | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | 需求驱动 |
 | **P3** | 线程池、命名、**RTOS 后端**（§5.1） | 不预设计 |
 
@@ -549,6 +596,9 @@ Http 计数、任务队列两大场景）。
 | `lib_threads_exit.tp` | **main 活线程退出 → panic（`// expect-panic: still running`）**；detach 后退出正常 |
 | `lib_threads_condvar.tp`（P1） | timedWait 超时 `false`、signal/broadcast、假性唤醒下谓词循环正确 |
 | `lib_threads_event.tp`（P1） | set 前 wait 阻塞、set 后多方放行、reset 复用、timedWait |
+| `lib_threads_rwlock.tp`（P1） | 读并发峰值 2、写独占（写期间读者被挡）、写者等待期间新读者让路 |
+| `lib_threads_once.tp`（P1） | 并发 5 线程只执行一次、done 后再 run 直接返回 |
+| `lib_threads_semaphore.tp`（P1） | permits=2 限流峰值、tryAcquire 三态、acquire 阻塞 + release 唤醒 |
 
 **TSan 轨道**（v2.1 新增，对齐 Go `-race`/V `-race` 的文化）：
 gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 threads 套件
@@ -577,7 +627,13 @@ gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 thr
 3. ✅ `WaitGroup.tp` → 测试绿；附：Checker 修「闭包内 for-init 局部变量误报
    nested closures」（2026-12-23，线程闭包入口刚需）；
 4. ✅ TSan 轨道脚本 `tests/threads_tsan.sh` 入 CI（linux-x86_64·clang）——CI 首跑后转常绿；
-5. P1/P2 按 §11 顺序，文档同步随实现走。
+5. ✅ P1 按 §11 顺序（`CondVar::timedWait` 过桥 + `Event`/`RwLock`/`Once`/
+   `Semaphore` 四纯 TP 类 + 5 用例，2026-12-23）；P2（Channel / env 按线程回收 /
+   原子快路径调优）待需求驱动；文档同步随实现走。
+   - 附带修复（P1 用例触发）：**Gen 嵌套闭包创建点**——外层 thunk 体内创建内层
+     闭包时捕获源未走 `capLookup`（生成裸局部名 → C undeclared），且创建点局部
+     `__env` 遮蔽外层 thunk 参数；已改走捕获链 + 创建点局部名 `_envc<id>`，
+     byRef 补 box 指针形态（`raw`）。
 
 ---
 

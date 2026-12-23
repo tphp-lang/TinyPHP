@@ -41,6 +41,11 @@ class Mutex {
         C_threads_cond_wait($cv->slotId(), $this->slot);
     }
 
+    /** 库内部：槽 id（CondVar::timedWait 过桥用，与 CondVar::slotId 同款）。 */
+    public function slotId(): i64 {
+        return $this->slot;
+    }
+
     /** 毁锁清槽。幂等；要求无竞争方（调用方契约）。 */
     public function release(): void {
         if ($this->released) {

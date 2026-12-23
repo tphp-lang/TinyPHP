@@ -1,0 +1,40 @@
+// expect:
+// once-runs = 1
+// once-after = 1
+
+// Once P1（Go sync.Once 同语义）：并发 N 线程只执行一次；后续调用直接返回
+use Threads\AtomicInt;
+use Threads\Once;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    $once = new Once();
+    $cnt = new AtomicInt(0);
+
+    // 并发 5 线程同时 run：首占位执行，其余等待完成后返回
+    $hs: Thread[] = [];
+    for (0..4 as $i) {
+        $hs->push(spawn(function () use ($once, $cnt): void {
+            $once->run(function () use ($cnt): void {
+                $cnt->inc();
+                sleep(40); // 拉长执行窗口，逼出并发竞争
+            });
+        }) or { error(ERR); });
+    }
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    println("once-runs = " + strval($cnt->load()));
+
+    // 已 done 后再 run：直接返回，不再执行
+    $once->run(function () use ($cnt): void {
+        $cnt->inc();
+    });
+    println("once-after = " + strval($cnt->load()));
+
+    $once->release();
+}

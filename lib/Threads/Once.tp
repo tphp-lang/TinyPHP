@@ -1,0 +1,59 @@
+namespace Threads;
+
+// 一次性初始化（Go sync.Once 同语义——方法名用 run 对应其 Do，纯 TP，
+// doc/modules/Threads.md §6.9 P1）。
+// 首调执行 body，其余调用等到执行完成后直接返回（幂等）。
+// body 契约 fn (): void；**同实例递归 run = 死锁**（调用方契约，Go 同款）。
+class Once {
+
+    private Mutex $m;
+    private CondVar $cv;
+    private bool $running = false;
+    private bool $done = false;
+    private bool $released = false;
+
+    public function __construct() {
+        $this->m = new Mutex();
+        $this->cv = new CondVar();
+    }
+
+    /** 首调执行 $body；并发调用等待其完成后返回；后续调用直接返回。 */
+    public function run(fn (): void $body): void {
+        $this->m->lock();
+        for ($this->running) {
+            $this->m->waitFor($this->cv); // 另一线程执行中——等它完成
+        }
+        if ($this->done) {
+            $this->m->unlock();
+            return;
+        }
+        $this->running = true; // 占位：后续调用进入等待而非重复执行
+        $this->m->unlock();
+
+        $body(); // 锁外执行（长初始化不堵 done 查询；失败=panic 进程终止，无半态可见）
+
+        $this->m->lock();
+        $this->running = false;
+        $this->done = true;
+        $this->cv->broadcast();
+        $this->m->unlock();
+    }
+
+    /** 是否已执行过（诊断级）。 */
+    public function isDone(): bool {
+        $this->m->lock();
+        $d = $this->done;
+        $this->m->unlock();
+        return $d;
+    }
+
+    /** 毁清（要求无等待者）。幂等。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        $this->cv->release();
+        $this->m->release();
+    }
+}

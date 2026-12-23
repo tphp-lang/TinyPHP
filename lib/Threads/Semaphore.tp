@@ -1,0 +1,59 @@
+namespace Threads;
+
+// 计数信号量（POSIX sem 同语义，纯 TP，doc/modules/Threads.md §6.10 P1）。
+// **命名警示**：本类 release($n) = 归还许可（sem_post 同款）——与
+// Mutex.release / CondVar.release（毁清槽）语义不同；本类毁清叫 close()。
+class Semaphore {
+
+    private Mutex $m;
+    private CondVar $cv;
+    private int $permits;
+    private bool $released = false;
+
+    /** @param int $permits 初始许可数（>0；0 或负 = 初始即阻塞，靠 release 放行） */
+    public function __construct(int $permits) {
+        $this->m = new Mutex();
+        $this->cv = new CondVar();
+        $this->permits = $permits;
+    }
+
+    /** 阻塞取许可（无许可则等，拿到即减一）。 */
+    public function acquire(): void {
+        $this->m->lock();
+        for ($this->permits <= 0) {
+            $this->m->waitFor($this->cv);
+        }
+        $this->permits = $this->permits - 1;
+        $this->m->unlock();
+    }
+
+    /** 非阻塞尝试；true = 拿到。 */
+    public function tryAcquire(): bool {
+        $this->m->lock();
+        if ($this->permits <= 0) {
+            $this->m->unlock();
+            return false;
+        }
+        $this->permits = $this->permits - 1;
+        $this->m->unlock();
+        return true;
+    }
+
+    /** 归还 $n 个许可并唤醒等待者。 */
+    public function release(int $n = 1): void {
+        $this->m->lock();
+        $this->permits = $this->permits + $n;
+        $this->cv->broadcast();
+        $this->m->unlock();
+    }
+
+    /** 毁清（要求无等待者）。幂等。 */
+    public function close(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        $this->cv->release();
+        $this->m->release();
+    }
+}

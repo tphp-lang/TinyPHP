@@ -1,0 +1,74 @@
+namespace Threads;
+
+// 一次性事件（Zig ResetEvent 同构，纯 TP，doc/modules/Threads.md v2.1 §6.7 P1）。
+// 比 CondVar 好用的「完成信号」：一次设值、多方等待、可复位。
+// state 走 AtomicInt 是为 wait()/timedWait() 的**免锁快路径**（先查后等）——
+// 无锁读与 set 的写并发，普通字段会 data race（TSan 必抓），原子读则安全。
+// 超时按单次等待计（假性唤醒重入会重新计时）；假性唤醒由谓词循环复核。
+class Event {
+
+    private Mutex $m;
+    private CondVar $cv;
+    private AtomicInt $state;
+    private bool $released = false;
+
+    public function __construct() {
+        $this->m = new Mutex();
+        $this->cv = new CondVar();
+        $this->state = new AtomicInt(0);
+    }
+
+    /** 置位并唤醒全部等待者。 */
+    public function set(): void {
+        $this->m->lock();
+        $this->state->store(1);
+        $this->cv->broadcast();
+        $this->m->unlock();
+    }
+
+    /** 复位（可再用；已置位时无等待者语义——复位后新一轮等待从头开始）。 */
+    public function reset(): void {
+        $this->m->lock();
+        $this->state->store(0);
+        $this->m->unlock();
+    }
+
+    /** 阻塞至置位（先查后等免锁快路径）。 */
+    public function wait(): !void {
+        if ($this->state->load() == 1) {
+            return;
+        }
+        $this->m->lock();
+        for ($this->state->load() == 0) {
+            $this->m->waitFor($this->cv);
+        }
+        $this->m->unlock();
+    }
+
+    /** 限时等待；false = 超时（超时前复查一次置位，避免「恰在返回瞬间 set」的假超时）。 */
+    public function timedWait(int $ms): !bool {
+        if ($this->state->load() == 1) {
+            return true;
+        }
+        $this->m->lock();
+        for ($this->state->load() == 0) {
+            if (!$this->cv->timedWait($this->m, $ms)) {
+                $this->m->unlock();
+                return $this->state->load() == 1; // 复查：set 可能恰好发生在超时瞬间
+            }
+        }
+        $this->m->unlock();
+        return true;
+    }
+
+    /** 毁清（要求无等待者）。幂等。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        $this->cv->release();
+        $this->m->release();
+        $this->state->release();
+    }
+}

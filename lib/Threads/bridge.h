@@ -57,6 +57,9 @@ int threads_mutex_trylock(int64_t slot); /* 1 = 拿到 */
 int64_t threads_cond_new(void);
 void threads_cond_destroy(int64_t slot);
 void threads_cond_wait(int64_t cond_slot, int64_t mutex_slot);
+/* 超时等待（P1，Threads.md §6.6）：返回 0 = 被唤醒（含假性唤醒，谓词由
+ * TPHP 复查）；1 = 超时。须先持有配套 mutex（与 wait 同契约）。 */
+int threads_cond_timedwait(int64_t cond_slot, int64_t mutex_slot, int64_t ms);
 void threads_cond_signal(int64_t slot);
 void threads_cond_broadcast(int64_t slot);
 

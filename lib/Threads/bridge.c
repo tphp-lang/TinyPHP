@@ -23,6 +23,7 @@
 #include <process.h> /* _beginthreadex */
 #else
 #include <pthread.h>
+#include <time.h> /* clock_gettime：cond timedwait 绝对时间 */
 #endif
 
 /* ============================================================
@@ -478,6 +479,9 @@ static void threads_cond_api_init(void)
 #define TCOND_INIT(c) (threads_cond_api_init(), tp_InitializeConditionVariable((TphpCond *)(c)))
 #define TCOND_DESTROY(c) ((void)0) /* CONDITION_VARIABLE 无销毁（Vista 语义） */
 #define TCOND_WAIT(c, m) tp_SleepConditionVariableCS((TphpCond *)(c), (m), INFINITE)
+/* 0 = 唤醒；1 = 超时（SleepConditionVariableCS FALSE 且唯一常见失败即
+ * WAIT_TIMEOUT——其余错误按超时上报，TPHP 侧谓词复查兜底）。 */
+#define TCOND_TIMEDWAIT(c, m, ms) (tp_SleepConditionVariableCS((TphpCond *)(c), (m), (DWORD)(ms)) ? 0 : 1)
 #define TCOND_SIGNAL(c) tp_WakeConditionVariable((TphpCond *)(c))
 #define TCOND_BROADCAST(c) tp_WakeAllConditionVariable((TphpCond *)(c))
 #else
@@ -491,6 +495,22 @@ typedef pthread_cond_t TphpCond;
 #define TCOND_INIT(c) pthread_cond_init(c, NULL)
 #define TCOND_DESTROY(c) pthread_cond_destroy(c)
 #define TCOND_WAIT(c, m) pthread_cond_wait(c, m)
+/* pthread_cond_timedwait 要绝对时间——CLOCK_REALTIME + 相对 ms（0=唤醒,1=超时） */
+static int tcond_timedwait_posix(TphpCond *c, TphpMutex *m, long long ms)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return 1;
+    }
+    ts.tv_sec += (time_t)(ms / 1000);
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+    return pthread_cond_timedwait(c, m, &ts) == 0 ? 0 : 1;
+}
+#define TCOND_TIMEDWAIT(c, m, ms) tcond_timedwait_posix((c), (m), (ms))
 #define TCOND_SIGNAL(c) pthread_cond_signal(c)
 #define TCOND_BROADCAST(c) pthread_cond_broadcast(c)
 #endif
@@ -593,6 +613,15 @@ void threads_cond_wait(int64_t cond_slot, int64_t mutex_slot)
     TphpMutex *m = mutex_of_locked(mutex_slot);
     SLOT_LOCK_LEAVE();
     TCOND_WAIT(c, m);
+}
+
+int threads_cond_timedwait(int64_t cond_slot, int64_t mutex_slot, int64_t ms)
+{
+    SLOT_LOCK_ENTER();
+    TphpCond *c = cond_of_locked(cond_slot);
+    TphpMutex *m = mutex_of_locked(mutex_slot);
+    SLOT_LOCK_LEAVE();
+    return TCOND_TIMEDWAIT(c, m, (long long)ms);
 }
 
 void threads_cond_signal(int64_t slot)

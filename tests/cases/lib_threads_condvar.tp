@@ -1,0 +1,98 @@
+// expect:
+// cv-timeout = false
+// cv-signal = ok
+// cv-broadcast = 3
+// cv-predicate = ok
+
+// CondVar P1：timedWait 超时 / signal 唤醒 / broadcast 多方 / 假性唤醒下谓词循环
+use Threads\AtomicInt;
+use Threads\CondVar;
+use Threads\Mutex;
+use Threads\Thread;
+use function Threads\spawn;
+
+function main(): void {
+    $m = new Mutex();
+    $cv = new CondVar();
+
+    // 1. 纯超时：无人 signal → false（不挂死）
+    $m->lock();
+    $t1 = $cv->timedWait($m, 80);
+    $m->unlock();
+    println("cv-timeout = " + ($t1 ? "true" : "false"));
+
+    // 2. signal 唤醒：子线程稍后 signal，主线程 timedWait 被唤醒 → true
+    $sig = spawn(function () use ($cv): void {
+        sleep(60);
+        $cv->signal();
+    }) or { error(ERR); };
+    $m->lock();
+    $t2 = $cv->timedWait($m, 3000);
+    $m->unlock();
+    $sig->join() or { error(ERR); };
+    println("cv-signal = " + ($t2 ? "ok" : "miss"));
+
+    // 3. broadcast 多方放行：3 线程谓词等待，主线程置谓词后 broadcast 全放行
+    $flag = new AtomicInt(0);
+    $done = new AtomicInt(0);
+    $hs: Thread[] = [];
+    for (0..2 as $i) {
+        $hs->push(spawn(function () use ($m, $cv, $flag, $done): void {
+            $m->lock();
+            for ($flag->load() == 0) {
+                $m->waitFor($cv);
+            }
+            $m->unlock();
+            $done->inc();
+        }) or { error(ERR); });
+    }
+    sleep(80); // 让三个线程都进入等待
+    $m->lock();
+    $flag->store(1);
+    $cv->broadcast();
+    $m->unlock();
+    // join 即保证三个线程完成（无需主线程再等 done——那需要第二次 broadcast）
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    println("cv-broadcast = " + strval($done->load()));
+
+    // 4. 假性唤醒下谓词循环正确：先发一次不带谓词变化的 signal（假唤醒），
+    //    谓词循环不退出，随后真置谓词才完成
+    $flag2 = new AtomicInt(0);
+    $m2 = new Mutex();
+    $cv2 = new CondVar();
+    $fired = new AtomicInt(0);
+    $w = spawn(function () use ($m2, $cv2, $flag2, $fired): void {
+        $m2->lock();
+        for ($flag2->load() == 0) {
+            $m2->waitFor($cv2); // 被假 signal 唤醒后谓词仍 0 → 继续等
+        }
+        $m2->unlock();
+        $fired->inc();
+    }) or { error(ERR); };
+    sleep(60);
+    $cv2->signal(); // 假唤醒（谓词未变）
+    sleep(60);
+    $m2->lock();
+    $flag2->store(1);
+    $cv2->broadcast();
+    $m2->unlock();
+    $w->join() or { error(ERR); };
+    println("cv-predicate = " + ($fired->load() == 1 ? "ok" : "miss"));
+
+    // 收尾（join 上面 broadcast 三线程）
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { error(ERR); };
+        }
+    }
+    $cv->release();
+    $m->release();
+    $cv2->release();
+    $m2->release();
+}
