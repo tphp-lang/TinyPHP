@@ -180,8 +180,11 @@ final class Cc
         $root = self::normPath(Paths::root());
         $srcAbs = self::normPath(realpath($src) ?: $src);
         $srcId = str_starts_with($srcAbs, $root . '/') ? substr($srcAbs, strlen($root) + 1) : $srcAbs;
-        $sig = str_replace($root, '<ROOT>', implode(' ', $compileFlags));
-        $key = sha1($srcId . '|' . $pref->os . '/' . $pref->arch . '/' . $pref->cc . '|' . $sig);
+        $effCc = $ccOverride ?? $pref->cc; // 有效编译器（ccOverride 优先）
+        // 签名含编译器：源旁 .o 为单文件名（无 cc 后缀），不含 cc 则 tcc 产物会被
+        // gcc/clang 轨道误命中（实测：tcc COFF 链入 gcc 轨道 ld 报 37）。
+        $sig = str_replace($root, '<ROOT>', implode(' ', $compileFlags)) . ' [cc=' . $effCc . ']';
+        $key = sha1($srcId . '|' . $pref->os . '/' . $pref->arch . '/' . $effCc . '|' . $sig);
         $base = basename($src, '.c');
         $local = dirname($srcAbs) . '/' . $base . '.' . $pref->os . '-' . $pref->arch . '.o';
         $userCache = self::objectCacheDir();

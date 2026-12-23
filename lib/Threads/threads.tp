@@ -1,0 +1,105 @@
+namespace Threads;
+
+// 自由函数层（doc/modules/Threads.md v2.1 §6.1）：spawn / scope / currentId。
+// Os 的 os.tp 同位；实体类分文件（Thread.tp 等）。
+
+/** 起线程跑 $work（可带捕获，Callable 双字过桥）。系统失败 → error。 */
+function spawn(fn (): void $work): !Thread {
+    // &$work → Callable*（栈上借用）→ C 侧立即 memcpy 双字进任务（§7 已验证通路）
+    $slot = C_threads_thread_spawn(&$work);
+    if ($slot == 0) {
+        error("Threads\\spawn: cannot create thread");
+    }
+    $t = new Thread($slot);
+    ScopeRegistry::register($t);
+    return $t;
+}
+
+/** 诊断用线程 id（非 OS tid；Windows = GetCurrentThreadId，POSIX = pthread_self 转整）。 */
+function currentId(): i64 {
+    return C_threads_current_id();
+}
+
+/** 未收尾句柄数（诊断；main 收尾 > 0 将由运行期 panic，§9.1）。 */
+function pendingCount(): i64 {
+    return C_threads_thread_pending();
+}
+
+/**
+ * 作用域汇合（Rust thread::scope 同款，安全主路径）：跑 $body；其内 spawn 的
+ * 线程在返回前全部 join（已 join 的幂等、已 detach 的忽略）。
+ * 嵌套 scope：spawn 登记最内层。body 为 fn (): void——错误与主线程同规则。
+ */
+function scope(fn (): void $body): void {
+    ScopeRegistry::enter();
+    $body();
+    ScopeRegistry::drain();
+}
+
+/**
+ * scope 注册表（纯 TP：Mutex + 数组栈）。两个平行数组规避嵌套数组语法：
+ * $all 全量登记；$marks 记录各 scope 进入时的栈深；drain pop 到标记处。
+ * 内部用底层 lock/unlock（锁跨越语句场景）——pop 与 join 分离，
+ * join 阻塞不持锁，不阻塞其他 scope/register。
+ */
+class ScopeRegistry {
+
+    private static ?Mutex $m = null;
+    private static Thread[] $all = [];
+    private static i64[] $marks = [];
+
+    private static function mutex(): Mutex {
+        $m0 = self::$m;
+        if ($m0 != null) {
+            return $m0; // 收窄（14 章）
+        }
+        $m = new Mutex(); /* 新变量：直接推断 Mutex，避开收窄不跟随赋值的限制 */
+        self::$m = $m;
+        return $m;
+    }
+
+    public static function enter(): void {
+        $m = self::mutex();
+        $marks = self::$marks;
+        $all = self::$all;
+        $m->lock();
+        $marks->push($all->length());
+        $m->unlock();
+    }
+
+    public static function register(Thread $t): void {
+        if (self::$marks->length() == 0) {
+            return; // 不在 scope 内：直接返回
+        }
+        $m = self::mutex();
+        $all = self::$all;
+        $m->lock();
+        $all->push($t);
+        $m->unlock();
+    }
+
+    /** join 本 scope 登记的全部线程。 */
+    public static function drain(): void {
+        if (self::$marks->length() == 0) {
+            return;
+        }
+        $m = self::mutex();
+        $marks = self::$marks;
+        $all = self::$all;
+        $target:i64 = 0;
+        $m->lock();
+        $v = $marks->pop();
+        if ($v != null) {
+            $target = $v;
+        }
+        $m->unlock();
+        for ($all->length() > $target) {
+            $m->lock();
+            $t = $all->pop();
+            $m->unlock();
+            if ($t != null) {
+                $t->joinSafe();
+            }
+        }
+    }
+}

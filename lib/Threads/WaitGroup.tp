@@ -1,0 +1,40 @@
+namespace Threads;
+
+// 等待组（Go sync.WaitGroup 原样，纯 TP——Mutex+CondVar+计数，v2.1 §6.4）。
+// 计数下穿/负数 = bug：行为未定义（Go 同款 panic 语义；P0 简化，不加检测分支）。
+// 计数归零后可复用（新一轮 add）。
+class WaitGroup {
+
+    private Mutex $m;
+    private CondVar $cv;
+    private i64 $count = 0;
+
+    public function __construct() {
+        $this->m = new Mutex();
+        $this->cv = new CondVar();
+    }
+
+    /** 计数 += n（通常在 spawn 前主线程调用）。 */
+    public function add(i64 $n): void {
+        $this->m->lock();
+        $this->count = $this->count + $n;
+        if ($this->count == 0) {
+            $this->cv->broadcast();
+        }
+        $this->m->unlock();
+    }
+
+    /** 计数 -1（通常在线程尾部调用）；归零唤醒全部 wait 方。 */
+    public function done(): void {
+        $this->add(-1);
+    }
+
+    /** 阻塞至计数归零。 */
+    public function wait(): void {
+        $this->m->lock();
+        for ($this->count > 0) {
+            $this->m->waitFor($this->cv);
+        }
+        $this->m->unlock();
+    }
+}

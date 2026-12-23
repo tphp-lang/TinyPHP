@@ -1,0 +1,55 @@
+namespace Threads;
+
+// 原子整数（真原子，桥接理由见 v2.1 §4：争用下比互斥快 1–2 个数量级）。
+// Http 计数器场景：Hits::$count->inc()。
+class AtomicInt {
+
+    private i64 $slot;
+    private bool $released = false;
+
+    public function __construct(i64 $init = 0) {
+        $this->slot = C_threads_atomic_new($init);
+    }
+
+    /** 原子读。 */
+    public function load(): i64 {
+        return C_threads_atomic_load($this->slot);
+    }
+
+    /** 原子写。 */
+    public function store(i64 $v): void {
+        C_threads_atomic_store($this->slot, $v);
+    }
+
+    /** 原子 += d，返回新值。 */
+    public function add(i64 $d): i64 {
+        return C_threads_atomic_add($this->slot, $d);
+    }
+
+    public function inc(): i64 {
+        return $this->add(1);
+    }
+
+    public function dec(): i64 {
+        return $this->add(-1);
+    }
+
+    /** 原子交换，返回旧值。 */
+    public function swap(i64 $v): i64 {
+        return C_threads_atomic_swap($this->slot, $v);
+    }
+
+    /** 比较交换：仅当当前值 == expect 才写 v；返回是否成功（真 CAS，CAS 循环安全）。 */
+    public function cas(i64 $expect, i64 $v): bool {
+        return C_threads_atomic_cas($this->slot, $expect, $v) == $expect;
+    }
+
+    /** 清槽。幂等；要求无并发使用方（调用方契约）。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        C_threads_atomic_destroy($this->slot);
+    }
+}

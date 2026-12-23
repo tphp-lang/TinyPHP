@@ -1,0 +1,52 @@
+// expect:
+// atomic = 30
+// alive = false
+// id-ok = 1
+// scoped = 4
+
+// spawn/scope/join 幂等/isAlive：并发 inc 精确汇合（Threads.md §10）
+use Threads\AtomicInt;
+use function Threads\spawn;
+use function Threads\scope;
+use function Threads\currentId;
+
+class Ctx {
+    public static AtomicInt $n;
+    public static AtomicInt $m2;
+}
+
+function worker10(): void {
+    for ($i = 0; $i < 10; $i++) {
+        Ctx::$n->inc();
+    }
+}
+
+function main(): void {
+    Ctx::$n = new AtomicInt(0);
+    Ctx::$m2 = new AtomicInt(0);
+
+    $h1 = spawn(function (): void { worker10(); }) or { error(ERR); };
+    $h2 = spawn(function (): void { worker10(); }) or { error(ERR); };
+    $h3 = spawn(function (): void { worker10(); }) or { error(ERR); };
+    $h1->join() or { println("h1 fail"); };
+    $h1->join() or { println("h1 fail2"); }; // 幂等：二次 join 直接返回
+    $h2->join() or { println("h2 fail"); };
+    $h3->join() or { println("h3 fail"); };
+    println("atomic = " + strval(Ctx::$n->load()));
+    println("alive = " + strval($h1->isAlive()));
+    println("id-ok = " + strval($h1->id() > 0 ? 1 : 0));
+
+    // scope：退出前全部 join（2 线程 inc）
+    scope(function (): void {
+        spawn(function (): void { Ctx::$m2->inc(); }) or { error(ERR); };
+        spawn(function (): void { Ctx::$m2->inc(); }) or { error(ERR); };
+    });
+    // 嵌套 scope：内层登记收尾；外层登记的外层退出时收尾
+    scope(function (): void {
+        spawn(function (): void { Ctx::$m2->inc(); }) or { error(ERR); };
+        scope(function (): void {
+            spawn(function (): void { Ctx::$m2->inc(); }) or { error(ERR); };
+        });
+    });
+    println("scoped = " + strval(Ctx::$m2->load()));
+}

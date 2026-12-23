@@ -1,0 +1,53 @@
+// expect:
+// swap = 10
+// cas-ok = 30
+// cas-miss = 0
+// concurrent = 400
+// flag = 1
+
+// AtomicInt（load/store/add/swap/cas）+ AtomicBool 取消配方（Threads.md §6.5）
+use Threads\AtomicInt;
+use Threads\AtomicBool;
+use function Threads\spawn;
+
+class Box {
+    public static AtomicInt $x;
+    public static AtomicInt $sum;
+    public static AtomicBool $done;
+    public static AtomicInt $spins;
+}
+
+function cancellableWorker(): void {
+    for (!Box::$done->load()) {
+        Box::$spins->inc();
+        Sleep\sleep(5);
+    }
+}
+
+function main(): void {
+    Box::$x = new AtomicInt(10);
+    $old = Box::$x->swap(20);
+    println("swap = " + strval($old));
+    println("cas-ok = " + strval(Box::$x->cas(20, 30) ? Box::$x->load() : -1));
+    println("cas-miss = " + strval(Box::$x->cas(999, 40) ? 1 : 0));
+    // 多线程 add 精确：4 线程各 add(100)
+    Box::$sum = new AtomicInt(0);
+    $h1 = spawn(function (): void { Box::$sum->add(100); }) or { error(ERR); };
+    $h2 = spawn(function (): void { Box::$sum->add(100); }) or { error(ERR); };
+    $h3 = spawn(function (): void { Box::$sum->add(100); }) or { error(ERR); };
+    $h4 = spawn(function (): void { Box::$sum->add(100); }) or { error(ERR); };
+    $h1->join() or { println("h1 fail"); };
+    $h2->join() or { println("h2 fail"); };
+    $h3->join() or { println("h3 fail"); };
+    $h4->join() or { println("h4 fail"); };
+    println("concurrent = " + strval(Box::$sum->load()));
+
+    // AtomicBool 协作取消：worker 循环查标志退出
+    Box::$spins = new AtomicInt(0);
+    Box::$done = new AtomicBool(false);
+    $w = spawn(function (): void { cancellableWorker(); }) or { error(ERR); };
+    Sleep\sleep(80);
+    Box::$done->store(true);
+    $w->join() or { println("w fail"); };
+    println("flag = " + strval(Box::$done->load() ? 1 : 0));
+}

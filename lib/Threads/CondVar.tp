@@ -1,0 +1,38 @@
+namespace Threads;
+
+// 条件变量（构件，doc/modules/Threads.md v2.1 §6.6）——给自建队列/条件等待用。
+// 入门路径是 Mutex::with + WaitGroup；等待入口统一走 Mutex::waitFor(cv)。
+// 假性唤醒真实存在：`while (谓词) { $m->waitFor($cv); }` 由调用方负责。
+class CondVar {
+
+    private i64 $slot;
+    private bool $released = false;
+
+    public function __construct() {
+        $this->slot = C_threads_cond_new();
+    }
+
+    /** 唤醒至少一个等待者。 */
+    public function signal(): void {
+        C_threads_cond_signal($this->slot);
+    }
+
+    /** 唤醒全部等待者。 */
+    public function broadcast(): void {
+        C_threads_cond_broadcast($this->slot);
+    }
+
+    /** 毁清槽。幂等；要求无等待者（调用方契约）。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        C_threads_cond_destroy($this->slot);
+    }
+
+    /** 库内部：槽 id（Mutex::waitFor 过桥用）。 */
+    public function slotId(): i64 {
+        return $this->slot;
+    }
+}

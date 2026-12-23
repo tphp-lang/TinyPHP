@@ -1,0 +1,54 @@
+// expect:
+// v = 1000
+// try-held = 0
+// try-free = 1
+
+// Mutex::with 并发精确 + tryLock（Threads.md §10）
+use Threads\Mutex;
+use Threads\AtomicInt;
+use Threads\AtomicBool;
+use function Threads\spawn;
+
+class Counter {
+    public static Mutex $m;
+    public static int $v = 0;
+}
+
+class Probe {
+    public static AtomicBool $held;
+}
+
+function main(): void {
+    Counter::$m = new Mutex();
+    Probe::$held = new AtomicBool(false);
+
+    // 嵌套闭包捕获限制（spawn 闭包内再嵌 with 闭包）——worker 用底层 lock/unlock
+    $a = spawn(function (): void {
+        for (0..499 as $i) {
+            Counter::$m->lock();
+            Counter::$v = Counter::$v + 1;
+            Counter::$m->unlock();
+        }
+    }) or { error(ERR); };
+    $b = spawn(function (): void {
+        for (0..499 as $i) {
+            Counter::$m->lock();
+            Counter::$v = Counter::$v + 1;
+            Counter::$m->unlock();
+        }
+    }) or { error(ERR); };
+    $a->join() or { println("a fail"); };
+    $b->join() or { println("b fail"); };
+    println("v = " + strval(Counter::$v));
+
+    // tryLock：主线程持锁 → 子线程 tryLock 应失败（join 返回 = tryLock 已执行）
+    Counter::$m->lock();
+    $w = spawn(function (): void {
+        Probe::$held->store(Counter::$m->tryLock());
+    }) or { error(ERR); };
+    $w->join() or { println("w fail"); };
+    println("try-held = " + strval(Probe::$held->load() ? 1 : 0));
+    Counter::$m->unlock();
+    println("try-free = " + strval(Counter::$m->tryLock() ? 1 : 0));
+    Counter::$m->unlock();
+}

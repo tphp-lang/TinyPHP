@@ -1,0 +1,45 @@
+namespace Threads;
+
+// 线程桥（bridge.c 单 C 岛，doc/modules/Threads.md v2.1 §4）：
+// extern 面 + 链接旗标，零 TPHP 逻辑。
+// #include 相对 lib/ 根（-I{TPHP_LIB}）；#flag 引号路径相对本文件目录——勿混写。
+#flag "bridge.c";
+#include "Threads/bridge.h";
+
+// 平台链接：pthread（POSIX）/ kernel32（Windows，默认链接集已含，显式声明自证）
+#if windows {
+    #flag -lkernel32;
+} #elseif linux {
+    #flag -pthread;
+}
+
+// ---- Thread ----
+extern fn C_threads_thread_spawn(voidptr $callable): i64; // 0 = 创建失败
+extern fn C_threads_thread_join(i64 $slot): i64;          // 0 = 成功（幂等）；1 = 已 detach
+extern fn C_threads_thread_detach(i64 $slot): i64;        // 0 = 成功；1 = 已收尾
+extern fn C_threads_thread_alive(i64 $slot): int;         // 1 = 运行中
+extern fn C_threads_thread_pending(): i64;                // 未收尾句柄数（诊断）
+extern fn C_threads_current_id(): i64;
+
+// ---- Mutex ----
+extern fn C_threads_mutex_new(): i64;
+extern fn C_threads_mutex_destroy(i64 $slot): void;
+extern fn C_threads_mutex_lock(i64 $slot): void;
+extern fn C_threads_mutex_unlock(i64 $slot): void;
+extern fn C_threads_mutex_trylock(i64 $slot): int; // 1 = 拿到
+
+// ---- CondVar ----
+extern fn C_threads_cond_new(): i64;
+extern fn C_threads_cond_destroy(i64 $slot): void;
+extern fn C_threads_cond_wait(i64 $cond_slot, i64 $mutex_slot): void;
+extern fn C_threads_cond_signal(i64 $slot): void;
+extern fn C_threads_cond_broadcast(i64 $slot): void;
+
+// ---- Atomic（int64 承载；AtomicBool 值域 0/1 复用同套） ----
+extern fn C_threads_atomic_new(i64 $init): i64;
+extern fn C_threads_atomic_destroy(i64 $slot): void;
+extern fn C_threads_atomic_load(i64 $slot): i64;
+extern fn C_threads_atomic_store(i64 $slot, i64 $v): void;
+extern fn C_threads_atomic_add(i64 $slot, i64 $d): i64;   // 返回新值
+extern fn C_threads_atomic_swap(i64 $slot, i64 $v): i64;  // 返回旧值
+extern fn C_threads_atomic_cas(i64 $slot, i64 $expect, i64 $v): i64; // 真比较交换：返回实际旧值（成功 ⇔ 旧值==expect，此时才发生写入）

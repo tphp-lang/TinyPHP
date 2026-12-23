@@ -1,0 +1,69 @@
+// expect:
+// locked = 800
+// atomic = 800
+
+// Http 形态：静态计数器 + Mutex 并发精确；对照无锁 AtomicInt（Threads.md §10）
+use Threads\Mutex;
+use Threads\AtomicInt;
+use function Threads\spawn;
+
+class Hits {
+    public static Mutex $m;
+    public static int $locked = 0;
+    public static AtomicInt $atomic;
+}
+
+function lockedWorker(): void {
+    for ($i = 0; $i < 100; $i++) {
+        Hits::$m->with(function (): void {
+            Hits::$locked = Hits::$locked + 1;
+        });
+    }
+}
+
+function atomicWorker(): void {
+    for ($i = 0; $i < 100; $i++) {
+        Hits::$atomic->inc();
+    }
+}
+
+function main(): void {
+    Hits::$m = new Mutex();
+    Hits::$atomic = new AtomicInt(0);
+
+    $a = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $b = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $c = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $d = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $e = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $f = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $g = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $h = spawn(function (): void { lockedWorker(); }) or { error(ERR); };
+    $a->join() or { println("a fail"); };
+    $b->join() or { println("b fail"); };
+    $c->join() or { println("c fail"); };
+    $d->join() or { println("d fail"); };
+    $e->join() or { println("e fail"); };
+    $f->join() or { println("f fail"); };
+    $g->join() or { println("g fail"); };
+    $h->join() or { println("h fail"); };
+    println("locked = " + strval(Hits::$locked));
+
+    $a2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $b2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $c2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $d2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $e2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $f2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $g2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $h2 = spawn(function (): void { atomicWorker(); }) or { error(ERR); };
+    $a2->join() or { println("a2 fail"); };
+    $b2->join() or { println("b2 fail"); };
+    $c2->join() or { println("c2 fail"); };
+    $d2->join() or { println("d2 fail"); };
+    $e2->join() or { println("e2 fail"); };
+    $f2->join() or { println("f2 fail"); };
+    $g2->join() or { println("g2 fail"); };
+    $h2->join() or { println("h2 fail"); };
+    println("atomic = " + strval(Hits::$atomic->load()));
+}

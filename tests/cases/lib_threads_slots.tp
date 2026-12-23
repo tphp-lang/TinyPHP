@@ -1,0 +1,20 @@
+// expect:
+// slots = ok
+
+// 槽表配平：create/release 循环复用低位槽（固定 4096 表，Threads.md §4）
+use Threads\Mutex;
+use Threads\AtomicInt;
+use Threads\CondVar;
+
+function main(): void {
+    for ($i = 0; $i < 800; $i++) {
+        $m = new Mutex();
+        $m->release();
+        $c = new CondVar();
+        $c->release();
+        $a = new AtomicInt($i);
+        $a->release();
+    }
+    // 释放后再用 → panic（不在本用例：panic 用例单独验证）
+    println("slots = ok");
+}

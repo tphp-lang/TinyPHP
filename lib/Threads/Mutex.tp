@@ -1,0 +1,52 @@
+namespace Threads;
+
+// 互斥锁（非递归；同线程重入 = 死锁挂起，doc/modules/Threads.md v2.1 §6.3）。
+// 主 API 是 with（任何出口放锁）；lock/unlock 是底层出口——能用 with 就别用。
+// body 契约：fn (): void（不可软 raise）——body 内 !T 调用自行 or{} 处理
+//（与主线程同规则），错误不走 with 通道。
+// 假性唤醒真实存在：条件等待一律 `while (谓词) { $m->waitFor($cv); }`。
+class Mutex {
+
+    private i64 $slot;
+    private bool $released = false;
+
+    public function __construct() {
+        $this->slot = C_threads_mutex_new();
+    }
+
+    /** 主路径：持锁调 body，出口放锁。 */
+    public function with(fn (): void $body): void {
+        $this->lock();
+        $body();
+        $this->unlock();
+    }
+
+    /** 底层：阻塞加锁。锁已毁 → panic（槽失效）。 */
+    public function lock(): void {
+        C_threads_mutex_lock($this->slot);
+    }
+
+    /** 底层：解锁。未持有方解锁 = 未定义（平台语义）。 */
+    public function unlock(): void {
+        C_threads_mutex_unlock($this->slot);
+    }
+
+    /** 非阻塞尝试；true = 拿到。 */
+    public function tryLock(): bool {
+        return C_threads_mutex_trylock($this->slot) != 0;
+    }
+
+    /** 原子放锁等待，唤醒后重新持锁。须已持有本锁；谓词循环由调用方负责。 */
+    public function waitFor(CondVar $cv): void {
+        C_threads_cond_wait($cv->slotId(), $this->slot);
+    }
+
+    /** 毁锁清槽。幂等；要求无竞争方（调用方契约）。 */
+    public function release(): void {
+        if ($this->released) {
+            return;
+        }
+        $this->released = true;
+        C_threads_mutex_destroy($this->slot);
+    }
+}

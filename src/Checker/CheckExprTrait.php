@@ -721,6 +721,13 @@ trait CheckExprTrait
         if ($owner === null) {
             return; // 未定义：由调用方报错
         }
+        // owner 在本闭包体内的子作用域（for/if/while 局部）：沿父链可达闭包作用域
+        // → 本闭包局部，非捕获（否则误报 nested closures——2026-12-23 实测修复）
+        for ($s = $owner; $s !== null; $s = $s->parent) {
+            if ($s === $ctx['scope']) {
+                return;
+            }
+        }
         if ($owner->fn !== $ctx['containerFn']) {
             $this->error('nested closures can only capture variables of the directly enclosing function/closure', $pos);
             return;

@@ -1,0 +1,31 @@
+namespace Threads;
+
+// 原子布尔（协作取消的标配——C++ stop_token 同思想的轻量版，v2.1 §6.5）。
+// 取消配方：worker 循环内 `while (!$done->load()) { step(); }`，发起方 store(true) 后 join。
+// 底层复用 AtomicInt（值域 0/1，32 位原子承载，bridge.c §4 注记）。
+class AtomicBool {
+
+    private AtomicInt $a;
+
+    public function __construct(bool $init = false) {
+        $this->a = new AtomicInt($init ? 1 : 0);
+    }
+
+    public function load(): bool {
+        return $this->a->load() != 0;
+    }
+
+    public function store(bool $v): void {
+        $this->a->store($v ? 1 : 0);
+    }
+
+    /** 原子交换，返回旧值。 */
+    public function swap(bool $v): bool {
+        return $this->a->swap($v ? 1 : 0) != 0;
+    }
+
+    /** 比较交换：旧值 == expect 时写入 v；返回是否成功。 */
+    public function cas(bool $expect, bool $v): bool {
+        return $this->a->cas($expect ? 1 : 0, $v ? 1 : 0);
+    }
+}

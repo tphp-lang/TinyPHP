@@ -1,0 +1,78 @@
+#ifndef TPHP_THREADS_BRIDGE_H
+#define TPHP_THREADS_BRIDGE_H
+
+/*
+ * Threads 桥（doc/modules/Threads.md v2.1 §4）：唯一的平台分叉 C 岛。
+ * 原型仅此一份；bridge.c 为唯一实现 TU（#flag 引号路径编译，走源旁 .o 缓存）。
+ *
+ * 约束（规范 18 章 §6）：所有资源活在 C 侧槽表，TPHP 侧只持 i64 slot id；
+ * slot 从 1 开始，0 = 无效/失败。
+ *
+ * 多线程前提：TPHP_NO_TLS（单进入变体）与多线程互斥——直接编译错拦截。
+ */
+#if defined(TPHP_NO_TLS)
+#error "Threads requires thread support (TLS); TPHP_NO_TLS / freestanding builds must not use Threads (doc/modules/Threads.md §5)"
+#endif
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- 槽表 ---- */
+/* 全部 new 返回槽 id，永不失败（槽表动态扩容；OOM 直接 panic）。 */
+
+/* ---- Thread ----
+ * spawn：callable 指向 TPHP 双字闭包 {fn, env}（借用——本调用内立即拷贝进任务）。
+ * 返回槽 id；0 = 线程创建失败（EAGAIN 等）。
+ * 错误模型与主线程一致（TPHP !T 不写 or{} 即 panic）：trampoline 不做错误收割。
+ */
+int64_t threads_thread_spawn(void *callable);
+
+/* join：等待收尾。返回 0 = 成功（含幂等重入）；1 = 已 detach（不可 join）。 */
+int64_t threads_thread_join(int64_t slot);
+
+/* detach：转守护；返回 0 = 成功；1 = 已收尾（重复 detach）。 */
+int64_t threads_thread_detach(int64_t slot);
+
+/* alive：未 join 未 detach 且仍在运行 → 1（诊断级；join/detach 后恒 0）。 */
+int threads_thread_alive(int64_t slot);
+
+/* 未收尾句柄数（spawn 起、join/detach 止）——退出检查用（Threads.md §9.1）。 */
+int64_t threads_thread_pending(void);
+
+/* 诊断用线程 id（非 OS tid 约定；Windows = GetCurrentThreadId，POSIX = pthread_self 转整）。 */
+int64_t threads_current_id(void);
+
+/* ---- Mutex（非递归；同线程重入 = 死锁） ---- */
+int64_t threads_mutex_new(void);
+void threads_mutex_destroy(int64_t slot);
+void threads_mutex_lock(int64_t slot);
+void threads_mutex_unlock(int64_t slot);
+int threads_mutex_trylock(int64_t slot); /* 1 = 拿到 */
+
+/* ---- CondVar（wait 需先持有配套 mutex；假性唤醒由 TPHP 谓词循环处理） ---- */
+int64_t threads_cond_new(void);
+void threads_cond_destroy(int64_t slot);
+void threads_cond_wait(int64_t cond_slot, int64_t mutex_slot);
+void threads_cond_signal(int64_t slot);
+void threads_cond_broadcast(int64_t slot);
+
+/* ---- Atomic（int64 承载；AtomicBool 以值域 0/1 复用同套） ---- */
+int64_t threads_atomic_new(int64_t init);
+void threads_atomic_destroy(int64_t slot);
+int64_t threads_atomic_load(int64_t slot);
+void threads_atomic_store(int64_t slot, int64_t v);
+int64_t threads_atomic_add(int64_t slot, int64_t d);   /* 返回新值 */
+int64_t threads_atomic_swap(int64_t slot, int64_t v);  /* 返回旧值 */
+/* 真比较交换：仅当当前值 == expect 才写 v；返回操作时实际旧值
+ *（成功 = 旧值 == expect，且此时才发生写入——CAS 循环契约）。 */
+int64_t threads_atomic_cas(int64_t slot, int64_t expect, int64_t v);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TPHP_THREADS_BRIDGE_H */

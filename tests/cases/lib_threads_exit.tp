@@ -1,0 +1,25 @@
+// expect-panic: still running at exit
+
+// 退出语义（Threads.md §9.1）：main 返回时存在未 join/detach 的线程 → panic。
+// worker 不打印（stdout 顺序不定）；循环查标志 + sleep 保持存活。
+use Threads\AtomicBool;
+use function Threads\spawn;
+
+class Guard {
+    public static AtomicBool $quit;
+}
+
+function main(): void {
+    Guard::$quit = new AtomicBool(false);
+    $a = spawn(function (): void {
+        for (!Guard::$quit->load()) {
+            Sleep\sleep(20);
+        }
+    }) or { error(ERR); };
+    $b = spawn(function (): void {
+        for (!Guard::$quit->load()) {
+            Sleep\sleep(20);
+        }
+    }) or { error(ERR); };
+    // 故意不 join/detach——main 返回触发运行期退出检查
+}

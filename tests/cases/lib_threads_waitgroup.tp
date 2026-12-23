@@ -1,0 +1,34 @@
+// expect:
+// wg = 5
+
+// WaitGroup：N 线程汇合（Go sync.WaitGroup 原样，纯 TP 组合）
+use Threads\AtomicInt;
+use Threads\Thread;
+use Threads\WaitGroup;
+use function Threads\spawn;
+
+class Acc {
+    public static AtomicInt $n;
+}
+
+function main(): void {
+    Acc::$n = new AtomicInt(0);
+    $wg = new WaitGroup();
+    $wg->add(5);
+    $hs:Thread[] = [];
+    for (0..4 as $i) {
+        $hs->push(spawn(function () use ($wg, $i): void {
+            Acc::$n->inc();
+            $wg->done();
+        }) or { error(ERR); });
+    }
+    $wg->wait();
+    // TP 显式收尾（与 Go 的差异）：wait 只保证逻辑完成，句柄仍需 join（幂等）
+    for ($hs->length() > 0) {
+        $h:?Thread = $hs->pop();
+        if ($h != null) {
+            $h->join() or { println("h fail"); };
+        }
+    }
+    println("wg = " + strval(Acc::$n->load()));
+}

@@ -2,7 +2,8 @@
 
 线程与同步标准库（`lib/Threads/`，安装库——`use Threads\Mutex;` 等按命名空间激活）。
 
-> **状态：设计定案 v2.1，未实现（2026-12-23 多维评审修订）**。
+> **状态：设计定案 v2.1；P0 已实现**（2026-12-23，tcc/gcc/clang-win 三轨全绿，
+> 200 线程压测 + TSan 轨道入 CI）。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
@@ -202,7 +203,7 @@ function main(): void {
 | 函数 | 签名 | 语义 |
 | --- | --- | --- |
 | `spawn(fn (): void $work)` | `!Thread` | 起线程跑 `$work`（**可带捕获**）；系统失败 → error |
-| `scope(fn (): void $body)` | `!void` | 跑 `$body`；其内 `spawn` 的线程**在返回前全部 join**；子线程未捕获 error → 本函数 error（首个，其余丢弃） |
+| `scope(fn (): void $body)` | `void` | 跑 `$body`；其内 `spawn` 的线程**在返回前全部 join**（含 body error 路径——body 与主线程同规则）。**P0 实现注记**：签名是 `void` 非 `!void`——`fn` 类型不支持 `!void`（实测 2026-12-23）；子线程错误重放同限制，见 §6.2 注记 |
 | `currentId()` | `i64` | 诊断用线程 id（非 OS tid） |
 
 `scope` 是本库的安全主路径（Rust `thread::scope` 同款）：
@@ -233,7 +234,7 @@ function main(): void {
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `join()` | `!void` | 等待；线程内未捕获 `error` 在**调用方 TLS** 重放；幂等 |
+| `join()` | `!void` | 等待；幂等。**P0 实现注记**：无错误重放——`fn (): !void` 不可声明（实测），线程体错误与主线程同规则（未 `or{}` 即 panic，§9.3/§9.4 修订）；语言支持 `fn !void` 后可演进为重放 |
 | `detach()` | `!void` | 转分离（守护任务语义，§9）；已 join → error |
 | `isAlive()` | `!bool` | join/detach 后恒 false |
 | `id()` | `i64` | 任务 id |
@@ -300,7 +301,7 @@ $wg->wait() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `add(int $n)` | `!void` | 计数 `+= n`（`$n < 0` 且下穿 → error） |
+| `add(int $n)` | `!void` | 计数 `+= n`。**P0 实现注记**：下穿/负数 = Go 同款未定义（不加检测分支，复用场景合法） |
 | `done()` | `!void` | `add(-1)` |
 | `wait()` | `!void` | 阻塞至计数归零 |
 
@@ -317,7 +318,7 @@ $wg->wait() or { error(ERR); };
 | `add(i64 $d)` | `i64` | 原子 `+=`，返回**新值** |
 | `inc()` / `dec()` | `i64` | `add(±1)` |
 | `swap(i64 $v)` | `i64` | 原子交换，返回**旧值**（exchange） |
-| `cas(i64 $expect, i64 $v)` | `bool` | 比较交换 |
+| `cas(i64 $expect, i64 $v)` | `bool` | **真比较交换**：仅当前值 `== expect` 才写 `$v`（CAS 循环安全；expect 入桥，硬件级 cmpxchg） |
 | `release()` | `void` | 清槽；幂等 |
 
 **AtomicBool**（v2.1 新增进 P0；协作取消的标配——C++ `stop_token`、Rust
@@ -363,8 +364,8 @@ class Hits {
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m` |
-| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时（Zig `timedWait`/C++ `wait_for` 同款；生产者-消费者与超时守卫刚需，v2.1 增） |
+| `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m`。**P0 实现形态**：入口在 `Mutex::waitFor($cv)`（锁持有方调用，语义同左） |
+| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时（Zig `timedWait`/C++ `wait_for` 同款；生产者-消费者与超时守卫刚需，v2.1 增）**——P1** |
 | `signal()` / `broadcast()` | `void` | 唤醒 ≥1 / 全部 |
 | `release()` | `void` | 幂等 |
 
@@ -527,14 +528,15 @@ Http 计数、任务队列两大场景）。
 
 | 期 | 交付 | 说明 |
 | --- | --- | --- |
-| **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | 解锁 Http 共享状态与后台任务；CondVar 作内部构件 |
+| **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | ✅ **已实现**（2026-12-23；7 用例进 run.php 全量，三编译轨道 Windows 全绿，200 线程压测精确，TSan 轨道 `tests/threads_tsan.sh` 入 CI linux-x86_64·clang） |
 | **P1** | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | 构件与读多写少、一次性完成信号 |
 | **P2** | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | 需求驱动 |
 | **P3** | 线程池、命名、**RTOS 后端**（§5.1） | 不预设计 |
 
 ## 12. 测试计划
 
-`tests/cases/lib_threads_*.tp`，`// expect:` 头断言 + `--mem-stats` 下 `leaks=0`：
+`tests/cases/lib_threads_*.tp`（7 用例已落地，run.php 自动收集），`// expect:` 头断言
++ `--mem-stats` 下 `leaks=0`：
 
 | 用例 | 覆盖 |
 | --- | --- |
@@ -568,12 +570,13 @@ gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 thr
 
 ## 14. 实现顺序
 
-1. `bridge.c`：槽表 + 活线程计数 + mutex + cond(+timed) + atomic + spawn/join/
-   trampoline（trampoline 含 TLS 初始化——pthread_key 分支下新线程 TLS 需显式
-   建立错误通道）→ `Mutex.tp`/`AtomicInt.tp`/`AtomicBool.tp` → 测试绿；
-2. `threads.tp` `spawn` + `Thread.tp` + trampoline 错误收割 + 退出语义检查 → 测试绿；
-3. `WaitGroup.tp` + `scope`（含错误路径汇合）→ 测试绿；
-4. TSan 轨道跑通 threads 套件（CI job）→ 压测收尾；
+1. ✅ `bridge.c`（槽表 + 活线程计数 + mutex + cond + atomic + trampoline + atexit 退出检查；
+   三级原子：gcc/clang `__atomic` → tcc x86_64 内联汇编 → pthread 互斥兜底）→
+   `Mutex.tp`/`AtomicInt.tp`/`AtomicBool.tp` → 测试绿；
+2. ✅ `threads.tp` `spawn` + `Thread.tp` + `scope`（ScopeRegistry 纯 TP）→ 测试绿；
+3. ✅ `WaitGroup.tp` → 测试绿；附：Checker 修「闭包内 for-init 局部变量误报
+   nested closures」（2026-12-23，线程闭包入口刚需）；
+4. ✅ TSan 轨道脚本 `tests/threads_tsan.sh` 入 CI（linux-x86_64·clang）——CI 首跑后转常绿；
 5. P1/P2 按 §11 顺序，文档同步随实现走。
 
 ---
