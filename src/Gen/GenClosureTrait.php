@@ -52,9 +52,16 @@ trait GenClosureTrait
     /** 闭包捕获 / 盒子变量的 C 读取文本；null = 普通变量。 */
     private function capLookup(string $phpName): ?string
     {
+        $e = $this->capLookupEntry($phpName);
+        return $e['c'] ?? null;
+    }
+
+    /** 查捕获映射（栈顶→底）；返回值访问形态 c 与 box 指针形态 raw（byRef 用）。 */
+    private function capLookupEntry(string $phpName): ?array
+    {
         for ($i = count($this->capCtx) - 1; $i >= 0; $i--) {
             if (isset($this->capCtx[$i]['map'][$phpName])) {
-                return $this->capCtx[$i]['map'][$phpName]['c'];
+                return $this->capCtx[$i]['map'][$phpName];
             }
         }
         return null;
@@ -129,9 +136,11 @@ trait GenClosureTrait
         $map = [];
         foreach ($e->resolvedCaptures as $i => $c) {
             $fname = $c['name'] === 'this' ? 'self' : 'c' . $i;
-            $map[$c['name']] = ['c' => $c['byRef']
-                ? '(*(' . $this->cType($c['type']) . '*)(' . self::ENV_PARAM . '->' . $fname . '))'
-                : '(' . self::ENV_PARAM . '->' . $fname . ')'];
+            $raw = '(' . self::ENV_PARAM . '->' . $fname . ')';
+            $map[$c['name']] = [
+                'c' => $c['byRef'] ? '(*(' . $this->cType($c['type']) . '*)' . $raw . ')' : $raw,
+                'raw' => $raw, // box 指针形态（创建点 byRef 源用）
+            ];
         }
         $this->capCtx[] = ['env' => $envName, 'map' => $map];
 
@@ -197,27 +206,36 @@ trait GenClosureTrait
         }
 
         // 5) 创建表达式
+        // 创建点在**父作用域**生成：捕获源先查捕获链（本闭包在外层 thunk 体内
+        // 创建时，源是外层的捕获——裸局部名会 undeclared），未命中才用局部名。
+        // 局部变量名用 _envc<id>：与外层 thunk 的 __env 参数同名会遮蔽，
+        // 使链上返回的 (__env->cN) 误解析到本创建点刚声明的 env。
+        $envVar = '_envc' . $id;
         $init = '';
         foreach ($e->resolvedCaptures as $i => $c) {
             $fname = $c['name'] === 'this' ? 'self' : 'c' . $i;
             if ($c['name'] === 'this') {
                 $src = $this->genThis(new \Tphp\Ast\expr\ThisExpr());
             } else {
-                $src = Names::localVar($c['name']);
+                $hit = $this->capLookupEntry($c['name']);
+                $src = $hit['c'] ?? Names::localVar($c['name']);
             }
             if ($c['byRef']) {
-                $init .= '    ' . self::ENV_PARAM . '->' . $fname . ' = ' . $src . "_box;\n";
+                // box 指针：链上命中取 raw（env 字段本身存 box 指针），否则局部 _box 后缀
+                $hitB = $c['name'] === 'this' ? null : $this->capLookupEntry($c['name']);
+                $box = $hitB['raw'] ?? (Names::localVar($c['name']) . '_box');
+                $init .= '    ' . $envVar . '->' . $fname . ' = ' . $box . ";\n";
             } else {
                 // 捕获源恒为借用（按名捕获）：堆类型需要自己的引用
                 $init .= $this->isHeapType($c['type'])
-                    ? '    ' . self::ENV_PARAM . '->' . $fname . ' = (' . $this->rcRefText($src, $c['type']) . ', ' . $src . ");\n"
-                    : '    ' . self::ENV_PARAM . '->' . $fname . ' = ' . $src . ";\n";
+                    ? '    ' . $envVar . '->' . $fname . ' = (' . $this->rcRefText($src, $c['type']) . ', ' . $src . ");\n"
+                    : '    ' . $envVar . '->' . $fname . ' = ' . $src . ";\n";
             }
         }
-        return '({ ' . $envName . '* ' . self::ENV_PARAM . ' = (' . $envName
+        return '({ ' . $envName . '* ' . $envVar . ' = (' . $envName
             . '*)tphp_env_alloc(sizeof(' . $envName . '), ' . $dtorName . ");\n"
             . $init
-            . '    (Callable){ .fn = (void*)' . $thunk . ', .env = ' . self::ENV_PARAM . " };\n})";
+            . '    (Callable){ .fn = (void*)' . $thunk . ', .env = ' . $envVar . " };\n})";
     }
 
     // ------------------------------------------------------------------ 调用点
