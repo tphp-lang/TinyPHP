@@ -148,8 +148,9 @@ function main(): void {
 - **路由注册时机由编译器强制**：`route(): !self` —— `start()`/`run()` 之后注册
   直接软 raise（工作线程并发读路由表，启动后写路由表属数据竞争）
 - **工作线程回调中的共享状态**：路由处理器修改静态成员或引用捕获变量时，
-  并发下为数据竞争（TPHP 无锁原语）——计数器类用途建议只在主线程聚合，
-  或接受近似值
+  并发写为数据竞争——**用 `Threads\Mutex::with` 保护、计数器用 `Threads\AtomicInt`
+  （2026-12-23 起 P0 已落地，见 `doc/modules/Threads.md` §8 三层模型）**；
+  只读共享（启动后不变的路由表/常量）免锁
 - **chunked / 缺 Content-Length 的请求体 → 411**：`POST/PUT/PATCH` 无
   Content-Length（含 `Transfer-Encoding: chunked`）时框架层直接回 411
   （body 读取按定长 Content-Length 设计；civetweb 在 handler 返回后自动

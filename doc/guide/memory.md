@@ -93,8 +93,15 @@ civetweb 工作线程并发执行 TPHP 代码时，runtime 的并发安全边界
   隔离零串扰）
 - **原子统计**：`--mem-stats` 计数器为原子加（tcc x86_64 内联汇编 `lock addq` /
   gcc-clang `__atomic`；其余编译器后备非原子，并发下统计近似）
-- **仍需调用方自律**：静态成员 / 引用捕获变量的并发写是数据竞争（无锁原语，
-  见 `doc/modules/Http.md` 限制）；引用循环需 `weak<T>`（本节「已知例外」）
+- **引用有效性已由 runtime 兑底（L1）**：对象/数组/字符串的引用计数全原子
+  （`refcount`/`weak_count`，`tphp_object.h`；Http 200 并发实测）——跨线程传引用
+  不会悬空/UAF，最后一个引用放哪儿都行；并发**写**同一对象的字段/元素仍需互斥
+- **库模式互斥（L2）已交付**：`Threads` 库 P0（2026-12-23）——`Mutex::with`
+  主路径、`AtomicInt`/`AtomicBool` 原子计数与标志、`spawn`/`scope`/`WaitGroup`；
+  编译期强制（L3，Sendable 类比）另立 RFC——分层详见 `doc/modules/Threads.md` §8
+- **仍需调用方自律**：静态成员 / 引用捕获变量的并发写须过 L2（`Mutex::with`/`Atomic`），
+  **引用捕获（`use (&$a)`）禁止跨线程**（见 `doc/guide/closure.md` §3.7）；
+  引用循环需 `weak<T>`（本节「已知例外」）
 
 ### 宿主注入（嵌入式适配，M1）
 

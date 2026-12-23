@@ -14,7 +14,7 @@
 | **Json** | encode/decode | `encoding/json` |
 | **Http** | Web 服务 + Client | `net/http` |
 | **Db** | Sqlite / Mysql | `database/sql` 雏形 |
-| **Threads** | 设计定稿 v2.1（未实现；2026-12-23 六语评审修订——内存安全模型/退出语义/AtomicBool/timedWait/Event/channel 骨架） | `sync` + `thread` |
+| **Threads** | **P0 已实现**（2026-12-23：spawn/scope/Mutex::with/WaitGroup/AtomicInt/AtomicBool/Thread + 退出检查，三编译轨道全绿，200 线程压测，TSan 轨道入 CI） | `sync` + `thread` |
 | **Mylib** | 示例包 | — |
 
 **字符串 / 数组内建已经够厚**（`split/trim/replace/sort/map/filter/reduce/...`），
@@ -34,7 +34,7 @@
 | 加密 | `crypto/*` | crates | `std.crypto` | `crypto` | ❌ |
 | 命令行 | `flag` | clap（生态） | — | `flag`（多风格） | ❌ |
 | 环境/参数 | `os.Getenv/Args` | `std::env` | `std.process` | `os.getenv/args` | ❌ Os 未暴露 |
-| 同步 | `sync` | `std::sync/thread` | `std.Thread` | `sync`（很全） | ✅ Threads 设计稿 |
+| 同步 | `sync` | `std::sync/thread` | `std.Thread` | `sync`（很全） | ✅ Threads P0 落地 |
 | 正则 | `regexp` | `regex` crate | — | `regex` | ❌ |
 | 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ |
 | 网络 | `net` | `std::net` | `std.net` | `net` | ⚠️ 仅 Http |
@@ -247,7 +247,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Hash** | ⚠️ 可选 | CRC32/SHA256 纯 TP；要极致性能再 C |
 | **Os args/env** | ⚠️ 个别 | `getenv` 同名；`args` 视平台 |
 | **Flag** | ❌ 0 | 纯 TP |
-| **Threads** | ✅ 已定 | 平台不同名（见 Threads.md §4） |
+| **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic，见 Threads.md §4） |
 
 **结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
 比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。
@@ -284,12 +284,12 @@ $p->parse(Os\args()) or { error(ERR); };
 
 | 项 | 状态 | 文档 |
 | --- | --- | --- |
-| **Threads** | 设计定稿 v2 | `doc/modules/Threads.md` |
+| **Threads** | **P0 已实现** | spawn+scope+Mutex+WaitGroup+Atomic+退出检查；P1 RwLock/Once/Semaphore/Event，P2 Channel |
 | **Ui** | **P0+P1 落地** | 纯绘画 API（raylib 风格）+ TTF 中文字体（stb_truetype）+ 脏区优化，真机已跑 |
 | **Android（-os android）** | **已落地**（MuMu 真机验证） | `doc/ops/android-target.md` |
-| 测试规模 | 158 → 207 | P0+P1 新增 47 用例；Ui/Android 阶段补齐至 207 |
+| 测试规模 | 158 → 214 | P0+P1 新增 47 用例；Ui/Android 阶段补至 207；Threads P0 +7 至 214 |
 
-与 **Threads** 的关系：Threads 是并发底座（设计已定稿）；P0 ①–④ 不依赖 Threads。
+与 **Threads** 的关系：Threads 是并发底座（**P0 已落地**）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
 **Ui** P0+P1 已落地：纯绘画 API（Window/Input/Theme + 20+ 绘图原语）、TTF 中文字体（stb_truetype 按需光栅化）、脏区优化，Win32+Linux+Android 窗口桥；设计稿见 `doc/modules/Ui.md`。中文渲染真机验证通过。
 **Android（-os android）** 已落地：NDK clang 编译链路 + APK 打包（aapt2/zipalign/apksigner + assets 注入）+ ANativeWindow 桥 + NativeActivity 入口，MuMu/Android 15 真机验证通过；P1 全屏适配（init(0,0)）、触摸事件泵、TTF 中文（APK assets 内置 NotoSansSC——ROM CJK 字体是 CFF2 可变字体，stb 不支持）全部落地并真机验证。
