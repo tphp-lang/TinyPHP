@@ -2,22 +2,35 @@
 
 线程与同步标准库（`lib/Threads/`，安装库——`use Threads\Mutex;` 等按命名空间激活）。
 
-> **状态：设计定案 v2，未实现（2026-12-21）**。
+> **状态：设计定案 v2.1，未实现（2026-12-23 多维评审修订）**。
 > v1 被否的点：C 辅助当架构中心（`threads_impl.h` 大而全）、WaitGroup/Once 这类
 > 纯组合也沉进 C、缺 Go/Rust 的 `WaitGroup`/`scope`、API 面贪多。
 > v2 原则：**语义层全写 TP，C 只留「平台不同名 + 原子」那一刀**。
+>
+> **v2.1 修订**（对照 Rust / Go / V / Zig / C++ / Swift 六语评审，V/Zig 事实
+> 联网核实 2026-12）：
+> ① 新增 **内存安全模型**（§8，三层：原子 RC / 库模式互斥 / Sendable 类比 RFC）——
+>   v2 只说「共享要加锁」，没说清**什么已安全、什么需防护、谁来兜底**；
+> ② 新增 **退出与 panic 语义**（§9）——main 返回时有活线程、线程内 panic，
+>   v2 完全未定，这两处是实现期必然撞上的决策点；
+> ③ 修正 V 事实：`spawn` 是 **OS 线程（1:1）**，`go` 才是 V runtime 轻量线程；
+> ④ 吸收 Zig `timedWait` 超时等待与 `ResetEvent` → `Event`；
+> ⑤ `AtomicBool` 进 P0（协作取消标配，C++ `stop_token` 同思想的轻量版）；
+> ⑥ 具名 Channel 给出 API 骨架（§10.1）；spawn env 进程期存活的累积限制写明（§7.1）；
+> ⑦ 测试计划补 TSan 轨道（§12）；freestanding 留 RTOS 后端口子（§5.1）。
 
 ## 0. 设计原则
 
 | # | 原则 | 来源 | 落到本库 |
 | --- | --- | --- | --- |
-| 1 | **TP 优先**：能写 `.tp` 就不写 C | 语言立场 | WaitGroup / Once / Semaphore / scope 全是 TP |
-| 2 | **C 只在不得不或显著更快** | 用户约束 | 仅 7 类调用进桥（见 §4）；每条附理由 |
-| 3 | **API 小而稳** | Go `sync` | P0 只有 4 个名字：`spawn` / `Mutex` / `WaitGroup` / `AtomicInt` |
+| 1 | **TP 优先**：能写 `.tp` 就不写 C | 语言立场 | WaitGroup / Once / Semaphore / scope / Event 全是 TP |
+| 2 | **C 只在不得不或显著更快** | 用户约束 | 仅 9 类调用进桥（见 §4）；每条附理由 |
+| 3 | **API 小而稳** | Go `sync` | P0 只有 5 个名字：`spawn` / `Mutex` / `WaitGroup` / `AtomicInt` / `AtomicBool` |
 | 4 | **安全路径是主路径** | Rust `Mutex::lock()`→Guard | `Mutex::with(fn)` 为主，`lock/unlock` 是底层出口 |
 | 5 | **显式收尾，不假装 RAII** | Zig | `release()`/`join()` 语义清楚；不发明假析构 |
 | 6 | **错误走 TP 通道** | TP | `!` 返回 + `or{}`，不引入 Result/exception |
 | 7 | **无类型擦除** | AOT 约束 | 不做泛型 Channel / 装箱 `any` |
+| 8 | **共享显式化** | §8 三层模型 | 引用共享合法（原子 RC 兜底），写共享必须过锁/原子；引用捕获跨线程禁止 |
 
 ## 1. 为什么要这个库
 
@@ -25,15 +38,38 @@ runtime 已按多线程宿主设计（TLS 错误通道、原子 RC、闭包登�
 Http 工作线程实测 200 并发零串扰）。缺的是**用户可用的同步原语**——
 `doc/modules/Http.md` 明确写着共享可变状态是数据竞争，因为「TPHP 无锁原语」。
 
-## 2. 语言对照（吸收什么、不吸收什么）
+## 2. 多维语言对比（2026-12 核实）
+
+### 2.1 横向矩阵
+
+| 维度 | Go | Rust | V | Zig | C/C++ | Swift | **TP 本库** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 调度 | M:N goroutine | 1:1 | 1:1（`spawn`）/ M:N（`go`） | 1:1 | 1:1 | 1:1 | **1:1**（OS 线程，协程另立） |
+| 创建 | `go f()` 闭包引用捕获 | `spawn` 需 `'static`；scoped 借用栈 | `spawn f(args)` 参数值传 | `spawn(cfg, fn, args)` args 拷贝 | `std::thread` 拷贝/移动 | Thread / Task | **spawn 闭包**（Callable 双字，已验证） |
+| 共享内存 | GC 兜底 | 所有权编译期 | `shared` 对象（隐藏 mutex + `lock`/`rlock`）；普通引用共享**无保护**（文档明示 up to you） | 裸共享 + 手动同步 | 裸共享 + atomic/memory_order | ARC 原子 RC + Sendable/actor | **原子 RC 兜底（现成）+ 库模式互斥 + Sendable 类比 RFC** |
+| 通信 | channel 一等 + `select` | mpsc channel | `chan` + `or{}` + `select` | 无（自搭） | 无标准 queue | actor 邮箱 / AsyncStream | **具名 Channel**（§10.1，P2） |
+| 同步 | `sync` 包小而够 | Mutex→Guard RAII | `sync` 模块 | Mutex/Condition/RwLock/Semaphore/WaitGroup/**ResetEvent** | std::mutex + cv | 锁 + actor 隔离 | **Mutex::with 主路径 + WaitGroup + Atomic** |
+| 竞态防线 | `-race`（TSan） | 编译器（Send/Sync） | `-race`（TSan） | 无内置 | TSan（外部工具） | Swift 6 strict concurrency 编译期 | **TSan 轨道**（§12）+ L3 RFC |
+| 取消 | context 协作 | 无内置（flag 协作） | 无 | 无 | jthread `stop_token` 协作 | Task 取消协作 | **AtomicBool 协作**（P0） |
+| 退出 | main 返回杀全部 goroutine | main 返回杀 detached 外全部 | 丢弃 handle = detach | 必须 join 或 detach（文档明示） | 析构未 join → terminate | 进程退出 | **活线程未 join/detach → panic**（§9，显式哲学） |
+
+### 2.2 吸收什么、不吸收什么
 
 | 语言 | 吸收 | 不吸收 | 原因 |
 | --- | --- | --- | --- |
-| **Go** | `spawn` 一行起任务；`WaitGroup`；`Mutex` 小而够用；错误即值 | goroutine 调度器、泛型 channel、`select` | 要运行时；TP 无泛型 |
-| **Rust** | `thread::scope`（出作用域自动 join）；`join` 传播失败；锁的「主 API 返回守卫」 | `Send`/`Sync` 类型系统、`Arc` 语法糖 | 需语言特性，非库能做 |
-| **V** | `spawn` 的轻量感；`lock x { }` 块语义 → `with(fn)` | `shared` 关键字 | 编译器特性 |
-| **Zig** | 显式 `release`/`join`；无隐藏分配；Mutex/Condition/WaitGroup 三件套 | error union、futex 自组锁 | TP 已有 `error()`；自组锁 bug 面大 |
+| **Go** | `spawn` 一行起任务；`WaitGroup`；`Mutex` 小而够用；错误即值；`-race` 文化 | goroutine 调度器、泛型 channel、`select` | 要运行时；TP 无泛型 |
+| **Rust** | `thread::scope`（出作用域自动 join）；`join` 传播失败；锁的「主 API 返回守卫」→ `with`；AtomicBool | `Send`/`Sync` 类型系统（→ §8 L3 RFC）、`Arc` 语法糖 | 需语言特性，非库能做 |
+| **V** | `spawn` 的轻量感；`lock x { }` 块语义 → `with(fn)`；chan 的 `or{}` 接收语义 → `recv(): ?T`；`-race` = TSan 轨道 | `shared` 关键字（编译器特性）、`go` 轻量线程 | 编译器/运行时特性 |
+| **Zig** | 显式 `release`/`join`；无隐藏分配；**`timedWait` 超时等待标配**；**ResetEvent → `Event`** | error union（TP 已有 `error()`）、futex 自组锁 | 自组锁 bug 面大 |
+| **C++** | jthread 的协作取消**思想** → AtomicBool 配方；timed wait | 裸共享无防线、terminate 隐式杀 | TP 要可预测的退出语义 |
+| **Swift** | **原子 ARC = runtime 同款**（佐证 L1 路线）；Sendable/strict concurrency = §8 L3 蓝图 | actor 运行时（另一调度体系） | 模型同源，演进路可循 |
 | **TP** | `error()`/`or{}`、`Callable` 带捕获、槽表、strict AOT | — | 本库母语 |
+
+> V 事实修正（对照 v2）：`spawn` 起的是 **OS 线程**（文档原文 "runs foo()
+> concurrently in a different thread"），`go` 才是 V runtime 的 M:N 轻量线程；
+> 且 V 文档明示**普通引用跨线程共享无保护**（"a reference passed to several
+> threads is up to you"）——与本库 §8 的分层立场一致，V 的 `shared` 只是
+> 编译器给特定变量塞了隐藏锁，TP 用「Mutex::with 主路径」达到同等效果。
 
 ## 3. 分层架构
 
@@ -41,22 +77,25 @@ Http 工作线程实测 200 并发零串扰）。缺的是**用户可用的同�
 ┌──────────────────────────────────────────────┐
 │  TP 语义层（纯 .tp，本库的主体）                  │
 │    spawn / scope / WaitGroup / Once /          │
-│    Semaphore / Mutex::with / 错误传播           │
+│    Semaphore / Mutex::with / Event /           │
+│    具名 Channel / 错误传播                       │
 ├──────────────────────────────────────────────┤
 │  TP 实体层（类，句柄只持 i64 槽 id）              │
-│    Thread / Mutex / AtomicInt / CondVar        │
+│    Thread / Mutex / AtomicInt / AtomicBool     │
+│    CondVar                                     │
 ├──────────────────────────────────────────────┤
 │  薄 C 内核 bridge.c（唯一 C 文件，§4）            │
-│    spawn/join · mutex · cond · atomic · 槽表   │
+│    spawn/join · mutex · cond(+timed) · atomic  │
+│    · 槽表 · 活线程计数 · trampoline             │
 │    平台分叉只在这一层（pthread ↔ Win32）          │
 ├──────────────────────────────────────────────┤
-│  平台 API：pthread_* / CreateThread / ...       │
+│  平台 API：pthread_* / _beginthreadex / ...     │
 └──────────────────────────────────────────────┘
 ```
 
 **对比 v1**：v1 把 `threads_impl.h` 当地基，三十来个 `threads_*` 原语从槽表到原子到
 错误缓冲全是 C；v2 的 C 只做**平台名字对不上的那几个调用**，其余语义（等待组、
-作用域汇合、信号量、一次初始化）都是几十行 TP。
+作用域汇合、信号量、一次初始化、一次性事件）都是几十行 TP。
 
 ## 4. C 内核边界（允许进 C 的清单，逐条理由）
 
@@ -71,23 +110,33 @@ Http 工作线程实测 200 并发零串扰）。缺的是**用户可用的同�
 
 | 能力 | 进 C？ | 理由 |
 | --- | --- | --- |
-| 线程 create/join/detach/alive | ✅ | 不得不：`pthread_*` ↔ `CreateThread`/`WaitForSingleObject` 无同名交集 |
+| 线程 create/join/detach/alive | ✅ | 不得不：`pthread_*` ↔ `_beginthreadex`/`WaitForSingleObject` 无同名交集 |
 | Mutex | ✅ | 不得不：同上 |
-| CondVar | ✅ | 不得不：同上 |
-| AtomicInt 的 load/add/cas | ✅ | 性能：单指令原子 vs 互斥三步，争用下差 1–2 个数量级（Http 计数器是真实场景） |
-| 句柄槽表 | ✅ | 不得不：18 章 §6 禁止借出指针存属性，句柄只能活 C 侧（与 `Db` 同款） |
-| 线程入口 trampoline | ✅ | 不得不：`fn(env)` 调用约定要有人调；错误收割要贴在线程收尾 |
+| CondVar（含 **timedWait**） | ✅ | 不得不：`pthread_cond_wait/timedwait` ↔ `SleepConditionVariableCS` 无同名交集；超时等待是 §6.6 刚需（Zig `timedWait`、C++ `wait_for` 同款） |
+| AtomicInt / AtomicBool 的 load/store/add/swap/cas | ✅ | 性能：单指令原子 vs 互斥三步，争用下差 1–2 个数量级（Http 计数器是真实场景） |
+| 句柄槽表 + 活线程计数 | ✅ | 不得不：18 章 §6 禁止借出指针存属性，句柄只能活 C 侧（与 `Db` 同款）；活线程计数供 §9 退出语义检查 |
+| 线程入口 trampoline | ✅ | 不得不：`fn(env)` 调用约定要有人调；TLS 初始化、错误收割要贴在线程收尾 |
 | WaitGroup | ❌ 纯 TP | Mutex+CondVar+计数，可组合 |
-| Once / Semaphore | ❌ 纯 TP | 同上 |
+| Once / Semaphore / Event | ❌ 纯 TP | 同上（Event = Mutex+CondVar+state，Zig ResetEvent 同构） |
 | `Thread::scope` 注册表 | ❌ 纯 TP | Mutex+数组 |
 | `Mutex::with` | ❌ 纯 TP | 语义糖 |
-| Channel | ❌ 不做泛型 | 见 §8 |
+| Channel | ❌ 纯 TP | §10.1：Mutex+CondVar+环形数组 |
 
 **形态**：一个 `bridge.c` + `bridge.h`（仿 `lib/Http/http_opt.c` 的「单 C 岛」，
 `.o` 走既有源旁缓存），**不是** `threads_impl.h` 那种散进每个生成 TU 的 static 头。
 `c.tp` 只有 `#flag "bridge.c"` / `#include "Threads/bridge.h"` / `#if` 链接旗标。
 
-预估 200 行 C 以内。超过就说明 TP 侧漏了。
+预估 220 行 C 以内。超过就说明 TP 侧漏了。
+
+**Win32 实现注记**（实现期照做，避免踩坑）：
+- 线程用 **`_beginthreadex`** 不用 `CreateThread`——后者与 CRT 的 `errno`/
+  多字节 locale 冲突（CRT 文档明示）；
+- Mutex 用 **`CRITICAL_SECTION`**（用户态自旋回退，微秒级）不用 `CreateMutex`
+  （内核对象，一次锁定一次内核切换）；
+- Atomic 底层 `Interlocked*` 系列；**AtomicBool 以 32 位原子承载（值域 0/1）**，
+  避开 1 字节 `InterlockedExchange8` 的对齐坑；
+- 64 位原子在 x86_64/arm64 宿主全部原生指令（32 位目标不在宿主平台范围）；
+- `SleepConditionVariableCS` 需 Vista+（项目基线远高于此）。
 
 ## 5. 目录格式
 
@@ -104,9 +153,12 @@ lib/Threads/
   Mutex.tp          # class Mutex：with（主）/ lock / unlock / tryLock / release
   WaitGroup.tp      # class WaitGroup —— 纯 TP
   AtomicInt.tp      # class AtomicInt
-  CondVar.tp        # class CondVar
+  AtomicBool.tp     # class AtomicBool（协作取消，P0）
+  CondVar.tp        # class CondVar（P0 作内部构件，P1 对外稳定）
   # ── P1 ──
-  # RwLock.tp / Once.tp / Semaphore.tp
+  # RwLock.tp / Once.tp / Semaphore.tp / Event.tp
+  # ── P2 ──
+  # IntChan.tp / StrChan.tp
 ```
 
 约定：
@@ -117,6 +169,14 @@ lib/Threads/
 - 链接旗标按目标走 `#flag windows -lkernel32` / `#flag linux -pthread` 等，
   不引第三方线程库（不用 winpthreads、libuv）；
 - `TPHP_NO_TLS` / freestanding 下 **`use Threads\...` 编译错**（多线程与单进入冲突）。
+
+### 5.1 freestanding 口子（远景）
+
+`TPHP_NO_TLS` 单进入场景维持编译错；但 M2 RTOS（FreeRTOS）上**多任务是嵌入式
+常态**，一刀禁死不合嵌入式定位。远景 P3：**RTOS 后端**——`bridge.c` 增
+`#if TPHP_RTOS` 分支，pthread 层走 ESP-IDF 等提供的 pthread shim，或直映射
+`xTaskCreate`/任务通知；TLS 走 FreeRTOS 的 thread-local storage pointer。
+本库 P0–P2 不覆盖，实现前另立小节定案（内存池配 M3 裸机分配器的约束要一并核）。
 
 ## 6. API 定案
 
@@ -159,15 +219,22 @@ function main(): void {
 }
 ```
 
-实现是纯 TP：静态 `Thread[]` 注册表 + `Mutex`；`spawn` 见栈非空则登记。
+实现是纯 TP：静态 `Thread[]` 注册表 + `Mutex`；`spawn` 见 scope 栈非空则登记。
 不依赖语言 `defer`。
+
+**scope 语义细化（v2.1）**：
+
+- **错误路径不悬空**：`$body` 内 `error()` → 先 join 全部子线程（等待收尾；
+  其间收割的子线程错误**丢弃**），再传播 body 的错误——清理路径同样汇合；
+- **嵌套 scope**：spawn 登记**最内层** scope 的注册表（scope 栈顶）；
+- scope 栈是静态 `Mutex` 保护的结构，spawn 一次 O(1) 登记。
 
 ### 6.2 `Thread`（Thread.tp）——实体层
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `join()` | `!void` | 等待；线程内未捕获 `error` 在**调用方 TLS** 重放；幂等 |
-| `detach()` | `!void` | 转分离；已 join → error |
+| `detach()` | `!void` | 转分离（守护任务语义，§9）；已 join → error |
 | `isAlive()` | `!bool` | join/detach 后恒 false |
 | `id()` | `i64` | 任务 id |
 | `release()` | `void` | 清任务登记；须在 join/detach 后（否则泄漏登记）。幂等 |
@@ -184,7 +251,9 @@ $t->join() or { println("worker died: " + ERR); };
 
 ### 6.3 `Mutex`（Mutex.tp）——主 API 是 `with`
 
-非递归（递归锁藏 bug；重入 = 未定义）。
+非递归（递归锁藏 bug；**同线程重入 = 死锁挂起**——`with` 内再 `with` 同一把锁
+就是典型，文档明示）。假性唤醒（spurious wakeup）真实存在（Zig/PThread 文档
+均警示）：**条件等待一律 `while (谓词) { $cv->wait($m); }`**，示例代码必须示范。
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
@@ -235,9 +304,11 @@ $wg->wait() or { error(ERR); };
 | `done()` | `!void` | `add(-1)` |
 | `wait()` | `!void` | 阻塞至计数归零 |
 
-实现：`Mutex` + `CondVar` + `int`，~30 行 TP。
+实现：`Mutex` + `CondVar` + `int`，~30 行 TP。计数归零后可复用（新一轮 `add`）。
 
-### 6.5 `AtomicInt`（AtomicInt.tp）
+### 6.5 `AtomicInt` / `AtomicBool`——真原子（P0）
+
+**AtomicInt**：
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
@@ -245,10 +316,41 @@ $wg->wait() or { error(ERR); };
 | `load()` / `store(i64)` | `i64` / `void` | 原子读写 |
 | `add(i64 $d)` | `i64` | 原子 `+=`，返回**新值** |
 | `inc()` / `dec()` | `i64` | `add(±1)` |
+| `swap(i64 $v)` | `i64` | 原子交换，返回**旧值**（exchange） |
 | `cas(i64 $expect, i64 $v)` | `bool` | 比较交换 |
 | `release()` | `void` | 清槽；幂等 |
 
-走 bridge 的真原子（性能理由，§4）。HTTP 计数器从「近似值」变精确：
+**AtomicBool**（v2.1 新增进 P0；协作取消的标配——C++ `stop_token`、Rust
+`AtomicBool` flag、V/Zig 同款场景）：
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `__construct(bool $init = false)` | — | 创建（C 侧 32 位原子承载，值域 0/1，§4 注记） |
+| `load()` / `store(bool)` | `bool` / `void` | 原子读写 |
+| `swap(bool $v)` | `bool` | 原子交换，返回旧值 |
+| `cas(bool $expect, bool $v)` | `bool` | 比较交换 |
+| `release()` | `void` | 清槽；幂等 |
+
+取消配方（文档示例，替代被否的强杀，§10）：
+
+```php
+class Job {
+    public static Threads\AtomicBool $done;
+}
+
+// 工作线程：循环内查标志，协作退出
+spawn(function () use ($job): void {
+    while (!Job::$done->load()) {
+        step($job);
+    }
+}) or { error(ERR); };
+
+// 发起方：
+Job::$done->store(true);
+$t->join() or { error(ERR); };
+```
+
+HTTP 计数器从「近似值」变精确：
 
 ```php
 class Hits {
@@ -262,11 +364,25 @@ class Hits {
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m` |
+| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时（Zig `timedWait`/C++ `wait_for` 同款；生产者-消费者与超时守卫刚需，v2.1 增） |
 | `signal()` / `broadcast()` | `void` | 唤醒 ≥1 / 全部 |
 | `release()` | `void` | 幂等 |
 
-给自建队列/条件等待用（WaitGroup/Semaphore 内部也用）。
+给自建队列/条件等待用（WaitGroup/Semaphore/Event 内部也用）。
 入门路径是 `with` + `WaitGroup`，文档不把 CondVar 放示例区最前。
+
+### 6.7 `Event`（P1）——一次性事件（Zig ResetEvent 同构，纯 TP）
+
+比 CondVar 好用的「完成信号」：一次设值、多方等待、可复位。
+
+| 成员 | 签名 | 语义 |
+| --- | --- | --- |
+| `set()` | `void` | 置位并唤醒全部等待者 |
+| `wait()` | `!void` | 阻塞至置位（先查后等免锁快路径） |
+| `timedWait(int $ms)` | `!bool` | 超时返回 `false` |
+| `reset()` | `void` | 复位 |
+
+实现：`Mutex` + `CondVar` + `int state`，~25 行 TP（Zig ResetEvent 的 TP 化）。
 
 ## 7. 带捕获闭包作线程入口（已验证，零编译器改动）
 
@@ -283,63 +399,191 @@ function spawn(fn (): void $work): !Thread {
 实测（2026-12-21）：`&$fnVar` 得 `Callable*`，过 `voidptr` 形参，C 侧拷贝 `{fn,env}`
 后再调 `((void(*)(void*))fn)(env)`，带捕获数据完好。
 
-env 走 `tphp_env_alloc`（进程期存活，dtor 管捕获堆值的 RC）——线程稍后跑安全。
+env 走 `tphp_env_alloc`（dtor 管捕获堆值的 RC）——线程稍后跑安全。
 零捕获闭包是同一通路的退化（env=NULL），**不必**另开 API。
 
-## 8. 明确不做
+### 7.1 env 生命周期与累积限制（v2.1 写明）
+
+事实（`doc/guide/closure.md` §5 / `runtime/tphp_callable.h` 核实）：
+闭包 env 创建时登记全局链表，**随进程退出统一回收**（`atexit
+tphp_env_free_all`）——`join()` **不**回收捕获 env。
+
+- **短命程序零感知**：`--mem-stats` 统计晚于 env 回收（prelude.h 注记），
+  `leaks=0` 含 env 回收——测试不炸；
+- **常驻服务是真实限制**：每任务一 `spawn` → 每任务的 env + 捕获堆值存活到
+  进程退出 → 长时间运行累积增长；
+- **P0 契约**：文档明示 + 配方——常驻循环任务写成**单 spawn 内 `while` 循环**
+  （一次 env 服务整个生命周期），而非每轮循环一 spawn；
+- **P2 改进**：spawn 专用 env 登记旁路（任务槽挂 env 指针与 dtor，
+  trampoline 收尾释放），避免从全局原子链摘单节点的复杂度；需求驱动，
+  实现前先跑基准确认累积是否真成问题。
+
+## 8. 内存安全模型（v2.1 新增——本库的「话说清楚」章）
+
+多线程正确性 = **三个独立的问题**，混为一谈是常见设计错误。TP 分三层回答：
+
+| 层 | 回答的问题 | 机制 | 状态 |
+| --- | --- | --- | --- |
+| **L1 引用有效** | 跨线程传引用会悬空/UAF 吗？ | **原子 RC**：`refcount`/`weak_count` 全原子（`tphp_object.h` 已就绪；Http/civetweb 200 线程实测）——最后一个引用放哪儿都行，计数归零才释放 | ✅ **runtime 现成** |
+| **L2 访问互斥** | 两个字段/元素并发读写怎么办？ | **本库**：`Mutex::with` 主路径 / `AtomicInt`·`AtomicBool` 计数与标志 / struct 值捕获 = 真副本 | 本库交付 |
+| **L3 编译期强制** | 忘加锁能被编译器拦住吗？ | **Sendable 类比 RFC**（Swift 6 strict concurrency 有完整先例：`@Sendable` 闭包标注 + 数据隔离检查；TP checker 两遍标注可承载） | 另立 RFC |
+
+一句话：**L1 保「不死」，L2 保「不乱」，L3 保「不忘」**。本库做 L2，
+消费 L1，为 L3 铺路（本库 API 即 L3 的检查面）。
+
+### 8.1 捕获契约（从 `doc/guide/closure.md` 语义推出）
+
+| 捕获形态 | 实际语义 | 跨线程 |
+| --- | --- | --- |
+| struct 值捕获 `use ($s)` | 值语义拷贝（堆字段经字段级 incref，独立计数） | ✅ **免锁**（独立存储） |
+| string | 不可变（SSO 内联 / 堆串 slot 共享，串无写操作） | ✅ **免锁** |
+| 对象/接口/数组按值捕获 `use ($o)` | **共享引用**（RC+1，指向同一存储） | ⚠️ 引用有效（L1）；**写字段/元素必须过 L2**（Mutex/Atomic）或保持只读 |
+| 箭头函数 `fn () => ...` | 自动按值捕获（创建时值快照） | 按形态套上三行 |
+| 引用捕获 `use (&$a)` | 堆盒子，外层与闭包共享同一存储 | ❌ **跨线程禁止**（写竞争同一盒子；文档明令，L3 RFC 拦截） |
+
+v2 只在 §2 说「Send/Sync 是语言特性单独 RFC」，没说**现在**哪些安全哪些不安全——
+本节即答案：**struct/string 免锁共享、对象引用合法但写要过锁、引用捕获禁跨线程**。
+`doc/guide/memory.md` 并发节与 `Http.md` 计数器示例按此改写（§13）。
+
+## 9. 退出与 panic 语义（v2.1 新增——实现期必然撞上的决策点）
+
+### 9.1 main 返回时有活线程
+
+| 语言 | 行为 | 评价 |
+| --- | --- | --- |
+| Rust | 静默杀掉全部线程 | 丢失尾部工作，难察觉 |
+| Go | 杀全部 goroutine | 同上 |
+| Zig | 文档明示「必须 join 或 detach」 | 显式，但编译器不管 |
+| C++ | 析构未 join → `terminate` | 隐式且暴力 |
+
+**TP 定案：显式 panic**——`main` 返回时存在未 join 且未 detach 的线程 → 运行期
+panic（`N thread(s) still running at exit - join or detach first`）。
+生命周期错配是 bug，报出来；与「越界即 panic」「显式收尾」哲学一致。
+实现：bridge 槽表的活线程计数，main 收尾检查（§4）。
+
+### 9.2 detach = 守护任务
+
+`detach()` 后线程脱离管理，进程终止时**可能被截断**（写一半的文件、锁着的
+Mutex——文档警示）。只用于引用**进程期存活资源**（日志、监控、信号处理）的
+任务；持有堆数据的守护任务其资源由 env 统一回收兜底（§7.1）。
+
+### 9.3 线程内 panic
+
+TP `panic` = `exit(1)` 立即、无栈展开 → **线程内 panic 同样立即终止整个进程**
+（不转 join 错误——panic 是 bug，`error` 才是数据；Rust panic=abort 模式同款）。
+
+### 9.4 线程内未捕获 error
+
+被 trampoline 收割存入任务槽 → `join()` 在调用方 TLS 重放（v2 已定 ✓）；
+`detach` 的线程其错误丢弃（无人等它）。
+
+## 10. 明确不做
 
 | 非目标 | 原因 |
 | --- | --- |
 | 泛型 Channel / 装箱 `any` | 类型擦除，违反 AOT |
 | 协程 / async-await | 另一套调度器 |
-| 可取消/强杀线程 | 破坏 RC 不变量；C 无安全取消点 |
-| `shared`/`Send`/`Sync` 编译器强制 | 语言特性，单独 RFC |
+| 可取消/强杀线程 | 破坏 RC 不变量；C 无安全取消点——**协作取消**用 AtomicBool 配方（§6.5） |
+| `shared`/`Send`/`Sync` 编译器强制 | 语言特性 → §8 L3 RFC |
 | 自组 futex 锁 | 比直接用 OS mutex 代码更多、更易错 |
 | 跨进程锁、优先级调参 | 另一库 / 可移植性差 |
 | 改 runtime（RC/TLS） | 已正确，本库只消费 |
-| 线程池 | P2，需求驱动（`Thread::Pool` 或作业队列配方） |
+| 线程池 | P3，需求驱动（`Thread::Pool` 或作业队列配方） |
 
-**Channel 怎么办**：TP 组合配方进文档（Mutex+CondVar+数组）；
-若将来有真实需求，优先 `StrChannel` / `IntChannel` 具名类（AOT 干净），
-不开 `any` 通道。
+### 10.1 具名 Channel 骨架（P2，语义先定案）
 
-## 9. 分期
+无泛型下的 message passing（Go/V 的 channel 是共享内存之外的另一条安全路径）：
+
+```php
+use Threads\IntChan;
+
+$ch = new IntChan(16);              // 有界
+spawn(function () use ($ch): void {
+    $ch->send($x) or { error(ERR); };   // 满 → 阻塞；closed → error
+}) or { error(ERR); };
+
+$v = $ch->recv();                   // 空 → 阻塞；closed 且空 → null
+if ($v == null) { /* closed */ }
+$ch->close();
+```
+
+| 成员（IntChan / StrChan 同形） | 签名 | 语义 |
+| --- | --- | --- |
+| `__construct(int $cap)` | — | 有界队列（cap ≥ 1） |
+| `send(v)` | `!void` | 阻塞入队；**closed → error** |
+| `trySend(v)` | `!bool` | 满 → `false` |
+| `recv()` | `?int` / `?string` | 阻塞出队；**closed 且空 → `null`**（`or{}` 同款体验，V `<-ch or {}` 对齐） |
+| `close()` | `void` | 关闭；唤醒全部等待者 |
+
+实现：`Mutex` + `CondVar`×2（非满/非空）+ 环形数组，纯 TP ~60 行。
+**为什么具名**：无类型擦除（原则 7）；真实需求出现两类以上再扩（Str/Int 已覆盖
+Http 计数、任务队列两大场景）。
+
+**返回值通道**（Rust `JoinHandle<T>` / V spawn 返回值的功能位）：P2 增具名变体
+`spawnInt(fn (): int)` / `spawnStr(fn (): string)`——任务槽存返回值，`join()`
+返回 `?int`/`?string`（panic/无值 → null）。并行计算聚合场景免锁拿结果。
+
+## 11. 分期
 
 | 期 | 交付 | 说明 |
 | --- | --- | --- |
-| **P0** | `bridge.c` + `Mutex::with` + `spawn`/`scope` + `WaitGroup` + `AtomicInt` + `Thread` | 解锁 Http 共享状态与后台任务 |
-| **P1** | `CondVar` 公开稳定、`RwLock`、`Once`、`Semaphore` | 构件与读多写少 |
-| **P2** | 真原子快路径调优、作业队列配方、`StrChannel` | 需求驱动 |
-| **P3** | 线程池、命名、取消 | 不预设计 |
+| **P0** | `bridge.c` + `spawn`/`scope` + `Mutex::with` + `WaitGroup` + `AtomicInt` + **`AtomicBool`** + `Thread` + **退出语义检查** | 解锁 Http 共享状态与后台任务；CondVar 作内部构件 |
+| **P1** | `CondVar` 对外稳定（含 `timedWait`）、`RwLock`、`Once`、`Semaphore`、**`Event`** | 构件与读多写少、一次性完成信号 |
+| **P2** | `IntChan`/`StrChan` + `spawnInt`/`spawnStr`、**env 按线程回收**、真原子快路径调优 | 需求驱动 |
+| **P3** | 线程池、命名、**RTOS 后端**（§5.1） | 不预设计 |
 
-P0 的 `CondVar` 可先作内部构件（WaitGroup 用），对外稳定放 P1——
-减少「P0 要学四个锁概念」的心智负担（Go 的 `sync` 也是先 Mutex/WaitGroup）。
-
-## 10. 测试计划
+## 12. 测试计划
 
 `tests/cases/lib_threads_*.tp`，`// expect:` 头断言 + `--mem-stats` 下 `leaks=0`：
 
 | 用例 | 覆盖 |
 | --- | --- |
-| `lib_threads_spawn.tp` | 带捕获入口、join 传播 error、`join() or{}`、scope 自动 join、id/isAlive |
-| `lib_threads_mutex.tp` | `with` 覆盖 body 内 `error()` 不漏解锁；tryLock；release 后再用 → error |
-| `lib_threads_waitgroup.tp` | N 任务汇合、add/done 配平、下穿 error |
-| `lib_threads_atomic.tp` | 多线程 `inc` 计数精确（对照无锁演示不做断言） |
+| `lib_threads_spawn.tp` | 带捕获入口、join 传播 error、`join() or{}`、scope 自动 join（含 body error 路径先 join）、嵌套 scope、id/isAlive |
+| `lib_threads_mutex.tp` | `with` 覆盖 body 内 `error()` 不漏解锁；tryLock；release 后再用 → error；`with` 内 `with` 同锁 → 死锁演示（仅文档，不进自动测试） |
+| `lib_threads_waitgroup.tp` | N 任务汇合、add/done 配平、下穿 error、复用 |
+| `lib_threads_atomic.tp` | 多线程 `inc`/`swap`/`cas` 计数精确；AtomicBool 取消配方（store → worker 退出） |
 | `lib_threads_shared.tp` | Http 形态：静态计数器 + Mutex，200 线程×inc 精确 |
 | `lib_threads_slots.tp` | 槽满 → error；take 后不撞旧句柄 |
+| `lib_threads_exit.tp` | **main 活线程退出 → panic（`// expect-panic: still running`）**；detach 后退出正常 |
+| `lib_threads_condvar.tp`（P1） | timedWait 超时 `false`、signal/broadcast、假性唤醒下谓词循环正确 |
+| `lib_threads_event.tp`（P1） | set 前 wait 阻塞、set 后多方放行、reset 复用、timedWait |
 
-稳定性：双平台 + tcc/gcc/clang；200 线程 spawn/join 压测；`release` 配平句柄。
+**TSan 轨道**（v2.1 新增，对齐 Go `-race`/V `-race` 的文化）：
+gcc/clang `-fsanitize=thread` 编译生成的 C + `bridge.c` 全量插桩跑 threads 套件
+（linux/mac CI job；tcc 无 TSan → SKIP；Http 预编译 `.o` 不入轨，纯 Threads
+测试入轨）。TSan 检测出的 race 即设计或实现 bug——P0 验收门槛之一。
 
-## 11. 文档同步（实现时）
+稳定性：双平台 + tcc/gcc/clang；200 线程 spawn/join 压测；`release` 配平句柄；
+退出语义用例必须覆盖 detach/未 detach 两分支。
 
-- `doc/modules/Http.md`：「无锁原语」→ 指 `Threads`，处理器计数器示例
-- `doc/guide/memory.md`：并发说明补线程库
-- `README.md`：库列表
+## 13. 文档同步（实现时）
 
-## 12. 实现顺序
+- `doc/modules/Http.md`：「无锁原语」→ 指 `Threads`，处理器计数器示例换
+  `AtomicInt`/`Mutex::with`；
+- `doc/guide/memory.md`：并发节按 §8 三层模型改写（原子 RC 现状、捕获契约表、
+  L3 RFC 指向）；
+- `doc/guide/closure.md`：捕获语义表加「跨线程」列（§8.1 同表）；
+- `README.md`：库列表；
+- 本库文档：取消配方、守护任务警示、env 累积限制与配方（§7.1）。
 
-1. `bridge.c`：槽表 + mutex + cond + atomic + spawn/join/trampoline（先 Mutex/Atomic 可测）
-2. `Mutex.tp` / `AtomicInt.tp` → 测试绿
-3. `threads.tp` `spawn` + `Thread.tp` + trampoline 错误收割 → 测试绿
-4. `WaitGroup.tp` + `scope` → 测试绿
-5. 文档与压测收尾
+## 14. 实现顺序
+
+1. `bridge.c`：槽表 + 活线程计数 + mutex + cond(+timed) + atomic + spawn/join/
+   trampoline（trampoline 含 TLS 初始化——pthread_key 分支下新线程 TLS 需显式
+   建立错误通道）→ `Mutex.tp`/`AtomicInt.tp`/`AtomicBool.tp` → 测试绿；
+2. `threads.tp` `spawn` + `Thread.tp` + trampoline 错误收割 + 退出语义检查 → 测试绿；
+3. `WaitGroup.tp` + `scope`（含错误路径汇合）→ 测试绿；
+4. TSan 轨道跑通 threads 套件（CI job）→ 压测收尾；
+5. P1/P2 按 §11 顺序，文档同步随实现走。
+
+---
+
+### 参考（2026-12 核实）
+
+- V concurrency（`spawn`/`go` 语义、chan、`shared`、`-race` = TSan）：
+  docs.vlang.io/concurrency.html；modules.vlang.io/sync.html
+- Zig 0.14 std.Thread（`timedWait`、ResetEvent、假性唤醒警示）：
+  ziglang.org/documentation/0.14.0/std
+- Swift strict concurrency / ARC（L3 蓝图与 L1 同源佐证）：swift.org
+- C++ jthread / `stop_token`：cppreference（协作取消思想 → §6.5 配方）
+- Rust `thread::scope` / `JoinHandle`：doc.rust-lang.org

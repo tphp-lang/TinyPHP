@@ -2,7 +2,7 @@
 
 > 状态：**P0 + P1 已全部落地**（2026-12-21）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
 > Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，给出「还缺哪些基础库」。
-> 原则沿用 Threads v2：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
+> 原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
 
 ## 1. 现状盘点
 
@@ -14,7 +14,7 @@
 | **Json** | encode/decode | `encoding/json` |
 | **Http** | Web 服务 + Client | `net/http` |
 | **Db** | Sqlite / Mysql | `database/sql` 雏形 |
-| **Threads** | 设计定稿 v2（未实现） | `sync` + `thread` |
+| **Threads** | 设计定稿 v2.1（未实现；2026-12-23 六语评审修订——内存安全模型/退出语义/AtomicBool/timedWait/Event/channel 骨架） | `sync` + `thread` |
 | **Mylib** | 示例包 | — |
 
 **字符串 / 数组内建已经够厚**（`split/trim/replace/sort/map/filter/reduce/...`），
@@ -215,7 +215,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Crypto** | HMAC、常数时间比较、CSPRNG | Hash 延伸；文档强调「先 Hash」 |
 | **Net（TCP/UDP）** | 自定义协议 | Http 已覆盖 90%；socket 桥接工作量大 |
 | **Io** | `BufReader/Writer`、`copy` | Os 已有块读写，缓冲可后置 |
-| **StrChannel/IntChannel** | 线程通信 | Threads P2，见 Threads §8 |
+| **StrChannel/IntChannel** | 线程通信 | Threads P2，见 Threads §10.1（骨架已定） |
 | **Uuid** | v4/v5 | 纯 TP，~80 行 |
 | **Semver** | 版本号 | `tphp pkg` 已有内部 SemVer，可提取 |
 | **Compress** | gzip/deflate | C 依赖重（miniz 等），再议 |
