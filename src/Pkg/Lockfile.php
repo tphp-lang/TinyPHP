@@ -11,7 +11,8 @@ namespace Tphp\Pkg;
  * {
  *   "version": 1,
  *   "packages": { "<name>": { "version", "url", "sha256", "size",
- *                             "engines"?, "require"?, "scripts"?: {"install"|"remove": "<sha256>"} } },
+ *                             "engines"?, "require"?, "scripts"?: {"install"|"remove": "<sha256>"},
+ *                             "build"?: {"cxx", "include", "cxxflags", "archive"?} } },
  *   "tphp": "<生成工具版本（仅诊断）>"
  * }
  */
@@ -83,8 +84,36 @@ final class Lockfile
                 $err = "[lock] lockfile package {$name} sha256 must be 64 hex chars";
                 return false;
             }
+            // build 镜像（RFC §11.5）：由 install 从已过 Manifest 严格校验的清单
+            // 写入；此处轻校验防手改锁引入畸形结构（源列表形状在 CxxBuild 再验）
+            if (isset($rec['build'])) {
+                $b = $rec['build'];
+                $bad = !is_array($b) || array_is_list($b)
+                    || !is_array($b['cxx'] ?? null) || $b['cxx'] === [] || !array_is_list($b['cxx'])
+                    || !self::listOfStrings($b['cxx'])
+                    || !is_array($b['include'] ?? null) || !array_is_list($b['include'])
+                    || !self::listOfStrings($b['include'])
+                    || !is_array($b['cxxflags'] ?? null) || !array_is_list($b['cxxflags'])
+                    || !self::listOfStrings($b['cxxflags'])
+                    || ((($b['archive'] ?? null) !== null) && !is_string($b['archive']));
+                if ($bad) {
+                    $err = "[lock] lockfile package {$name} has an invalid build mirror";
+                    return false;
+                }
+            }
         }
         $out = new self($path, $packages, $raw);
+        return true;
+    }
+
+    /** 列表全部为非空字符串（build 镜像校验用）。 */
+    private static function listOfStrings(array $v): bool
+    {
+        foreach ($v as $item) {
+            if (!is_string($item) || $item === '') {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -145,7 +174,7 @@ final class Lockfile
         $out = [];
         foreach ($packages as $name => $rec) {
             $entry = [];
-            foreach (['version', 'url', 'sha256', 'size', 'engines', 'require', 'scripts'] as $k) {
+            foreach (['version', 'url', 'sha256', 'size', 'engines', 'require', 'scripts', 'build'] as $k) {
                 if (isset($rec[$k]) && $rec[$k] !== '' && $rec[$k] !== []) {
                     $entry[$k] = $rec[$k];
                 }

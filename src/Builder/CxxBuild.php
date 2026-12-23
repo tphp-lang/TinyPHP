@@ -143,6 +143,15 @@ final class CxxBuild
         return null;
     }
 
+    /**
+     * 安装期工具链探测（RFC §10.2/§11.5）：包声明 build 时 install 调用，
+     * 缺失只警告不阻断（硬错误在激活编译期）；返回实际工具链或 null。
+     */
+    public static function probeToolchain(): ?string
+    {
+        return self::pickToolchain();
+    }
+
     private static function toolAvailable(string $tool): bool
     {
         if (isset(self::$toolChecked[$tool])) {

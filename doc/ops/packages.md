@@ -118,6 +118,11 @@ tphp build src/main.tp
 
 - 工具链：`CXX` env → `c++` → `g++` → `clang++`；交叉目标需显式 `CXX`；
 - 产物落包内 `.tphp-build/`（stamp 缓存，声明未变直接复用）；
+- **安装期预检**：install 时包声明 build 而 C++ 工具链缺失 → 只警告不阻断
+  （硬错误在激活编译期；探测用 `CXX` 指向不可用工具链时视为缺失，不静默回退）；
+- **锁镜像 + 防漂移**：build 声明镜像进锁（安装时从 vendor 清单写入，kept 包
+  保留基线）；编译期激活逐包比对锁镜像——vendor 手改或锁过期显式报错
+  （`[lock]`，`tphp pkg install` 修复）；pack 侧对称排除 `.tphp-build/`；
 - 包内 `.tp` 经 `#include`（包根 `-I`）声明 C 原型、`#flag` 链接产物；
   C++ 接口须 `extern "C"`（加 `__cplusplus` guard）；
 - **tcc 无法链接 C++ 工具链的对象**——包声明 build 时链接期自动切换到
@@ -162,6 +167,7 @@ tphp build src/main.tp
 | registry | 静态 HTTPS/HTTP + file://，无认证/发布 API；不设默认地址（三级显式配置） |
 | 信任模型 | 安装期零代码执行；锁 SHA-256 为信任锚；钩子默认关闭、`--scripts` opt-in |
 | 缓存 | C payload `.o` 源旁边（方案 A）；build 产物独立 `.tphp-build/` + stamp |
+| build 镜像 | build 声明镜像进锁（三处镜像）；编译期激活比对——vendor 手改或锁过期显式报错；install 期工具链缺失只警告（硬错误在激活编译期） |
 | vendor 清理 | 孤儿包目录删除（带警告），包内未知文件保留 |
 | 生命周期 | registry 侧 published→yanked/deprecated 单向流转；deprecated 仅警告不拦求解 |
 | 工具链 | tcc 无法链接 C++ 对象（实测确认）——包声明 build 时链接期整链切同一 C++ 工具链 |

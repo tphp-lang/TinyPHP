@@ -668,13 +668,46 @@ ok(!is_dir($badProj . '/vendor/demo/badflags'), 'rejected build package not plac
 $nativeProj = $workspace . '/nativeproj';
 @mkdir($nativeProj, 0777, true);
 runInDir($nativeProj, $pkgCmd($nativeProj, 'init --name demo/app'));
+
+// 安装期探测警告 + 锁镜像（免 g++：install 本身不编译，RFC §10.2/§11.5）。
+// CXX 指向不存在的工具链 → 探测必 null（不静默回退），两橙宿主行为一致
+putenv('CXX=tphp-probe-missing-cxx-xyz');
+[$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'add demo/native'), 120);
+putenv('CXX');
+ok($code === 0 && is_dir($nativeProj . '/vendor/demo/native'),
+    'C++ package installs via registry (install itself needs no toolchain)');
+ok(str_contains($out, 'no C++ toolchain') && str_contains($out, 'demo/native'),
+    'install warns when C++ toolchain missing (RFC 11.5)');
+$lock = json_decode((string)file_get_contents($nativeProj . '/tphp.lock'), true);
+ok(($lock['packages']['demo/native']['build']['cxx'] ?? null) === ['src/native.cpp'],
+    'build declaration mirrored into lockfile');
+ok(($lock['packages']['demo/native']['build']['archive'] ?? null) === 'libdemo.a',
+    'lock build mirror carries archive name');
+
+// 防漂移守卫（免 g++：守卫在构建编排之前）：vendor manifest 手改 → 显式报错
+file_put_contents($nativeProj . '/vendor/demo/native/tphp.json',
+    '{"name":"demo/native","version":"0.1.0","build":{"cxx":["src/native.cpp"],"include":["include"],"cxxflags":["-O2","-DEXTRA"],"archive":"libdemo.a"}}');
+file_put_contents($nativeProj . '/main.tp', <<<'TP'
+use function Demo\Native\add10;
+
+function main(): void
+{
+    println("native=" + strval(add10(5)));
+}
+TP);
+[$out, $code] = runInDirT($nativeProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' build main.tp', 120);
+ok($code !== 0 && str_contains($out, '[lock]') && str_contains($out, 'drifted'),
+    'hand-edited vendor build rejected by lock mirror (drift guard)');
+// 恢复 vendor：kept 不会重新解包，删目录强制重装 + 重镜像
+rmDirAll($nativeProj . '/vendor');
+[$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'install'), 120);
+ok($code === 0, 'vendor restored from lock after drift rejection');
+
 if (!$hasCxx) {
     ok(true, 'package build skipped (no C++ toolchain on host)'); // SKIP
     ok(true, 'package build cache skipped'); // SKIP
     ok(true, 'package build link skipped'); // SKIP
 } else {
-    [$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'add demo/native'), 120);
-    ok($code === 0 && is_dir($nativeProj . '/vendor/demo/native'), 'C++ package installs via registry');
     file_put_contents($nativeProj . '/main.tp', <<<'TP'
 use function Demo\Native\add10;
 

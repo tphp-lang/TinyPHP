@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tphp\Pkg;
 
+use Tphp\Builder\CxxBuild;
+
 /**
  * `tphp pkg` 命令实现（RFC §9）：
  *   init / add / remove / install / update / list / pack / validate
@@ -202,27 +204,45 @@ TXT;
             echo $st === 'kept' ? "  kept    {$name}@{$ver}\n" : "  + add   {$name}@{$ver}\n";
         }
         $pkgs = $lock->packages;
-        if (!$frozen) {
+        $needsCxx = [];
+        foreach ($pkgs as $name => &$rec) {
+            $m = null;
+            $e2 = null;
+            if (!Manifest::load($root . '/vendor/' . $name . '/tphp.json', $m, $e2)) {
+                continue;
+            }
+            // build 声明镜像入锁（RFC §11.5：清单/元数据/锁三处镜像——锁存副本
+            // 防 vendor 手改后构建漂移，激活期比对见 Builder loadProjectPackages）。
+            // kept 保留锁内基线（与 scripts 哈希同理由：篡改后的 vendor 不能覆盖基线）。
+            if ($m->build !== null) {
+                $needsCxx[] = $name;
+                if (($status[$name] ?? '') !== 'kept') {
+                    $rec['build'] = $m->build;
+                }
+            }
+            if (($status[$name] ?? '') === 'kept') {
+                continue;
+            }
             // scripts 哈希入锁（RFC §7：锁 diff 审查即见钩子；脚本源变更 → 哈希变）。
             // 仅对新装/重装的包刷新——kept 的包保留锁内哈希作为审计基线
             //（否则篡改后的 vendor 脚本会覆盖基线，审计失效）。
-            foreach ($pkgs as $name => &$rec) {
-                if (($status[$name] ?? '') === 'kept') {
-                    continue;
-                }
-                $m = null;
-                $e2 = null;
-                if (Manifest::load($root . '/vendor/' . $name . '/tphp.json', $m, $e2) && $m->scripts !== []) {
-                    foreach ($m->scripts as $ev => $rel) {
-                        $src = @file_get_contents($root . '/vendor/' . $name . '/' . $rel);
-                        $rec['scripts'][$ev] = is_string($src) ? hash('sha256', $src) : '(missing)';
-                    }
-                }
+            foreach ($m->scripts as $ev => $rel) {
+                $src = @file_get_contents($root . '/vendor/' . $name . '/' . $rel);
+                $rec['scripts'][$ev] = is_string($src) ? hash('sha256', $src) : '(missing)';
             }
-            unset($rec);
-            // 哈希确有变化才落盘（重复 install 不动锁文件）
+        }
+        unset($rec);
+        // 安装期工具链预检（RFC §10.2/§11.5）：缺失只警告不阻断——硬错误推迟到
+        // 激活编译期（作者“要求用户有 C++ 环境”的诉求前置告知，安装本身不受阻）
+        if ($needsCxx !== [] && CxxBuild::probeToolchain() === null) {
+            fwrite(STDERR, 'tphp pkg: warning: no C++ toolchain found (tried c++, g++, clang++; or set CXX)'
+                . " - build payload package(s) will fail when used: " . implode(', ', $needsCxx)
+                . " (RFC 11.5)\n");
+        }
+        if (!$frozen) {
+            // 锁确有变化才落盘（重复 install 不动锁文件）
             if ($pkgs !== $lock->packages && Lockfile::write($root, $pkgs, $err) === false) {
-                return $this->error($err ?? 'cannot update lockfile scripts hashes');
+                return $this->error($err ?? 'cannot update lockfile');
             }
         }
 

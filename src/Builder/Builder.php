@@ -551,6 +551,24 @@ final class Builder
                     . " - run 'tphp pkg install'\n");
                 return false;
             }
+            // build 声明防漂移（RFC §11.5）：锁镜像 = vendor 清单 build 的基准。
+            // vendor 手改（换源/旗标）或锁过期（镜像特性前装的包）都在这里显式
+            // 拦下，不让篡改后的构建声明进入编译编排（CxxBuild）
+            $pm = null;
+            $pe = null;
+            if (Manifest::load($pkgRoot . '/tphp.json', $pm, $pe)) {
+                $lockedBuild = $lock->packages[$name]['build'] ?? null;
+                if ($lockedBuild === null && $pm->build !== null) {
+                    fwrite(STDERR, "TinyPHP: [lock] package {$name} declares a build payload but the lockfile"
+                        . " has no mirror - re-run 'tphp pkg install' to refresh the lock (RFC 11.5)\n");
+                    return false;
+                }
+                if ($lockedBuild !== null && $lockedBuild !== $pm->build) {
+                    fwrite(STDERR, "TinyPHP: [lock] package {$name} build declaration drifted from the lockfile"
+                        . " (hand-edited vendor/tphp.json?) - run 'tphp pkg install' to restore (RFC 11.5)\n");
+                    return false;
+                }
+            }
             $pkgRoots[] = $pkgRoot;
         }
         return true;
