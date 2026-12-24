@@ -1,6 +1,6 @@
 /*
  * Ui 平台窗口桥（lib/Ui/c.tp #include 进生成代码；static 免符号冲突）。
- * 四分支编译：_WIN32 → __ANDROID__ → __linux__ → fallback。
+ * 五分支编译：_WIN32 → __ANDROID__ → __linux__ → __APPLE__ → fallback。
  *
  * 注意：__ANDROID__ 必须在 __linux__ 之前检查——Android 同时定义两者，
  * 如果 __linux__ 排在前面，Android 分支永远走不到（真机崩溃实测教训）。
@@ -573,9 +573,426 @@ static int gui_screen_height(void) { return 0; }
 #endif /* __has_include(<X11/Xlib.h>) */
 
 /* ============================================================
- * macOS / 其他（fallback stub）
+ * macOS（Cocoa：ObjC runtime 纯 C 调用 + CALayer 呈现）。
+ * AppKit 头是 ObjC（@interface）不可入 .c——NSApplication/NSWindow/NSView/
+ * NSEvent 全部经 objc_msgSend 运行时查找，仅 CoreGraphics 为 C 符号直连。
+ * NSRect/NSPoint 按值传参/返回遵循 Apple arm64 HFA 规则：拆成等量 double
+ * 传参、以同布局 struct 接返回值。风格对照 GLFW 的手动泵（无 [NSApp run]）。
  * ============================================================ */
+#elif defined(__APPLE__)
+
+#include <string.h>
+#include <stdlib.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
+#include <CoreGraphics/CoreGraphics.h>
+
+/* AppKit 枚举值（头不可入 .c，取值自 Carbon Events.h / AppKit，数十年稳定）：
+ * styleMask = Titled|Closable|Miniaturizable|Resizable = 15；backing = Buffered = 2；
+ * NSEventType: LeftMouseDown=1 LeftMouseUp=2 MouseMoved=3 LeftDragged=4
+ *   RightDown=5 RightUp=6 RightDragged=7 KeyDown=10 KeyUp=11
+ *   OtherDown=25 OtherUp=26 OtherDragged=27 */
+#define GUI_NS_STYLE_MASK   15u
+#define GUI_NS_BACKING_BUF  2u
+
+typedef unsigned long gui_nsu;                 /* NSUInteger（LP64） */
+typedef struct { double x, y; } gui_ns_point;  /* NSPoint（HFA-2 → v0,v1） */
+typedef struct { double x, y, w, h; } gui_ns_rect; /* NSRect（HFA-4 → v0..v3） */
+
+static id gui_nsapp, gui_nswin, gui_nsview, gui_nslayer, gui_delegate;
+static int gui_w, gui_h, gui_closed;
+static int gui_bnd_w, gui_bnd_h;        /* bounds 跟踪（resize 检测；gui_w/h 恒为
+                                           TP 帧缓冲尺寸——Win32 同样不更新，present
+                                           与坐标翻转都以帧缓冲空间为准） */
+static int gui_px_w, gui_px_h;
+static uint32_t *gui_px;                /* 帧副本：CGImage 引用它（层持有 image） */
+static GuiEvent gui_pending[64];
+static int gui_pending_head, gui_pending_tail;
+static int gui_mac_ready = 0;
+static CGColorSpaceRef gui_cs = NULL;
+
+/* ---- objc_msgSend 定型（参数按 Apple ABI 走寄存器；BOOL 以 signed char
+ *      接返回值，32/64 位都只读低字节） ---- */
+typedef id (*gm_id)(id, SEL);
+typedef id (*gm_id_id)(id, SEL, id);
+typedef void (*gm_v_id)(id, SEL, id);
+typedef void (*gm_v_int)(id, SEL, int);
+typedef void (*gm_v_long)(id, SEL, long);
+typedef void (*gm_v_rect)(id, SEL, double, double, double, double);
+typedef id (*gm_id_rect)(id, SEL, double, double, double, double);
+typedef id (*gm_id_rect_init)(id, SEL, double, double, double, double,
+                              gui_nsu, gui_nsu, int); /* contentRect/styleMask/backing/defer */
+typedef void (*gm_v_rect_mask)(id, SEL, double, double, double, double,
+                               gui_nsu, gui_nsu, int);
+typedef id (*gm_id_nextevt)(id, SEL, gui_nsu, id, id, int);
+typedef gui_nsu (*gm_u_id)(id, SEL);              /* type / modifierFlags */
+typedef unsigned int (*gm_ui_id)(id, SEL);        /* keyCode（读 w0 低 16 位） */
+typedef signed char (*gm_b_id)(id, SEL);          /* BOOL 返回（isVisible） */
+typedef const char *(*gm_cstr_id)(id, SEL);       /* UTF8String */
+typedef gui_ns_point (*gm_pt_id)(id, SEL);        /* locationInWindow */
+typedef gui_ns_rect (*gm_rect_id)(id, SEL);       /* bounds */
+
+static void gui_push_event(GuiEvent e)
+{
+    gui_pending[gui_pending_tail] = e;
+    gui_pending_tail = (gui_pending_tail + 1) % 64;
+}
+
+/* mac keyCode → Windows VK（Events.h ANSI 布局非连续；TP 侧 96-105 数字键盘
+ * 区间依赖此映射——见 Ui.tp processEvent）。未映射返回 0。 */
+static int gui_mac_vk(unsigned int k)
+{
+    /* 字母（非字母序） */
+    if (k <= 0x19) {
+        static const int letter[26] = {
+            65, 83, 68, 70, 72, 71, 90, 88, 67, 86, 0, 66, 81, 87, 69, 82,
+            89, 84, 0, 0, 0, 0, 0, 0, 0, 90 /* 占位，Z 已在 6 */
+        };
+        /* 用显式 switch 避免稀疏表误伤（0x0A/0x19 附近有空洞） */
+        switch (k) {
+        case 0x00: return 65;  case 0x01: return 83;  case 0x02: return 68;
+        case 0x03: return 70;  case 0x04: return 72;  case 0x05: return 71;
+        case 0x06: return 90;  case 0x07: return 88;  case 0x08: return 67;
+        case 0x09: return 86;  case 0x0B: return 66;  case 0x0C: return 81;
+        case 0x0D: return 87;  case 0x0E: return 69;  case 0x0F: return 82;
+        case 0x10: return 89;  case 0x11: return 84;
+        default: break;
+        }
+    }
+    /* 数字行（乱序） */
+    switch (k) {
+    case 0x12: return 49;  case 0x13: return 50;  case 0x14: return 51;
+    case 0x15: return 52;  case 0x16: return 54;  case 0x17: return 53;
+    case 0x19: return 57;  case 0x1A: return 55;  case 0x1C: return 56;
+    case 0x1D: return 48;
+    /* 标点 → VK_OEM */
+    case 0x1B: return 189;  case 0x18: return 187; case 0x1E: return 221;
+    case 0x21: return 219;  case 0x27: return 222; case 0x29: return 186;
+    case 0x2A: return 220;  case 0x2B: return 188; case 0x2C: return 191;
+    case 0x2F: return 190;  case 0x32: return 192;
+    /* 功能键 */
+    case 0x7A: return 112;  case 0x78: return 113; case 0x63: return 114;
+    case 0x76: return 115;  case 0x60: return 116; case 0x61: return 117;
+    case 0x62: return 118;  case 0x64: return 119; case 0x65: return 120;
+    case 0x6D: return 121;  case 0x67: return 122; case 0x6F: return 123;
+    /* 编辑/导航 */
+    case 0x24: return 13;   /* return */
+    case 0x30: return 9;    /* tab */
+    case 0x31: return 32;   /* space */
+    case 0x33: return 8;    /* backspace */
+    case 0x35: return 27;   /* esc */
+    case 0x75: return 46;   /* forward delete */
+    case 0x73: return 36;   case 0x77: return 35;  /* home end */
+    case 0x74: return 33;   case 0x79: return 34;  /* pgup pgdn */
+    case 0x7B: return 37;   case 0x7C: return 39;  /* left right */
+    case 0x7D: return 40;   case 0x7E: return 38;  /* down up */
+    case 0x39: return 20;   /* caps lock */
+    case 0x38: return 16;   case 0x3C: return 16;  /* shift */
+    case 0x3B: return 17;   case 0x3E: return 17;  /* ctrl */
+    case 0x3A: return 18;   case 0x3D: return 18;  /* alt */
+    case 0x37: return 91;   case 0x36: return 92;  /* cmd */
+    /* 数字键盘 → VK_NUMPAD0-9（96-105，TP processEvent 依赖该区间） */
+    case 0x52: return 96;   case 0x53: return 97;  case 0x54: return 98;
+    case 0x55: return 99;   case 0x56: return 100; case 0x57: return 101;
+    case 0x58: return 102;  case 0x59: return 103; case 0x5B: return 104;
+    case 0x5C: return 105;  case 0x50: return 110; /* keypad . → VK_DECIMAL */
+    case 0x43: return 106;  case 0x4B: return 111; /* * / */
+    case 0x4E: return 109;  case 0x45: return 107; /* - + */
+    case 0x4C: return 13;   case 0x51: return 187; /* enter = */
+    default: return 0;
+    }
+}
+
+/* 首个 UTF-8 码点（Char 事件用；TP asciiChar 只消费 32-126） */
+static int gui_mac_first_cp(const char *s)
+{
+    unsigned char c;
+    if (!s || !s[0]) return 0;
+    c = (unsigned char)s[0];
+    if (c < 0x80) return (int)c;
+    if ((c & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80)
+        return ((c & 0x1F) << 6) | (s[1] & 0x3F);
+    if ((c & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80)
+        return ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+    if ((c & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80
+        && (s[3] & 0xC0) == 0x80)
+        return ((c & 0x07) << 18) | ((s[1] & 0x3F) << 12)
+             | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+    return (int)c; /* 非法序列按字节交还（asciiChar 对 >126 返回空） */
+}
+
+/* Cmd+Q / 菜单退出：applicationShouldTerminate: 取消终止、改推 QUIT——
+ * 与 Win32 WM_CLOSE（推事件不杀进程）同语义。经运行时建类（ObjC 头不可入 .c）。 */
+static long gui_mac_should_terminate(id self, SEL cmd, id sender)
+{
+    (void)self; (void)cmd; (void)sender;
+    if (!gui_closed) {
+        GuiEvent e;
+        memset(&e, 0, sizeof e);
+        e.type = GUI_EVENT_QUIT;
+        gui_push_event(e);
+        gui_closed = 1;
+    }
+    return 0; /* NSTerminateCancel */
+}
+
+static void gui_mac_pump(void)
+{
+    id pool, ev, mode, past;
+    gm_id_id nextevt;
+    gui_ns_rect bnds;
+    int ch, iter;
+
+    if (!gui_nsapp) return;
+    pool = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSAutoreleasePool"),
+        sel_registerName("alloc"));
+    pool = ((gm_id_id)objc_msgSend)(pool, sel_registerName("init"));
+    mode = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSRunLoop"),
+        sel_registerName("defaultRunLoopMode"));
+    past = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSDate"),
+        sel_registerName("distantPast"));
+    nextevt = (gm_id_nextevt)objc_msgSend;
+    bnds = ((gm_rect_id)objc_msgSend)(gui_nsview, sel_registerName("bounds"));
+    ch = (int)bnds.h;
+
+    for (iter = 0; iter < 256; iter++) {   /* 上限防异常自旋 */
+        GuiEvent e;
+        gui_nsu ty;
+        int converted = 0;
+
+        ev = nextevt(gui_nsapp, sel_registerName("nextEventMatchingMask:untilDate:inMode:dequeue:"),
+            (gui_nsu)~0UL, past, mode, 1);
+        if (!ev) break;
+        ty = ((gm_u_id)objc_msgSend)(ev, sel_registerName("type"));
+
+        memset(&e, 0, sizeof e);
+        if (ty == 1 || ty == 25) {              /* Left/Other MouseDown */
+            gui_ns_point p = ((gm_pt_id)objc_msgSend)(ev, sel_registerName("locationInWindow"));
+            e.type = GUI_EVENT_MOUSE_DOWN;
+            e.x = (int)p.x;
+            e.y = ch - (int)p.y;                /* 窗口坐标原点在左下 → 顶部起算 */
+            converted = 1;
+        } else if (ty == 2 || ty == 26) {        /* Left/Other MouseUp */
+            gui_ns_point p = ((gm_pt_id)objc_msgSend)(ev, sel_registerName("locationInWindow"));
+            e.type = GUI_EVENT_MOUSE_UP;
+            e.x = (int)p.x;
+            e.y = ch - (int)p.y;
+            converted = 1;
+        } else if (ty == 3 || ty == 4 || ty == 6 || ty == 7 || ty == 27) {
+            gui_ns_point p = ((gm_pt_id)objc_msgSend)(ev, sel_registerName("locationInWindow"));
+            e.type = GUI_EVENT_MOUSE_MOVE;      /* move / 拖拽 */
+            e.x = (int)p.x;
+            e.y = ch - (int)p.y;
+            converted = 1;
+        } else if (ty == 10 || ty == 11) {       /* KeyDown/KeyUp */
+            unsigned int kc = ((gm_ui_id)objc_msgSend)(ev, sel_registerName("keyCode"));
+            e.type = (ty == 10) ? GUI_EVENT_KEY_DOWN : GUI_EVENT_KEY_UP;
+            e.key = gui_mac_vk(kc);
+            converted = 1;
+            if (ty == 10) {
+                /* Win32 同步收到 WM_CHAR：KeyDown 后补一个 Char 事件 */
+                GuiEvent ce;
+                id chars = ((gm_id_id)objc_msgSend)(ev, sel_registerName("characters"));
+                int cp = chars ? gui_mac_first_cp(((gm_cstr_id)objc_msgSend)(chars,
+                    sel_registerName("UTF8String"))) : 0;
+                if (cp != 0) {
+                    memset(&ce, 0, sizeof ce);
+                    ce.type = GUI_EVENT_CHAR;
+                    ce.key = cp;
+                    gui_push_event(ce);
+                }
+            }
+        }
+        /* 其余类型（滚动/flagsChanged 等）v1 不投递 */
+
+        ((gm_v_id)objc_msgSend)(gui_nsapp, sel_registerName("sendEvent:"), ev);
+        if (converted) gui_push_event(e);
+    }
+
+    /* 尺寸轮询（无 delegate：bounds 变化 → RESIZE；不改 gui_w/h——present 与
+     * 坐标翻转始终以 TP 帧缓冲空间为准，同 Win32 行为） */
+    if (ch > 0 && ((int)bnds.w != gui_bnd_w || ch != gui_bnd_h)) {
+        GuiEvent e;
+        gui_bnd_w = (int)bnds.w;
+        gui_bnd_h = ch;
+        memset(&e, 0, sizeof e);
+        e.type = GUI_EVENT_RESIZE;
+        e.width = gui_bnd_w;
+        e.height = gui_bnd_h;
+        gui_push_event(e);
+    }
+
+    /* 红点关闭（releasedWhenClosed=NO，对象不悬空）→ QUIT */
+    if (!gui_closed && gui_nswin
+        && ((gm_b_id)objc_msgSend)(gui_nswin, sel_registerName("isVisible")) == 0) {
+        GuiEvent e;
+        memset(&e, 0, sizeof e);
+        e.type = GUI_EVENT_QUIT;
+        gui_push_event(e);
+        gui_closed = 1;
+    }
+
+    ((gm_v_id)objc_msgSend)(pool, sel_registerName("drain"));
+}
+
+static int gui_win_open(int w, int h, const char *title)
+{
+    id app, win, view, layer, ns;
+    double rw = (double)w, rh = (double)h;
+
+    if (!gui_mac_ready) {
+        app = ((gm_id)objc_msgSend)((id)objc_getClass("NSApplication"),
+            sel_registerName("sharedApplication"));
+        if (!app) return -1;
+        /* NSApplicationActivationPolicyRegular = 0 */
+        ((gm_v_long)objc_msgSend)(app, sel_registerName("setActivationPolicy:"), 0L);
+        /* delegate：Cmd+Q 取消终止 → QUIT 事件（运行时建类） */
+        {
+            Class cls = objc_allocateClassPair(objc_getClass("NSObject"),
+                "TphpUiAppDelegate", 0);
+            if (cls) {
+                class_addMethod(cls, sel_registerName("applicationShouldTerminate:"),
+                    (IMP)gui_mac_should_terminate, "q@:@");
+                objc_registerClassPair(cls);
+                gui_delegate = ((gm_id)objc_msgSend)((id)cls,
+                    sel_registerName("alloc"));
+                gui_delegate = ((gm_id_id)objc_msgSend)(gui_delegate,
+                    sel_registerName("init"));
+            }
+        }
+        if (gui_delegate)
+            ((gm_v_id)objc_msgSend)(app, sel_registerName("setDelegate:"), gui_delegate);
+        ((gm_v_id)objc_msgSend)(app, sel_registerName("finishLaunching"));
+        gui_nsapp = app;
+        gui_cs = CGColorSpaceCreateDeviceRGB();
+        gui_mac_ready = 1;
+    }
+
+    win = ((gm_id)objc_msgSend)((id)objc_getClass("NSWindow"), sel_registerName("alloc"));
+    win = ((gm_id_rect_init)objc_msgSend)(win,
+        sel_registerName("initWithContentRect:styleMask:backing:defer:"),
+        0.0, 0.0, rw, rh, (gui_nsu)GUI_NS_STYLE_MASK, (gui_nsu)GUI_NS_BACKING_BUF, 0);
+    if (!win) return -1;
+    ((gm_v_int)objc_msgSend)(win, sel_registerName("setReleasedWhenClosed:"), 0);
+    ((gm_v_int)objc_msgSend)(win, sel_registerName("setAcceptsMouseMovedEvents:"), 1);
+    ns = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSString"),
+        sel_registerName("stringWithUTF8String:"), title ? title : "");
+    if (ns) ((gm_v_id)objc_msgSend)(win, sel_registerName("setTitle:"), ns);
+    ((gm_v_id)objc_msgSend)(win, sel_registerName("center"));
+
+    view = ((gm_id)objc_msgSend)((id)objc_getClass("NSView"), sel_registerName("alloc"));
+    view = ((gm_id_rect)objc_msgSend)(view, sel_registerName("initWithFrame:"),
+        0.0, 0.0, rw, rh);
+    if (!view) return -1;
+    ((gm_v_int)objc_msgSend)(view, sel_registerName("setWantsLayer:"), 1);
+    layer = ((gm_id)objc_msgSend)(view, sel_registerName("layer"));
+    ((gm_v_id)objc_msgSend)(win, sel_registerName("setContentView:"), view);
+
+    ((gm_v_id)objc_msgSend)(win, sel_registerName("makeKeyAndOrderFront:"), NULL);
+    ((gm_v_int)objc_msgSend)(gui_nsapp, sel_registerName("activateIgnoringOtherApps:"), 1);
+
+    gui_nswin = win;
+    gui_nsview = view;
+    gui_nslayer = layer;
+    gui_w = w;
+    gui_h = h;
+    gui_bnd_w = w;
+    gui_bnd_h = h;
+    gui_closed = 0;
+    gui_pending_head = gui_pending_tail = 0;
+    return 0;
+}
+
+static void gui_win_close(void)
+{
+    if (gui_nswin) {
+        ((gm_v_id)objc_msgSend)(gui_nswin, sel_registerName("close"));
+    }
+    gui_closed = 1;
+}
+
+/* 全帧推屏：先作废旧 contents（释放对上一帧/旧尺寸缓冲的引用），拷贝像素，
+ * 组 CGImage（BGRA = 0xAARRGGBB 小端，与 rgb()/Win32 DIB 一致）挂到 CALayer。
+ * present_rect v1 按全帧处理（contents 是整图，语义等价）。 */
+static void gui_mac_present(const uint32_t *pixels, int w, int h)
+{
+    size_t need;
+    CGDataProviderRef prov;
+    CGImageRef img;
+
+    if (!gui_nslayer || !pixels || w <= 0 || h <= 0) return;
+    need = (size_t)w * (size_t)h * 4;
+    ((gm_v_id)objc_msgSend)(gui_nslayer, sel_registerName("setContents:"), NULL);
+    if ((size_t)gui_px_w * (size_t)gui_px_h * 4 != need) {
+        free(gui_px);
+        gui_px = (uint32_t *)malloc(need);
+        gui_px_w = w;
+        gui_px_h = h;
+        if (!gui_px) return;
+    }
+    memcpy(gui_px, pixels, need);
+    if (!gui_cs) gui_cs = CGColorSpaceCreateDeviceRGB();
+    prov = CGDataProviderCreateWithData(NULL, gui_px, need, NULL);
+    if (!prov) return;
+    img = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, gui_cs,
+        (CGBitmapInfo)(kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst),
+        prov, NULL, 0, kCGRenderingIntentDefault);
+    CGDataProviderRelease(prov);
+    if (img) {
+        ((gm_v_id)objc_msgSend)(gui_nslayer, sel_registerName("setContents:"), (id)img);
+        CGImageRelease(img);
+    }
+}
+
+static void gui_win_present(const uint32_t *pixels, int w, int h)
+{
+    gui_mac_present(pixels, w, h);
+}
+
+static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
+{
+    /* contents 为整图：脏区参数不参与——按 TP 帧缓冲全帧推（gui_w/h 即帧尺寸） */
+    (void)x; (void)y; (void)w; (void)h;
+    gui_mac_present(pixels, gui_w, gui_h);
+}
+
+static int gui_win_poll_event(void)
+{
+    GuiEvent e;
+    if (gui_pending_head == gui_pending_tail) {
+        gui_mac_pump();
+    }
+    if (gui_pending_head == gui_pending_tail) {
+        gui_last_event.type = GUI_EVENT_NONE;
+        return 0;
+    }
+    e = gui_pending[gui_pending_head];
+    gui_pending_head = (gui_pending_head + 1) % 64;
+    gui_last_event = e;
+    return (int)e.type;
+}
+
+static void gui_win_size(int *w, int *h)
+{
+    *w = gui_w;
+    *h = gui_h;
+}
+
+static int gui_win_should_close(void)
+{
+    if (!gui_closed) gui_mac_pump(); /* 红点/Cmd+Q 检测在 pump 内 */
+    return gui_closed;
+}
+
+/* 桌面无全屏概念（窗口大小由 init 决定），返回 0 = 未知（同 Win32） */
+static int gui_screen_width(void) { return 0; }
+static int gui_screen_height(void) { return 0; }
+
 #else
+
+/* ============================================================
+ * 其他平台（fallback stub）
+ * ============================================================ */
 
 static int gui_w, gui_h;
 

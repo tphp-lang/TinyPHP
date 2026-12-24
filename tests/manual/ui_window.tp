@@ -1,0 +1,38 @@
+// Ui 窗口真机手验（需桌面环境：macOS / Windows / Linux+X11）：
+//   php main.php run tests/manual/ui_window.tp
+// 开窗 → 推帧 → 泵事件数帧 → 关闭。CI 为无头环境不进 run.php——
+// 窗口桥在 run.php 各平台均不覆盖（仅帧缓冲/绘制有 CI 用例）。
+use Ui\Window;
+use Ui\rgb;
+
+function main(): void
+{
+    Window::init(320, 240, "Ui window smoke") or { println("open-failed: " + ERR); return; };
+    println("ui-open");
+
+    $fb = Window::fb();
+    if ($fb == null) {
+        println("fb-missing");
+        return;
+    }
+
+    // 一帧：先泵事件+清帧，再画，最后呈现
+    Window::beginFrame();
+    $fb->fill(20, 20, 120, 60, rgb(69, 71, 90));
+    Window::endFrame();
+    println("ui-present");
+
+    // 再泵几帧（给平台事件队列时间；关窗/按键事件在此期间到达）
+    for ($i = 0; $i < 5; $i++) {
+        Window::beginFrame();
+        Window::endFrame();
+        sleep(16);
+    }
+    println("ui-pump");
+
+    if (!Window::shouldClose()) {
+        println("ui-running");
+    }
+    Window::shutdown();
+    println("ui-close");
+}

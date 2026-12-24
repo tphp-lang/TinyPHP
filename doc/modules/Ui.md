@@ -1,8 +1,9 @@
 # Ui 即时模式绘图库
 
 TinyPHP 的原生图形 UI 层（`lib/Ui/`，安装库——`use Ui\Window;`）。**跨平台**：
-Windows / Linux / Android 一套代码（macOS 待 P2），已真机验证（MuMu/Android 15：
-满屏渲染、触摸、中文 TTF）。
+Windows / Linux / Android / macOS 一套代码，已真机验证（MuMu/Android 15：
+满屏渲染、触摸、中文 TTF）；macOS 窗口分支已实现（编译由 CI macos 验证，
+真机窗口手验见 `tests/manual/ui_window.tp`）。
 
 **即时模式**：每帧声明画面，无保留控件树——不做预制控件，用户用绘图原语自己画
 一切。代价：控件状态由调用方自己存（点击计数、输入缓冲等）、每帧重绘。
