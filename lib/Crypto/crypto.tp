@@ -1,0 +1,103 @@
+namespace Crypto;
+
+// Crypto 密码学标准库（stdlib-roadmap §3.2）——HMAC-SHA256 / 常数时间比较 / CSPRNG。
+//
+// 定位：Hash 的安全延伸（签名认证与令牌随机）；大吞吐摘要仍用 Hash\sha256。
+//   - hmacSha256 系列：RFC 2104，块 64 字节，key > 64B 先 sha256——C 小桥
+//     （规范 16 章无位运算，ipad/opad XOR 是唯一 C 依赖刀口，见 crypto_impl.h）；
+//   - constantTimeEq：常数时间字符串比较（时序侧信道防御）——纯 TP 平方差累计；
+//   - randomBytes：密码学安全随机（OS 熵源，失败 panic 不静默降级）——C 小桥。
+//
+// 与 Hash/Rand 的关系：Hash = 完整性校验（crc32/sha256/sha1）；Rand = 非密码学
+// 伪随机（Park-Miller，UUID v4 旧源）；本库 = 认证与密码学随机。
+
+use function Hash\toHex;
+
+// ---- HMAC-SHA256（RFC 2104） ----
+
+/** HMAC-SHA256 认证码（32 字节）。key 任意长度（> 64B 自动先 sha256）。 */
+function hmacSha256(u8[] $key, u8[] $data): u8[] {
+    $out: u8[] = [];
+    for (0..31 as $i) {
+        $out->push(0);
+    }
+    $kl = $key->length();
+    $dl = $data->length();
+    // 空数组避免取 &[0]（越界 panic）；dataLen 0 时 C 侧不解引用指针
+    if ($kl > 0 && $dl > 0) {
+        C_crypto_hmac_sha256(&$key[0], $kl, &$data[0], $dl, &$out[0]);
+    } elseif ($kl > 0) {
+        C_crypto_hmac_sha256(&$key[0], $kl, cStr(""), 0, &$out[0]);
+    } elseif ($dl > 0) {
+        C_crypto_hmac_sha256(cStr(""), 0, &$data[0], $dl, &$out[0]);
+    } else {
+        C_crypto_hmac_sha256(cStr(""), 0, cStr(""), 0, &$out[0]);
+    }
+    return $out;
+}
+
+/** HMAC-SHA256（按 UTF-8 字节参与计算）。 */
+function hmacSha256Str(string $key, string $data): u8[] {
+    $out: u8[] = [];
+    for (0..31 as $i) {
+        $out->push(0);
+    }
+    C_crypto_hmac_sha256(cStr($key), $key->length(), cStr($data), $data->length(), &$out[0]);
+    return $out;
+}
+
+/** HMAC-SHA256 十六进制小写摘要（64 字符）——签名比对推荐形态。 */
+function hmacSha256Hex(u8[] $key, u8[] $data): string {
+    return toHex(hmacSha256($key, $data));
+}
+
+/** HMAC-SHA256 十六进制小写摘要（按 UTF-8 字节）。 */
+function hmacSha256HexStr(string $key, string $data): string {
+    return toHex(hmacSha256Str($key, $data));
+}
+
+// ---- 常数时间比较（时序侧信道防御） ----
+
+/** 常数时间字符串比较：逐字节平方差累计，无分支无提前返回。
+ * 长度不等立即 false（长度非秘密——MAC/摘要为定长）。签名比对一律用本函数，
+ * 不用 `==`（短路比较存在时序侧信道）。 */
+function constantTimeEq(string $a, string $b): bool {
+    $la = $a->length();
+    $lb = $b->length();
+    if ($la != $lb) {
+        return false;
+    }
+    if ($la == 0) {
+        return true;
+    }
+    $acc:i64 = 0;
+    for (0..$la - 1 as $i) {
+        $x:i64 = (i64)$a->byteAt($i);
+        $y:i64 = (i64)$b->byteAt($i);
+        $d = $x - $y;
+        $acc = $acc + $d * $d;
+    }
+    return $acc == 0;
+}
+
+// ---- CSPRNG（密码学安全随机） ----
+
+/** 密码学安全随机字节（OS 熵源：Windows BCryptGenRandom/RtlGenRandom，
+ * POSIX /dev/urandom）。熵源不可用 → panic（宁可不给，不静默降级）。
+ * n <= 0 返回空数组；上限 50MB。 */
+function randomBytes(int $n): u8[] {
+    $out: u8[] = [];
+    if ($n <= 0) {
+        return $out;
+    }
+    for (0..$n - 1 as $i) {
+        $out->push(0);
+    }
+    C_crypto_random_bytes(&$out[0], $n);
+    return $out;
+}
+
+/** 密码学安全随机字节的十六进制形式（令牌/盐常用形态）。 */
+function randomHex(int $n): string {
+    return toHex(randomBytes($n));
+}

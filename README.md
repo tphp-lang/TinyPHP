@@ -69,7 +69,7 @@ php tests/pkg.php                        # 包管理端到端测试
 | [doc/guide/type.md](doc/guide/type.md) | 类型系统与 C 层映射 |
 | [doc/guide/closure.md](doc/guide/closure.md) / [function.md](doc/guide/function.md) | 闭包语义 / 内置函数 |
 | [doc/guide/memory.md](doc/guide/memory.md) | 内存安全模型 |
-| [doc/modules/](doc/modules/) | 标准库与图形/并发库（Os / Http / Json / Db / Ui / Threads / Math / Time …） |
+| [doc/modules/](doc/modules/) | 标准库与图形/并发库（Os / Http / Json / Db / Ui / Threads / Crypto / Semver …） |
 | [doc/ops/android-target.md](doc/ops/android-target.md) | Android 目标（`-os android` → APK）与真机验收 |
 | [doc/ops/compiler.md](doc/ops/compiler.md) / [release.md](doc/ops/release.md) | CLI 指令 / 打包分发 |
 

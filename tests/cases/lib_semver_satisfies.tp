@@ -1,0 +1,87 @@
+// expect:
+// caret = true
+// caret-no = true
+// caret2-no = false
+// caret0 = true
+// caret0-no = false
+// caret00 = true
+// caret00-no = false
+// tilde = true
+// tilde-no = false
+// eq = true
+// eq-no = false
+// ge = true
+// ge-no = false
+// lt = true
+// neq = true
+// wild1 = true
+// wild1-no = false
+// wild2 = true
+// wild2-no = false
+// two-bare = true
+// two-bare-no = false
+// two-caret = true
+// one-ge = true
+// one-bare = true
+// or = true
+// or-no = false
+// and = true
+// and-no = false
+// star = true
+// pre-implicit = false
+// pre-explicit = true
+// pre-eq = true
+// pre-wild = false
+// bad-term = false
+
+// Semver 约束匹配（^ ~ = >= > <= < != 通配 || AND 预发布规则；对齐 tphp pkg）
+use function Semver\satisfies;
+
+function p(bool $b): string {
+    return strval($b);
+}
+
+function main(): void {
+    // ^ 同最左非零段
+    println("caret = " + p(satisfies("1.2.5", "^1.2.3")));
+    println("caret-no = " + p(satisfies("1.3.0", "^1.2.3")));
+    println("caret2-no = " + p(satisfies("2.0.0", "^1.2.3")));
+    println("caret0 = " + p(satisfies("0.2.9", "^0.2.3")));
+    println("caret0-no = " + p(satisfies("0.3.0", "^0.2.3")));
+    println("caret00 = " + p(satisfies("0.0.3", "^0.0.3")));
+    println("caret00-no = " + p(satisfies("0.0.4", "^0.0.3")));
+    // ~ 同 MAJOR.MINOR
+    println("tilde = " + p(satisfies("1.2.9", "~1.2.3")));
+    println("tilde-no = " + p(satisfies("1.3.0", "~1.2.3")));
+    // 精确与比较
+    println("eq = " + p(satisfies("1.2.3", "=1.2.3")));
+    println("eq-no = " + p(satisfies("1.2.4", "=1.2.3")));
+    println("ge = " + p(satisfies("1.2.3", ">=1.2.3")));
+    println("ge-no = " + p(satisfies("1.2.2", ">=1.2.3")));
+    println("lt = " + p(satisfies("1.2.2", "<1.2.3")));
+    println("neq = " + p(satisfies("1.2.4", "!=1.2.3")));
+    // 通配
+    println("wild1 = " + p(satisfies("1.7.0", "1.x")));
+    println("wild1-no = " + p(satisfies("2.1.0", "1.x")));
+    println("wild2 = " + p(satisfies("1.2.9", "1.2.x")));
+    println("wild2-no = " + p(satisfies("1.3.0", "1.2.x")));
+    // 两段式 / 单段式规范化
+    println("two-bare = " + p(satisfies("1.2.9", "1.2")));
+    println("two-bare-no = " + p(satisfies("1.9.0", "1.2")));
+    println("two-caret = " + p(satisfies("1.9.0", "^1.2")));
+    println("one-ge = " + p(satisfies("2.9.0", ">=2")));
+    println("one-bare = " + p(satisfies("2.0.0", "2")));
+    // OR / AND / *
+    println("or = " + p(satisfies("2.5.0", "^1.2.0 || ^2.0.0")));
+    println("or-no = " + p(satisfies("3.5.0", "^1.2.0 || ^2.0.0")));
+    println("and = " + p(satisfies("1.5.0", ">=1.2.0 <2.0.0")));
+    println("and-no = " + p(satisfies("2.5.0", ">=1.2.0 <2.0.0")));
+    println("star = " + p(satisfies("9.9.9", "*")));
+    // 预发布：隐式约束不选中；显式含预发布的约束选中
+    println("pre-implicit = " + p(satisfies("1.2.5-alpha", "^1.2.3")));
+    println("pre-explicit = " + p(satisfies("1.2.5-alpha", ">=1.2.0-alpha")));
+    println("pre-eq = " + p(satisfies("1.2.5-alpha", "=1.2.5-alpha")));
+    println("pre-wild = " + p(satisfies("1.2.5-alpha", "1.2.x")));
+    // 非法约束项 → 整体不匹配（pkg 校验阶段会报错，库层兜底）
+    println("bad-term = " + p(satisfies("1.2.3", "^abc")));
+}

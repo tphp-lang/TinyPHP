@@ -1,0 +1,10 @@
+namespace Crypto;
+
+// Crypto 密码学库的 C 互操作声明面（stdlib-roadmap §3.2）。
+// HMAC 复用 Hash 的 sha256 C 核心（crypto_impl.h）；CSPRNG 平台熵源
+// （Windows BCryptGenRandom/RtlGenRandom 动态加载，POSIX /dev/urandom）——
+// 无需额外链接旗标。
+#include "Crypto/crypto_impl.h"
+
+extern fn C_crypto_hmac_sha256(voidptr $key, int $keyLen, voidptr $data, int $dataLen, voidptr $out): void;
+extern fn C_crypto_random_bytes(voidptr $buf, int $n): void;

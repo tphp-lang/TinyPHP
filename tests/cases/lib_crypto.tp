@@ -1,0 +1,78 @@
+// expect:
+// tc1 = b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+// tc2 = 5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+// fox = f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8
+// long = 6510c9241dc65e01bc1121a4fc3187b512a3d02434d0bc91c874af85e4dbd44a
+// empty-key = 32
+// eq = true
+// neq = false
+// neq2 = false
+// empty = true
+// case = false
+// rnd-len = 32
+// rnd-hex-len = 64
+// rnd-neq = true
+// rnd-zero = 0
+
+// Crypto：HMAC-SHA256（RFC 4231 向量 + 长 key）+ 常数时间比较 + CSPRNG
+use function Crypto\hmacSha256;
+use function Crypto\hmacSha256Hex;
+use function Crypto\hmacSha256HexStr;
+use function Crypto\constantTimeEq;
+use function Crypto\randomBytes;
+use function Crypto\randomHex;
+use function Hash\toHex;
+
+function tc1Key(): u8[] {
+    $k: u8[] = [];
+    for (0..19 as $i) {
+        $k->push(11);   // 0x0b × 20（RFC 4231 Test Case 1）
+    }
+    return $k;
+}
+
+function longKey(): u8[] {
+    $k: u8[] = [];
+    for (0..69 as $i) {
+        $k->push(170);  // 0xaa × 70（> 64B，走 key 先散列路径）
+    }
+    return $k;
+}
+
+function main(): void {
+    // RFC 4231 Test Case 1：key = 0x0b×20（u8[] 构造），data = "Hi There"
+    println("tc1 = " + hmacSha256Hex(tc1Key(), strToBytes("Hi There")));
+    // Test Case 2：key = "Jefe"
+    println("tc2 = " + hmacSha256HexStr("Jefe", "what do ya want for nothing?"));
+    // 广为验证的 fox 向量
+    println("fox = " + hmacSha256HexStr("key", "The quick brown fox jumps over the lazy dog"));
+    // 长 key（70 字节 > 块长 64）
+    println("long = " + hmacSha256Hex(longKey(), strToBytes("test data with long key")));
+
+    // 空 key 的 u8[] 路径（&[0] 越界防护；空 key HMAC 可计算）
+    $emptyKey: u8[] = [];
+    println("empty-key = " + strval(hmacSha256($emptyKey, strToBytes("data"))->length()));
+
+    // 常数时间比较：等长真/假、长度不等、空串、大小写敏感
+    println("eq = " + strval(constantTimeEq("abc", "abc")));
+    println("neq = " + strval(constantTimeEq("abd", "abc")));
+    println("neq2 = " + strval(constantTimeEq("abcd", "abc")));
+    println("empty = " + strval(constantTimeEq("", "")));
+    println("case = " + strval(constantTimeEq("ABC", "abc")));
+
+    // CSPRNG：长度 / 两次不重复 / 零长 / hex 形态
+    $r1 = randomBytes(32);
+    $r2 = randomBytes(32);
+    println("rnd-len = " + strval($r1->length()));
+    println("rnd-hex-len = " + strval(randomHex(32)->length()));
+    println("rnd-neq = " + strval(!constantTimeEq(toHex($r1), toHex($r2))));
+    println("rnd-zero = " + strval(randomBytes(0)->length()));
+}
+
+function strToBytes(string $s): u8[] {
+    $b: u8[] = [];
+    for (0..$s->length() - 1 as $i) {
+        $b->push($s->byteAt($i));
+    }
+    return $b;
+}

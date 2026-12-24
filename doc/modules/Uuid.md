@@ -3,7 +3,7 @@
 UUID 标准库（`lib/Uuid/`，安装库——`use function Uuid\v4;`）。
 
 RFC 4122 的 **v4（随机）** 与 **v5（名字型）** 两种版本。**纯 TP、零 C**：
-v4 随机源为 `Rand` 库（非密码学 PRNG），v5 摘要为 `Hash\sha1`（纯 TP 算术实现）。
+v4 随机源为 `CryptoandomBytes`（CSPRNG，2026-12-24 起——旧 `Rand` PRNG 已升级），v5 摘要为 `Hash\sha1`（纯 TP 算术实现）。
 
 ## 用法
 
@@ -37,8 +37,7 @@ $web = v5(NS_DNS, "www.example.com");    // 确定性：同输入 → 同 UUID
 
 ## 限制
 
-- `v4` 随机源是 `Rand` 库 PRNG（非密码学）——生成 ID、关联键足够；
-  安全令牌等需密码学随机的场景等 Crypto（CSPRNG）P2；
+- `v4` 随机源为 `CryptoandomBytes`（OS 熵源 CSPRNG）——安全令牌场景可用；
 - 仅提供 v4/v5；v1（含 MAC 时间戳）、v7（时间有序）等未提供；
 - 输出恒为小写规范形式，不含 `urn:uuid:` 前缀与大写/无短横变体（自行替换即可）。
 

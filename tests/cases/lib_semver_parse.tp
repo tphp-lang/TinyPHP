@@ -1,0 +1,72 @@
+// expect:
+// major = 1
+// pre = alpha.1
+// norm = 1.2.3-beta
+// norm2 = 0.0.1
+// bad-empty = true
+// bad-2seg = true
+// bad-4seg = true
+// bad-char = true
+// bad-longseg = true
+// bad-prechar = true
+// cmp = -1
+// cmp-rev = 1
+// cmp-eq = 0
+// cmp-core = -1
+// cmp-pre-len = -1
+// cmp-pre-num = -1
+// cmp-pre-numstr = -1
+// cmp-pre-rel = 1
+// norm-bad = true
+
+// Semver 解析/规范化/比较（doc/modules/Semver.md；语义对齐 tphp pkg SemVer.php）
+use function Semver\parse;
+use function Semver\normalize;
+use function Semver\compare;
+use Semver\Ver;
+
+function norm(string $s): string {
+    return normalize($s) or { "!" };
+}
+
+function cmps(string $a, string $b): string {
+    return strval(compare($a, $b) or { 9 });
+}
+
+function isNull(?Ver $v): bool {
+    return $v == null;
+}
+
+function main(): void {
+    $v = parse("1.2.3-alpha.1");
+    if ($v == null) {
+        println("parse failed");
+        return;
+    }
+    println("major = " + strval($v->major));
+    println("pre = " + $v->pre);
+
+    // 规范化：数值化去前导零
+    println("norm = " + norm("01.02.03-beta"));
+    println("norm2 = " + norm("0.0.1"));
+
+    // 非法形态：空串/两段/四段/非数字段/超长段/预发布非法字符
+    println("bad-empty = " + strval(isNull(parse(""))));
+    println("bad-2seg = " + strval(isNull(parse("1.2"))));
+    println("bad-4seg = " + strval(isNull(parse("1.2.3.4"))));
+    println("bad-char = " + strval(isNull(parse("1.x.3"))));
+    println("bad-longseg = " + strval(isNull(parse("1234567890.0.0"))));
+    println("bad-prechar = " + strval(isNull(parse("1.2.3-al pha"))));
+
+    // 比较：核心段 / 相等 / 预发布（正式 > 预发布、段长、数字段、数字<字母、同前缀）
+    println("cmp = " + cmps("1.0.0", "2.0.0"));
+    println("cmp-rev = " + cmps("2.0.0", "1.0.0"));
+    println("cmp-eq = " + cmps("1.2.3", "1.2.3"));
+    println("cmp-core = " + cmps("1.2.3", "1.2.4"));
+    println("cmp-pre-len = " + cmps("1.0.0-alpha", "1.0.0-alpha.1"));
+    println("cmp-pre-num = " + cmps("1.0.0-alpha.1", "1.0.0-alpha.2"));
+    println("cmp-pre-numstr = " + cmps("1.0.0-alpha.1", "1.0.0-alpha.beta"));
+    println("cmp-pre-rel = " + cmps("1.0.0-rc.1", "1.0.0-alpha"));
+    $nb = normalize("v1.2.3");
+    println("norm-bad = " + strval($nb == null));
+}

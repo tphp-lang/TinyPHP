@@ -2,7 +2,8 @@
 
 > 状态：**P0 + P1 已全部落地**（2026-12-21）；**Threads P0–P3 全量落地**（2026-12-23：
 > 线程/锁/原子/条件同步/Event/RwLock/Once/Semaphore/Channel/线程池，15 用例 + TSan 轨道）；
-> **P2 首项 Uuid 已落地**（2026-12-23，含新增纯 TP `Hash\sha1`）。对照 TinyPHP 现有
+> **P2 已落地 Uuid/Semver/Crypto 三项**（2026-12-24：Uuid v4/v5；Semver 纯 TP 全语义；
+> Crypto HMAC-SHA256/constantTimeEq/CSPRNG，Uuid v4 同步升级 OS 熵源）。对照 TinyPHP 现有
 > `lib/`、runtime 内建，与 Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，
 > 给出「还缺哪些基础库」。原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；
 > 无类型擦除。
@@ -215,12 +216,12 @@ $p->parse(Os\args()) or { error(ERR); };
 
 | 库 | 说明 | 备注 |
 | --- | --- | --- |
-| **Crypto** | HMAC、常数时间比较、CSPRNG | Hash 延伸；文档强调「先 Hash」 |
+| **Crypto** | HMAC、常数时间比较、CSPRNG | ✅ 已落地（HMAC-SHA256 + constantTimeEq + randomBytes，见 `doc/modules/Crypto.md`） |
 | **Net（TCP/UDP）** | 自定义协议 | Http 已覆盖 90%；socket 桥接工作量大 |
 | **Io** | `BufReader/Writer`、`copy` | Os 已有块读写，缓冲可后置 |
 | **StrChannel/IntChannel** | 线程通信 | ✅ 已随 Threads P2 落地（`IntChan`/`StrChan` + spawnInt/spawnStr 返回值通道） |
 | **Uuid** | v4/v5 | ✅ 已落地（纯 TP + `Hash\sha1`，见 `doc/modules/Uuid.md`） |
-| **Semver** | 版本号 | `tphp pkg` 已有内部 SemVer，可提取 |
+| **Semver** | 版本号 | ✅ 已落地（纯 TP 解析/比较/satisfies，对齐 pkg 语义，见 `doc/modules/Semver.md`） |
 | **Compress** | gzip/deflate | C 依赖重（miniz 等），再议 |
 | **Yaml / Toml** | 配置 | 与 Json 定位重叠，看需求 |
 | **Regex** | 正则 | 纯 TP 子集 bug 面大；C 绑 pcre2 又重。**不急** |
@@ -291,7 +292,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Threads** | **P0–P3 全量落地** | spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + Atomic + WaitGroup + Channel + ThreadPool（15 用例 + TSan） |
 | **Ui** | **P0+P1 落地** | 纯绘画 API（raylib 风格）+ TTF 中文字体（stb_truetype）+ 脏区优化，真机已跑 |
 | **Android（-os android）** | **已落地**（MuMu 真机验证） | `doc/ops/android-target.md` |
-| 测试规模 | 158 → 223 | P0+P1 新增 47 用例；Ui/Android 补至 207；Threads P0–P3 +15 至 223（含 Uuid） |
+| 测试规模 | 158 → 226 | P0+P1 新增 47；Ui/Android 补至 207；Threads +15；Semver/Crypto +3（Uuid 随 P2 落地） |
 
 与 **Threads** 的关系：Threads 是并发底座（**P0–P3 全量落地**）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。

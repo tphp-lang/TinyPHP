@@ -1,0 +1,409 @@
+namespace Semver;
+
+// 语义化版本（SemVer 2.0.0 v1 子集）——纯 TP、零 C。
+//
+// 语义对齐 `tphp pkg` 内部实现（src/Pkg/SemVer.php，RFC §6）：
+//   版本 `MAJOR.MINOR.PATCH[-pre]`；比较按 major/minor/patch 数值，预发布低于
+//   正式版，预发布标识符「数字段数值比、字母段字典序、数字段 < 字母段、
+//   前缀相同则段多者大」。
+//   约束（RFC §6.2 v1 子集）：空格 = AND、`||` = OR；运算子 `^`（同最左非零段）
+//   `~`（同 MAJOR.MINOR）`=`（精确）`>=`/`>`/`<=`/`<`/`!=`；通配 `1.x`/`1.2.x`/
+//   `*`；两段式（`^0.2` ≡ `^0.2.0`、裸 `1.2` ≡ `1.2.x`）与单段式（`>=2` ≡
+//   `>=2.0.0`、裸 `2` ≡ `2.x.x`）按 npm/Composer 语义规范化。
+//   预发布版本只被显式包含预发布的约束选中。
+//
+// 规范 16 章无正则/位运算：解析用字符级循环（split/byteAt/startsWith）。
+// 与 PHP `is_numeric` 的边界差异：约束标识符 "1e3" 按 ASCII 字符串比较
+// （更贴 SemVer 规范——含字母的标识符不做数值解释）。
+
+/** 版本结构（major/minor/patch 数值 + 预发布原串，空串 = 正式版）。 */
+struct Ver {
+    public int $major;
+    public int $minor;
+    public int $patch;
+    public string $pre;
+}
+
+/** 解析版本串；非法返回 null（总长 ≤64，core 三段全数字每段 ≤9 位）。 */
+function parse(string $raw): ?Ver {
+    $s = $raw->trim();
+    $n = $s->length();
+    if ($n == 0 || $n > 64) {
+        return null;
+    }
+    $core = $s;
+    $pre = "";
+    $dash = $s->indexOf("-") or { -1 };
+    if ($dash >= 0) {
+        $core = $s->substr(0, $dash);
+        $pre = $s->substr($dash + 1, $n - $dash - 1);
+        if ($core->length() == 0 || $pre->length() == 0 || !preValid($pre)) {
+            return null;
+        }
+    }
+    $segs = $core->split(".");
+    if ($segs->length() != 3) {
+        return null;
+    }
+    for (0..2 as $i) {
+        if (!isDigits($segs[$i]) || $segs[$i]->length() > 9) {
+            return null;
+        }
+    }
+    $v = new Ver();
+    $v->major = toInt($segs[0]);
+    $v->minor = toInt($segs[1]);
+    $v->patch = toInt($segs[2]);
+    $v->pre = $pre;
+    return $v;
+}
+
+/** 规范化输出（数值化去前导零；无预发布则 `M.m.p`）。非法返回 null。 */
+function normalize(string $s): ?string {
+    $v = parse($s);
+    if ($v == null) {
+        return null;
+    }
+    $out = strval($v->major) + "." + strval($v->minor) + "." + strval($v->patch);
+    if ($v->pre == "") {
+        return $out;
+    }
+    return $out + "-" + $v->pre;
+}
+
+/** 比较两个版本（SemVer 优先级）：-1 / 0 / 1；任一非法返回 null。 */
+function compare(string $a, string $b): ?int {
+    $va = parse($a);
+    if ($va == null) {
+        return null;
+    }
+    $vb = parse($b);
+    if ($vb == null) {
+        return null;
+    }
+    return cmp($va, $vb);
+}
+
+/** 版本是否满足约束串（v1 子集语法）。约束项非法 = 该 OR 分支无效。 */
+function satisfies(string $version, string $constraint): bool {
+    $ors = splitOrs($constraint);
+    for (0..$ors->length() - 1 as $i) {
+        $and = matchAnd($version, $ors[$i]->trim());
+        if ($and == null) {
+            continue;   // 该 OR 分支含非法项，试下一分支
+        }
+        if ($and) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ============================================================
+// 内部实现
+// ============================================================
+
+/** 已解析结构比较：-1 / 0 / 1。 */
+function cmp(Ver $a, Ver $b): int {
+    if ($a->major != $b->major) {
+        if ($a->major < $b->major) { return -1; }
+        return 1;
+    }
+    if ($a->minor != $b->minor) {
+        if ($a->minor < $b->minor) { return -1; }
+        return 1;
+    }
+    if ($a->patch != $b->patch) {
+        if ($a->patch < $b->patch) { return -1; }
+        return 1;
+    }
+    if ($a->pre == "" && $b->pre == "") {
+        return 0;
+    }
+    if ($a->pre == "") {
+        return 1;   // 正式版 > 预发布
+    }
+    if ($b->pre == "") {
+        return -1;
+    }
+    return preCmp($a->pre, $b->pre);
+}
+
+/** 预发布标识符比较（数字段数值比 < 字母段 ASCII；前缀相同则段多者大）。 */
+function preCmp(string $a, string $b): int {
+    $idsA = $a->split(".");
+    $idsB = $b->split(".");
+    $na = $idsA->length();
+    $nb = $idsB->length();
+    $n = $na;
+    if ($nb > $n) { $n = $nb; }
+    for (0..$n - 1 as $i) {
+        if ($i >= $na) { return -1; }   // 前缀短者小（alpha < alpha.1）
+        if ($i >= $nb) { return 1; }
+        $x = $idsA[$i];
+        $y = $idsB[$i];
+        if ($x == $y) { continue; }
+        $nx = isDigits($x);
+        $ny = isDigits($y);
+        if ($nx && $ny) {
+            $vx = toInt($x);
+            $vy = toInt($y);
+            if ($vx < $vy) { return -1; }
+            if ($vx > $vy) { return 1; }
+            continue;   // 数值相等（如前导零）→ 看后续段
+        }
+        if ($nx != $ny) {
+            if ($nx) { return -1; }     // 数字标识符 < 字符串标识符
+            return 1;
+        }
+        return strCmp($x, $y);
+    }
+    return 0;
+}
+
+/** 单个 OR 分支（空白分隔 AND 列表）；含非法项返回 null。 */
+function matchAnd(string $version, string $andPart): ?bool {
+    $p = $andPart->trim();
+    if ($p == "" || $p == "*") {
+        return !hasPre($version);   // 任意：预发布仍需显式
+    }
+    $terms = tokenize($p);
+    $hasPre = false;
+    $result = true;
+    for (0..$terms->length() - 1 as $i) {
+        $r = matchTerm($version, $terms[$i]);
+        if ($r == null) {
+            return null;
+        }
+        if ($terms[$i]->contains("-")) {
+            $hasPre = true;
+        }
+        $result = $result && $r;
+    }
+    if (hasPre($version) && !$hasPre) {
+        return false;   // 预发布只被显式含预发布的 AND 项选中
+    }
+    return $result;
+}
+
+/** 单个约束项匹配；非法返回 null。支持 ^ ~ = >= > <= < != 、通配与裸版本。 */
+function matchTerm(string $version, string $term): ?bool {
+    if ($term == "" || $term == "*") {
+        return !hasPre($version);
+    }
+    // 运算子前缀提取（长优先）
+    $op = "";
+    $rest = $term;
+    if ($term->startsWith(">=")) {
+        $op = ">="; $rest = $term->substr(2, $term->length() - 2);
+    } elseif ($term->startsWith("<=")) {
+        $op = "<="; $rest = $term->substr(2, $term->length() - 2);
+    } elseif ($term->startsWith("!=")) {
+        $op = "!="; $rest = $term->substr(2, $term->length() - 2);
+    } elseif ($term->startsWith("^")) {
+        $op = "^"; $rest = $term->substr(1, $term->length() - 1);
+    } elseif ($term->startsWith("~")) {
+        $op = "~"; $rest = $term->substr(1, $term->length() - 1);
+    } elseif ($term->startsWith("=")) {
+        $op = "="; $rest = $term->substr(1, $term->length() - 1);
+    } elseif ($term->startsWith(">")) {
+        $op = ">"; $rest = $term->substr(1, $term->length() - 1);
+    } elseif ($term->startsWith("<")) {
+        $op = "<"; $rest = $term->substr(1, $term->length() - 1);
+    }
+
+    $segs = $rest->split(".");
+    $ns = $segs->length();
+
+    // 单段式规范化（npm/Composer 语义）：裸 2 ≡ 2.x.x、>=2 ≡ >=2.0.0、=2 ≡ =2.0.0
+    if ($ns == 1) {
+        if (!isDigits($rest)) {
+            return null;
+        }
+        if ($op == "") {
+            return matchTerm($version, $rest + ".x.x");
+        }
+        if ($op == "=") {
+            return matchTerm($version, "=" + $rest + ".0.0");
+        }
+        return matchTerm($version, $op + $rest + ".0.0");
+    }
+
+    // 两段式规范化：裸 1.2 ≡ 1.2.x、^1.2 ≡ ^1.2.0、~1.2 ≡ ~1.2.0、=1.2 ≡ =1.2.0；
+    // 通配 1.x / 1.* → 仅 major 匹配
+    if ($ns == 2) {
+        if ($segs[1] == "x" || $segs[1] == "*") {
+            if (!isDigits($segs[0])) {
+                return null;
+            }
+            $v = parse($version);
+            if ($v == null) { return false; }
+            if ($v->major != toInt($segs[0])) { return false; }
+            return !hasPre($version);
+        }
+        if (!isDigits($segs[0]) || !isDigits($segs[1])) {
+            return null;
+        }
+        if ($op == "") {
+            return matchTerm($version, $segs[0] + "." + $segs[1] + ".x");
+        }
+        if ($op == "=") {
+            return matchTerm($version, "=" + $segs[0] + "." + $segs[1] + ".0");
+        }
+        return matchTerm($version, $op + $segs[0] + "." + $segs[1] + ".0");
+    }
+
+    // 三段：通配 1.2.x / 1.x.x / 1.x.y → 前缀匹配；否则运算子/精确路径
+    if ($ns >= 3) {
+        $s1 = $segs[1];
+        $s2 = $segs[2];
+        $wild1 = ($s1 == "x" || $s1 == "*");
+        $wild2 = ($s2 == "x" || $s2 == "*");
+        if ($wild1 || $wild2) {
+            if (!isDigits($segs[0])) {
+                return null;
+            }
+            $v = parse($version);
+            if ($v == null) { return false; }
+            if ($v->major != toInt($segs[0])) { return false; }
+            if ($wild1) {
+                return !hasPre($version);
+            }
+            if (!isDigits($s1)) { return null; }
+            if ($v->minor != toInt($s1)) { return false; }
+            return !hasPre($version);
+        }
+        // 运算子/精确：rest 为完整版本串（pre 粘在第三段，parse 整体处理）
+        $v = parse($version);
+        if ($v == null) {
+            return null;
+        }
+        $c = parse($rest);
+        if ($c == null) {
+            return null;
+        }
+        if ($op == ">=") { return cmp($v, $c) >= 0; }
+        if ($op == ">") { return cmp($v, $c) > 0; }
+        if ($op == "<=") { return cmp($v, $c) <= 0; }
+        if ($op == "<") { return cmp($v, $c) < 0; }
+        if ($op == "!=") { return cmp($v, $c) != 0; }
+        if ($op == "=") { return cmp($v, $c) == 0; }
+        if ($op == "^") { return matchCaret($v, $c); }
+        if ($op == "~") { return matchTilde($v, $c); }
+        return cmp($v, $c) == 0;   // 裸版本 = 精确
+    }
+    return null;
+}
+
+/** `^`：同最左非零段（^1.2.3 → 同 1；^0.2.3 → 同 0.2；^0.0.3 → =0.0.3 起）。 */
+function matchCaret(Ver $v, Ver $c): bool {
+    if ($c->major > 0) {
+        return $v->major == $c->major && cmp($v, $c) >= 0;
+    }
+    if ($c->minor > 0) {
+        return $v->major == 0 && $v->minor == $c->minor && cmp($v, $c) >= 0;
+    }
+    return $v->major == 0 && $v->minor == 0 && $v->patch == $c->patch && cmp($v, $c) >= 0;
+}
+
+/** `~`：同 MAJOR.MINOR（~1.2.3 → >=1.2.3 <1.3.0）。 */
+function matchTilde(Ver $v, Ver $c): bool {
+    return $v->major == $c->major && $v->minor == $c->minor && cmp($v, $c) >= 0;
+}
+
+// ============================================================
+// 字符级工具（规范 16 章无正则的替代）
+// ============================================================
+
+/** 版本串含预发布段（约束命中判定用）。 */
+function hasPre(string $v): bool {
+    return $v->contains("-");
+}
+
+/** 全数字且非空。 */
+function isDigits(string $t): bool {
+    $n = $t->length();
+    if ($n == 0) {
+        return false;
+    }
+    for (0..$n - 1 as $i) {
+        $b = $t->byteAt($i);
+        if ($b < 48 || $b > 57) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** 预发布段字符集 [0-9A-Za-z.-]（标识符内 '-' 合法）。 */
+function preValid(string $p): bool {
+    for (0..$p->length() - 1 as $i) {
+        $b = $p->byteAt($i);
+        $ok = ($b >= 48 && $b <= 57) || ($b >= 65 && $b <= 90) || ($b >= 97 && $b <= 122) || $b == 45 || $b == 46;
+        if (!$ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** 全数字串 → int（调用方保证 ≤9 位，无溢出）。 */
+function toInt(string $t): int {
+    $v = 0;
+    for (0..$t->length() - 1 as $i) {
+        $v = $v * 10 + ($t->byteAt($i) - 48);
+    }
+    return $v;
+}
+
+/** ASCII 字典序比较：-1 / 0 / 1。 */
+function strCmp(string $a, string $b): int {
+    $n = $a->length();
+    $m = $b->length();
+    $k = $n;
+    if ($m < $k) { $k = $m; }
+    for (0..$k - 1 as $i) {
+        $x = $a->byteAt($i);
+        $y = $b->byteAt($i);
+        if ($x < $y) { return -1; }
+        if ($x > $y) { return 1; }
+    }
+    if ($n < $m) { return -1; }
+    if ($n > $m) { return 1; }
+    return 0;
+}
+
+/** 按 `||` 拆 OR 分支（TP split 为单字符分隔，多字符手写）。 */
+function splitOrs(string $c): string[] {
+    $out: string[] = [];
+    $rest = $c;
+    $p = $rest->indexOf("||") or { -1 };
+    for ($p >= 0) {
+        $out->push($rest->substr(0, $p));
+        $rest = $rest->substr($p + 2, $rest->length() - $p - 2);
+        $p = $rest->indexOf("||") or { -1 };
+    }
+    $out->push($rest);
+    return $out;
+}
+
+/** 按空白（空格/Tab）拆 AND 项，跳过连续空白产生的空段。 */
+function tokenize(string $s): string[] {
+    $out: string[] = [];
+    $cur = "";
+    for (0..$s->length() - 1 as $i) {
+        $b = $s->byteAt($i);
+        if ($b == 32 || $b == 9) {
+            if ($cur != "") {
+                $out->push($cur);
+                $cur = "";
+            }
+        } else {
+            $cur = $cur + $s[$i];
+        }
+    }
+    if ($cur != "") {
+        $out->push($cur);
+    }
+    return $out;
+}

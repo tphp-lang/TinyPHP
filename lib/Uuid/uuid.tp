@@ -1,10 +1,10 @@
 namespace Uuid;
 
 // UUID 标准库（stdlib-roadmap §3 P2 ⑨）：RFC 4122 v4 随机 + v5 名字。
-// 纯 TP、零 C：v4 随机源 Rand\bytes（非密码学，见 Rand 文档），
+// 纯 TP + 平台熵源：v4 随机源 Crypto\randomBytes（CSPRNG，2026-12-24 起），
 // v5 摘要 Hash\sha1（纯 TP 算术实现）。
 
-use function Rand\bytes;
+use function Crypto\randomBytes;
 use function Hash\sha1;
 
 /** RFC 4122 §4.3 预定义命名空间：DNS */
@@ -22,7 +22,7 @@ NS_X500:string = "6ba7b814-9dad-11d1-80b4-00c04fd430c8";
  * 随机源为 Rand 库（非密码学 PRNG）——生成 ID/关联键足够，令牌类场景见限制。
  */
 function v4(): string {
-    $b = bytes(16);
+    $b = randomBytes(16);
     $b[6] = (u8)(((int)$b[6] % 16) + 64);      // 版本 4：0100....
     $b[8] = (u8)(((int)$b[8] % 64) + 128);     // 变体：10xx....
     return fmt($b);
