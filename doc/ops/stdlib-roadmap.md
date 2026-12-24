@@ -1,9 +1,11 @@
 # 标准库版图：缺口分析与路线
 
-> 状态：**P0 + P1 已全部落地**（2026-12-21）；**P2 首项 Uuid 已落地**（2026-12-23，
-> 含新增纯 TP `Hash\sha1`）。对照 TinyPHP 现有 `lib/`、runtime 内建，与
-> Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，给出「还缺哪些基础库」。
-> 原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；无类型擦除。
+> 状态：**P0 + P1 已全部落地**（2026-12-21）；**Threads P0–P3 全量落地**（2026-12-23：
+> 线程/锁/原子/条件同步/Event/RwLock/Once/Semaphore/Channel/线程池，15 用例 + TSan 轨道）；
+> **P2 首项 Uuid 已落地**（2026-12-23，含新增纯 TP `Hash\sha1`）。对照 TinyPHP 现有
+> `lib/`、runtime 内建，与 Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，
+> 给出「还缺哪些基础库」。原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；
+> 无类型擦除。
 
 ## 1. 现状盘点
 
@@ -15,7 +17,7 @@
 | **Json** | encode/decode | `encoding/json` |
 | **Http** | Web 服务 + Client | `net/http` |
 | **Db** | Sqlite / Mysql | `database/sql` 雏形 |
-| **Threads** | **P0 已实现**（2026-12-23：spawn/scope/Mutex::with/WaitGroup/AtomicInt/AtomicBool/Thread + 退出检查，三编译轨道全绿，200 线程压测，TSan 轨道入 CI） | `sync` + `thread` |
+| **Threads** | **P0–P3 全量落地**（2026-12-23：spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + AtomicInt/AtomicBool + WaitGroup + IntChan/StrChan + ThreadPool；join 错误重放、env 任务回收、退出检查，15 用例 + TSan 轨道入 CI） | `sync` + `thread` + `chan` |
 | **Mylib** | 示例包 | — |
 
 **字符串 / 数组内建已经够厚**（`split/trim/replace/sort/map/filter/reduce/...`），
@@ -216,8 +218,8 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Crypto** | HMAC、常数时间比较、CSPRNG | Hash 延伸；文档强调「先 Hash」 |
 | **Net（TCP/UDP）** | 自定义协议 | Http 已覆盖 90%；socket 桥接工作量大 |
 | **Io** | `BufReader/Writer`、`copy` | Os 已有块读写，缓冲可后置 |
-| **StrChannel/IntChannel** | 线程通信 | Threads P2，见 Threads §10.1（骨架已定） |
-| **Uuid** | v4/v5 | 纯 TP，~80 行 |
+| **StrChannel/IntChannel** | 线程通信 | ✅ 已随 Threads P2 落地（`IntChan`/`StrChan` + spawnInt/spawnStr 返回值通道） |
+| **Uuid** | v4/v5 | ✅ 已落地（纯 TP + `Hash\sha1`，见 `doc/modules/Uuid.md`） |
 | **Semver** | 版本号 | `tphp pkg` 已有内部 SemVer，可提取 |
 | **Compress** | gzip/deflate | C 依赖重（miniz 等），再议 |
 | **Yaml / Toml** | 配置 | 与 Json 定位重叠，看需求 |
@@ -248,7 +250,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Hash** | ⚠️ 可选 | CRC32/SHA256 纯 TP；要极致性能再 C |
 | **Os args/env** | ⚠️ 个别 | `getenv` 同名；`args` 视平台 |
 | **Flag** | ❌ 0 | 纯 TP |
-| **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic，见 Threads.md） |
+| **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic + 任务队列/Channel 底座，见 Threads.md） |
 
 **结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
 比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。
@@ -286,12 +288,12 @@ $p->parse(Os\args()) or { error(ERR); };
 
 | 项 | 状态 | 文档 |
 | --- | --- | --- |
-| **Threads** | **P0 已实现** | spawn+scope+Mutex+WaitGroup+Atomic+退出检查；P1 RwLock/Once/Semaphore/Event，P2 Channel |
+| **Threads** | **P0–P3 全量落地** | spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + Atomic + WaitGroup + Channel + ThreadPool（15 用例 + TSan） |
 | **Ui** | **P0+P1 落地** | 纯绘画 API（raylib 风格）+ TTF 中文字体（stb_truetype）+ 脏区优化，真机已跑 |
 | **Android（-os android）** | **已落地**（MuMu 真机验证） | `doc/ops/android-target.md` |
-| 测试规模 | 158 → 214 | P0+P1 新增 47 用例；Ui/Android 阶段补至 207；Threads P0 +7 至 214 |
+| 测试规模 | 158 → 223 | P0+P1 新增 47 用例；Ui/Android 补至 207；Threads P0–P3 +15 至 223（含 Uuid） |
 
-与 **Threads** 的关系：Threads 是并发底座（**P0 已落地**）；P0 ①–④ 不依赖 Threads。
+与 **Threads** 的关系：Threads 是并发底座（**P0–P3 全量落地**）；P0 ①–④ 不依赖 Threads。
 Http 计数器场景会同时用到 Threads + Math/Time。
 **Ui** P0+P1 已落地：纯绘画 API（Window/Input/Theme + 20+ 绘图原语）、TTF 中文字体（stb_truetype 按需光栅化）、脏区优化，Win32+Linux+Android 窗口桥；见 `doc/modules/Ui.md`。中文渲染真机验证通过。
 **Android（-os android）** 已落地：NDK clang 编译链路 + APK 打包（aapt2/zipalign/apksigner + assets 注入）+ ANativeWindow 桥 + NativeActivity 入口，MuMu/Android 15 真机验证通过；P1 全屏适配（init(0,0)）、触摸事件泵、TTF 中文（APK assets 内置 NotoSansSC——ROM CJK 字体是 CFF2 可变字体，stb 不支持）全部落地并真机验证。
