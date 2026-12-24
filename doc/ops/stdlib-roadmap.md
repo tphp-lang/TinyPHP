@@ -2,8 +2,9 @@
 
 > 状态：**P0 + P1 已全部落地**（2026-12-21）；**Threads P0–P3 全量落地**（2026-12-23：
 > 线程/锁/原子/条件同步/Event/RwLock/Once/Semaphore/Channel/线程池，15 用例 + TSan 轨道）；
-> **P2 已落地 Uuid/Semver/Crypto/Io 四项**（2026-12-24：Uuid v4/v5；Semver 纯 TP 全语义；
-> Crypto HMAC-SHA256/constantTimeEq/CSPRNG；Io 常开流缓冲 Reader/Writer——Uuid v4 同步升级 OS 熵源）。对照 TinyPHP 现有
+> **P2 已落地 Uuid/Semver/Crypto/Io/Net 五项**（2026-12-24：Uuid v4/v5；Semver 纯 TP 全语义；
+> Crypto HMAC-SHA256/constantTimeEq/CSPRNG；Io 常开流缓冲 Reader/Writer；Net TCP/UDP IPv4
+> 阻塞原语——Uuid v4 同步升级 OS 熵源）。对照 TinyPHP 现有
 > `lib/`、runtime 内建，与 Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，
 > 给出「还缺哪些基础库」。原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；
 > 无类型擦除。
@@ -16,7 +17,7 @@
 | **Os** | 文件读写/目录/路径纯字符串/Process 两层 + `args/getenv/exit` | `os` + `path` + `os/exec` |
 | **Sleep** | `sleep(ms)` | `time.Sleep` 的最小形态 |
 | **Json** | encode/decode | `encoding/json` |
-| **Http** | Web 服务 + Client | `net/http` |
+| **Net / Http** | TCP/UDP IPv4 阻塞原语（TcpListener/TcpStream/UdpSocket）+ Web 服务 + Client | `net` + `net/http` |
 | **Db** | Sqlite / Mysql | `database/sql` 雏形 |
 | **Threads** | **P0–P3 全量落地**（2026-12-23：spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + AtomicInt/AtomicBool + WaitGroup + IntChan/StrChan + ThreadPool；join 错误重放、env 任务回收、退出检查，15 用例 + TSan 轨道入 CI） | `sync` + `thread` + `chan` |
 | **Math / Time / Rand / Encoding / Log / Hash / Flag** | **P0 + P1 七件套**（2026-12-21 全落地）：libm 数值函数、`nowMs` + `Time` + `Duration` + ISO-8601、Park-Miller 随机、Base64/Hex、分级日志、CRC32/SHA-256（C 核心）+ SHA-1（纯 TP）、Go flag 克制形态 | `math`、`time`、`math/rand`、`encoding`、`log`、`hash`、`flag` |
@@ -44,7 +45,7 @@
 | IO 流 | `io` | `std::io` | `std.io` | `io.b` | ✅ `Io`（Reader/Writer + 缓冲） |
 | 正则 | `regexp` | `regex` crate | — | `regex` | ❌ 不急（纯 TP bug 面大 / pcre2 重） |
 | 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ C 依赖重，看需求 |
-| 网络 | `net` | `std::net` | `std.net` | `net` | ⚠️ 仅 `Http`（TCP/UDP = P2 ⑪ 未做） |
+| 网络 | `net` | `std::net` | `std.net` | `net` | ✅ `Net`（TCP/UDP IPv4 阻塞原语）+ `Http` |
 | 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ⚠️ 有 `tests/`，无用户态断言库 |
 | 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆/有序 map 无 |
 
@@ -220,7 +221,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | 库 | 说明 | 备注 |
 | --- | --- | --- |
 | **Crypto** | HMAC、常数时间比较、CSPRNG | ✅ 已落地（HMAC-SHA256 + constantTimeEq + randomBytes，见 `doc/modules/Crypto.md`） |
-| **Net（TCP/UDP）** | 自定义协议 | Http 已覆盖 90%；socket 桥接工作量大 |
+| **Net（TCP/UDP）** | 自定义协议 | ✅ 已落地（TCP/UDP IPv4 阻塞原语，见 `doc/modules/Net.md`） |
 | **Io** | `BufReader/Writer`、`copy` | ✅ 已落地（Reader/Writer 常开流 + 缓冲 + fflush，纯 TP 缓冲逻辑，见 `doc/modules/Io.md`） |
 | **StrChannel/IntChannel** | 线程通信 | ✅ 已随 Threads P2 落地（`IntChan`/`StrChan` + spawnInt/spawnStr 返回值通道） |
 | **Uuid** | v4/v5 | ✅ 已落地（纯 TP + `Hash\sha1`，见 `doc/modules/Uuid.md`） |
@@ -257,6 +258,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic + 任务队列/Channel 底座，见 Threads.md） |
 | **Crypto** | ⚠️ 刀口小 | HMAC ipad/opad XOR + CSPRNG 平台熵源（`crypto_impl.h`）；constantTimeEq 纯 TP |
 | **Io** | ⚠️ 薄桥 | `io_impl.h` FILE* 句柄 i64 过桥；缓冲逻辑纯 TP |
+| **Net** | ⚠️ C 岛 | `net_impl.h` winsock/BSD socket 桥；TP 侧纯封装（Windows `-lws2_32`） |
 | **Semver** | ❌ 0 | 纯 TP |
 | **Uuid** | ❌ 0 | v4 用 Crypto 熵源、v5 用纯 TP SHA-1 |
 
@@ -291,7 +293,7 @@ P2 中 Crypto/Io 各有一小块 C 岛（熵源/stdio 桥），Semver/Uuid 零 C
 | ⑨ | Uuid（v4/v5） | `Crypto\randomBytes` + 新增纯 TP `Hash\sha1` | ✅ 2026-12-23（v4 熵源 12-24 升级），见 `doc/modules/Uuid.md` |
 | ⑨b | Semver 提取 / Channel 特化 / 作业队列 | — | ✅ Semver 2026-12-24（纯 TP 解析/比较/satisfies，对齐 pkg 语义）；Channel 特化与作业队列已随 Threads P2/P3 落地 |
 | ⑩ | Crypto（HMAC/CSPRNG） | Hash 已有 | ✅ 2026-12-24（HMAC-SHA256 + constantTimeEq + randomBytes），见 `doc/modules/Crypto.md` |
-| ⑪ | Net TCP | — | ⬜ |
+| ⑪ | Net TCP/UDP | — | ✅ 2026-12-24（IPv4 阻塞原语，见 `doc/modules/Net.md`） |
 | ⑫ | Io（Reader/Writer 缓冲流） | Os 句柄 i64 过桥 | ✅ 2026-12-24，见 `doc/modules/Io.md` |
 
 ### 并行项

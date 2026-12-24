@@ -1,0 +1,49 @@
+namespace Net;
+
+// TCP 监听器（阻塞式，IPv4）——参考 Rust TcpListener / Go net.Listener。
+class TcpListener {
+    private i64 $h = -1;
+
+    /**
+     * 绑定并监听。`$host` 支持 IPv4 点分/主机名，空串 = 通配（0.0.0.0）；
+     * `$port` 0 = 系统分配（用 `addr()` + `portOf()` 取回实际端口）；
+     * `$backlog` <= 0 取 511。失败 → error（调用方 or{} 兜底）。
+     */
+    public static function bind(string $host, int $port, int $backlog = 512): !TcpListener {
+        if ($port < 0 || $port > 65535) {
+            error("Net\\TcpListener::bind: port out of range: " + strval($port));
+        }
+        if (C_net_startup() != 0) {
+            error("Net\\TcpListener::bind: socket startup failed");
+        }
+        $h = C_net_listen(cStr($host), $port, $backlog);
+        if ($h < 0) {
+            error("Net\\TcpListener::bind: " + strFromC(C_net_errmsg()));
+        }
+        $l = new TcpListener();
+        $l->h = $h;
+        return $l;
+    }
+
+    /** 等待并接受一个连接（阻塞）；返回的流由调用方 close */
+    public function accept(): !TcpStream {
+        $h = C_net_accept($this->h);
+        if ($h < 0) {
+            error("Net\\TcpListener::accept: " + strFromC(C_net_errmsg()));
+        }
+        return TcpStream::fromHandle($h);
+    }
+
+    /** 本地地址 "ip:port"（配合 port 0 绑定取回系统分配的端口） */
+    public function addr(): !string {
+        return localAddrOf($this->h);
+    }
+
+    /** 关闭监听（幂等；重复 close 无副作用） */
+    public function close(): void {
+        if ($this->h >= 0) {
+            C_net_close($this->h);
+            $this->h = -1;
+        }
+    }
+}

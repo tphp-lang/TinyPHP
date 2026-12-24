@@ -1,0 +1,24 @@
+namespace Net;
+
+// Net TCP/UDP 的 C 互操作声明面（stdlib-roadmap §3 ⑪，doc/modules/Net.md）。
+// 句柄 i64 整数化过桥（规范 18 章：指针不入属性）；平台差异在 net_impl.h。
+// #include 相对 lib 根（编译器自动 -I <安装根>/lib）
+#include "Net/net_impl.h"
+
+#if windows {
+    #flag -lws2_32;
+}
+
+extern fn C_net_startup(): int;
+extern fn C_net_errmsg(): ?voidptr;
+extern fn C_net_listen(voidptr $host, int $port, int $backlog): i64;
+extern fn C_net_accept(i64 $lh): i64;
+extern fn C_net_connect(voidptr $host, int $port): i64;
+extern fn C_net_read(i64 $h, voidptr $buf, int $len): i64;
+extern fn C_net_write(i64 $h, voidptr $buf, int $len): i64;
+extern fn C_net_localaddr(i64 $h, voidptr $addr, int $len): i64;
+extern fn C_net_peeraddr(i64 $h, voidptr $addr, int $len): i64;
+extern fn C_net_udp(voidptr $host, int $port): i64;
+extern fn C_net_sendto(i64 $h, voidptr $buf, int $len, voidptr $ip, int $port): i64;
+extern fn C_net_recvfrom(i64 $h, voidptr $buf, int $len, voidptr $addr, int $alen): i64;
+extern fn C_net_close(i64 $h): int;

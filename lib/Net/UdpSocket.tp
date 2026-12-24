@@ -1,0 +1,87 @@
+namespace Net;
+
+// UDP 数据报套接字（阻塞式，IPv4）——参考 Rust UdpSocket / Go PacketConn。
+
+/** 一个收到的数据报（recvFrom 返回值） */
+struct UdpPacket
+{
+    public int $len;
+    public string $ip;
+    public int $port;
+}
+
+class UdpSocket {
+    private i64 $h = -1;
+
+    /**
+     * 绑定 UDP 端口。`$host` 支持 IPv4 点分/主机名，空串 = 通配；
+     * `$port` 0 = 系统分配（用 `addr()` + `portOf()` 取回）。失败 → error。
+     */
+    public static function bind(string $host, int $port): !UdpSocket {
+        if ($port < 0 || $port > 65535) {
+            error("Net\\UdpSocket::bind: port out of range: " + strval($port));
+        }
+        if (C_net_startup() != 0) {
+            error("Net\\UdpSocket::bind: socket startup failed");
+        }
+        $h = C_net_udp(cStr($host), $port);
+        if ($h < 0) {
+            error("Net\\UdpSocket::bind: " + strFromC(C_net_errmsg()));
+        }
+        $u = new UdpSocket();
+        $u->h = $h;
+        return $u;
+    }
+
+    /**
+     * 发一个数据报（一次原子发出）；返回发送字节数。
+     * `$ip` 支持数字与主机名（每次经解析）；空数据报不支持（v1）→ error。
+     */
+    public function sendTo(string $ip, int $port, u8[] $data): !int {
+        if ($port < 1 || $port > 65535) {
+            error("Net\\UdpSocket::sendTo: port out of range: " + strval($port));
+        }
+        if ($data->length() == 0) {
+            error("Net\\UdpSocket::sendTo: empty datagram not supported");
+        }
+        $n = C_net_sendto($this->h, &$data[0], $data->length(), cStr($ip), $port);
+        if ($n < 0) {
+            error("Net\\UdpSocket::sendTo: " + strFromC(C_net_errmsg()));
+        }
+        return (int)$n;
+    }
+
+    /**
+     * 收一个数据报（阻塞）；写入 `$buf` 前 `$buf->length()` 字节，
+     * 返回 `UdpPacket{len, ip, port}`（发送方地址）。
+     */
+    public function recvFrom(u8[] $buf): !UdpPacket {
+        if ($buf->length() == 0) {
+            error("Net\\UdpSocket::recvFrom: empty buffer");
+        }
+        $ab = addrBuf();
+        $n = C_net_recvfrom($this->h, &$buf[0], $buf->length(), &$ab[0], $ab->length());
+        if ($n < 0) {
+            error("Net\\UdpSocket::recvFrom: " + strFromC(C_net_errmsg()));
+        }
+        $from = strFromC((voidptr)&$ab[0]);
+        $a = splitAddr($from);
+        if ($a == null) {
+            error("Net\\UdpSocket::recvFrom: bad sender addr: " + $from);
+        }
+        return UdpPacket{len: (int)$n, ip: $a->ip, port: $a->port};
+    }
+
+    /** 本地地址 "ip:port"（配合 port 0 绑定取回系统分配的端口） */
+    public function addr(): !string {
+        return localAddrOf($this->h);
+    }
+
+    /** 关闭套接字（幂等；重复 close 无副作用） */
+    public function close(): void {
+        if ($this->h >= 0) {
+            C_net_close($this->h);
+            $this->h = -1;
+        }
+    }
+}

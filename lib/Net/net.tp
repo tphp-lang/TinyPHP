@@ -1,0 +1,86 @@
+namespace Net;
+
+// Net TCP/UDP 原语（stdlib-roadmap §3 ⑪）——阻塞式 IPv4，对应 Go net 的
+// 传输层；应用层 HTTP 见 Http 库（civetweb 自管连接，两库独立演进）。
+//
+// 句柄 i64 过桥（规范 18 章）；失败消息即时 strFromC(C_net_errmsg())。
+// 语义：阻塞无超时（超时/IPv6/非阻塞均后置）；地址一律 "a.b.c.d:port"。
+
+/** 地址拆分结果（splitAddr 返回值） */
+struct Addr
+{
+    public string $ip;
+    public int $port;
+}
+
+/**
+ * 拆分 "ip:port"；非法形态（无冒号/非数字端口/端口越界）→ null
+ * （预期内的坏输入，不走 error 通道——与 Encoding\hexDecode 同约定）。
+ */
+function splitAddr(string $addr): ?Addr {
+    $n = $addr->charLength();
+    $pos = -1;
+    for (0..$n - 1 as $i) {
+        if ($addr[$i] == ":") {
+            $pos = $i;
+        }
+    }
+    if ($pos <= 0 || $pos + 1 >= $n) {
+        return null;
+    }
+    $p = 0;
+    $i = $pos + 1;
+    for ($i < $n) {
+        $b = $addr->byteAt($i);
+        if ($b < 48 || $b > 57) {
+            return null;
+        }
+        $p = $p * 10 + ($b - 48);
+        if ($p > 65535) {
+            return null;
+        }
+        $i = $i + 1;
+    }
+    return Addr{ip: $addr->substr(0, $pos), port: $p};
+}
+
+/**
+ * 取 "ip:port" 的端口；非法形态 → -1。
+ * 典型用法：`bind(host, 0)` 系统分配端口后 `portOf($ln->addr())` 取回。
+ */
+function portOf(string $addr): int {
+    $a = splitAddr($addr);
+    if ($a == null) {
+        return -1;
+    }
+    return $a->port;
+}
+
+// ---- 内部（非 API）----
+
+/** 内部：64 字节地址缓冲（C 侧写入 NUL 结尾 "ip:port"，64 > 最长形态 21+NUL） */
+function addrBuf(): u8[] {
+    $b: u8[] = [];
+    for (0..63 as $i) {
+        $b->push(0);
+    }
+    return $b;
+}
+
+/** 内部：本地地址 "ip:port"（getsockname） */
+function localAddrOf(i64 $h): !string {
+    $ab = addrBuf();
+    if (C_net_localaddr($h, &$ab[0], $ab->length()) < 0) {
+        error("Net: getsockname: " + strFromC(C_net_errmsg()));
+    }
+    return strFromC((voidptr)&$ab[0]);
+}
+
+/** 内部：对端地址 "ip:port"（getpeername） */
+function peerAddrOf(i64 $h): !string {
+    $ab = addrBuf();
+    if (C_net_peeraddr($h, &$ab[0], $ab->length()) < 0) {
+        error("Net: getpeername: " + strFromC(C_net_errmsg()));
+    }
+    return strFromC((voidptr)&$ab[0]);
+}

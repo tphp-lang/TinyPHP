@@ -46,6 +46,7 @@ foreach ($targets as $name => $t) {
         }
     }
     $cmd .= ' -o ' . escapeshellarg($out) . ' 2>&1';
+    @unlink($out); // 先删旧产物：否则链接失败时 is_file 命中陈旧文件 → 假 PASS（本地实测踩过）
     $log = (string) shell_exec($cmd);
 
     if (!is_file($out)) {

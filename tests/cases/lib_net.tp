@@ -1,0 +1,110 @@
+// Net TCP/UDP（stdlib-roadmap §3 ⑪）：回环阻塞原语，句柄 i64 过桥
+// expect:
+// tcp-addr
+// tcp-echo
+// tcp-eof
+// udp-addr
+// udp-roundtrip
+// close-idempotent
+// tcp-refused
+
+use Net\TcpListener;
+use Net\TcpStream;
+use Net\UdpSocket;
+use function Net\portOf;
+use function Encoding\hexEncode;
+
+/** 定长读取：循环累计至 $n 字节（TCP 无消息边界） */
+function readN(TcpStream $s, int $n): !u8[] {
+    $out: u8[] = [];
+    for ($out->length() < $n) {
+        $rem = $n - $out->length();
+        $tmp: u8[] = [];
+        for (0..$rem - 1 as $i) {
+            $tmp->push(0);
+        }
+        $k = $s->read($tmp) or { error(ERR); };
+        if ($k == 0) {
+            error("net test: unexpected EOF");
+        }
+        for (0..$k - 1 as $i) {
+            $out->push($tmp[$i]);
+        }
+    }
+    return $out;
+}
+
+function main(): void
+{
+    // ---- TCP 回环：bind(port 0) → 系统分配端口 → connect → accept ----
+    $ln = TcpListener::bind("127.0.0.1", 0) or { println("fail-bind"); return; };
+    $addr = $ln->addr() or { println("fail-addr"); return; };
+    $port = portOf($addr);
+    if ($port > 0) {
+        println("tcp-addr");
+    }
+
+    $c = TcpStream::connect("127.0.0.1", $port) or { println("fail-connect"); return; };
+    $s = $ln->accept() or { println("fail-accept"); return; };
+
+    // ping：client → server（write 返回后回环数据已就位，read 不会挂）
+    $ping: u8[] = [112, 105, 110, 103];
+    $wn = $c->write($ping) or { println("fail-write1"); return; };
+    $got = readN($s, 4) or { println("fail-read1"); return; };
+    $gh = hexEncode($got);
+
+    // pong：server → client
+    $pong: u8[] = [112, 111, 110, 103];
+    $wn2 = $s->write($pong) or { println("fail-write2"); return; };
+    $got2 = readN($c, 4) or { println("fail-read2"); return; };
+    $h2 = hexEncode($got2);
+    if ($wn == 4 && $wn2 == 4 && $gh == "70696e67" && $h2 == "706f6e67") {
+        println("tcp-echo");
+    }
+
+    // EOF：客户端关闭 → 服务端 read 返回 0
+    $c->close();
+    $eofBuf: u8[] = [0, 0, 0, 0];
+    $k = $s->read($eofBuf) or { println("fail-eof"); return; };
+    if ($k == 0) {
+        println("tcp-eof");
+    }
+    $s->close();
+
+    // ---- UDP 回环：两个 socket 自发自收 ----
+    $u1 = UdpSocket::bind("127.0.0.1", 0) or { println("fail-ubind1"); return; };
+    $u2 = UdpSocket::bind("127.0.0.1", 0) or { println("fail-ubind2"); return; };
+    $u1addr = $u1->addr() or { println("fail-uaddr1"); return; };
+    $u2addr = $u2->addr() or { println("fail-uaddr2"); return; };
+    if (portOf($u1addr) > 0) {
+        println("udp-addr");
+    }
+
+    $payload: u8[] = [104, 105]; // "hi"
+    $u1->sendTo("127.0.0.1", portOf($u2addr), $payload) or { println("fail-usend"); return; };
+    $rbuf: u8[] = [0, 0, 0, 0, 0, 0, 0, 0];
+    $pkt = $u2->recvFrom($rbuf) or { println("fail-urecv"); return; };
+    $plen = $pkt->len;
+    $pip = $pkt->ip;
+    $pport = $pkt->port;
+    if ($plen == 2 && $pip == "127.0.0.1" && $pport == portOf($u1addr) && $rbuf[0] == 104 && $rbuf[1] == 105) {
+        println("udp-roundtrip");
+    }
+
+    // ---- 幂等 close（重复关闭无副作用）----
+    $ln->close();
+    $ln->close();
+    $u1->close();
+    $u1->close();
+    $u2->close();
+    $u2->close();
+    println("close-idempotent");
+
+    // ---- 拒绝连接：拿一个确定已关闭的端口（放最后：失败即收尾）----
+    $ln2 = TcpListener::bind("127.0.0.1", 0) or { println("fail-bind2"); return; };
+    $dead = portOf($ln2->addr() or { "" });
+    $ln2->close();
+    $c3 = TcpStream::connect("127.0.0.1", $dead) or { println("tcp-refused"); return; };
+    $c3->close();
+    println("fail-refused-should-not-connect");
+}

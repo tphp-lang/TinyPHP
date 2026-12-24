@@ -1,0 +1,79 @@
+namespace Net;
+
+// TCP 连接流（阻塞式，IPv4）——参考 Rust TcpStream / Go net.Conn。
+// 读写原语不做缓冲（对应 Go 的裸 Conn；行协议缓冲等上层自理）。
+class TcpStream {
+    private i64 $h = -1;
+
+    /**
+     * 连接 TCP 服务端（阻塞直到连上或失败）。`$host` 支持 IPv4 点分/主机名；
+     * `$port` 1..65535。失败 → error（调用方 or{} 兜底）。
+     */
+    public static function connect(string $host, int $port): !TcpStream {
+        if ($port < 1 || $port > 65535) {
+            error("Net\\TcpStream::connect: port out of range: " + strval($port));
+        }
+        if (C_net_startup() != 0) {
+            error("Net\\TcpStream::connect: socket startup failed");
+        }
+        $h = C_net_connect(cStr($host), $port);
+        if ($h < 0) {
+            error("Net\\TcpStream::connect " + $host + ":" + strval($port) + ": " + strFromC(C_net_errmsg()));
+        }
+        $s = new TcpStream();
+        $s->h = $h;
+        return $s;
+    }
+
+    /** 内部：由 TcpListener::accept() 包装已接受的句柄 */
+    public static function fromHandle(i64 $handle): TcpStream {
+        $s = new TcpStream();
+        $s->h = $handle;
+        return $s;
+    }
+
+    /**
+     * 读至多 `$buf` 容量字节（阻塞）；返回实际字节数，**0 = 对端关闭（EOF）**。
+     * TCP 无消息边界——单次 read 可能少于请求数，需要定长读取时循环累计。
+     */
+    public function read(u8[] $buf): !int {
+        if ($buf->length() == 0) {
+            return 0;
+        }
+        $n = C_net_read($this->h, &$buf[0], $buf->length());
+        if ($n < 0) {
+            error("Net\\TcpStream::read: " + strFromC(C_net_errmsg()));
+        }
+        return (int)$n;
+    }
+
+    /** 写全部字节（循环至写完；阻塞）；返回写入字节数。空输入返回 0。 */
+    public function write(u8[] $data): !int {
+        if ($data->length() == 0) {
+            return 0;
+        }
+        $n = C_net_write($this->h, &$data[0], $data->length());
+        if ($n < 0) {
+            error("Net\\TcpStream::write: " + strFromC(C_net_errmsg()));
+        }
+        return (int)$n;
+    }
+
+    /** 本地地址 "ip:port" */
+    public function addr(): !string {
+        return localAddrOf($this->h);
+    }
+
+    /** 对端地址 "ip:port" */
+    public function peerAddr(): !string {
+        return peerAddrOf($this->h);
+    }
+
+    /** 关闭连接（幂等；重复 close 无副作用） */
+    public function close(): void {
+        if ($this->h >= 0) {
+            C_net_close($this->h);
+            $this->h = -1;
+        }
+    }
+}
