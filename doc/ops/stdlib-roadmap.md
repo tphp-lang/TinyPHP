@@ -280,10 +280,11 @@ $p->parse(Os\args()) or { error(ERR); };
 
 | # | 内容 | 依赖 | 状态 |
 | --- | --- | --- | --- |
-| ⑨ | Uuid（v4/v5） | Rand + 新增纯 TP `Hash\sha1` | ✅ 2026-12-23，见 `doc/modules/Uuid.md` |
-| ⑨b | Semver 提取 / Channel 特化 / 作业队列 | — | 部分 ⬜：Channel 特化（StrChan/IntChan）与作业队列（ThreadPool）已随 Threads P2/P3 落地，仅剩 Semver 提取 |
-| ⑩ | Crypto（HMAC/CSPRNG） | Hash 已有 | ⬜ |
+| ⑨ | Uuid（v4/v5） | `Crypto\randomBytes` + 新增纯 TP `Hash\sha1` | ✅ 2026-12-23（v4 熵源 12-24 升级），见 `doc/modules/Uuid.md` |
+| ⑨b | Semver 提取 / Channel 特化 / 作业队列 | — | ✅ Semver 2026-12-24（纯 TP 解析/比较/satisfies，对齐 pkg 语义）；Channel 特化与作业队列已随 Threads P2/P3 落地 |
+| ⑩ | Crypto（HMAC/CSPRNG） | Hash 已有 | ✅ 2026-12-24（HMAC-SHA256 + constantTimeEq + randomBytes），见 `doc/modules/Crypto.md` |
 | ⑪ | Net TCP | — | ⬜ |
+| ⑫ | Io（Reader/Writer 缓冲流） | Os 句柄 i64 过桥 | ✅ 2026-12-24，见 `doc/modules/Io.md` |
 
 ### 并行项
 
