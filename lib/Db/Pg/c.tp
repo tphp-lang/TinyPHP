@@ -1,0 +1,59 @@
+namespace Db\Pg;
+
+// C 依赖策略（与 Db\Mysql 同款）：系统客户端库 libpq（外部依赖，缺库即显式
+// 编译错、不静默降级）。
+// #include 相对 lib/ 根；#flag 引号路径相对本文件目录（规范 18 章 §4）
+#flag "pg_opt.c";
+#include "libpq-fe.h";
+#include "Db/Pg/pg_opt.h";
+
+#if windows {
+    // Windows 无包管理器惯例：开发者自备 vendor 目录（git 与发布包均不带）——
+    // 从 PostgreSQL 安装目录拷 include（libpq-fe.h、postgres_ext.h 等）与
+    // lib（libpq.lib 或 libpq.dll）进 vendor/。链导入库：产物运行时依赖
+    // libpq.dll（放 exe 旁或 PATH，V vlib/db/pg 同款约定）
+    #flag -I{TPHP_LIB}/Db/Pg/vendor/include;
+    #flag -L{TPHP_LIB}/Db/Pg/vendor/lib;
+    #flag -lpq;
+}
+#elseif darwin {
+    // Homebrew 的 libpq 为 keg-only（不进常规 include/lib）——用 opt 前缀；
+    // 其他安装位置用 --cflag 覆盖
+    #flag -I/opt/homebrew/opt/libpq/include;
+    #flag -L/opt/homebrew/opt/libpq/lib;
+    #flag -lpq;
+}
+#else {
+    // Linux：libpq-dev 提供（#pkgconfig 无 fallback 机制——换路径用 --cflag 覆盖）
+    #pkgconfig libpq;
+}
+
+// ---- 槽表与连接（pg_opt.c；18 章 §6：PGconn* 活在 C 侧槽表，TPHP 侧只持 i64 slot） ----
+extern fn C_tphp_db_pg_slot_set(i64 $id, ?C_PGconn $handle): int;
+extern fn C_tphp_db_pg_slot_get(i64 $id): ?C_PGconn;
+extern fn C_tphp_db_pg_slot_take(i64 $id): ?C_PGconn;
+extern fn C_tphp_db_pg_last_error(): ?voidptr;
+extern fn C_tphp_db_pg_open(voidptr $host, int $port, voidptr $user, voidptr $pass, voidptr $db): ?C_PGconn;
+extern fn C_tphp_db_pg_conn_status(?C_PGconn $c): int;
+extern fn C_tphp_db_pg_conn_error(?C_PGconn $c): ?voidptr;
+extern fn C_tphp_db_pg_close(?C_PGconn $c): void;
+extern fn C_tphp_db_pg_server_version(?C_PGconn $c): ?voidptr;
+
+// ---- 执行构建器（无参 → 简单协议支持事务命令/多语句；带参 → PQexecParams 文本绑定） ----
+extern fn C_tphp_db_pg_pbegin(?C_PGconn $c, voidptr $sql, int $sqlen, int $nparams): int;
+extern fn C_tphp_db_pg_padd(int $idx, ?voidptr $text, int $len): int;
+extern fn C_tphp_db_pg_pexec(): ?C_PGresult;
+extern fn C_tphp_db_pg_pfree(): void;
+
+// ---- 结果集（PGresult* 只活 TPHP 局部变量，用后即 clear） ----
+extern fn C_tphp_db_pg_res_status(?C_PGresult $r): int;
+extern fn C_tphp_db_pg_res_error(?C_PGresult $r): ?voidptr;
+extern fn C_tphp_db_pg_res_clear(?C_PGresult $r): void;
+extern fn C_tphp_db_pg_res_nfields(?C_PGresult $r): int;
+extern fn C_tphp_db_pg_res_fname(?C_PGresult $r, int $i): ?voidptr;
+extern fn C_tphp_db_pg_res_ntuples(?C_PGresult $r): int;
+extern fn C_tphp_db_pg_res_value(?C_PGresult $r, int $row, int $col): ?voidptr;
+extern fn C_tphp_db_pg_res_vallen(?C_PGresult $r, int $row, int $col): int;
+extern fn C_tphp_db_pg_res_isnull(?C_PGresult $r, int $row, int $col): int;
+extern fn C_tphp_db_pg_res_cmdtuples(?C_PGresult $r): i64;
+extern fn C_tphp_db_pg_escape(?C_PGconn $c, voidptr $src, int $srclen, voidptr $dst, int $cap): int;

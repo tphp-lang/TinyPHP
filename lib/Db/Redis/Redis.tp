@@ -1,0 +1,278 @@
+namespace Db\Redis;
+
+use Net\TcpStream;
+
+// Redis 连接（RESP2，纯 TP——基于 Net 库，无 C 依赖）。
+// 参考 V vlib/db/redis 形态：connect(Config) + 类型化助手 + 通用 command()。
+// v1 范围：连接/AUTH/SELECT、键/字符串/哈希/列表常用命令；
+// 无管道、MULTI/EXEC、Pub/Sub、集群（有需求再议）。单连接同步使用。
+
+/** 连接配置（缺省补值统一放 connect() 工厂——与 Db\Mysql 同款约定） */
+struct Config {
+    public string $host;       // 缺省 "127.0.0.1"
+    public int $port;          // 缺省 6379
+    public string $password;   // 空 = 不认证
+    public int $db;            // 0 = 不发 SELECT
+}
+
+class Connection {
+
+    private TcpStream $s;      // open() 前不读（ensure 先行守卫）
+    private Reader $rd;        // 连接级读缓冲：跨命令保留已读字节
+    private bool $open = false;
+    private bool $closed = false;
+
+    public function __construct(
+        private string $host,
+        private int $port,
+        private string $password,
+        private int $db,
+    ) {
+    }
+
+    // ---- 生命周期 ----
+
+    /** 打开连接（幂等：已打开直接返回）：TCP 连接 + 按需 AUTH/SELECT */
+    public function open(): !void {
+        if ($this->open) {
+            return;
+        }
+        $this->s = TcpStream::connect($this->host, $this->port)
+            or { error("Db\\Redis: connect " + $this->host + ":" + strval($this->port) + ": " + ERR); };
+        $this->rd = new Reader($this->s);
+        $this->open = true;
+        $this->closed = false;
+        if ($this->password != "") {
+            // open 已置位——command 的 ensure 不会递归回来
+            $r = $this->command("AUTH", $this->password) or { error(ERR); };
+            if ($r->kind != KIND_STATUS) {
+                error("Db\\Redis: AUTH unexpected reply kind: " + strval($r->kind));
+            }
+        }
+        if ($this->db != 0) {
+            $r2 = $this->command("SELECT", strval($this->db)) or { error(ERR); };
+            if ($r2->kind != KIND_STATUS) {
+                error("Db\\Redis: SELECT unexpected reply kind: " + strval($r2->kind));
+            }
+        }
+    }
+
+    /** 是否已打开 */
+    public function isOpen(): bool {
+        return $this->open;
+    }
+
+    /** 关闭连接（幂等；未打开为 no-op） */
+    public function close(): void {
+        if ($this->open) {
+            $this->s->close();
+        }
+        $this->open = false;
+        $this->closed = true;
+    }
+
+    /** 惰性 open / 已关闭检查（与 Db\Mysql ensure 同款） */
+    private function ensure(): !void {
+        if ($this->open) {
+            return;
+        }
+        if ($this->closed) {
+            error("Db\\Redis: connection is closed");
+        }
+        $this->open() or { error(ERR); };
+    }
+
+    // ---- 执行 ----
+
+    /**
+     * 通用命令：变参发送、读一个回复。服务器 `-ERR` → error 通道
+     * （`or{}` 兜底或未捕获 panic——Db 层统一语义）。
+     */
+    public function command(string ...$args): !Reply {
+        if ($args->length() == 0) {
+            error("Db\\Redis: empty command");
+        }
+        return $this->commandArr($args);
+    }
+
+    /** 内部：数组形态命令（del 等变参助手的公共通道） */
+    private function commandArr(string[] $args): !Reply {
+        $this->ensure() or { error(ERR); };
+        $bytes = encodeCmd($args);
+        $this->s->write($bytes) or { error("Db\\Redis: write failed: " + ERR); };
+        $reply = readReply($this->rd) or { error(ERR); };
+        if ($reply->kind == KIND_ERROR) {
+            $m = $reply->str;
+            error("Db\\Redis: " + $m);
+        }
+        return $reply;
+    }
+
+    // ---- 类型化助手（V vlib/db/redis 同名同义；回复类型不符 → error） ----
+
+    /** PING → 状态串（"PONG"） */
+    public function ping(): !string {
+        $r = $this->command("PING") or { error(ERR); };
+        return self::asStatus($r);
+    }
+
+    /**
+     * GET → 值。键不存在 → error（V 同款 NilError 语义）；
+     * 判在场用 exists()，或 command("GET", key) 查 KIND_NULL。
+     */
+    public function get(string $key): !string {
+        $r = $this->command("GET", $key) or { error(ERR); };
+        if ($r->kind == KIND_NULL) {
+            error("Db\\Redis: no such key: " + $key);
+        }
+        return self::asBulk($r);
+    }
+
+    /** SET → 状态（通常 "OK"） */
+    public function set(string $key, string $value): !string {
+        $r = $this->command("SET", $key, $value) or { error(ERR); };
+        return self::asStatus($r);
+    }
+
+    /** DEL（多键）→ 删除个数 */
+    public function del(string ...$keys): !i64 {
+        if ($keys->length() == 0) {
+            error("Db\\Redis: del: no keys");
+        }
+        $a: string[] = [];
+        $a->push("DEL");
+        for ($i = 0; $i < $keys->length(); $i++) {
+            $a->push($keys[$i]);
+        }
+        $r = $this->commandArr($a) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** EXISTS（多键）→ 存在个数 */
+    public function exists(string ...$keys): !i64 {
+        if ($keys->length() == 0) {
+            error("Db\\Redis: exists: no keys");
+        }
+        $a: string[] = [];
+        $a->push("EXISTS");
+        for ($i = 0; $i < $keys->length(); $i++) {
+            $a->push($keys[$i]);
+        }
+        $r = $this->commandArr($a) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** INCR → 自增后的值 */
+    public function incr(string $key): !i64 {
+        $r = $this->command("INCR", $key) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** DECR → 自减后的值 */
+    public function decr(string $key): !i64 {
+        $r = $this->command("DECR", $key) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** EXPIRE → 是否设置了过期 */
+    public function expire(string $key, int $seconds): !bool {
+        $r = $this->command("EXPIRE", $key, strval($seconds)) or { error(ERR); };
+        return self::asInt($r) == 1;
+    }
+
+    /** HSET → 新字段个数（字段已存在为 0） */
+    public function hset(string $key, string $field, string $value): !i64 {
+        $r = $this->command("HSET", $key, $field, $value) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** HGET → 字段值。字段不存在 → error（同 get 的键缺失语义） */
+    public function hget(string $key, string $field): !string {
+        $r = $this->command("HGET", $key, $field) or { error(ERR); };
+        if ($r->kind == KIND_NULL) {
+            error("Db\\Redis: no such field: " + $field);
+        }
+        return self::asBulk($r);
+    }
+
+    /** LPUSH → 列表长度（头插） */
+    public function lpush(string $key, string ...$values): !i64 {
+        if ($values->length() == 0) {
+            error("Db\\Redis: lpush: no values");
+        }
+        $a: string[] = [];
+        $a->push("LPUSH");
+        $a->push($key);
+        for ($i = 0; $i < $values->length(); $i++) {
+            $a->push($values[$i]);
+        }
+        $r = $this->commandArr($a) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** RPUSH → 列表长度（尾插） */
+    public function rpush(string $key, string ...$values): !i64 {
+        if ($values->length() == 0) {
+            error("Db\\Redis: rpush: no values");
+        }
+        $a: string[] = [];
+        $a->push("RPUSH");
+        $a->push($key);
+        for ($i = 0; $i < $values->length(); $i++) {
+            $a->push($values[$i]);
+        }
+        $r = $this->commandArr($a) or { error(ERR); };
+        return self::asInt($r);
+    }
+
+    /** LRANGE → 区间元素（闭区间，含 stop；空区间为空数组） */
+    public function lrange(string $key, int $start, int $stop): !string[] {
+        $r = $this->command("LRANGE", $key, strval($start), strval($stop)) or { error(ERR); };
+        return self::asArray($r);
+    }
+
+    // ---- 内部：回复解包（类型不符 → error；-ERR 已在 commandArr 转 error） ----
+
+    private static function asStatus(Reply $r): !string {
+        if ($r->kind != KIND_STATUS) {
+            error("Db\\Redis: unexpected reply kind: " + strval($r->kind));
+        }
+        return $r->str;
+    }
+
+    private static function asInt(Reply $r): !i64 {
+        if ($r->kind != KIND_INT) {
+            error("Db\\Redis: unexpected reply kind: " + strval($r->kind));
+        }
+        return $r->num;
+    }
+
+    private static function asBulk(Reply $r): !string {
+        if ($r->kind != KIND_BULK) {
+            error("Db\\Redis: unexpected reply kind: " + strval($r->kind));
+        }
+        return $r->str;
+    }
+
+    private static function asArray(Reply $r): !string[] {
+        if ($r->kind != KIND_ARRAY) {
+            error("Db\\Redis: unexpected reply kind: " + strval($r->kind));
+        }
+        return $r->items;
+    }
+}
+
+/** 便利工厂：判空补缺省（host/port）+ open，失败软 raise（与 Db\Mysql\connect 同款） */
+function connect(Config $config): !Connection {
+    $host = $config->host;
+    if ($host == "") {
+        $host = "127.0.0.1";
+    }
+    $port = $config->port;
+    if ($port == 0) {
+        $port = 6379;
+    }
+    $c = new Connection($host, $port, $config->password, $config->db);
+    $c->open() or { error(ERR); };
+    return $c;
+}

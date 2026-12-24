@@ -1,0 +1,139 @@
+// Db\Redis（RESP2 纯 TP）：进程内 mock 服务器——预排队回复 + 请求字节回验，
+// 无外部 Redis 服务依赖（CI/本地同口径）
+// expect:
+// redis-ping
+// redis-set
+// redis-get
+// redis-null
+// redis-int
+// redis-array
+// redis-error
+// redis-encode
+// redis-close
+
+use Net\TcpStream;
+use Net\TcpListener;
+use Db\Redis\Config;
+use function Net\portOf;
+use function Db\Redis\connect;
+use function Db\Redis\pushBytes;
+use const Db\Redis\KIND_NULL;
+
+/** 把一个字符串回复写给客户端（mock 侧助手） */
+function sendStr(TcpStream $t, string $s): !void {
+    $b: u8[] = [];
+    pushBytes($b, $s);
+    $t->write($b) or { error(ERR); };
+}
+
+function main(): void
+{
+    // ---- mock：bind → 客户端 connect → accept → 预排队全部回复 ----
+    $ln = TcpListener::bind("127.0.0.1", 0) or { println("fail-bind"); return; };
+    $addr = $ln->addr() or { println("fail-addr"); return; };
+    $port = portOf($addr);
+    if ($port <= 0) {
+        println("fail-port");
+        return;
+    }
+
+    $cfg = Config{host: "127.0.0.1", port: $port, password: "", db: 0};
+    $c = connect($cfg) or { println("fail-connect"); return; };
+    $srv = $ln->accept() or { println("fail-accept"); return; };
+
+    // 回复顺序 = 客户端调用顺序；连接级读缓冲保证后续回复字节不丢
+    sendStr($srv, "+PONG\r\n") or { println("fail-w1"); return; };
+    sendStr($srv, "+OK\r\n") or { println("fail-w2"); return; };
+    sendStr($srv, "$5\r\nalice\r\n") or { println("fail-w3"); return; };
+    sendStr($srv, "$-1\r\n") or { println("fail-w4"); return; };
+    sendStr($srv, ":42\r\n") or { println("fail-w5"); return; };
+    $big: u8[] = [];
+    pushBytes($big, "*6000\r\n");
+    for ($i = 0; $i < 6000; $i++) {
+        pushBytes($big, "$4\r\nitem\r\n");
+    }
+    $srv->write($big) or { println("fail-w6"); return; };
+    sendStr($srv, "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n")
+        or { println("fail-w7"); return; };
+
+    // ---- 客户端操作（与回复严格对应） ----
+    $p = $c->ping() or { println("fail-ping"); return; };
+    if ($p == "PONG") {
+        println("redis-ping");
+    }
+
+    $st = $c->set("k", "alice") or { println("fail-set"); return; };
+    if ($st == "OK") {
+        println("redis-set");
+    }
+
+    $g = $c->get("k") or { println("fail-get"); return; };
+    if ($g == "alice") {
+        println("redis-get");
+    }
+
+    $rn = $c->command("GET", "miss") or { println("fail-null"); return; };
+    if ($rn->kind == KIND_NULL) {
+        println("redis-null");
+    }
+
+    $n = $c->incr("n") or { println("fail-incr"); return; };
+    if ($n == 42) {
+        println("redis-int");
+    }
+
+    $ls = $c->lrange("l", 0, -1) or { println("fail-lrange"); return; };
+    if ($ls->length() == 6000 && $ls[0] == "item" && $ls[5999] == "item") {
+        println("redis-array");
+    }
+
+    // 服务器 -WRONGTYPE → error 通道（or{} 兜底；块尾补 i64 值对齐签名）
+    $c->lpush("k", "x") or { println("redis-error"); 0; };
+
+    // ---- 请求字节回验：mock 读回客户端全部请求，比对 RESP 编码 ----
+    $exp: u8[] = [];
+    pushBytes($exp, "*1\r\n$4\r\nPING\r\n");
+    pushBytes($exp, "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$5\r\nalice\r\n");
+    pushBytes($exp, "*2\r\n$3\r\nGET\r\n$1\r\nk\r\n");
+    pushBytes($exp, "*2\r\n$3\r\nGET\r\n$4\r\nmiss\r\n");
+    pushBytes($exp, "*2\r\n$4\r\nINCR\r\n$1\r\nn\r\n");
+    pushBytes($exp, "*4\r\n$6\r\nLRANGE\r\n$1\r\nl\r\n$1\r\n0\r\n$2\r\n-1\r\n");
+    pushBytes($exp, "*3\r\n$5\r\nLPUSH\r\n$1\r\nk\r\n$1\r\nx\r\n");
+
+    $got: u8[] = [];
+    for ($got->length() < $exp->length()) {
+        $tmp: u8[] = [];
+        for ($i = 0; $i < 1024; $i++) {
+            $tmp->push(0);
+        }
+        $k = $srv->read($tmp) or { println("fail-reqread"); return; };
+        if ($k == 0) {
+            println("fail-reqclosed");
+            return;
+        }
+        for ($i = 0; $i < $k; $i++) {
+            $got->push($tmp[$i]);
+        }
+    }
+    $match = $got->length() == $exp->length();
+    if ($match) {
+        for ($i = 0; $i < $exp->length(); $i++) {
+            if ($got[$i] != $exp[$i]) {
+                $match = false;
+                break;
+            }
+        }
+    }
+    if ($match) {
+        println("redis-encode");
+    }
+
+    // ---- 收尾（幂等 close） ----
+    $c->close();
+    $c->close();
+    $srv->close();
+    $ln->close();
+    if (!$c->isOpen()) {
+        println("redis-close");
+    }
+}

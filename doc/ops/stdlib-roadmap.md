@@ -18,7 +18,7 @@
 | **Sleep** | `sleep(ms)` | `time.Sleep` 的最小形态 |
 | **Json** | encode/decode | `encoding/json` |
 | **Net / Http** | TCP/UDP IPv4 阻塞原语（TcpListener/TcpStream/UdpSocket）+ Web 服务 + Client | `net` + `net/http` |
-| **Db** | Sqlite / Mysql | `database/sql` 雏形 |
+| **Db** | Sqlite / Mysql / Pg / Redis | `database/sql` 雏形 + 驱动 |
 | **Threads** | **P0–P3 全量落地**（2026-12-23：spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + AtomicInt/AtomicBool + WaitGroup + IntChan/StrChan + ThreadPool；join 错误重放、env 任务回收、退出检查，15 用例 + TSan 轨道入 CI） | `sync` + `thread` + `chan` |
 | **Math / Time / Rand / Encoding / Log / Hash / Flag** | **P0 + P1 七件套**（2026-12-21 全落地）：libm 数值函数、`nowMs` + `Time` + `Duration` + ISO-8601、Park-Miller 随机、Base64/Hex、分级日志、CRC32/SHA-256（C 核心）+ SHA-1（纯 TP）、Go flag 克制形态 | `math`、`time`、`math/rand`、`encoding`、`log`、`hash`、`flag` |
 | **Crypto / Semver / Io / Uuid** | **P2 四项**（2026-12-24）：HMAC-SHA256 + 常数时间比较 + CSPRNG、版本解析/比较/satisfies、Reader/Writer 缓冲流、UUID v4（CSPRNG）/ v5（SHA-1） | `crypto`、版本工具、`io`、uuid 库 |

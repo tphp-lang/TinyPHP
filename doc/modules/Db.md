@@ -1,8 +1,9 @@
 # Db
 
-Sqlite 与 Mysql 数据库访问库。`Db\Sqlite` **零外部依赖**，三平台 + 交叉编译
-开箱即用；`Db\Mysql` 需系统 MySQL 客户端库（缺库即显式编译错、不静默降级）。
-两后端方法签名平行对齐，共享行对象 `Db\Row`。
+Sqlite、Mysql、PostgreSQL 与 Redis 数据库访问库。`Db\Sqlite` **零外部依赖**，
+三平台 + 交叉编译开箱即用；`Db\Mysql` 需系统 MySQL 客户端库、`Db\Pg` 需
+libpq（缺库即显式编译错、不静默降级）；`Db\Redis` **零外部依赖**。
+SQL 三后端方法签名平行对齐，共享行对象 `Db\Row`；Redis 为键值接口。
 
 **防注入是底线**：全部查询走 prepared statement 参数绑定；`escape()` 仅为迁移
 旧代码保留，不做字符串拼接 SQL 的官方通道。
@@ -19,9 +20,9 @@ use Db\Row;                       // 共享行对象（任一后端激活即随 
 $db = connect("app.db") or { println("open failed: " + ERR); return; };
 ```
 
-Mysql 侧同理（`use Db\Mysql\Config; use Db\Mysql\Connection; use function
-Db\Mysql\connect;`）。payload 不恒加载：`lib/Db/` 子目录层只有 `use` 命中才参与
-编译链接，不用数据库的程序零体积零链接成本。
+Mysql/Pg 侧同理（`Db\Mysql\Config` / `Db\Pg\Config` 同形）；Redis 侧
+`use Db\Redis\Config; use function Db\Redis\connect;`。payload 不恒加载：
+`lib/Db/` 子目录层只有 `use` 命中才参与编译链接，不用数据库的程序零体积零链接成本。
 
 ## Db\Row（共享行对象）
 
@@ -121,6 +122,55 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
 - `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（中间夹
   其他语句不清零）。
 
+## Db\Pg
+
+PostgreSQL 连接（需系统 libpq——外部依赖，缺库即显式编译错）。
+
+### 依赖安装
+
+- Linux：`libpq-dev`（Debian/Ubuntu）或 `postgresql-devel`（Fedora）；
+- macOS：`brew install libpq`（keg-only，编译器按 Homebrew opt 路径查找；
+  其他安装位置用 `--cflag` 覆盖）；
+- Windows：自备 `lib/Db/Pg/vendor/`（git 与发布包均不带）——从 PostgreSQL
+  安装目录把头文件（`libpq-fe.h`、`postgres_ext.h`、`pg_config_ext.h`）拷进
+  `vendor/include/`、`libpq.dll` 拷进 `vendor/lib/`。**运行时** `libpq.dll`
+  及其依赖（libintl、libssl/libcrypto、VC 运行库）需在 exe 旁或 PATH
+  （PostgreSQL 安装的 `bin/` 目录即可）。
+
+### API
+
+```php
+use Db\Pg\Config;
+use Db\Pg\Connection;
+use function Db\Pg\connect;
+
+$cfg = Config{host: "127.0.0.1", port: 5432, user: "app", password: "…", db: "appdb"};
+$db = connect($cfg) or { error(ERR); };
+$db->exec("INSERT INTO t(name) VALUES($1)", ["alice"]) or { error(ERR); };
+$rows = $db->query("SELECT id, name FROM t") or { error(ERR); };
+$db->close();
+```
+
+| 成员 | 签名 | 说明 |
+| --- | --- | --- |
+| `connect(Config): !Connection` | 工厂：判空补 host/port 后打开（`db` 空 = 库名同用户名） |
+| `open() / isOpen() / close()` | 同 Sqlite/Mysql（close 幂等） |
+| `exec(string $sql, (?string)[] $params = []): !i64` | 执行并返回影响行数 |
+| `query(string $sql, (?string)[] $params = []): !Db\Row[]` | 查询全部行；无结果集语句返回空数组 |
+| `queryOne(string $sql, (?string)[] $params = []): !Db\Row` | 单行；无行 → error |
+| `begin() / commit() / rollback()` | 事务（重复 begin / 无事务 commit → error） |
+| `lastInsertId(): !i64` | 本会话最近序列值（`lastval()`；尚无 nextval → error） |
+| `affectedRows(): i64` | 最近 exec 的影响行数（缓存值） |
+| `escape(string $s): !string` | 转义（迁移旧代码保留；优先参数绑定） |
+| `serverInfo(): !string` | 服务器版本串（如 `"16.16"`） |
+
+### 与 Sqlite/Mysql 的差异
+
+- **占位符为 PostgreSQL 原生 `$1`、`$2`…（不是 `?`）**；
+- 无参语句支持多语句串（简单协议）；带参语句单条执行；
+- 结果按文本协议取值，`Db\Row` 的 `getInt`/`getF64` 严格解析语义一致；
+- 无 COPY、游标、预编译语句封装（有需求再议）。
+
 ## 参数绑定与 NULL 语义
 
 - `$params` 类型 `(?string)[] $params = []`：空数组 = 无绑定（可省略）；元素
@@ -176,8 +226,69 @@ function main(): void {
   事务状态（`$inTx`）是 Connection 实例字段，随单线程约定一并约束。
 - **忘记 `close()` 的连接由进程退出回收**（C 侧内存不归 RC 统计，`--mem-stats`
   不覆盖）——对象 dtor 只释放字段、不调 C 自定义逻辑，无析构自动关连接。
-- C 侧连接槽表上限 64 个（两后端各自固定表）：满槽时 `open()` 归还句柄并软
-  raise `connection slot table full`（不会留下悬空 slot id）。
+- C 侧连接槽表上限 64 个（Sqlite/Mysql/Pg 各自固定表）：满槽时 `open()` 归还句柄并软
+  raise `connection slot table full`（不会留下悬空 slot id）；Redis 走 Net 连接无槽表。
+
+## Db\Redis
+
+Redis 连接（RESP2，**零外部依赖**）：`connect(Config)` + 类型化助手 +
+通用 `command()`。
+
+```php
+use Db\Redis\Config;
+use function Db\Redis\connect;
+
+$cfg = Config{host: "127.0.0.1", port: 6379, password: "", db: 0};
+$r = connect($cfg) or { error(ERR); };
+$r->set("name", "Alice") or { error(ERR); };
+$v = $r->get("name") or { error(ERR); };   // "Alice"
+$r->close();
+```
+
+### API
+
+| 成员 | 签名 | 说明 |
+| --- | --- | --- |
+| `connect(Config): !Connection` | 工厂：判空补 host/port；`password` 非空自动 `AUTH`，`db != 0` 自动 `SELECT` |
+| `open() / isOpen() / close()` | 同其他后端（close 幂等） |
+| `ping(): !string` | 状态串（`"PONG"`） |
+| `get(string $key): !string` | 值；**键不存在 → error**（判在场用 `exists`，或 `command` 查 `KIND_NULL`） |
+| `set(string $key, string $value): !string` | 状态（通常 `"OK"`） |
+| `del(string ...$keys): !i64` | 删除个数 |
+| `exists(string ...$keys): !i64` | 存在个数 |
+| `incr(string $key): !i64` / `decr(string $key): !i64` | 自增/自减后的值 |
+| `expire(string $key, int $seconds): !bool` | 是否设置过期 |
+| `hset(string $key, string $field, string $value): !i64` | 新字段个数（字段已存在为 0） |
+| `hget(string $key, string $field): !string` | 字段值；**字段不存在 → error**（同 `get`） |
+| `lpush(string $key, string ...$values): !i64` / `rpush(...)` | 追加后列表长度 |
+| `lrange(string $key, int $start, int $stop): !string[]` | 闭区间元素（含 stop） |
+| `command(string ...$args): !Reply` | 通用命令（如 `command("TTL", "k")`）；服务器 `-ERR` → error 通道 |
+
+### Reply（`command` 返回值）
+
+`Reply` 为 class，字段：`kind`（见 `KIND_*` 常量）、`str`（status/error/bulk 内容）、
+`num`（int 值）、`items`（array 元素，`string[]`）。
+
+```php
+use Db\Redis\Reply;
+use function Db\Redis\connect;
+use const Db\Redis\KIND_NULL;
+
+$r = connect($cfg) or { error(ERR); };
+$rep = $r->command("GET", "maybe-missing") or { error(ERR); };
+if ($rep->kind == KIND_NULL) {
+    println("missing");   // 键不存在的显式判空
+}
+```
+
+### 限制
+
+- 单连接同步使用：无管道、无 MULTI/EXEC、无 Pub/Sub、无集群（有需求再议）；
+- RESP2；数组元素仅标量——嵌套数组（如 EXEC）与数组内 null（如 MGET 部分
+  缺失）→ error，不静默降级；
+- `get`/`hget` 的键/字段缺失为 error（非 null 返回）——需要区分「缺失」与
+  「读失败」时用 `exists` 或 `command` + `KIND_NULL`；
+- 连接不跨线程共享（同其他后端的单线程契约）。
 
 ## 测试与手验
 
@@ -188,9 +299,13 @@ function main(): void {
 | `tests/cases/lib_db_row.tp` | Row 边界：越界/缺列/NULL 显式语义、严格数值解析非法 → error | ✓ |
 | `tests/manual/db_mysql.tp` | Mysql 声明面冒烟：`php main.php tests/manual/db_mysql.tp --emit-c`（不进 C 编译，无需客户端库） | 手动 |
 | `tests/manual/db_mysql.tp` | Mysql 运行手验：需真实 MySQL/MariaDB + 客户端库（凭据按本地改） | ✗ |
+| `tests/cases/lib_db_redis.tp` | RESP2 编解码与助手：进程内 mock（预排队回复 + 请求字节回验）——ping/set/get/空值/int/大数组跨段/错误通道/幂等 close，`leaks=0` | ✓ |
+| `tests/manual/db_pg.tp` | Pg 运行手验：需真实 PostgreSQL + libpq（默认本地 Docker 实例，凭据按本地改） | ✗ |
 
 公开沙箱手验（2026-12：MySQL 9.7.2，`mysql.playground.border0.io`，Tailscale PAM
 sandbox 公开测试实例）覆盖连接/serverInfo、临时表、事务提交/回滚、NULL 绑定、
 prepared 与文本协议二进制 BLOB（含 NUL 全量）、escape、关闭后软 raise；测试同时
 定位并修复了 SSO 变量实参在 MySQL 输入绑定层悬垂（绑定指针须拷贝持有）。凭据
-以公开文档为准，不入库。
+以公开文档为准，不入库。Pg 手验经本地 Docker `postgres:16-alpine` 覆盖 DDL、
+`$1` 参数绑定、NULL 与含 NUL 列、事务回滚、`lastval`、错误通道、escape 与
+幂等关闭。

@@ -1,0 +1,76 @@
+// Db\Pg 运行手验（不进 run.php——需真实 PostgreSQL + libpq，同 db_mysql 先例）：
+//   php main.php tests/manual/db_pg.tp
+// 默认连本地 Docker 实例（凭据按本地改）：
+//   docker run -d --name pgtest -e POSTGRES_PASSWORD=test123 \
+//     -e POSTGRES_DB=testdb -p 55432:5432 postgres:16-alpine
+// Windows 运行时需 PostgreSQL 的 bin/ 在 PATH（libpq.dll 及其依赖）。
+// 占位符为 PostgreSQL 原生 $1/$2（非 ?）。
+use Db\Pg\Config;
+use function Db\Pg\connect;
+
+function main(): void
+{
+    $cfg = Config{host: "127.0.0.1", port: 55432, user: "postgres", password: "test123", db: "testdb"};
+    $db = connect($cfg) or { println("connect-failed: " + ERR); return; };
+    println("pg-open");
+
+    $v = $db->serverInfo() or { println("version-failed: " + ERR); return; };
+    println("pg-version " + $v);
+
+    $db->exec("DROP TABLE IF EXISTS t") or { println("drop-failed: " + ERR); return; };
+    $db->exec("CREATE TABLE t(id serial PRIMARY KEY, name text, note text)") or { println("ddl-failed: " + ERR); return; };
+    println("pg-ddl");
+
+    $n = $db->exec("INSERT INTO t(name, note) VALUES($1, $2)", ["alice", null]) or { println("insert-failed: " + ERR); return; };
+    if ($n == 1) {
+        println("pg-insert");
+    }
+
+    $n2 = $db->exec("INSERT INTO t(name, note) VALUES($1, $2)", ["bob", "hi\0binary"]) or { println("insert2-failed: " + ERR); return; };
+    println("pg-insert2 " + strval($n2));
+
+    $rows = $db->query("SELECT id, name, note FROM t ORDER BY id") or { println("query-failed: " + ERR); return; };
+    if ($rows->length() != 2) {
+        println("pg-rows-bad " + strval($rows->length()));
+        return;
+    }
+    $r0 = $rows[0];
+    $r1 = $rows[1];
+    $id = $r0->getInt(0);
+    $name = $r0->get("name");
+    $nullOk = $r0->isNull(2);
+    $note1 = $r1->get("note");
+    println("pg-select " + strval($id) + " " + $name + " null=" + ($nullOk ? "1" : "0") + " note=" + $note1);
+
+    $one = $db->queryOne("SELECT count(*)::int AS c FROM t") or { println("one-failed: " + ERR); return; };
+    println("pg-count " + strval($one->getInt(0)));
+
+    // 事务：begin + insert + rollback
+    $db->begin() or { println("begin-failed: " + ERR); return; };
+    $db->exec("INSERT INTO t(name) VALUES($1)", ["ghost"]) or { println("tx-insert-failed: " + ERR); return; };
+    $db->rollback() or { println("rollback-failed: " + ERR); return; };
+    $cnt = $db->queryOne("SELECT count(*)::int AS c FROM t") or { println("cnt2-failed: " + ERR); return; };
+    if ($cnt->getInt(0) == 2) {
+        println("pg-tx-rollback");
+    }
+
+    // 事务提交 + lastInsertId（lastval）
+    $db->begin() or { println("begin2-failed: " + ERR); return; };
+    $db->exec("INSERT INTO t(name) VALUES($1)", ["carol"]) or { println("tx2-insert-failed: " + ERR); return; };
+    $db->commit() or { println("commit-failed: " + ERR); return; };
+    $iid = $db->lastInsertId() or { println("lastid-failed: " + ERR); return; };
+    println("pg-lastid " + strval($iid));
+    println("pg-affected " + strval($db->affectedRows()));
+
+    // 错误通道：坏表名 + or{} 兜底
+    $empty: Db\Row[] = [];
+    $bad = $db->query("SELECT * FROM no_such_table") or { println("pg-error-caught"); $empty; };
+    $esc = $db->escape("it's \\ raw") or { println("escape-failed: " + ERR); return; };
+    println("pg-escape " + $esc);
+
+    $db->close();
+    $db->close();
+    if (!$db->isOpen()) {
+        println("pg-close");
+    }
+}

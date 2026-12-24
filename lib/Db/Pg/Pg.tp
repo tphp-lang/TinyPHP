@@ -1,0 +1,308 @@
+namespace Db\Pg;
+
+// PostgreSQL 连接（libpq——外部依赖，缺库即显式编译错，与 Db\Mysql 同款策略）。
+// 句柄生命周期与 Sqlite/Mysql 同构：PGconn* 活在 C 侧槽表，本对象只持 i64 $slot；
+// PGresult* 只活本方法局部，用后即 clear。防注入底线：带参查询恒走
+// PQexecParams 文本绑定（与 Db\Mysql 相同的 (?string)[] 参数约定）。
+
+// PQresultStatus 关键值（libpq 实际枚举，以 vendor/include/libpq-fe.h 为准：
+// EMPTY_QUERY=0, COMMAND_OK=1, TUPLES_OK=2, COPY_OUT=3, COPY_IN=4,
+// BAD_RESPONSE=5, NONFATAL=6, FATAL=7, COPY_BOTH=8, SINGLE_TUPLE=9）
+RES_COMMAND_OK:int = 1;
+RES_TUPLES_OK:int = 2;
+RES_FATAL:int = 7;
+
+/** 连接配置（17 章值语义 struct，纯传参；缺省补值统一放 connect() 工厂） */
+struct Config {
+    public string $host;      // 缺省 "127.0.0.1"（connect() 判空补）
+    public int $port;         // 缺省 5432（判 0 补）
+    public string $user;      // 必填
+    public string $password;
+    public string $db;        // 空 = libpq 默认（库名同用户名）
+}
+
+class Connection {
+
+    private static i64 $nextId = 1;
+
+    private i64 $slot = 0;
+    private bool $closed = false;
+    private i64 $affected = 0;
+
+    public function __construct(
+        private string $host,
+        private int $port,
+        private string $user,
+        private string $password,
+        private string $db,
+    ) {
+    }
+
+    // ---- 生命周期 ----
+
+    /** 打开连接（幂等：已打开直接返回） */
+    public function open(): !void {
+        if ($this->slot != 0) {
+            return;
+        }
+        $h = C_tphp_db_pg_open(cStr($this->host), $this->port,
+            cStr($this->user), cStr($this->password), cStr($this->db));
+        if ($h == null) {
+            error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+        }
+        $id = self::$nextId;
+        if (C_tphp_db_pg_slot_set($id, $h) != 0) {
+            C_tphp_db_pg_close($h);
+            error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+        }
+        $this->slot = $id;
+        self::$nextId = $id + 1;
+        $this->closed = false;
+    }
+
+    /** 是否已打开 */
+    public function isOpen(): bool {
+        return $this->slot != 0;
+    }
+
+    /** 关闭连接（幂等：未打开为 no-op） */
+    public function close(): void {
+        if ($this->slot == 0) {
+            $this->closed = true;
+            return;
+        }
+        $h = C_tphp_db_pg_slot_take($this->slot);
+        if ($h != null) {
+            C_tphp_db_pg_close($h);
+        }
+        $this->slot = 0;
+        $this->closed = true;
+        $this->affected = 0;
+    }
+
+    // ---- 执行与查询（与 Sqlite/Mysql 同签名对齐） ----
+
+    /** 执行语句（不取结果集），返回受影响行数 */
+    public function exec(string $sql, (?string)[] $params = []): !i64 {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_pg_slot_get($this->slot);
+        if (C_tphp_db_pg_pbegin($h, cStr($sql), $sql->length(), $params->length()) != 0) {
+            error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+        }
+        $this->bindAll($params) or {
+            $m = ERR;
+            C_tphp_db_pg_pfree();
+            error($m);
+        };
+        $res = C_tphp_db_pg_pexec();
+        if ($res == null) {
+            $m = strFromC(C_tphp_db_pg_last_error());
+            C_tphp_db_pg_pfree();
+            error("Db\\Pg: " + $m);
+        }
+        $st = C_tphp_db_pg_res_status($res);
+        if ($st == RES_COMMAND_OK) {
+            $this->affected = C_tphp_db_pg_res_cmdtuples($res);
+        } elseif ($st == RES_TUPLES_OK) {
+            // SELECT 走 exec：影响行数按结果集行数
+            $this->affected = (i64)C_tphp_db_pg_res_ntuples($res);
+        } else {
+            $m = strFromC(C_tphp_db_pg_res_error($res));
+            C_tphp_db_pg_res_clear($res);
+            C_tphp_db_pg_pfree();
+            error("Db\\Pg: " + $m);
+        }
+        C_tphp_db_pg_res_clear($res);
+        C_tphp_db_pg_pfree();
+        return $this->affected;
+    }
+
+    /** 查询返回全部行（空数组 = 空结果集；无结果集语句如 BEGIN 亦返回空数组） */
+    public function query(string $sql, (?string)[] $params = []): !Db\Row[] {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_pg_slot_get($this->slot);
+        if (C_tphp_db_pg_pbegin($h, cStr($sql), $sql->length(), $params->length()) != 0) {
+            error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+        }
+        $this->bindAll($params) or {
+            $m = ERR;
+            C_tphp_db_pg_pfree();
+            error($m);
+        };
+        $res = C_tphp_db_pg_pexec();
+        if ($res == null) {
+            $m = strFromC(C_tphp_db_pg_last_error());
+            C_tphp_db_pg_pfree();
+            error("Db\\Pg: " + $m);
+        }
+        $st = C_tphp_db_pg_res_status($res);
+        if ($st == RES_COMMAND_OK) {
+            // 无结果集语句（事务控制等）：空行集
+            C_tphp_db_pg_res_clear($res);
+            C_tphp_db_pg_pfree();
+            $rows: Db\Row[] = [];
+            return $rows;
+        }
+        if ($st != RES_TUPLES_OK) {
+            $m = strFromC(C_tphp_db_pg_res_error($res));
+            C_tphp_db_pg_res_clear($res);
+            C_tphp_db_pg_pfree();
+            error("Db\\Pg: " + $m);
+        }
+        $rows2: Db\Row[] = [];
+        $nf = C_tphp_db_pg_res_nfields($res);
+        $nt = C_tphp_db_pg_res_ntuples($res);
+        for ($r = 0; $r < $nt; $r++) {
+            $row = new Db\Row();
+            for ($j = 0; $j < $nf; $j++) {
+                $name = strFromC(C_tphp_db_pg_res_fname($res, $j));
+                if (C_tphp_db_pg_res_isnull($res, $r, $j) != 0) {
+                    $row->add($name, "", true);
+                } else {
+                    // 按列长度构造（二进制安全）：含 NUL 字节的列全量保留
+                    $v = C_tphp_db_pg_res_value($res, $r, $j);
+                    $vlen = C_tphp_db_pg_res_vallen($res, $r, $j);
+                    $row->add($name, strFromC($v, $vlen), false);
+                }
+            }
+            $rows2->push($row);
+        }
+        C_tphp_db_pg_res_clear($res);
+        C_tphp_db_pg_pfree();
+        return $rows2;
+    }
+
+    /** 查询单行（无行 → error("no rows")） */
+    public function queryOne(string $sql, (?string)[] $params = []): !Db\Row {
+        $rows = $this->query($sql, $params) or { error(ERR); };
+        if ($rows->length() == 0) {
+            error("Db\\Pg: no rows");
+        }
+        return $rows[0];
+    }
+
+    // ---- 元信息 ----
+
+    /**
+     * 最近一次 INSERT 的序列值（会话级 lastval；本会话尚无 nextval → PG 报错
+     * 经 error 通道上抛）。需要精确指定序列用 `SELECT currval('seq')`。
+     */
+    public function lastInsertId(): !i64 {
+        $this->ensure() or { error(ERR); };
+        $row = $this->queryOne("SELECT lastval()") or { error(ERR); };
+        return $row->getInt(0);
+    }
+
+    /** 最近一次 exec 的受影响行数（缓存值，永不失败） */
+    public function affectedRows(): i64 {
+        return $this->affected;
+    }
+
+    // ---- 事务 ----
+
+    /** BEGIN */
+    public function begin(): !void {
+        if ($this->inTx) {
+            error("Db\\Pg: already in transaction");
+        }
+        $this->exec("BEGIN") or { error(ERR); };
+        $this->inTx = true;
+    }
+
+    /** COMMIT */
+    public function commit(): !void {
+        if (!$this->inTx) {
+            error("Db\\Pg: no transaction");
+        }
+        $this->exec("COMMIT") or { error(ERR); };
+        $this->inTx = false;
+    }
+
+    /** ROLLBACK */
+    public function rollback(): !void {
+        if (!$this->inTx) {
+            error("Db\\Pg: no transaction");
+        }
+        $this->exec("ROLLBACK") or { error(ERR); };
+        $this->inTx = false;
+    }
+
+    // ---- Pg 特有 ----
+
+    /**
+     * 转义字符串（PQescapeStringConn）。迁移旧代码保留——优先参数绑定
+     * （不做字符串拼接 SQL 的官方通道）。
+     */
+    public function escape(string $s): !string {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_pg_slot_get($this->slot);
+        $cap = $s->length() * 2 + 1;
+        $buf = cAlloc($cap);
+        $n = C_tphp_db_pg_escape($h, cStr($s), $s->length(), $buf, $cap);
+        if ($n < 0) {
+            $msg = strFromC(C_tphp_db_pg_last_error());
+            cFree($buf);
+            error("Db\\Pg: " + $msg);
+        }
+        $out = strFromC($buf);
+        cFree($buf);
+        return $out;
+    }
+
+    /** 服务器版本串（如 "17.4"） */
+    public function serverInfo(): !string {
+        $this->ensure() or { error(ERR); };
+        $h = C_tphp_db_pg_slot_get($this->slot);
+        $v = C_tphp_db_pg_server_version($h);
+        if ($v == null) {
+            error("Db\\Pg: server_version unavailable");
+        }
+        return strFromC($v);
+    }
+
+    // ---- 内部 ----
+
+    private bool $inTx = false;
+
+    /** 惰性 open / 已关闭检查（closed → 软 raise；未开过 → 惰性 open） */
+    private function ensure(): !void {
+        if ($this->slot != 0) {
+            return;
+        }
+        if ($this->closed) {
+            error("Db\\Pg: connection is closed");
+        }
+        $this->open() or { error(ERR); };
+    }
+
+    /** 逐参数装载（文本绑定 + NULL 元素；失败 → error，调用方负责 pfree） */
+    private function bindAll((?string)[] $params): !void {
+        for ($i = 0; $i < $params->length(); $i++) {
+            $p = $params[$i];
+            if ($p != null) {
+                if (C_tphp_db_pg_padd($i + 1, cStr($p), $p->length()) != 0) {
+                    error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+                }
+            } else {
+                if (C_tphp_db_pg_padd($i + 1, null, 0) != 0) {
+                    error("Db\\Pg: " + strFromC(C_tphp_db_pg_last_error()));
+                }
+            }
+        }
+    }
+}
+
+/** 便利工厂：new + 判空补缺省（host/port）+ open，失败软 raise */
+function connect(Config $config): !Connection {
+    $host = $config->host;
+    if ($host == "") {
+        $host = "127.0.0.1";
+    }
+    $port = $config->port;
+    if ($port == 0) {
+        $port = 5432;
+    }
+    $c = new Connection($host, $port, $config->user, $config->password, $config->db);
+    $c->open() or { error(ERR); };
+    return $c;
+}

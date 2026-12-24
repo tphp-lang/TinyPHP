@@ -1,0 +1,250 @@
+namespace Db\Redis;
+
+use Net\TcpStream;
+
+// RESP2 编解码（纯 TP，基于 Net 库 TCP 原语——无 C 依赖）。
+// 参考 V vlib/db/redis 的纯协议实现形态；v1 仅 RESP2（RESP3、管道后置）。
+
+// ---- 回复类型标签（Reply::$kind 取值） ----
+KIND_STATUS:int = 0;   // +简单字符串
+KIND_ERROR:int = 1;    // -错误（command() 转 error 通道，不外泄）
+KIND_INT:int = 2;      // :整数
+KIND_BULK:int = 3;     // $批量字符串
+KIND_NULL:int = 4;     // $-1 / *-1 空值
+KIND_ARRAY:int = 5;    // *数组（元素仅标量，见 readReply 边界）
+
+/**
+ * RESP 回复载体。class 而非 struct：含 string[] 堆字段——「元素为堆字段
+ * struct 的数组」被 Checker 拒绝，走对象 RC 通路（同 Db\Row 的理由）。
+ * kind 见 KIND_*；str 装 status/error/bulk；num 装 int；items 装 array 元素。
+ */
+class Reply {
+    public int $kind = 0;
+    public string $str = "";
+    public i64 $num = 0;
+    public string[] $items = [];
+}
+
+/** 内部：字符串字节追加进 u8[]（length() 即字节长，UTF-8 安全） */
+function pushBytes(u8[] $out, string $s): void {
+    for ($i = 0; $i < $s->length(); $i++) {
+        $out->push((u8)$s->byteAt($i));
+    }
+}
+
+/** 内部：命令编码——`*N\r\n$len\r\narg\r\n...`（len 按字节计） */
+function encodeCmd(string[] $args): u8[] {
+    $out: u8[] = [];
+    pushBytes($out, "*" + strval($args->length()) + "\r\n");
+    for ($i = 0; $i < $args->length(); $i++) {
+        $a = $args[$i];
+        pushBytes($out, "$" + strval($a->length()) + "\r\n");
+        pushBytes($out, $a);
+        pushBytes($out, "\r\n");
+    }
+    return $out;
+}
+
+/**
+ * 内部：按字节切片构造字符串（strFromC(ptr, len) 二进制安全——bulk 载荷
+ * 可含 NUL 与 \r\n）。$len == 0 时不取址（避免越界索引）。
+ */
+function bytesToStr(u8[] $b, int $start, int $len): !string {
+    if ($len <= 0) {
+        return "";
+    }
+    return strFromC((voidptr)&$b[$start], $len);
+}
+
+/**
+ * 内部：带缓冲读取器——连接级持有（跨命令不丢已读字节：TCP 可能把后续
+ * 回复一并带进缓冲）。行读取（协议头）与定长读取（bulk 载荷）两种原语。
+ */
+class Reader {
+    private TcpStream $s;
+    private u8[] $buf = [];
+    private u8[] $chunk = [];
+    private int $pos = 0;
+
+    public function __construct(TcpStream $s) {
+        $this->s = $s;
+    }
+
+    /** 确保缓冲至少还有 $n 个未消费字节（不足则压缩前缀 + 继续读） */
+    private function need(int $n): !void {
+        for (true) {
+            if ($this->buf->length() - $this->pos >= $n) {
+                return;
+            }
+            if ($this->pos > 0) {
+                $rest: u8[] = [];
+                for ($i = $this->pos; $i < $this->buf->length(); $i++) {
+                    $rest->push($this->buf[$i]);
+                }
+                $this->buf = $rest;
+                $this->pos = 0;
+            }
+            if ($this->chunk->length() == 0) {
+                for ($i = 0; $i < 4096; $i++) {
+                    $this->chunk->push(0);
+                }
+            }
+            $k = $this->s->read($this->chunk) or { error(ERR); };
+            if ($k == 0) {
+                error("Db\\Redis: connection closed by server");
+            }
+            for ($i = 0; $i < $k; $i++) {
+                $this->buf->push($this->chunk[$i]);
+            }
+        }
+    }
+
+    /** 读一行到 CRLF（不含 CRLF） */
+    public function readLine(): !string {
+        $s = "";
+        for (true) {
+            $avail = $this->buf->length() - $this->pos;
+            $found = -1;
+            for ($i = $this->pos; $i + 1 < $this->buf->length(); $i++) {
+                if ($this->buf[$i] == 13 && $this->buf[$i + 1] == 10) {
+                    $found = $i;
+                    break;
+                }
+            }
+            if ($found >= 0) {
+                $s = bytesToStr($this->buf, $this->pos, $found - $this->pos)
+                    or { error(ERR); };
+                $this->pos = $found + 2;
+                break;
+            }
+            $this->need($avail + 1) or { error(ERR); };
+        }
+        return $s;
+    }
+
+    /** 读 n 字节载荷 + 尾随 CRLF，返回载荷字符串 */
+    public function readBlock(int $n): !string {
+        $this->need($n + 2) or { error(ERR); };
+        $start = $this->pos;
+        if ($this->buf[$start + $n] != 13 || $this->buf[$start + $n + 1] != 10) {
+            error("Db\\Redis: protocol error (missing CRLF after bulk)");
+        }
+        $s = bytesToStr($this->buf, $start, $n);
+        $this->pos = $start + $n + 2;
+        return $s;
+    }
+}
+
+/** 内部：严格解析协议整数（可选 '-' + 数字；越界 → error，负域累积防 panic） */
+function parseRespInt(string $s): !i64 {
+    $n = $s->length();
+    if ($n == 0) {
+        error("Db\\Redis: protocol error (bad integer)");
+    }
+    $i = 0;
+    $neg = false;
+    $b0 = $s->byteAt(0);
+    if ($b0 == 45) {
+        $neg = true;
+        $i = 1;
+    }
+    if ($i >= $n) {
+        error("Db\\Redis: protocol error (bad integer)");
+    }
+    $lim = 7;
+    if ($neg) {
+        $lim = 8;
+    }
+    $acc:i64 = 0;
+    for (true) {
+        if ($i >= $n) {
+            break;
+        }
+        $b = $s->byteAt($i);
+        if ($b < 48 || $b > 57) {
+            error("Db\\Redis: protocol error (bad integer)");
+        }
+        $d:i64 = (i64)($b - 48);
+        if ($acc < (i64)-922337203685477580
+            || ($acc == (i64)-922337203685477580 && $d > (i64)$lim)) {
+            error("Db\\Redis: protocol error (integer overflow)");
+        }
+        $acc = $acc * 10 - $d;
+        $i = $i + 1;
+    }
+    if ($neg) {
+        return $acc;
+    }
+    return -$acc;
+}
+
+/**
+ * 读取一个完整回复。v1 边界：数组元素仅标量——嵌套数组（如 EXEC）与
+ * 数组内 null（如 MGET 部分缺失）显式 error，不静默降级。
+ */
+function readReply(Reader $rd): !Reply {
+    $line = $rd->readLine() or { error(ERR); };
+    $n = $line->charLength();
+    if ($n == 0) {
+        error("Db\\Redis: protocol error (empty line)");
+    }
+    $t = $line->byteAt(0);
+    $rest = $line->substr(1, $n - 1);
+    $r = new Reply();
+    if ($t == 43) {                    // '+'
+        $r->kind = KIND_STATUS;
+        $r->str = $rest;
+        return $r;
+    }
+    if ($t == 45) {                    // '-'
+        $r->kind = KIND_ERROR;
+        $r->str = $rest;
+        return $r;
+    }
+    if ($t == 58) {                    // ':'
+        $r->kind = KIND_INT;
+        $r->num = parseRespInt($rest) or { error(ERR); };
+        return $r;
+    }
+    if ($t == 36) {                    // '$'
+        $len = parseRespInt($rest) or { error(ERR); };
+        if ($len < 0) {
+            $r->kind = KIND_NULL;
+            return $r;
+        }
+        if ($len > 2147483647) {
+            error("Db\\Redis: protocol error (bulk too large)");
+        }
+        $r->kind = KIND_BULK;
+        $r->str = $rd->readBlock((int)$len) or { error(ERR); };
+        return $r;
+    }
+    if ($t == 42) {                    // '*'
+        $cnt = parseRespInt($rest) or { error(ERR); };
+        if ($cnt < 0) {
+            $r->kind = KIND_NULL;
+            return $r;
+        }
+        $r->kind = KIND_ARRAY;
+        for ($i = 0; $i < $cnt; $i++) {
+            $el = readReply($rd) or { error(ERR); };
+            if ($el->kind == KIND_ARRAY) {
+                error("Db\\Redis: nested array reply not supported");
+            }
+            if ($el->kind == KIND_NULL) {
+                error("Db\\Redis: null array element not supported");
+            }
+            if ($el->kind == KIND_ERROR) {
+                error("Db\\Redis: " + $el->str);
+            }
+            if ($el->kind == KIND_INT) {
+                $r->items->push(strval($el->num));
+            } else {
+                // status / bulk 元素统一按字符串收纳
+                $r->items->push($el->str);
+            }
+        }
+        return $r;
+    }
+    error("Db\\Redis: protocol error (unknown RESP type: " + strval($t) + ")");
+}
