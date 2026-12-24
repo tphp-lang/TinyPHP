@@ -1,0 +1,344 @@
+namespace Io;
+
+// Io 缓冲流式 IO 标准库（stdlib-roadmap §3.2）——常开句柄 + 缓冲，纯 TP 缓冲逻辑。
+//
+// 与 Os 的分工：Os = 「开-读-关」单函数全量形态（readFile/readLines/eachChunk，
+// 整文件进内存或回调搬运）；本库 = **常开流**（大文件逐行/逐块消费不整体进内存，
+// 缓冲写合并小写入）。回调迭代形态对齐 Os\eachLine（TP 无 !?string 组合，
+// EOF 由回调自然结束表达）。
+//
+//   Reader::open(path) → eachLine(fn) / readChunk(n) / readAll() / close()
+//   Writer::open(path) → write / writeBytes / flush / close（幂等）
+//
+// 缓冲 8 KiB；readLine 文本行按 NUL 截断（strFromC 语义，二进制用 readChunk）。
+// 失败显式 error（open/写失败/close 失败）；fread 短读视同 EOF（本地文件罕见，
+// 文档标注）。close 后操作 → error（调用方未 or{} 即 panic，编程错误哲学）。
+// 句柄 i64 整数化（规范 18 章指针不可存字段——io_impl.h 桥）。
+
+use function Os\cAlloc;
+use function Os\cFree;
+
+/** 缓冲容量（读/写同值） */
+BUF_SIZE:int = 8192;
+
+// ---- Reader（缓冲读） ----
+
+class Reader {
+    private i64 $h = 0;              // FILE* 整数化句柄（0 = 未开/已关）
+    private u8[] $buf = [];          // 读缓冲
+    private int $pos = 0;            // 下一个未消费字节下标
+    private int $len = 0;            // 缓冲有效字节数
+    private bool $closed = false;
+
+    /** 打开只读流（"rb" 二进制安全；不存在/不可读 → error）。 */
+    public static function open(string $path): !Reader {
+        $r = new Reader();
+        $r->h = C_io_fopen(cStr($path), cStr("rb"));
+        if ($r->h == 0) {
+            error("Io\\Reader::open: cannot open file: " + $path);
+        }
+        return $r;
+    }
+
+    private function __construct() {}
+
+    /** 从底层补充缓冲；返回读入字节数（0 = EOF）。 */
+    private function refill(): !int {
+        if ($this->len - $this->pos > 0 || $this->closed) {
+            return 0;
+        }
+        // C 桥取址需局部数组（借出规则）——读进临时再拷回成员
+        $tmp: u8[] = [];
+        for (0..BUF_SIZE - 1 as $i) {
+            $tmp->push(0);
+        }
+        $n = C_io_fread(&$tmp[0], BUF_SIZE, $this->h);
+        if ($n < 0) {
+            error("Io\\Reader: fread failed");
+        }
+        if ($n > 0) {
+            $fresh: u8[] = [];
+            for (0..$n - 1 as $i) {
+                $fresh->push($tmp[$i]);
+            }
+            $this->buf = $fresh;
+        }
+        $this->pos = 0;
+        $this->len = $n;
+        return $n;
+    }
+
+    /**
+     * 逐行迭代（行不含换行符；\r\n → 去 \r；无尾换行的末行正常产出）。
+     * 回调返回 false 提前停止（流保持打开，后续 readChunk 从停点续读）。
+     */
+    public function eachLine(fn(string): bool $fn): !void {
+        if ($this->closed) {
+            error("Io\Reader: already closed");
+        }
+        $line: u8[] = [];
+        for (true) {
+            // 消费缓冲内已有内容
+            for ($this->pos < $this->len) {
+                $b = $this->buf[$this->pos];
+                $this->pos = $this->pos + 1;
+                if ($b == 10) {
+                    // \n = 行结束（去尾 \r）
+                    $n = $line->length();
+                    if ($n > 0 && $line[$n - 1] == 13) {
+                        $line->pop();
+                    }
+                    // 回调结果先赋局部再判断（对齐 Os\eachLine 形态）：
+                    // if (!fn(新鲜串)) 条件内嵌时实参 hoist 临时无释放点（编译器已知缺口，
+                    // 2026-12-24 实测每行泄漏 1 个 heap string；赋值语句尾正常释放）
+                    $more = $fn(bytesToStr($line));
+                    $line = [];
+                    if (!$more) {
+                        return;
+                    }
+                } else {
+                    $line->push($b);
+                }
+            }
+            // 缓冲耗尽：补充；EOF 时剩余为尾行
+            $n = $this->refill() or { 0 };
+            if ($n == 0) {
+                if ($line->length() > 0) {
+                    $more2 = $fn(bytesToStr($line));
+                    if (!$more2) {
+                        return;
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    /** 读一块至多 $max 字节（返回实际字节数；0 = EOF）。 */
+    public function readChunk(int $max): !int {
+        if ($this->closed) {
+            error("Io\Reader: already closed");
+        }
+        if ($max <= 0) {
+            error("Io\\Reader::readChunk: max must be positive");
+        }
+        // 先取缓冲剩余
+        $tmp: u8[] = [];
+        for ($this->pos < $this->len && $tmp->length() < $max) {
+            $tmp->push($this->buf[$this->pos]);
+            $this->pos = $this->pos + 1;
+        }
+        // 不足直读底层（取址局部数组）
+        if ($tmp->length() < $max) {
+            $need = $max - $tmp->length();
+            $start = $tmp->length();
+            for (0..$need - 1 as $i) {
+                $tmp->push(0);
+            }
+            $n = C_io_fread(&$tmp[$start], $need, $this->h);
+            if ($n < 0) {
+                error("Io\\Reader: fread failed");
+            }
+            // 裁到实际长度（多余占位出栈）
+            $extra = $need - $n;
+            for ($extra > 0) {
+                $tmp->pop();
+                $extra = $extra - 1;
+            }
+        }
+        // 转返回数组（局部 tmp 取址已用完，成员拷贝无碍）
+        $out: u8[] = [];
+        for (0..$tmp->length() - 1 as $i) {
+            $out->push($tmp[$i]);
+        }
+        return $out->length();
+    }
+
+    /** 读至调用方数组末尾（返回累计追加字节数；0 = EOF；二进制安全）。 */
+    public function readInto(u8[] $out, int $max): !int {
+        if ($this->closed) {
+            error("Io\Reader: already closed");
+        }
+        if ($max <= 0) {
+            error("Io\\Reader::readInto: max must be positive");
+        }
+        // 缓冲剩余先出
+        $got = 0;
+        for ($this->pos < $this->len && $got < $max) {
+            $out->push($this->buf[$this->pos]);
+            $this->pos = $this->pos + 1;
+            $got = $got + 1;
+        }
+        // 底层直读进 out 末尾：先按需要补占位再覆盖
+        if ($got < $max) {
+            $need = $max - $got;
+            $start = $out->length();
+            for (0..$need - 1 as $i) {
+                $out->push(0);
+            }
+            $n = C_io_fread(&$out[$start], $need, $this->h);
+            if ($n < 0) {
+                error("Io\\Reader: fread failed");
+            }
+            $extra = $need - $n;
+            for ($extra > 0) {
+                $out->pop();
+                $extra = $extra - 1;
+            }
+            $got = $got + $n;
+        }
+        return $got;
+    }
+
+    /** 读余下全部（返回拼接数组；大文件请用 eachLine/readInto 控内存）。 */
+    public function readAll(): !u8[] {
+        $out: u8[] = [];
+        for (true) {
+            $n = $this->readInto($out, BUF_SIZE) or { 0 };
+            if ($n == 0) {
+                return $out;
+            }
+        }
+        return $out; // 不可达（readInto 0 即返回）
+    }
+
+    /** 关闭流（幂等；后继操作 → error）。 */
+    public function close(): !void {
+        if ($this->closed) {
+            return;
+        }
+        $this->closed = true;
+        if ($this->h != 0) {
+            if (C_io_fclose($this->h) != 0) {
+                $this->h = 0;
+                error("Io\\Reader::close: fclose failed");
+            }
+            $this->h = 0;
+        }
+    }
+
+    private function ensureOpen(): !void {
+        if ($this->closed) {
+            error("Io\\Reader: already closed");
+        }
+    }
+}
+
+// ---- Writer（缓冲写） ----
+
+class Writer {
+    private i64 $h = 0;              // FILE* 整数化句柄
+    private u8[] $buf = [];
+    private bool $closed = false;
+
+    /** 打开写流（"wb" 覆盖写；追加用 Os\\append 或 "ab" 形态 P1）。 */
+    public static function open(string $path): !Writer {
+        $w = new Writer();
+        $w->h = C_io_fopen(cStr($path), cStr("wb"));
+        if ($w->h == 0) {
+            error("Io\\Writer::open: cannot open file: " + $path);
+        }
+        return $w;
+    }
+
+    private function __construct() {}
+
+    /** 写字符串（缓冲；≥ BUF_SIZE 触发冲刷）。 */
+    public function write(string $s): !void {
+        if ($this->closed) {
+            error("Io\Writer: already closed");
+        }
+        $n = $s->length();
+        for (0..$n - 1 as $i) {
+            $this->buf->push((u8)$s->byteAt($i));
+        }
+        if ($this->buf->length() >= BUF_SIZE) {
+            $this->flushBuf() or { return; };
+        }
+    }
+
+    /** 写字节（二进制安全；缓冲策略同 write）。 */
+    public function writeBytes(u8[] $data): !void {
+        if ($this->closed) {
+            error("Io\Writer: already closed");
+        }
+        $n = $data->length();
+        for (0..$n - 1 as $i) {
+            $this->buf->push($data[$i]);
+        }
+        if ($this->buf->length() >= BUF_SIZE) {
+            $this->flushBuf() or { return; };
+        }
+    }
+
+    /** 冲出缓冲到底层并 fflush（其他打开方能立即读到；close 隐含）。 */
+    public function flush(): !void {
+        if ($this->closed) {
+            error("Io\Writer: already closed");
+        }
+        $this->flushBuf() or { return; };
+        if (C_io_fflush($this->h) != 0) {
+            error("Io\Writer: fflush failed");
+        }
+    }
+
+    /** 关闭（先冲缓冲；幂等）。 */
+    public function close(): !void {
+        if ($this->closed) {
+            return;
+        }
+        $this->flushBuf() or { return; };
+        $this->closed = true;
+        if ($this->h != 0) {
+            if (C_io_fclose($this->h) != 0) {
+                $this->h = 0;
+                error("Io\\Writer::close: fclose failed");
+            }
+            $this->h = 0;
+        }
+    }
+
+    /** 缓冲 → fwrite（缓冲为空则无事）。 */
+    private function flushBuf(): !void {
+        $n = $this->buf->length();
+        if ($n == 0 || $this->h == 0) {
+            return;
+        }
+        // 取址需局部数组（借出规则）——拷到临时再写
+        $tmp: u8[] = [];
+        for (0..$n - 1 as $i) {
+            $tmp->push($this->buf[$i]);
+        }
+        $written = C_io_fwrite(&$tmp[0], $n, $this->h);
+        if ($written != $n) {
+            error("Io\\Writer: fwrite short write (" + strval($written) + "/" + strval($n) + ")");
+        }
+        $this->buf = [];
+    }
+
+    private function ensureOpen(): !void {
+        if ($this->closed) {
+            error("Io\\Writer: already closed");
+        }
+    }
+}
+
+// ---- 辅助 ----
+
+/** 行字节 → 字符串（strFromC 语义：NUL 截断——文本行不该含 NUL）。 */
+function bytesToStr(u8[] $b): string {
+    $n = $b->length();
+    if ($n == 0) {
+        return "";
+    }
+    $buf = cAlloc($n + 1);
+    fillNul($buf, $b, $n);
+    $s = strFromC($buf);
+    cFree($buf);
+    return $s;
+}
+
+/** cAlloc 缓冲填充（C 桥：voidptr 不可 TP 索引赋值）。 */
+function fillNul(?voidptr $dst, u8[] $src, int $n): void {
+    C_io_fill($dst, &$src[0], $n);
+}

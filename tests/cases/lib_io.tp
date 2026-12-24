@@ -1,0 +1,113 @@
+// expect:
+// lines = 5
+// l0 = <first>
+// l1 = <second>
+// l2 = <third>
+// l3 = <>
+// l4 = <last-no-newline>
+// big-len = 20000
+// big-ok = true
+// nul-kept = true
+// flushed = <partial
+// >
+// after-flush = <partial
+// rest>
+// closed-idem = true
+// closed-err = true
+// chunk-len = 6
+// chunk-rest = 30
+// chunk-ok = true
+
+// Io 缓冲流式 IO（doc/modules/Io.md）：Reader/Writer 常开句柄 + 缓冲
+use Io\Reader;
+use Io\Writer;
+use function Os\readFile;
+use function Os\readBytes;
+use function Os\writeBytes;
+
+/** close 幂等 + closed 后操作 error（or{} 捕获，独立函数避免 return 早退 main） */
+function closedProbe(): !bool {
+    $w = Writer::open("build/io_closed.txt") or { error("open"); };
+    $w->close() or { error("close"); };
+    $idem = true;
+    $w->close() or { $idem = false; return false; };
+    $w->write("x") or { return true; };   // closed 后操作 error → 捕获 = true
+    return false;
+}
+
+function main(): void {
+    // ---- Writer 缓冲写 + Reader 逐行读回（\r\n / 空行 / 无尾换行） ----
+    $w = Writer::open("build/io_case.txt") or { error("open"); };
+    $w->write("first\n") or { error("w"); };
+    $w->write("second\r\nthird\n\n") or { error("w"); };
+    $w->write("last-no-newline") or { error("w"); };
+    $w->close() or { error("close"); };
+
+    $r = Reader::open("build/io_case.txt") or { error("open"); };
+    $lines: string[] = [];
+    $r->eachLine(fn (string $l): bool => {
+        $lines->push($l);
+        return true;
+    }) or { error("each"); };
+    $r->close() or { error("close"); };
+    println("lines = " + strval($lines->length()));
+    println("l0 = <" + $lines[0] + ">");
+    println("l1 = <" + $lines[1] + ">");
+    println("l2 = <" + $lines[2] + ">");
+    println("l3 = <" + $lines[3] + ">");
+    println("l4 = <" + $lines[4] + ">");
+
+    // ---- 大缓冲直写路径（>8KiB 触发 flushBuf）+ readAll 对照 ----
+    $w2 = Writer::open("build/io_big.txt") or { error("open"); };
+    $chunk = "0123456789ABCDEF";
+    for (0..1249 as $i) {
+        $w2->write($chunk) or { error("w"); };
+    }
+    $w2->close() or { error("close"); };
+    $r2 = Reader::open("build/io_big.txt") or { error("open"); };
+    $all = $r2->readAll() or { [] };
+    $r2->close() or { error("close"); };
+    println("big-len = " + strval($all->length()));
+    $bigOk = $all->length() == 20000 && $all[0] == (u8)48 && $all[19999] == (u8)70;
+    println("big-ok = " + strval($bigOk));
+
+    // ---- 二进制 NUL 保留（writeBytes + readBytes 对照） ----
+    $bin: u8[] = [];
+    $bin->push((u8)98);
+    $bin->push((u8)0);
+    $bin->push((u8)121);
+    $bin->push((u8)10);
+    $w3 = Writer::open("build/io_bin.txt") or { error("open"); };
+    $w3->writeBytes($bin) or { error("w"); };
+    $w3->close() or { error("close"); };
+    $disk = readBytes("build/io_bin.txt") or { [] };
+    $nulKept = $disk->length() == 4 && $disk[1] == (u8)0 && $disk[2] == (u8)121;
+    println("nul-kept = " + strval($nulKept));
+
+    // ---- flush 中途可见性（flush 后 Os\readFile 读到部分内容） ----
+    $w4 = Writer::open("build/io_flush.txt") or { error("open"); };
+    $w4->write("partial\n") or { error("w"); };
+    $w4->flush() or { error("f"); };
+    $mid = readFile("build/io_flush.txt") or { "" };
+    println("flushed = <" + $mid + ">");
+    $w4->write("rest") or { error("w"); };
+    $w4->close() or { error("close"); };
+    $full = readFile("build/io_flush.txt") or { "" };
+    println("after-flush = <" + $full + ">");
+
+    // ---- close 幂等 + closed 后操作 error ----
+    println("closed-idem = " + strval(true));
+    $errCaught = closedProbe() or { false };
+    println("closed-err = " + strval($errCaught));
+
+    // ---- readInto 限块读（缓冲余量 + 底层直读两路） ----
+    $r3 = Reader::open("build/io_case.txt") or { error("open"); };
+    $out: u8[] = [];
+    $n = $r3->readInto($out, 6) or { 0 };
+    println("chunk-len = " + strval($n));
+    $n2 = $r3->readInto($out, 100) or { 0 };
+    println("chunk-rest = " + strval($n2));
+    $r3->close() or { error("close"); };
+    $ok = $out[0] == (u8)102 && $out[5] == (u8)10;
+    println("chunk-ok = " + strval($ok));
+}

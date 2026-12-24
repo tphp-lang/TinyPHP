@@ -1,0 +1,14 @@
+namespace Io;
+
+// Io 缓冲流式 IO 的 C 互操作声明面（stdlib-roadmap §3.2，doc/modules/Io.md）。
+// 句柄 i64 整数化过桥（规范 18 章借出规则：指针不可存字段——Threads 槽表同哲学），
+// 实现在 io_impl.h 单头。
+#include "Io/io_impl.h"
+
+extern fn C_io_fopen(voidptr $path, voidptr $mode): i64;   // 0 = 失败
+extern fn C_io_fclose(i64 $h): int;
+extern fn C_io_fread(voidptr $buf, int $len, i64 $h): int;
+extern fn C_io_fwrite(voidptr $buf, int $len, i64 $h): int;
+extern fn C_io_ferror(i64 $h): int;
+extern fn C_io_fflush(i64 $h): int;
+extern fn C_io_fill(voidptr $dst, voidptr $src, int $n): void;
