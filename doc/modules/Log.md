@@ -2,8 +2,7 @@
 
 分级日志标准库（`lib/Log/`，安装库——`use function Log\info;`）。
 
-**纯 TP、println 底座、零 C**。对齐 Go `log` / Zig `std.log` 的克制形态：
-四级 + 阈值 + 时间戳开关，不带 handler/格式器全家桶。
+克制形态的分级日志：四级 + 阈值 + 时间戳开关，不带 handler/格式器全家桶。
 
 命名注记：`error` 是内建（软 raise）——级别名用 **`err`**（Zig `std.log.err` 同款），
 避免 `use function Log\error` 遮蔽内建。`Log\err` 只打日志，**不**抛错、**不**终止。
@@ -48,10 +47,10 @@ err("db failed");               // 级别 ERROR，不是 error()
 
 ## 限制
 
-- **stdout only**：`println` 底座；切 stderr 需 C 侧 `FILE*` 桥（P2）；
-- **单实例全局配置**：无 logger 对象、无多路 handler（Go `log` 同款）；
-- **时间戳秒精度**：跟 `Time\nowMs`（P0 秒分辨率）；
-- **无格式器/采样/轮转**：应用层或 P2。
+- **stdout only**：仅输出标准输出，无 stderr；
+- **单实例全局配置**：无 logger 对象、无多路 handler；
+- **时间戳秒精度**：与 `Time\nowMs` 同为秒精度；
+- **无格式器/采样/轮转**：需要时由应用层自管。
 
 ## 稳定性
 

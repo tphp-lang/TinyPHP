@@ -2,9 +2,6 @@
 
 编解码标准库（`lib/Encoding/`，安装库——`use function Encoding\base64Encode;`）。
 
-**纯 TP、零 C**：24 位打包用乘除/取模（规范 16 章未引入 `<< >> &`），
-不依赖任何 C 编解码器。`decode` 同时接受标准与 URL-safe 字母表。
-
 ## Base64
 
 | 函数 | 签名 | 说明 |
@@ -47,7 +44,7 @@ $back = hexDecode($h);
 - Base64 **不**处理换行/空白（输入须是干净的编码串）；
 - 字符串 ↔ 字节：需要先 `byteAt`/`substrBytes` 或显式建 `u8[]`；
   `string` 便捷重载 P1；
-- 无 Base32/URL 编码/CSV/XML（P2，见 stdlib-roadmap）。
+- 无 Base32/URL 编码/CSV/XML（后续版本）。
 
 ## 稳定性
 

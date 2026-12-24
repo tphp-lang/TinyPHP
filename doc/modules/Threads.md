@@ -2,9 +2,7 @@
 
 线程与同步标准库（`lib/Threads/`，安装库）——`use Threads\Mutex;`、
 `use function Threads\spawn;` 按命名空间激活。提供 OS 线程（1:1）、锁与
-条件同步、原子操作、具名 Channel 与线程池；全部 API 已实现（2026-12-23），
-tcc/gcc/clang 三轨全绿，15 用例进 `tests/run.php` 全量、TSan 轨道入 CI。
-平台差异（pthread ↔ Win32）收敛在 `bridge.c` 单文件，使用上无感知。
+条件同步、原子操作、具名 Channel 与线程池；全部 API 可用，使用上无平台感知。
 
 ## 使用须知
 

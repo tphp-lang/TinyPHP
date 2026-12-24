@@ -1,6 +1,6 @@
 # Json
 
-JSON 编解码基础库（底层 yyjson）。使用前 `use Json;` 激活安装库；加载与单态实现属编译器架构行为，见 `doc/ops/compiler.md`。
+JSON 编解码基础库。使用前 `use Json;` 激活安装库。
 
 ## Json 类
 
@@ -12,7 +12,7 @@ JSON 编解码基础库（底层 yyjson）。使用前 `use Json;` 激活安装�
 - 返回: `!T` —— T 为赋值位推导出的目标类型（struct/class，编译期推导、不传类型实参）
 - 说明:
   - 必须出现在带后置类型的赋值位：`$x:T = Json::decode($s) or { ... }`，裸调用为编译错误
-  - 失败语义按规范 15 章 `!T`：`or { ... }` 兜底（块内 `ERR` 为错误消息），不写 `or` 运行时 panic
+  - 失败语义为 `!T`：`or { ... }` 兜底（块内 `ERR` 为错误消息），不写 `or` 运行时 panic
   - class 目标直接分配并按属性默认值填充，不调用构造器
   - 字段类型白名单（递归）：bool / 整型（除 u64）/ f32 / f64 / string / struct / class / 数组 / `?T`；enum、接口、指针、fn 编译期拒绝
 - 映射规则:
@@ -57,7 +57,7 @@ function main(): void {
     $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";
     $doc:User = Json::decode($str) or { error(ERR); };  // 必须指定目标结构体类型
     println($doc->name); // Tiny
-    println(Json::encode($doc));         // 按实参静态类型分发（struct/class 单态）
+    println(Json::encode($doc));         // 按实参静态类型分发
     println(Json::encode($doc, true));   // pretty
 }
 ```

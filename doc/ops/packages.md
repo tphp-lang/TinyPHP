@@ -150,7 +150,7 @@ tphp build src/main.tp
   （哈希基线取改锁前的旧锁记录）；失败 = 整体失败且磁盘状态不变，修复后重跑
   同一条命令即重试。不带 `--scripts` 时照常卸载（提示并跳过钩子）；
 - 前置 API：`Os\execute`（shell 便捷捕获）与 `Os\Process` 实体
-  （无 shell 直执行 + start/wait/kill/timeoutMs，见 doc/modules/os.md
+  （无 shell 直执行 + start/wait/kill/timeoutMs，见 doc/modules/Os.md
   「Process」节，RFC §13.2）。
 
 ## 设计定案速览（原 RFC 评审收口，2026-12-18）

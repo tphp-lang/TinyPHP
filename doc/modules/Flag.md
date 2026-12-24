@@ -2,9 +2,6 @@
 
 命令行解析标准库（`lib/Flag/`，安装库——`use function Flag\parse;`）。
 
-**纯 TP、零 C**。Go `flag` 的克制形态：声明式注册 + `parse()` 一次性解析。
-不做子命令/嵌套/自定义类型。依赖 `Os\args()`（§3.7）。
-
 ## 用法
 
 ```php

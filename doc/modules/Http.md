@@ -1,10 +1,8 @@
 # Http
 
-Web 服务器 / 路由 / Request / Response / 出站客户端基础库（底层 **civetweb 1.17**，
-`-DNO_SSL` 编译期裁剪，纯 HTTP）。使用前按需激活安装库：
+Web 服务器 / 路由 / Request / Response / 出站客户端基础库（纯 HTTP）。
+使用前按需激活安装库：
 `use Http\Web;` / `use Http\Request;` / `use Http\Response;` / `use Http\Client;`
-（加载与 C payload 链接属编译器架构行为，见 `doc/ops/compiler.md`；
-civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章）。
 
 ## Web 类
 
@@ -18,8 +16,8 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 | `string $root` | `"."` | 静态文件根目录 |
 | `int $thread` | `50` | 工作线程数 |
 | `int $timeout` | `30` | 请求超时（秒） |
-| `int $request_max_size` | `65536` | 请求体大小上界（civetweb max_request_size） |
-| `?string $error_log_file` | `null` | 错误日志文件（不设则 civetweb 默认） |
+| `int $request_max_size` | `65536` | 请求体大小上界 |
+| `?string $error_log_file` | `null` | 错误日志文件（不设则默认） |
 | `?string $access_log_file` | `null` | 访问日志文件 |
 
 ### route
@@ -32,14 +30,14 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 - 处理器为普通闭包（可捕获）；链式注册（返回 `!self`）
 - **必须在 `start()`/`run()` 之前注册**：工作线程并发读路由表，启动后注册
   直接软 raise（未写 `or` 时 panic）；`stop()` 后可重新注册再启动
-- 未命中路由落回 civetweb 静态文件 / 404
+- 未命中路由落回静态文件 / 404
 
 ### run
 
-- 方法: `run(): !void`（规范 15 章：启动失败属「无法继续的环境错误」）
+- 方法: `run(): !void`
 - **启动并阻塞保持服务**（常规服务器程序形态）：start() 成功后主线程周期休眠
-  （Sleep 标准库，不空转烧 CPU），civetweb 工作线程继续处理请求
-- 无报错时**不返回**；失败（重复启动 / mg_start 失败）软 raise——
+  （不空转烧 CPU），工作线程继续处理请求
+- 无报错时**不返回**；失败（重复启动 / 启动失败）软 raise——
   调用方可 `or { ... }` 兜底，不写 `or` 时失败即 panic
 - 进程由 Ctrl+C / kill 终止（OS 回收资源，不走析构）
 - 需要启动后主线程继续工作（测试回环 / 嵌入式）用 start()
@@ -53,12 +51,12 @@ civetweb 与适配层由库内 `#include`/`#flag` 显式声明，规范 18 章�
 ### stop
 
 - 方法: `stop(): void`
-- 确定性停止服务：`mg_stop` + `mg_exit_library` + 路由表归零 + 清运行标记（幂等）
+- 确定性停止服务：清理工作线程、路由表与运行标记（幂等）
 - `stop()` 后可重新注册路由并再次 `start()`；`__destruct` 委托本方法
 
 ### version
 
-- 方法: `version(): string` —— civetweb 版本号
+- 方法: `version(): string` —— 服务器版本号
 
 ```php
 use Http\Web;
@@ -102,7 +100,7 @@ function main(): void {
 
 ## Client 类
 
-出站 HTTP 客户端（civetweb client API 封装；`Connection: close` 单次往返，仅 `http://`）：
+出站 HTTP 客户端（单次往返，仅 `http://`）：
 
 - `static request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response`
   - `$url` 形如 `http://host[:port]/path`（缺省端口 80）
@@ -121,19 +119,6 @@ function main(): void {
 }
 ```
 
-## 实现注记
-
-- 底层 civetweb 1.17（`lib/Http/civetweb/`，`-DNO_SSL` 裁剪 TLS）+ 自写 C 适配层
-  `http_opt.c/h`（options 数组构造、cfun 处理器注册、`mg_context` 由 C 侧全局持有）
-- 可选编译宏 `-DMG_SKIP_AUTH_PROBE`（规范 18 章 `#flag "-DMG_SKIP_AUTH_PROBE";`）：
-  跳过 civetweb 对每个请求的目录 `.htpasswd` 存在性探测（默认每请求 1 次必失败
-  stat，纯 API 服务器可省 ~1.5% 开销）。**默认不启用**——启用后目录级 `.htpasswd`
-  静态文件保护随之失效，依赖该保护时勿加
-- 互操作遵循规范 18 章：连接指针只活在局部变量不入属性（§6）、
-  `RequestInfo`/`ResponseInfo` 结构体镜像按字段顺序前缀声明（§5）、
-  请求体缓冲走 `cAlloc`/`cFree`（计入 `--mem-stats` 泄漏统计）
-- 单服务进程模型：路由表与运行态为 `Web` 静态成员；进程退出前析构归零
-
 ## 稳定性
 
 - 压测回归：`tests/cases/http_stress.tp`——同进程回环 150 次混合请求
@@ -145,22 +130,20 @@ function main(): void {
 
 ## 限制与注意事项
 
+- **单服务进程模型**：每进程一个 `Web` 服务实例，路由表与运行态为静态成员
 - **路由注册时机由编译器强制**：`route(): !self` —— `start()`/`run()` 之后注册
   直接软 raise（工作线程并发读路由表，启动后写路由表属数据竞争）
 - **工作线程回调中的共享状态**：路由处理器修改静态成员或引用捕获变量时，
   并发写为数据竞争——**用 `Threads\Mutex::with` 保护、计数器用 `Threads\AtomicInt`
-  （2026-12-23 起 P0 已落地，见 `doc/modules/Threads.md` 使用须知）**；
+  （见 `Threads.md` 使用须知）**；
   只读共享（启动后不变的路由表/常量）免锁
 - **chunked / 缺 Content-Length 的请求体 → 411**：`POST/PUT/PATCH` 无
   Content-Length（含 `Transfer-Encoding: chunked`）时框架层直接回 411
-  （body 读取按定长 Content-Length 设计；civetweb 在 handler 返回后自动
-  排空未读 body）
+  （请求体按定长 Content-Length 读取）
 - **body 超限 → 413**：超过 `request_max_size` 的请求体框架层直接回 413，
-  不经处理器（civetweb 1.17 的 `max_request_size` 只是连接缓冲分配尺寸，
-  不拒绝超限请求——413 防线在 `Web::dispatch`）
+  不经处理器（超限请求在进入处理器前直接拒绝）
 - **响应头 CRLF 注入防御**：`Response.headers` 头值内的 `\r`/`\n` 写出前
   替换为空格（帧界不被破坏；调用方回显用户输入到响应头是安全的）
 - **Client 与 IPv6**：URL 支持 `[IPv6]` / `[IPv6]:port` 括号形式解析；
-  连接是否成功取决于 civetweb 编译是否启用 IPv6（`-DUSE_IPV6`，当前构建
-  未启用——失败经 `error` 给出可读信息）
+  当前构建未启用 IPv6 连接——失败经 `error` 给出可读信息
 - **Client 不解析 IPv6 以外的裸主机冒号**（如 `user:pass@host`）

@@ -2,10 +2,7 @@
 
 TCP/UDP 网络原语（`lib/Net/`，安装库——`use Net\TcpListener;`）。
 
-阻塞式 **IPv4** 传输层，对应 Go `net` 的核心子集；应用层 HTTP 见 [Http](Http.md)
-（civetweb 自管连接，两库独立演进）。**C 岛最小**：`net_impl.h` 平台 socket 桥
-（winsock / BSD），socket 句柄 `i64` 过桥（规范 18 章：指针不入属性），
-TP 侧纯封装。Windows 额外链接 `-lws2_32`，POSIX 零额外依赖。
+阻塞式 **IPv4** 传输层；应用层 HTTP 见 [Http](Http.md)。
 
 ## 用法
 

@@ -1,16 +1,15 @@
 # Db
 
-Sqlite 与 Mysql 数据库访问库。`Db\Sqlite` 自带 sqlite3 amalgamation（3.55，
-公有领域）**零外部依赖**，三平台 + 交叉编译开箱即用；`Db\Mysql` 对接系统
-libmysqlclient / MariaDB Connector/C（外部依赖，缺库即显式编译错、不静默降级）。
-两后端方法签名平行对齐（鸭子约定，无虚表），共享行对象 `Db\Row`。
+Sqlite 与 Mysql 数据库访问库。`Db\Sqlite` **零外部依赖**，三平台 + 交叉编译
+开箱即用；`Db\Mysql` 需系统 MySQL 客户端库（缺库即显式编译错、不静默降级）。
+两后端方法签名平行对齐，共享行对象 `Db\Row`。
 
 **防注入是底线**：全部查询走 prepared statement 参数绑定；`escape()` 仅为迁移
 旧代码保留，不做字符串拼接 SQL 的官方通道。
 
 ## 激活与导入
 
-`use` 只导入**单段名**（类/函数/常量），多段名一律全限定（规范 10 章）：
+`use` 只导入**单段名**（类/函数/常量），多段名一律全限定：
 
 ```php
 use Db\Sqlite\Connection;         // 类导入 → new Connection(...)
@@ -44,8 +43,8 @@ Db\Mysql\connect;`）。payload 不恒加载：`lib/Db/` 子目录层只有 `use
 
 语义说明：
 
-- 边界报错方法均为 `!T` 签名（`error()` 只允许出现在 `!T` 函数体内，规范 15 章）。
-  不写 `or` 时失败直接 panic，调用点保持干净（15 章：`!T` 不强制处理）。
+- 边界报错方法均为 `!T` 签名（`error()` 只允许出现在 `!T` 函数体内）。
+  不写 `or` 时失败直接 panic。
 - `getNull` 对**缺列与 SQL NULL 同返回 `null`**——规范 `!` 与 `?` 前缀不可组合
   （04/14 章），「缺列软 raise + NULL 值 null」无法共存于一个签名；区分缺席
   用 `has()`，或改用 `get()`（缺列 error）。
@@ -89,17 +88,6 @@ function connect(string $path): !Connection;
 - 事务：`begin` 重复调用 / `commit|rollback` 无事务 → error；raw SQL 事务
   （`exec("BEGIN")`）是逃生舱，可能与内部 `$inTx` 状态脱钩。
 
-### 构建说明
-
-- Windows 一律 `SQLITE_THREADSAFE=0` 单线程构建（连接契约本就单线程，
-  见「并发边界」）；POSIX 侧保留默认 serialized 构建（`-lpthread`）。
-- tcc 的 win32 头缺 `GetTickCount64` 声明与 `__umulh` 内建，由 `#if tcc`
-  旗标收敛：重定向 `GetTickCount`（仅随机种子熵混合一处消费）+
-  `SQLITE_DISABLE_INTRINSIC`（sqlite 官方旋钮，走可移植 128 位乘法）。
-- 编译成本：sqlite3.c 首次编译约 1–8 秒（按机器/编译器），之后经 `.o` 缓存
-  直接链接复用（产物在**源旁边** `sqlite3.<os>-<arch>.o`，打包期随包预编译；
-  只读安装目录回退用户级 `~/.tinyphp/o-cache/`，机制见 doc/ops/compiler.md）。
-
 ## Db\Mysql
 
 ```php
@@ -127,18 +115,16 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
   Windows 约定 `vendor/` 目录随包——`vendor/include`（mysql.h 及配套头）+
   `vendor/lib/libmysql.dll`（tcc 直连 DLL 生成导入）；**运行时** `libmysql.dll`
   及其依赖（VC 运行库、旧版 MySQL 的 `libeay32/ssleay32`）需在 exe 旁或 PATH。
-- 带参查询走 `mysql_stmt` 参数绑定（文本绑定 + NULL 元素）；取行经桥接层
-  可增长缓冲（截断自动扩容补取，长串全量传递）；取值按 `(指针, col_len)`
-  经 `strFromC($p, $len)` 构造，含 NUL 字节的二进制列同样完整保留。
-  无参语句走文本协议（见「参数绑定与 NULL 语义」）。
-- `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（MySQL 客户端
-  原生 `mysql_insert_id` 仅最近 INSERT/UPDATE 语句后有效，中间夹其他语句归零）。
+- 带参查询走参数绑定（文本绑定 + NULL 元素）；取行自动扩容补取，长串全量
+  传递，含 NUL 字节的二进制列完整保留。无参语句走文本协议（见「参数绑定与
+  NULL 语义」）。
+- `lastInsertId` 缓存**非零** insert_id，连接级语义与 Sqlite 一致（中间夹
+  其他语句不清零）。
 
 ## 参数绑定与 NULL 语义
 
 - `$params` 类型 `(?string)[] $params = []`：空数组 = 无绑定（可省略）；元素
-  `null` = SQL NULL；非空元素按**文本绑定**（sqlite 带 len + SQLITE_TRANSIENT
-  复制；mysql MYSQL_TYPE_STRING）。
+  `null` = SQL NULL；非空元素按**文本绑定**。
 - **无参语句走文本协议，带参恒走 prepared**：事务控制（`START TRANSACTION`）
   等命令在 MySQL 的 prepared statement 协议不支持（MariaDB 支持，存在平台差异），
   且 `SHOW` 等命令受限——无参 = 无注入面，文本协议与 prepared 同等安全且支持
@@ -146,12 +132,12 @@ function connect(Config $config): !Connection;     // new + 补缺省 + open
 - 整数/f64：调用侧 `strval($n)` 转文本绑定（元素类型恒 `?string`，`[0]` 是
   `int[]` 编译错）——SQLite 文本进 INTEGER 亲和列无损，MySQL 由服务端按目标列
   转换；f64 建议 `"%.17g"` 格式化保证往返精度。
-- 多语句不支持（sqlite 桥接层拒绝尾部非注释残余；mysql 单语句天然成立）。
+- 多语句不支持（仅单条 SQL）。
 
-## 错误处理（15 章 `!T` + or{}）
+## 错误处理（`!T` + `or{}`）
 
 全部可能失败的 API 返回 `!T`，错误消息英文、前缀 `Db\Sqlite:` / `Db\Mysql:` /
-`Db\Row:`，内容拼接底层库原始消息（`sqlite3_errmsg` / `mysql_stmt_error`）：
+`Db\Row:`：
 
 ```php
 use Db\Sqlite\Connection;
@@ -168,7 +154,7 @@ function main(): void {
         println(strval($r->getInt(0) or { error(ERR); }) + " " + ($r->get("name") or { error(ERR); }));
     }
 
-    // queryOne 无行是错误；or{} 兜底值必须是 Row 类型（15 章求值规则 3）
+    // queryOne 无行是错误；or{} 兜底值必须是 Row 类型
     $one = $db->queryOne("SELECT name FROM t WHERE id = ?", ["1"]) or {
         println("no row: " + ERR);
         new Row();
@@ -177,7 +163,7 @@ function main(): void {
 }
 ```
 
-- **`!T` 调用无隐式传播**（15 章）：函数内部调用其他 `!T` 函数必须
+- **`!T` 调用无隐式传播**：函数内部调用其他 `!T` 函数必须
   `or { error(ERR); }` 转换重新失败，否则内部失败直接 panic。
 - 错误路径资源安全：exec/query 失败前 statement 已收尾（finalize / stmt_close）；
   `commit/rollback` 失败不自动回滚，由调用方决定（`rollback() or {}` 兜底）。

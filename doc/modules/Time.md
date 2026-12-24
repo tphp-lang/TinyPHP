@@ -2,12 +2,7 @@
 
 时间标准库（`lib/Time/`，安装库——`use function Time\nowMs;` / `use Time\Time;`）。
 
-**C 仅一处**：`nowMs` 经 5 行头文件包装（`time_impl.h`）——`time()` 两平台同名，
-但 `time_t` 宽度随平台/编译选项变，extern 直接按 i64 接是 ABI 风险，包装在 C 侧
-收窄为 `long long`。日期换算、格式化、解析**全是纯 TP**（Hinnant civil calendar
-算法），不依赖 `gmtime`/时区数据。
-
-**双层定案（stdlib-roadmap §7-1）**：
+**两层结构**：
 
 ```php
 use function Time\nowMs;
@@ -19,7 +14,7 @@ $t = Time::fromUnixMs($ms);    // 实体层：日历字段
 println(Time\formatIso($t));   // 2026-12-21T13:45:30.123Z
 ```
 
-**睡眠不在本库**：`Sleep\sleep` 保留原入口（§7-4），本库不设别名。
+**睡眠不在本库**：`Sleep\sleep` 保留原入口，本库不设别名。
 
 ## nowMs
 
@@ -73,7 +68,7 @@ $back = Time\parseIso($s) or { println("bad iso"); return; };
 ```
 
 `parseIso` 校验：分隔符位置、月份 1–12、日 ≤ 当月天数（含闰年）、时分秒范围；
-**不**收时区偏移、日期间杂格式（P1/P2）。
+**不**收时区偏移、日期间杂格式。
 
 ## 其他
 

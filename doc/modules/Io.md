@@ -46,34 +46,23 @@ $w->close() or { error("close"); };
 | `open($path)` | `(string): !Writer` | 打开写流（`"wb"` 覆盖写；追加用 `Os\append`） |
 | `write($s)` | `(string): !void` | 写字符串（缓冲） |
 | `writeBytes($b)` | `(u8[]): !void` | 写字节（二进制安全） |
-| `flush()` | `: !void` | 冲缓冲 + **fflush**（其他打开方立即可读；close 隐含） |
+| `flush()` | `: !void` | 冲缓冲到文件（其他打开方立即可读；close 隐含） |
 | `close()` | `: !void` | 先冲缓冲再关闭；**幂等** |
 
 ## 语义与限制
 
 - **closed 后操作 → error**（`or{}` 捕获或未捕获即 panic）——编程错误显式暴露；
   `close` 本身幂等。
-- **fread 短读视同 EOF**：本地文件读取中途失败几乎不存在，不区分 I/O 错误
+- **读取中途失败视同 EOF**：本地文件读取中途失败几乎不存在，不区分 I/O 错误
   与文件结束。
-- **`eachLine` 文本行按 NUL 截断**（`strFromC` 语义）——行内容含 NUL 用
+- **`eachLine` 文本行按 NUL 截断**——行内容含 NUL 用
   `readInto`/`readChunk`（二进制路径）。
-- **`flush` 双层含义**：冲 TP 缓冲到 stdio + `fflush` 到 OS——`flush` 后
-  其他进程/另开的句方能立即读到（`close` 前的中间可见性）。
+- **`flush` 后即可见**：flush 后其他进程/另开的句柄能立即读到
+  （close 前的中间可见性）。
 - 缓冲 8 KiB；`write` 累计满 8 KiB 自动冲刷；单次大写入直写直读不二次拷贝。
-- 句柄以 i64 整数化过桥（规范 18 章借出规则：指针不可存字段）——`bridge`
-  见 `lib/Io/io_impl.h` 单头。
 
 ## 稳定性
 
 用例：`tests/cases/lib_io.tp`（逐行/`\r\n`/空行/无尾换行、8 KiB 直写路径、
 NUL 二进制保留、flush 中途可见性、close 幂等与 closed 后 error、readInto
 限块读），`--mem-stats` 断言 `leaks=0`。
-
-## 已知坑（实现注记）
-
-- **回调结果先赋局部再判断**（对齐 `Os\eachLine` 形态）：`if (!fn(新鲜串))`
-  条件内嵌时实参 hoist 临时无语句尾释放点（编译器已知缺口，2026-12-24 实测
-  每行泄漏 1 个 heap string）——本库已规避；新代码同形态注意。
-- **`!void` 私有助手跨函数 raise**（如 `ensureOpen()` 内 error、调用方未
-  `or{}`）会被语句位调用 panic 规则截断——本库已内联 closed 检查（单层
-  error 直达 `or{}`）。

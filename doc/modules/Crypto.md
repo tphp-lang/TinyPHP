@@ -33,16 +33,11 @@ $token = randomHex(32);                       // 64 字符十六进制
 | `randomBytes($n)` | `(int): u8[]` | CSPRNG 随机字节（OS 熵源） |
 | `randomHex($n)` | `(int): string` | CSPRNG 随机字节的十六进制形式 |
 
-## 实现要点
+## 使用要点
 
-- **HMAC**：块 64 字节，key > 64B 先 sha256（RFC 4868 同款）。**C 小桥**——
-  规范 16 章无位运算，ipad/opad 的 XOR 是唯一 C 依赖刀口（复用 `Hash` 的
-  sha256 C 核心，零新依赖）；
-- **constantTimeEq**：纯 TP 逐字节平方差累计，无分支无提前返回。长度不等立即
-  false（长度非秘密——MAC/摘要定长）。**签名比对一律用本函数，不用 `==`**；
-- **CSPRNG**：Windows BCryptGenRandom（bcrypt.dll 动态加载）→ RtlGenRandom 兜底；
-  POSIX `/dev/urandom`。**熵源不可用 → panic**（宁可不给，不静默降级——
-  静默降级到伪随机的"安全随机"比 panic 危险得多）；
+- **签名比对一律用 `constantTimeEq`，不用 `==`**——常数时间比较，防时序侧信道；
+  长度不等立即 false（长度非秘密——MAC/摘要定长）；
+- **熵源不可用 → panic**（宁可不给，不静默降级——静默降级到伪随机的"安全随机"比 panic 危险得多）；
 - `randomBytes(n <= 0)` 返回空数组；上限 50MB。
 
 ## 限制

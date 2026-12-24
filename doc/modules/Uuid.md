@@ -2,8 +2,8 @@
 
 UUID 标准库（`lib/Uuid/`，安装库——`use function Uuid\v4;`）。
 
-RFC 4122 的 **v4（随机）** 与 **v5（名字型）** 两种版本。**纯 TP、零 C**：
-v4 随机源为 `Crypto\randomBytes`（CSPRNG，2026-12-24 起——旧 `Rand` PRNG 已升级），v5 摘要为 `Hash\sha1`（纯 TP 算术实现）。
+RFC 4122 的 **v4（随机）** 与 **v5（名字型）** 两种版本。
+v4 随机源为 `Crypto\randomBytes`（CSPRNG），v5 摘要为 `Hash\sha1`。
 
 ## 用法
 
