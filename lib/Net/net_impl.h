@@ -25,6 +25,7 @@ typedef int net_slen;
 #define NET_SOCK_BAD INVALID_SOCKET
 #define NET_CLOSE closesocket
 #define NET_EINTR WSAEINTR
+#define NET_ETIMEOUT WSAETIMEDOUT
 #else
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -33,11 +34,14 @@ typedef int net_slen;
 #include <netdb.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/select.h>
 typedef int net_sock;
 typedef socklen_t net_slen;
 #define NET_SOCK_BAD (-1)
 #define NET_CLOSE close
 #define NET_EINTR EINTR
+#define NET_ETIMEOUT EAGAIN
 #endif
 
 #ifdef MSG_NOSIGNAL
@@ -215,6 +219,169 @@ static int64_t net_connect(const char *host, int port)
     return (int64_t)s;
 }
 
+/* TCP 连接（带超时）：非阻塞 connect + select 等可写 + SO_ERROR 取真实结果。
+ * timeoutMs <= 0 = 无限阻塞（与 net_connect 同路径）。可写不代表成功——
+ * 连接失败（refused/不可达）也会置可写，必须查 SO_ERROR。 */
+static int64_t net_connect_timeout(const char *host, int port, int timeoutMs)
+{
+    struct sockaddr_in sa;
+    net_sock s;
+    int r;
+
+    if (net_startup() != 0) {
+        return -1;
+    }
+    if (net_resolve(host, port, SOCK_STREAM, 0, &sa) != 0) {
+        return -1;
+    }
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == NET_SOCK_BAD) {
+        net_fail();
+        return -1;
+    }
+    net_prep(s, 0);
+
+    if (timeoutMs <= 0) {
+        if (connect(s, (struct sockaddr *)&sa, sizeof sa) != 0) {
+            net_fail();
+            NET_CLOSE(s);
+            return -1;
+        }
+        return (int64_t)s;
+    }
+
+#ifdef _WIN32
+    {
+        u_long mode = 1;
+        if (ioctlsocket(s, FIONBIO, &mode) != 0) {
+            net_fail();
+            NET_CLOSE(s);
+            return -1;
+        }
+    }
+#else
+    {
+        int fl = fcntl(s, F_GETFL, 0);
+        if (fl < 0 || fcntl(s, F_SETFL, fl | O_NONBLOCK) != 0) {
+            net_fail();
+            NET_CLOSE(s);
+            return -1;
+        }
+    }
+#endif
+
+    r = connect(s, (struct sockaddr *)&sa, sizeof sa);
+    if (r != 0) {
+        int e;
+#ifdef _WIN32
+        e = WSAGetLastError();
+        if (e != WSAEWOULDBLOCK && e != WSAEINPROGRESS) {
+            net_fmt_err(e);
+            NET_CLOSE(s);
+            return -1;
+        }
+#else
+        e = errno;
+        if (e != EINPROGRESS && e != EWOULDBLOCK) {
+            net_fmt_err(e);
+            NET_CLOSE(s);
+            return -1;
+        }
+#endif
+        for (;;) {
+            fd_set wset;
+            struct timeval tv;
+            FD_ZERO(&wset);
+            FD_SET(s, &wset);
+            tv.tv_sec = timeoutMs / 1000;
+            tv.tv_usec = (timeoutMs % 1000) * 1000;
+#ifdef _WIN32
+            r = select(0, NULL, &wset, NULL, &tv);
+#else
+            r = select(s + 1, NULL, &wset, NULL, &tv);
+#endif
+            if (r < 0) {
+                int se;
+#ifdef _WIN32
+                se = WSAGetLastError();
+#else
+                se = errno;
+#endif
+                if (se == NET_EINTR) {
+                    continue;
+                }
+                net_fmt_err(se);
+                NET_CLOSE(s);
+                return -1;
+            }
+            if (r == 0) {
+                snprintf(net_errbuf, sizeof net_errbuf, "connect timeout (%d ms)", timeoutMs);
+                NET_CLOSE(s);
+                return -1;
+            }
+            break;
+        }
+        {
+            int soerr = 0;
+            net_slen sl = (net_slen)sizeof soerr;
+            if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&soerr, &sl) != 0) {
+                net_fail();
+                NET_CLOSE(s);
+                return -1;
+            }
+            if (soerr != 0) {
+                net_fmt_err(soerr);
+                NET_CLOSE(s);
+                return -1;
+            }
+        }
+    }
+
+#ifdef _WIN32
+    {
+        u_long mode = 0;
+        if (ioctlsocket(s, FIONBIO, &mode) != 0) {
+            net_fail();
+            NET_CLOSE(s);
+            return -1;
+        }
+    }
+#else
+    {
+        int fl = fcntl(s, F_GETFL, 0);
+        if (fl < 0 || fcntl(s, F_SETFL, fl & ~O_NONBLOCK) != 0) {
+            net_fail();
+            NET_CLOSE(s);
+            return -1;
+        }
+    }
+#endif
+    return (int64_t)s;
+}
+
+/* 读写超时（SO_RCVTIMEO / SO_SNDTIMEO）：rcv!=0 设收向、否则发向；
+ * ms <= 0 = 清除（值 0 = 永久阻塞，POSIX/Windows 同语义）。 */
+static int net_set_timeout(int64_t h, int rcv, int ms)
+{
+    int opt = rcv != 0 ? SO_RCVTIMEO : SO_SNDTIMEO;
+#ifdef _WIN32
+    DWORD v = (DWORD)(ms > 0 ? ms : 0);
+    if (setsockopt((net_sock)h, SOL_SOCKET, opt, (const char *)&v, sizeof v) != 0) {
+        net_fail();
+        return -1;
+    }
+#else
+    struct timeval tv;
+    tv.tv_sec = ms > 0 ? ms / 1000 : 0;
+    tv.tv_usec = ms > 0 ? (ms % 1000) * 1000 : 0;
+    if (setsockopt((net_sock)h, SOL_SOCKET, opt, &tv, sizeof tv) != 0) {
+        net_fail();
+        return -1;
+    }
+#endif
+    return 0;
+}
+
 /* 读至多 len 字节（阻塞）；>0 实际字节，0 = 对端关闭，-1 = 错误 */
 static int64_t net_read(int64_t h, void *buf, int len)
 {
@@ -232,6 +399,10 @@ static int64_t net_read(int64_t h, void *buf, int len)
 #endif
             if (e == NET_EINTR) {
                 continue;
+            }
+            if (e == NET_ETIMEOUT) {
+                snprintf(net_errbuf, sizeof net_errbuf, "read timeout");
+                return -1;
             }
             net_fmt_err(e);
             return -1;
@@ -260,6 +431,10 @@ static int64_t net_write(int64_t h, const void *buf, int len)
 #endif
             if (e == NET_EINTR) {
                 continue;
+            }
+            if (e == NET_ETIMEOUT) {
+                snprintf(net_errbuf, sizeof net_errbuf, "write timeout");
+                return -1;
             }
             net_fmt_err(e);
             return -1;
@@ -375,6 +550,10 @@ static int64_t net_recvfrom(int64_t h, void *buf, int len, char *addr, int alen)
 #endif
             if (e == NET_EINTR) {
                 continue;
+            }
+            if (e == NET_ETIMEOUT) {
+                snprintf(net_errbuf, sizeof net_errbuf, "read timeout");
+                return -1;
             }
             net_fmt_err(e);
             return -1;

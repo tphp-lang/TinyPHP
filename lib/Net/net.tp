@@ -4,7 +4,7 @@ namespace Net;
 // 传输层；应用层 HTTP 见 Http 库（civetweb 自管连接，两库独立演进）。
 //
 // 句柄 i64 过桥（规范 18 章）；失败消息即时 strFromC(C_net_errmsg())。
-// 语义：阻塞无超时（超时/IPv6/非阻塞均后置）；地址一律 "a.b.c.d:port"。
+// 语义：阻塞式（connect/读写/UDP 接收可设超时；IPv6/非阻塞后置）；地址一律 "a.b.c.d:port"。
 
 /** 地址拆分结果（splitAddr 返回值） */
 struct Addr

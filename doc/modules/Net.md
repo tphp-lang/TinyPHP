@@ -43,6 +43,9 @@ $ln->close();                                       // close 均幂等
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
 | `connect` | `static (string $host, int $port): !TcpStream` | 连接服务端（阻塞）；`$host` 支持点分/主机名 |
+| `connectTimeout` | `static (string $host, int $port, int $timeoutMs): !TcpStream` | 带连接超时；`$timeoutMs <= 0` = 无限阻塞 |
+| `setReadTimeoutMs` | `(int $ms): !void` | 读超时（SO_RCVTIMEO）；`$ms <= 0` = 清除（无限） |
+| `setWriteTimeoutMs` | `(int $ms): !void` | 写超时（SO_SNDTIMEO）；`$ms <= 0` = 清除（无限） |
 | `read` | `(u8[] $buf): !int` | 读至多 `$buf` 容量；返回实际字节数，**0 = EOF** |
 | `write` | `(u8[] $data): !int` | 循环写完全部字节；空输入返回 0 |
 | `addr` | `(): !string` | 本地地址 `"ip:port"` |
@@ -54,6 +57,7 @@ $ln->close();                                       // close 均幂等
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
 | `bind` | `static (string $host, int $port): !UdpSocket` | 绑定 UDP 端口（`$port` 0 = 系统分配） |
+| `setReadTimeoutMs` | `(int $ms): !void` | 接收超时；`$ms <= 0` = 清除（无限） |
 | `sendTo` | `(string $ip, int $port, u8[] $data): !int` | 发一个数据报（原子）；返回字节数 |
 | `recvFrom` | `(u8[] $buf): !UdpPacket` | 收一个数据报（阻塞）；见返回值 |
 | `addr` | `(): !string` | 本地地址 `"ip:port"` |
@@ -80,16 +84,38 @@ $p = portOf("127.0.0.1:8080");                     // 8080
 - `struct UdpPacket { int $len; string $ip; int $port; }` —— `recvFrom` 返回值：
   `len` 为实际收到字节数，`ip`/`port` 为发送方地址。
 
+## 超时
+
+阻塞模型下的可设超时（其余操作仍无限阻塞；`$ms <= 0` 均为清除/无限）：
+
+```php
+use Net\TcpStream;
+
+// 连接超时：非阻塞 connect + select 等待 + SO_ERROR 校验（平台差异在 net_impl.h）。
+// 真实失败（refused/不可达）照常报平台错误，不伪装成超时。
+$c = TcpStream::connectTimeout("10.0.0.5", 8080, 3000) or { error(ERR); };
+
+// 读/写超时：SO_RCVTIMEO / SO_SNDTIMEO，之后 read/write 超时 → error（"read timeout" /
+// "write timeout"）。写超时可能已部分写出（TCP 缓冲未知量），连接状态不可靠——
+// 建议 close 后重建连接。
+$c->setReadTimeoutMs(5000) or { error(ERR); };
+$c->setWriteTimeoutMs(5000) or { error(ERR); };
+
+// UDP 接收超时：等不到数据报 → error
+$u->setReadTimeoutMs(1000) or { error(ERR); };
+```
+
 ## 限制
 
 - **IPv4 only**（地址形态 `"a.b.c.d:port"`）；IPv6 后置；
-- **阻塞无超时**：`accept/read/recvFrom/connect` 无限等（超时后置）；
+- **阻塞模型**：`connect/读写/recvFrom` 可设超时（见超时节）；`accept` 仍无限等；
   读写**无缓冲**（对应 Go 裸 `Conn`——行协议缓冲等上层自理）；
 - TCP 单次 `read` 可能少于请求数（无消息边界），定长读取需循环累计；
 - `sendTo` 不支持空数据报；目标 IP 每次经解析（数字 IP 最快）；
-- 未提供套接字选项调节（`TCP_NODELAY`、超时、组播等）——有需求再议。
+- 未提供套接字选项调节（`TCP_NODELAY`、组播等）——有需求再议。
 
 ## 稳定性
 
 用例：`tests/cases/lib_net.tp`（回环 TCP echo/EOF、UDP 往返、幂等 close、
-拒绝连接 error 兜底；`leaks=0`）。
+拒绝连接 error 兜底；`leaks=0`）与 `tests/cases/lib_net_timeout.tp`
+（连接/读/UDP 接收超时、0 = 清除、写超时设置后写路径正常；`leaks=0`）。

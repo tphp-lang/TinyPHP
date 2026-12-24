@@ -25,6 +25,27 @@ class TcpStream {
         return $s;
     }
 
+    /**
+     * 连接 TCP 服务端（`$timeoutMs` 内未连上 → error，消息含 "connect timeout"）。
+     * `$timeoutMs <= 0` = 无限阻塞（与 connect 同语义）。实现：非阻塞 connect +
+     * select 等待 + SO_ERROR 校验（真实失败如 refused/不可达照常报平台错误）。
+     */
+    public static function connectTimeout(string $host, int $port, int $timeoutMs): !TcpStream {
+        if ($port < 1 || $port > 65535) {
+            error("Net\\TcpStream::connectTimeout: port out of range: " + strval($port));
+        }
+        if (C_net_startup() != 0) {
+            error("Net\\TcpStream::connectTimeout: socket startup failed");
+        }
+        $h = C_net_connect_timeout(cStr($host), $port, $timeoutMs);
+        if ($h < 0) {
+            error("Net\\TcpStream::connectTimeout " + $host + ":" + strval($port) + ": " + strFromC(C_net_errmsg()));
+        }
+        $s = new TcpStream();
+        $s->h = $h;
+        return $s;
+    }
+
     /** 内部：由 TcpListener::accept() 包装已接受的句柄 */
     public static function fromHandle(i64 $handle): TcpStream {
         $s = new TcpStream();
@@ -57,6 +78,28 @@ class TcpStream {
             error("Net\\TcpStream::write: " + strFromC(C_net_errmsg()));
         }
         return (int)$n;
+    }
+
+    /**
+     * 设读超时（SO_RCVTIMEO）：此后的 read 在 `$ms` 内无数据 → error（消息 "read timeout"）。
+     * 注意 TCP 有缓冲——单次 read 可能少于请求数，定长读取需循环累计。
+     * `$ms <= 0` = 清除（恢复永久阻塞）。写超时用 setWriteTimeoutMs。
+     */
+    public function setReadTimeoutMs(int $ms): !void {
+        if (C_net_set_timeout($this->h, 1, $ms) < 0) {
+            error("Net\\TcpStream::setReadTimeoutMs: " + strFromC(C_net_errmsg()));
+        }
+    }
+
+    /**
+     * 设写超时（SO_SNDTIMEO）：此后的 write 在 `$ms` 内未能全部写完 → error。
+     * 超时可能已部分写出（TCP 缓冲未知量），连接状态不可靠，建议 close 后重建。
+     * `$ms <= 0` = 清除（恢复永久阻塞）。读超时用 setReadTimeoutMs。
+     */
+    public function setWriteTimeoutMs(int $ms): !void {
+        if (C_net_set_timeout($this->h, 0, $ms) < 0) {
+            error("Net\\TcpStream::setWriteTimeoutMs: " + strFromC(C_net_errmsg()));
+        }
     }
 
     /** 本地地址 "ip:port" */

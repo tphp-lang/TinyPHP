@@ -72,6 +72,16 @@ class UdpSocket {
         return UdpPacket{len: (int)$n, ip: $a->ip, port: $a->port};
     }
 
+    /**
+     * 设接收超时（SO_RCVTIMEO）：此后的 recvFrom 在 `$ms` 内无数据报 → error（消息 "read timeout"）。
+     * `$ms <= 0` = 清除（恢复永久阻塞）。
+     */
+    public function setReadTimeoutMs(int $ms): !void {
+        if (C_net_set_timeout($this->h, 1, $ms) < 0) {
+            error("Net\\UdpSocket::setReadTimeoutMs: " + strFromC(C_net_errmsg()));
+        }
+    }
+
     /** 本地地址 "ip:port"（配合 port 0 绑定取回系统分配的端口） */
     public function addr(): !string {
         return localAddrOf($this->h);

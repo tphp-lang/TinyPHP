@@ -14,6 +14,8 @@ extern fn C_net_errmsg(): ?voidptr;
 extern fn C_net_listen(voidptr $host, int $port, int $backlog): i64;
 extern fn C_net_accept(i64 $lh): i64;
 extern fn C_net_connect(voidptr $host, int $port): i64;
+extern fn C_net_connect_timeout(voidptr $host, int $port, int $timeoutMs): i64;
+extern fn C_net_set_timeout(i64 $h, int $rcv, int $ms): int;
 extern fn C_net_read(i64 $h, voidptr $buf, int $len): i64;
 extern fn C_net_write(i64 $h, voidptr $buf, int $len): i64;
 extern fn C_net_localaddr(i64 $h, voidptr $addr, int $len): i64;

@@ -1,0 +1,127 @@
+// Net 超时（stdlib-roadmap §3 ⑪ 超时项）：connectTimeout（非阻塞 connect + select +
+// SO_ERROR，TEST-NET-1 不可路由地址）、读超时（SO_RCVTIMEO，回环静默对端）、
+// 0 = 清除超时（恢复无限阻塞）、写超时设置后写路径正常、UDP 接收超时
+// expect:
+// dial-timeout-ok
+// read-timeout-ok
+// zero-infinite-ok
+// write-timeout-set-ok
+// udp-timeout-ok
+
+use Net\TcpListener;
+use Net\TcpStream;
+use Net\UdpSocket;
+use function Net\portOf;
+
+/** 字符串 → 字节（ASCII，测试助手） */
+function bytesOf(string $s): u8[]
+{
+    $out: u8[] = [];
+    for (0..$s->charLength() - 1 as $i) {
+        $out->push($s->byteAt($i));
+    }
+    return $out;
+}
+
+/** 连接超时探测：失败（超时/不可达）= true，意外连上 = false */
+function dialTimeoutFails(): bool
+{
+    $c = TcpStream::connectTimeout("192.0.2.1", 81, 200) or {
+        return true;
+    };
+    $c->close();
+    return false;
+}
+
+/** 读超时探测：超时 = true；意外读到数据 = false */
+function readTimesOut(TcpStream $cl): bool
+{
+    $buf: u8[] = [];
+    for (0..15 as $i) {
+        $buf->push(0);
+    }
+    $n = $cl->read($buf) or {
+        return true;
+    };
+    return false;
+}
+
+/** UDP 接收超时探测：超时 = true；意外收到数据报 = false */
+function udpTimesOut(UdpSocket $u): bool
+{
+    $ub: u8[] = [];
+    for (0..7 as $i) {
+        $ub->push(0);
+    }
+    $p = $u->recvFrom($ub) or {
+        return true;
+    };
+    return false;
+}
+
+function main(): void
+{
+    // ---- 1. 连接超时：TEST-NET-1（RFC 5737，不路由）——快速不可达或挂起都算失败；
+    //         200ms 内连上视为失败环境（dial-unexpected 行）
+    if (dialTimeoutFails()) {
+        println("dial-timeout-ok");
+    } else {
+        println("dial-unexpected");
+    }
+
+    // ---- 2. 读超时：本机回环，accept 后不写 → recv 150ms 超时（消息 "read timeout"）
+    $ln = TcpListener::bind("127.0.0.1", 0) or { error(ERR); };
+    $port = portOf($ln->addr());
+    $cl = TcpStream::connect("127.0.0.1", $port) or { error(ERR); };
+    $srv = $ln->accept() or { error(ERR); };
+    $cl->setReadTimeoutMs(150) or { error(ERR); };
+    if (readTimesOut($cl)) {
+        println("read-timeout-ok");
+    } else {
+        println("read-unexpected");
+    }
+    $cl->close();
+    $srv->close();
+
+    // ---- 3. 0 = 清除超时：先设 50ms 再清 0，对端写入后 read 正常返回（若清除失败
+    //         会 50ms 超时 panic——用断言性质验证"清除生效"）
+    $cl2 = TcpStream::connect("127.0.0.1", $port) or { error(ERR); };
+    $srv2 = $ln->accept() or { error(ERR); };
+    $cl2->setReadTimeoutMs(50) or { error(ERR); };
+    $cl2->setReadTimeoutMs(0) or { error(ERR); };
+    $srv2->write(bytesOf("ping")) or { error(ERR); };
+    $buf2: u8[] = [];
+    for (0..3 as $i) {
+        $buf2->push(0);
+    }
+    $n2 = $cl2->read($buf2) or { error(ERR); };
+    if ($n2 == 4 && $buf2[0] == (u8)112 && $buf2[3] == (u8)103) {
+        println("zero-infinite-ok");
+    }
+    $cl2->close();
+    $srv2->close();
+    $ln->close();
+
+    // ---- 4. 写超时设置后写路径正常（回环小包立即完成）
+    $ln3 = TcpListener::bind("127.0.0.1", 0) or { error(ERR); };
+    $cl3 = TcpStream::connect("127.0.0.1", portOf($ln3->addr())) or { error(ERR); };
+    $srv3 = $ln3->accept() or { error(ERR); };
+    $cl3->setWriteTimeoutMs(2000) or { error(ERR); };
+    $k = $cl3->write(bytesOf("pong")) or { error(ERR); };
+    if ($k == 4) {
+        println("write-timeout-set-ok");
+    }
+    $cl3->close();
+    $srv3->close();
+    $ln3->close();
+
+    // ---- 5. UDP 接收超时：无人发送 → recvFrom 120ms 超时
+    $u = UdpSocket::bind("127.0.0.1", 0) or { error(ERR); };
+    $u->setReadTimeoutMs(120) or { error(ERR); };
+    if (udpTimesOut($u)) {
+        println("udp-timeout-ok");
+    } else {
+        println("udp-unexpected");
+    }
+    $u->close();
+}

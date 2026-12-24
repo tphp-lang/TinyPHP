@@ -46,7 +46,7 @@
 | IO 流 | `io` | `std::io` | `std.io` | `io.b` | ✅ `Io`（Reader/Writer + 缓冲） |
 | 正则 | `regexp` | `regex` crate | — | `regex` | ❌ 不急（纯 TP bug 面大 / pcre2 重） |
 | 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ C 依赖重，看需求 |
-| 网络 | `net` | `std::net` | `std.net` | `net` | ✅ `Net`（TCP/UDP IPv4 阻塞原语）+ `Http` |
+| 网络 | `net` | `std::net` | `std.net` | `net` | ✅ `Net`（TCP/UDP IPv4 阻塞原语 + 超时）+ `Http` |
 | 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ✅ `Testing` 用户态断言库（失败即 panic + or 收集模式） |
 | 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆/有序 map 无 |
 
@@ -222,7 +222,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | 库 | 说明 | 备注 |
 | --- | --- | --- |
 | **Crypto** | HMAC、常数时间比较、CSPRNG | ✅ 已落地（HMAC-SHA256 + constantTimeEq + randomBytes，见 `doc/modules/Crypto.md`） |
-| **Net（TCP/UDP）** | 自定义协议 | ✅ 已落地（TCP/UDP IPv4 阻塞原语，见 `doc/modules/Net.md`） |
+| **Net（TCP/UDP）** | 自定义协议 | ✅ 已落地（TCP/UDP IPv4 阻塞原语 + connect/读写/UDP 接收超时，见 `doc/modules/Net.md`） |
 | **Io** | `BufReader/Writer`、`copy` | ✅ 已落地（Reader/Writer 常开流 + 缓冲 + fflush，纯 TP 缓冲逻辑，见 `doc/modules/Io.md`） |
 | **StrChannel/IntChannel** | 线程通信 | ✅ 已随 Threads P2 落地（`IntChan`/`StrChan` + spawnInt/spawnStr 返回值通道） |
 | **Uuid** | v4/v5 | ✅ 已落地（纯 TP + `Hash\sha1`，见 `doc/modules/Uuid.md`） |
