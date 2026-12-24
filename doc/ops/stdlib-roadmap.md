@@ -13,37 +13,40 @@
 | 已有 | 覆盖 | 同类语言对应 |
 | --- | --- | --- |
 | **runtime 内建** | `println/print/printf`、转换 `strval/intval/...`、`cStr/strFromC/cAlloc/cFree`；字符串方法约 20 个；数组方法约 30 个 | Go 内建 + `strings`/`slices` 子集 |
-| **Os** | 文件读写/目录/路径纯字符串/Process 两层 | `os` + `path` + `os/exec` |
+| **Os** | 文件读写/目录/路径纯字符串/Process 两层 + `args/getenv/exit` | `os` + `path` + `os/exec` |
 | **Sleep** | `sleep(ms)` | `time.Sleep` 的最小形态 |
 | **Json** | encode/decode | `encoding/json` |
 | **Http** | Web 服务 + Client | `net/http` |
 | **Db** | Sqlite / Mysql | `database/sql` 雏形 |
 | **Threads** | **P0–P3 全量落地**（2026-12-23：spawn/scope + Mutex/RwLock/Once/Semaphore/CondVar/Event + AtomicInt/AtomicBool + WaitGroup + IntChan/StrChan + ThreadPool；join 错误重放、env 任务回收、退出检查，15 用例 + TSan 轨道入 CI） | `sync` + `thread` + `chan` |
+| **Math / Time / Rand / Encoding / Log / Hash / Flag** | **P0 + P1 七件套**（2026-12-21 全落地）：libm 数值函数、`nowMs` + `Time` + `Duration` + ISO-8601、Park-Miller 随机、Base64/Hex、分级日志、CRC32/SHA-256（C 核心）+ SHA-1（纯 TP）、Go flag 克制形态 | `math`、`time`、`math/rand`、`encoding`、`log`、`hash`、`flag` |
+| **Crypto / Semver / Io / Uuid** | **P2 四项**（2026-12-24）：HMAC-SHA256 + 常数时间比较 + CSPRNG、版本解析/比较/satisfies、Reader/Writer 缓冲流、UUID v4（CSPRNG）/ v5（SHA-1） | `crypto`、版本工具、`io`、uuid 库 |
 | **Mylib** | 示例包 | — |
 
 **字符串 / 数组内建已经够厚**（`split/trim/replace/sort/map/filter/reduce/...`），
-不需要再做 `Strings`/`Slices` 库——缺口在**数值、时间、编码、日志、随机、哈希、
-进程环境**这几块。
+不需要再做 `Strings`/`Slices` 库——P0/P1/P2 已补齐数值、时间、编码、日志、随机、
+哈希、进程环境、加密、版本号、IO 流；剩余缺口见 §3（Net TCP 立项 + backlog）。
 
 ## 2. 对照各家（模块学什么）
 
 | 能力域 | Go | Rust | Zig | V (`vlib`) | TP 现状 |
 | --- | --- | --- | --- | --- | --- |
-| 数学 | `math` | `f64` 方法 + `std::f64` | `std.math` | `math`（很全） | ❌ 无（仅内部 `int_pow`） |
-| 时间 | `time` | `std::time` | `std.time` | `time`（Time/Duration/格式化） | ⚠️ 只有 `Sleep` |
-| 随机 | `math/rand` | `rand` | `std.rand` | `rand`（wyrand 等） | ❌ |
-| 编码 | `encoding/*` | `std::...` 分散 | `std.base64/hex` | `encoding/base64,hex,xml,...` | ⚠️ 仅 Json |
-| 日志 | `log` | `log` crate（生态） | `std.log` | `log` | ❌（仅 `logOs`） |
-| 哈希 | `hash`, `crypto/sha256` | `std::hash`, `sha2` crate | `std.hash` | `hash/crc32` 等 | ❌ |
-| 加密 | `crypto/*` | crates | `std.crypto` | `crypto` | ❌ |
-| 命令行 | `flag` | clap（生态） | — | `flag`（多风格） | ❌ |
-| 环境/参数 | `os.Getenv/Args` | `std::env` | `std.process` | `os.getenv/args` | ❌ Os 未暴露 |
-| 同步 | `sync` | `std::sync/thread` | `std.Thread` | `sync`（很全） | ✅ Threads P0 落地 |
-| 正则 | `regexp` | `regex` crate | — | `regex` | ❌ |
-| 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ |
-| 网络 | `net` | `std::net` | `std.net` | `net` | ⚠️ 仅 Http |
+| 数学 | `math` | `f64` 方法 + `std::f64` | `std.math` | `math`（很全） | ✅ `Math`（libm extern 零桥） |
+| 时间 | `time` | `std::time` | `std.time` | `time`（Time/Duration/格式化） | ✅ `Time`（nowMs/Time/Duration/ISO-8601）+ `Sleep` |
+| 随机 | `math/rand` | `rand` | `std.rand` | `rand`（wyrand 等） | ✅ `Rand`（纯 TP Park-Miller；CSPRNG 见 `Crypto`） |
+| 编码 | `encoding/*` | `std::...` 分散 | `std.base64/hex` | `encoding/base64,hex,xml,...` | ✅ `Encoding`（Base64/Hex）+ `Json`；流式/UTF-8 校验后置 |
+| 日志 | `log` | `log` crate（生态） | `std.log` | `log` | ✅ `Log`（debug/info/warn/error 分级） |
+| 哈希 | `hash`, `crypto/sha256` | `std::hash`, `sha2` crate | `std.hash` | `hash/crc32` 等 | ✅ `Hash`（CRC32/SHA-256 C 核心 + SHA-1 纯 TP）；无 MD5 |
+| 加密 | `crypto/*` | crates | `std.crypto` | `crypto` | ✅ `Crypto`（HMAC-SHA256/常数时间比较/CSPRNG） |
+| 命令行 | `flag` | clap（生态） | — | `flag`（多风格） | ✅ `Flag`（Go flag 克制形态） |
+| 环境/参数 | `os.Getenv/Args` | `std::env` | `std.process` | `os.getenv/args` | ✅ `Os\args/getenv/exit`；setenv 后置 |
+| 同步 | `sync` | `std::sync/thread` | `std.Thread` | `sync`（很全） | ✅ `Threads` P0–P3 全量（锁/原子/Channel/线程池） |
+| IO 流 | `io` | `std::io` | `std.io` | `io.b` | ✅ `Io`（Reader/Writer + 缓冲） |
+| 正则 | `regexp` | `regex` crate | — | `regex` | ❌ 不急（纯 TP bug 面大 / pcre2 重） |
+| 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ C 依赖重，看需求 |
+| 网络 | `net` | `std::net` | `std.net` | `net` | ⚠️ 仅 `Http`（TCP/UDP = P2 ⑪ 未做） |
 | 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ⚠️ 有 `tests/`，无用户态断言库 |
-| 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆无 |
+| 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆/有序 map 无 |
 
 **学什么、不学什么**：
 
@@ -248,13 +251,18 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Rand** | ❌ 0 | 纯 TP PRNG |
 | **Encoding** | ❌ 0 | 纯 TP |
 | **Log** | ❌ 0 | 纯 TP |
-| **Hash** | ⚠️ 可选 | CRC32/SHA256 纯 TP；要极致性能再 C |
+| **Hash** | ⚠️ C 核心 | CRC32 查表 + SHA-256 在 `hash_impl.h`（位运算 TP 缺失）；SHA-1 纯 TP 算术模拟 |
 | **Os args/env** | ⚠️ 个别 | `getenv` 同名；`args` 视平台 |
 | **Flag** | ❌ 0 | 纯 TP |
 | **Threads** | ✅ 已落地 | bridge.c 单 C 岛（thread/mutex/cond/atomic + 任务队列/Channel 底座，见 Threads.md） |
+| **Crypto** | ⚠️ 刀口小 | HMAC ipad/opad XOR + CSPRNG 平台熵源（`crypto_impl.h`）；constantTimeEq 纯 TP |
+| **Io** | ⚠️ 薄桥 | `io_impl.h` FILE* 句柄 i64 过桥；缓冲逻辑纯 TP |
+| **Semver** | ❌ 0 | 纯 TP |
+| **Uuid** | ❌ 0 | v4 用 Crypto 熵源、v5 用纯 TP SHA-1 |
 
 **结论**：P0 四件套（Math / Time / Rand / Encoding）**几乎零 C**，
-比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向。
+比 Threads 更轻，完全符合「TP 语言不是 C 语言」的取向；
+P2 中 Crypto/Io 各有一小块 C 岛（熵源/stdio 桥），Semver/Uuid 零 C。
 
 ## 5. 落地进度
 
