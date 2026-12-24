@@ -300,12 +300,17 @@ if ($rep->kind == KIND_NULL) {
 | `tests/manual/db_mysql.tp` | Mysql 声明面冒烟：`php main.php tests/manual/db_mysql.tp --emit-c`（不进 C 编译，无需客户端库） | 手动 |
 | `tests/manual/db_mysql.tp` | Mysql 运行手验：需真实 MySQL/MariaDB + 客户端库（凭据按本地改） | ✗ |
 | `tests/cases/lib_db_redis.tp` | RESP2 编解码与助手：进程内 mock（预排队回复 + 请求字节回验）——ping/set/get/空值/int/大数组跨段/错误通道/幂等 close，`leaks=0` | ✓ |
-| `tests/manual/db_pg.tp` | Pg 运行手验：需真实 PostgreSQL + libpq（默认本地 Docker 实例，凭据按本地改） | ✗ |
+| `tests/manual/db_pg.tp` | Pg 运行手验：需真实 PostgreSQL + libpq（凭据按本地改） | ✗ |
+| `tests/manual/db_redis.tp` | Redis 真机手验：Docker redis（`--requirepass` + SELECT db1）——AUTH/类型化助手/WRONGTYPE/批量 del 真实语义 | ✗ |
+| `tests/manual/db_docker.php` | 一键驱动：起 PG+Redis 容器 → 跑 `db_pg.tp`/`db_redis.tp` → 标记校验 → 销毁容器（`php tests/manual/db_docker.php`） | ✗ |
 
 公开沙箱手验（2026-12：MySQL 9.7.2，`mysql.playground.border0.io`，Tailscale PAM
 sandbox 公开测试实例）覆盖连接/serverInfo、临时表、事务提交/回滚、NULL 绑定、
 prepared 与文本协议二进制 BLOB（含 NUL 全量）、escape、关闭后软 raise；测试同时
 定位并修复了 SSO 变量实参在 MySQL 输入绑定层悬垂（绑定指针须拷贝持有）。凭据
-以公开文档为准，不入库。Pg 手验经本地 Docker `postgres:16-alpine` 覆盖 DDL、
-`$1` 参数绑定、NULL 与含 NUL 列、事务回滚、`lastval`、错误通道、escape 与
-幂等关闭。
+以公开文档为准，不入库。Pg/Redis 真机手验一键驱动：`php tests/manual/db_docker.php`
+（起 Docker `postgres:16-alpine` + `redis:7-alpine` → 跑 `db_pg.tp`/`db_redis.tp`
+→ 标记校验 → 销毁容器；首次自动拉取镜像）。Pg 覆盖 DDL、`$1` 参数绑定、
+NULL 与含 NUL 列、事务回滚、`lastval`、错误通道、escape 与幂等关闭；Redis
+覆盖 `--requirepass` AUTH、SELECT db1、类型化助手、WRONGTYPE 错误通道与
+批量 del/exists。

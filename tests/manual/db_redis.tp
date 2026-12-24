@@ -1,0 +1,76 @@
+// Db\Redis 真机手验（Docker Redis 服务端——AUTH/SELECT/WRONGTYPE 真实语义；
+// 进程内 mock 版见 tests/cases/lib_db_redis.tp，随 run.php 全平台跑）：
+//   php tests/manual/db_docker.php        （一键起停 PG+Redis 容器并跑本文件与 db_pg.tp）
+// 或手动：
+//   docker run -d --rm --name tphp-redis -p 55379:6379 redis:7-alpine redis-server --requirepass test123
+//   php main.php run tests/manual/db_redis.tp
+use Db\Redis\Config;
+use function Db\Redis\connect;
+use const Db\Redis\KIND_NULL;
+
+function main(): void
+{
+    // password 非空 → 自动 AUTH；db=1 → 自动 SELECT（真机路径）
+    $cfg = Config{host: "127.0.0.1", port: 55379, password: "test123", db: 1};
+    $r = connect($cfg) or { println("connect-failed: " + ERR); return; };
+    println("redis-open");
+
+    $p = $r->ping() or { println("ping-failed: " + ERR); return; };
+    if ($p == "PONG") {
+        println("redis-ping");
+    }
+
+    $st = $r->set("name", "Alice") or { println("set-failed: " + ERR); return; };
+    $g = $r->get("name") or { println("get-failed: " + ERR); return; };
+    if ($st == "OK" && $g == "Alice") {
+        println("redis-set-get");
+    }
+
+    // 键缺失：command 通道查 KIND_NULL（get 语义为 error）
+    $rn = $r->command("GET", "no-such-key") or { println("null-failed: " + ERR); return; };
+    if ($rn->kind == KIND_NULL) {
+        println("redis-null");
+    }
+
+    // INCR 前先清场（容器复跑幂等）
+    $pre = $r->del("ctr") or { println("pre-del-failed: " + ERR); return; };
+    $n = $r->incr("ctr") or { println("incr-failed: " + ERR); return; };
+    if ($n == 1) {
+        println("redis-incr");
+    }
+
+    $ex = $r->expire("ctr", 60) or { println("expire-failed: " + ERR); return; };
+    if ($ex) {
+        println("redis-expire");
+    }
+
+    $f = $r->hset("h", "f", "v") or { println("hset-failed: " + ERR); return; };
+    $hv = $r->hget("h", "f") or { println("hget-failed: " + ERR); return; };
+    if ($f == 1 && $hv == "v") {
+        println("redis-hset-hget");
+    }
+
+    // 列表：LPUSH 头插两次（后插的在头）→ 长度 2，LRANGE 0 -1 = ["a","b"]
+    $l1 = $r->lpush("lst", "b") or { println("lpush-failed: " + ERR); return; };
+    $l2 = $r->lpush("lst", "a") or { println("lpush2-failed: " + ERR); return; };
+    $ls = $r->lrange("lst", 0, -1) or { println("lrange-failed: " + ERR); return; };
+    if ($l1 == 1 && $l2 == 2 && $ls->length() == 2 && $ls[0] == "a" && $ls[1] == "b") {
+        println("redis-lrange");
+    }
+
+    // 真机错误语义：对 string 类型 key 做 list 操作 → -WRONGTYPE → error 通道
+    $r->lpush("name", "x") or { println("redis-wrong-type"); 0; };
+
+    // 批量 del/exists（清场 + 断言）
+    $d = $r->del("name", "ctr", "h", "lst") or { println("del-failed: " + ERR); return; };
+    $e2 = $r->exists("name") or { println("exists-failed: " + ERR); return; };
+    if ($d == 4 && $e2 == 0) {
+        println("redis-del-exists");
+    }
+
+    $r->close();
+    $r->close();
+    if (!$r->isOpen()) {
+        println("redis-close");
+    }
+}
