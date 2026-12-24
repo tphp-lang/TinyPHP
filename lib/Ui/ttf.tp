@@ -5,8 +5,28 @@ namespace Ui;
 
 class TtfFontHandle {
     public static ?voidptr $handle = null;
+    // 字形灰度缓冲（256*256），跨调用复用，避免每次 drawTextTtf 重建 64KB 数组
+    public static ?u8[] $buf = null;
 }
 
+/** 确保字形缓冲存在并返回（非空） */
+function ttfBuffer(): u8[] {
+    if (TtfFontHandle::$buf == null) {
+        $tmp: u8[] = [];
+        for ($k = 0; $k < 256 * 256; $k = $k + 1) {
+            $tmp->push(0);
+        }
+        TtfFontHandle::$buf = $tmp;
+    }
+    $b = TtfFontHandle::$buf;
+    if ($b != null) {
+        return $b;
+    }
+    $empty: u8[] = [];
+    return $empty;
+}
+
+/** UTF-8 解码一个字符：返回 [codepoint, 字节数]（1–4 字节） */
 function utf8Decode(string $s, int $i): int[] {
     $out: int[] = [];
     $ch = $s->byteAt($i);
@@ -18,6 +38,10 @@ function utf8Decode(string $s, int $i): int[] {
         $cp = ((int)$ch - 224) * 4096 + ((int)$s->byteAt($i + 1) - 128) * 64 + ((int)$s->byteAt($i + 2) - 128);
         $out->push($cp);
         $out->push(3);
+    } elseif ($ch >= 240 && $ch < 248) {
+        $cp = ((int)$ch - 240) * 262144 + ((int)$s->byteAt($i + 1) - 128) * 4096 + ((int)$s->byteAt($i + 2) - 128) * 64 + ((int)$s->byteAt($i + 3) - 128);
+        $out->push($cp);
+        $out->push(4);
     } else {
         $out->push((int)$ch);
         $out->push(1);
@@ -39,40 +63,45 @@ function freeTtf(): void {
         C_ttf_free(TtfFontHandle::$handle);
         TtfFontHandle::$handle = null;
     }
+    TtfFontHandle::$buf = null;
 }
 
+/** 绘制 TTF 文本：坐标 (x, y) 为首行基线（baseline）左端；支持 '\n' 换行（跳到下一行基线）。
+ *  返回最后一行的绘制宽度（像素）。 */
 function drawTextTtf(string $text, int $x, int $y, u32 $color): int {
     $fbOpt = Window::$fb;
     $hOpt = TtfFontHandle::$handle;
     if ($fbOpt != null && $hOpt != null) {
         $cx = $x;
         $len = $text->length();
-        $buf: u8[] = [];
-        for ($k = 0; $k < 256 * 256; $k = $k + 1) {
-            $buf->push(0);
-        }
+        $buf = ttfBuffer();
         $i = 0;
         for ($i < $len) {
             $info = utf8Decode($text, $i);
             $codepoint = $info[0];
             $bytes = $info[1];
-            $outX = 0;
-            $outY = 0;
-            $outW = 0;
-            $outH = 0;
-            $ok = C_ttf_render_char($hOpt, $codepoint, &$buf[0], 256, 256, &$outX, &$outY, &$outW, &$outH);
-            if ($ok != 0) {
-                for ($gy = 0; $gy < $outH; $gy = $gy + 1) {
-                    for ($gx = 0; $gx < $outW; $gx = $gx + 1) {
-                        $alpha = (int)$buf[$gy * 256 + $gx];
-                        if ($alpha > 0) {
-                            $fbOpt->blendPixel($cx + $outX + $gx, $y + $outY + $gy, $color, $alpha);
+            if ($codepoint == 10) {
+                $cx = $x;
+                $y = $y + C_ttf_line_height($hOpt);
+            } else {
+                $outX = 0;
+                $outY = 0;
+                $outW = 0;
+                $outH = 0;
+                $ok = C_ttf_render_char($hOpt, $codepoint, &$buf[0], 256, 256, &$outX, &$outY, &$outW, &$outH);
+                if ($ok != 0) {
+                    for ($gy = 0; $gy < $outH; $gy = $gy + 1) {
+                        for ($gx = 0; $gx < $outW; $gx = $gx + 1) {
+                            $alpha = (int)$buf[$gy * 256 + $gx];
+                            if ($alpha > 0) {
+                                $fbOpt->blendPixel($cx + $outX + $gx, $y + $outY + $gy, $color, $alpha);
+                            }
                         }
                     }
                 }
+                $adv = C_ttf_char_advance($hOpt, $codepoint);
+                $cx = $cx + $adv;
             }
-            $adv = C_ttf_char_advance($hOpt, $codepoint);
-            $cx = $cx + $adv;
             $i = $i + $bytes;
         }
         return $cx - $x;
@@ -80,21 +109,29 @@ function drawTextTtf(string $text, int $x, int $y, u32 $color): int {
     return 0;
 }
 
+/** 测量 TTF 文本宽度：多行时取最宽一行的宽度 */
 function measureTtf(string $text): int {
     $hOpt = TtfFontHandle::$handle;
     if ($hOpt != null) {
-        $total = 0;
+        $lineW = 0;
+        $maxW = 0;
         $len = $text->length();
         $i = 0;
         for ($i < $len) {
             $info = utf8Decode($text, $i);
             $codepoint = $info[0];
             $bytes = $info[1];
-            $adv = C_ttf_char_advance($hOpt, $codepoint);
-            $total = $total + $adv;
+            if ($codepoint == 10) {
+                if ($lineW > $maxW) { $maxW = $lineW; }
+                $lineW = 0;
+            } else {
+                $adv = C_ttf_char_advance($hOpt, $codepoint);
+                $lineW = $lineW + $adv;
+            }
             $i = $i + $bytes;
         }
-        return $total;
+        if ($lineW > $maxW) { $maxW = $lineW; }
+        return $maxW;
     }
     return 0;
 }

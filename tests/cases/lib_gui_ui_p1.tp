@@ -1,0 +1,168 @@
+// Ui 库修复回归（纯 TP 无窗口，CI 可测）：小写字形 / asciiChar 标点 / 真圆角 / fillRound / fill 裁剪与 dirty / drawFPS / Theme 对比度色值 / utf8 4 字节
+// expect:
+// lowercase-distinct
+// ascii-all-printable
+// rounded-real-corners
+// rounded-zero-radius
+// fillround-corners
+// fill-direct-write
+// fill-clip-dirty
+// drawfps-real-number
+// theme-contrast-values
+// utf8-four-byte
+
+use Ui\Window;
+use Ui\Theme;
+use Ui\Framebuffer;
+use Ui\FpsMeter;
+use function Ui\rgb;
+use function Ui\drawLabel;
+use function Ui\drawRectangleRounded;
+use function Ui\drawFPS;
+use function Ui\asciiChar;
+use function Ui\utf8Decode;
+
+function countLit(Framebuffer $fb, int $x0, int $y0, int $w, int $h, u32 $bg): int
+{
+    $n = 0;
+    for ($y = $y0; $y < $y0 + $h; $y = $y + 1) {
+        for ($x = $x0; $x < $x0 + $w; $x = $x + 1) {
+            if ($fb->getPixel($x, $y) != $bg) {
+                $n = $n + 1;
+            }
+        }
+    }
+    return $n;
+}
+
+function main(): void
+{
+    Theme::dark();
+    $bg = rgb(0, 0, 0);
+    $red = rgb(255, 0, 0);
+
+    // 1) 小写字形独立：'a' 与 'A' 像素数不同且都非空
+    $fb = new Framebuffer(40, 20);
+    Window::$fb = $fb;
+    $fb->clear($bg);
+    drawLabel(0, 0, "a", rgb(255, 255, 255));
+    $litA = countLit($fb, 0, 0, 8, 8, $bg);
+    $fb->clear($bg);
+    drawLabel(0, 0, "A", rgb(255, 255, 255));
+    $litBigA = countLit($fb, 0, 0, 8, 8, $bg);
+    if ($litA > 0 && $litBigA > 0 && $litA != $litBigA) {
+        println("lowercase-distinct");
+    }
+
+    // 2) asciiChar：全部 95 个可打印字符原样返回单字符，越界返回空串
+    $ok = true;
+    for ($b = 32; $b <= 126; $b = $b + 1) {
+        $s = asciiChar($b);
+        if ($s->length() != 1 || (int)$s->byteAt(0) != $b) {
+            $ok = false;
+        }
+    }
+    if ($ok && asciiChar(31) == "" && asciiChar(127) == "" && asciiChar(0) == "") {
+        println("ascii-all-printable");
+    }
+
+    // 3) drawRectangleRounded 真圆角：角像素是背景，中段/中心/直边为填充色
+    $fb = new Framebuffer(60, 40);
+    Window::$fb = $fb;
+    $fb->clear($bg);
+    drawRectangleRounded(10, 8, 40, 30, 8, $red);
+    $cornerBg = $fb->getPixel(10, 8) == $bg && $fb->getPixel(49, 8) == $bg
+        && $fb->getPixel(10, 37) == $bg && $fb->getPixel(49, 37) == $bg;
+    $midRed = $fb->getPixel(30, 8) == $red && $fb->getPixel(30, 37) == $red
+        && $fb->getPixel(10, 22) == $red && $fb->getPixel(49, 22) == $red
+        && $fb->getPixel(30, 22) == $red;
+    $area = countLit($fb, 0, 0, 60, 40, $bg);
+    // 40x30=1200；r=8 圆角切掉约 4*(r^2 - pi*r^2/4)=4*64*(1-0.7854)≈55 → 面积应落在 1120..1170
+    if ($cornerBg && $midRed && $area > 1120 && $area < 1170) {
+        println("rounded-real-corners");
+    }
+
+    // radius=0 退化为普通矩形（四角都是填充色）
+    $fb->clear($bg);
+    drawRectangleRounded(10, 8, 40, 30, 0, $red);
+    if ($fb->getPixel(10, 8) == $red && $fb->getPixel(49, 37) == $red
+        && $fb->getPixel(30, 22) == $red && countLit($fb, 0, 0, 60, 40, $bg) == 1200) {
+        println("rounded-zero-radius");
+    }
+
+    // 4) fillRound（固定半径 4）：四角切掉、中心保留
+    $fb->clear($bg);
+    $fb->fillRound(10, 8, 40, 30, $red);
+    $fArea = countLit($fb, 0, 0, 60, 40, $bg);
+    if ($fb->getPixel(10, 8) == $bg && $fb->getPixel(49, 8) == $bg
+        && $fb->getPixel(10, 37) == $bg && $fb->getPixel(49, 37) == $bg
+        && $fb->getPixel(12, 10) == $red && $fb->getPixel(30, 22) == $red
+        && $fArea < 1200 && $fArea > 1140) {
+        println("fillround-corners");
+    }
+
+    // 5) fill 直写：边界内全部命中、边界外不动、越界不崩
+    $fb = new Framebuffer(30, 20);
+    Window::$fb = $fb;
+    $fb->clear($bg);
+    $fb->fill(-5, -5, 15, 10, $red); // 裁剪到 (0,0,10,5)
+    $inside = true;
+    for ($y = 0; $y < 5; $y = $y + 1) {
+        for ($x = 0; $x < 10; $x = $x + 1) {
+            if ($fb->getPixel($x, $y) != $red) { $inside = false; }
+        }
+    }
+    $outsideOk = $fb->getPixel(10, 0) == $bg && $fb->getPixel(0, 5) == $bg;
+    $fb->fill(25, 15, 20, 20, $red); // 右下越界
+    if ($inside && $outsideOk && $fb->getPixel(29, 19) == $red && $fb->getPixel(24, 15) == $bg) {
+        println("fill-direct-write");
+    }
+
+    // 6) fill 尊重 clipRect，且 dirty 仍记录完整请求矩形（供上层整块推屏）
+    $fb->clear($bg);
+    $drOpt0 = $fb->dirty;
+    if ($drOpt0 != null) { $drOpt0->clear(); }
+    $fb->clipRect(5, 5, 5, 5);
+    $fb->fill(2, 2, 20, 10, $red);
+    $fb->clearClip();
+    $dr = $fb->dirty;
+    $dirtyOk = false;
+    if ($dr != null) {
+        $dirtyOk = $dr->x == 2 && $dr->y == 2 && $dr->w == 20 && $dr->h == 10;
+    }
+    if ($fb->getPixel(7, 7) == $red && $fb->getPixel(1, 1) == $bg && $fb->getPixel(15, 10) == $bg && $dirtyOk) {
+        println("fill-clip-dirty");
+    }
+
+    // 7) drawFPS 输出真实帧率文本（"FPS: 0" 至少 6 个字符宽 = 48px，不是字面 "FPS"）
+    $fb = new Framebuffer(80, 20);
+    Window::$fb = $fb;
+    FpsMeter::$frames = 0;
+    FpsMeter::$lastMs = 0;
+    FpsMeter::$fps = 0;
+    $fb->clear($bg);
+    drawFPS(0, 0);
+    $lit = countLit($fb, 0, 0, 80, 10, $bg);
+    $farLit = countLit($fb, 40, 0, 8, 10, $bg); // 第 6 个字符 '0' 所在列区间
+    drawFPS(0, 0); // 再调一次不应崩
+    if ($lit > 0 && $farLit > 0) {
+        println("drawfps-real-number");
+    }
+
+    // 8) Theme 对比度校准后的关键色值锁定（dark: 深色字配亮 accent；light: 深 accent 配白字）
+    Theme::dark();
+    $d1 = Theme::$accentForeground == rgb(11, 22, 38) && Theme::$danger == rgb(242, 116, 116);
+    Theme::light();
+    $d2 = Theme::$accent == rgb(31, 95, 208) && Theme::$accentForeground == rgb(255, 255, 255) && Theme::$danger == rgb(180, 58, 58);
+    Theme::dark();
+    if ($d1 && $d2) {
+        println("theme-contrast-values");
+    }
+
+    // 9) UTF-8 4 字节解码（emoji U+1F600 → 128512，占 4 字节）
+    $s = "😀";
+    $info = utf8Decode($s, 0);
+    if ($info[0] == 128512 && $info[1] == 4 && $s->length() == 4) {
+        println("utf8-four-byte");
+    }
+}

@@ -36,6 +36,8 @@ extern fn C_gui_poll_type(): int;
 extern fn C_gui_poll_x(): int;
 extern fn C_gui_poll_y(): int;
 extern fn C_gui_poll_key(): int;
+extern fn C_gui_poll_width(): int;
+extern fn C_gui_poll_height(): int;
 
 // ---- TTF 字体（stb_truetype） ----
 #include "Ui/ttf_impl.h"
@@ -56,4 +58,6 @@ enum EventType {
     case KeyUp = 6;
     case Char = 7;
     case Resize = 8;
+    case MouseWheel = 9;
+    case DoubleClick = 10;
 }

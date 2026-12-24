@@ -1,0 +1,150 @@
+// TinyPHP Ui 示例 05：主题与字体排版（Theme 令牌色板 / TTF 中文 / 多行文本 / 按钮样本 / 主题切换）
+// 点击右上角按钮或按 T 键在 dark / light 之间切换
+// 运行：cd examples/06_ui && php ../../main.php run ./05_theme.tp
+
+use Ui\Window;
+use Ui\Theme;
+use Ui\Input;
+use function Ui\loadTtf;
+use function Ui\freeTtf;
+use function Ui\drawTextTtf;
+use function Ui\measureTtf;
+use function Ui\ttfLineHeight;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawRectangleRounded;
+use function Ui\drawLabel;
+use function Ui\labelWidth;
+use function Ui\drawFPS;
+
+function hit(int $mx, int $my, int $x, int $y, int $w, int $h): bool {
+    return $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
+}
+
+// 画一个色块 + 点阵标签（标签是 ASCII，避免依赖字体）
+function swatch(int $x, int $y, u32 $color, string $name): void
+{
+    drawRectangleRounded($x, $y, 56, 26, 6, $color);
+    drawRectangleLines($x, $y, 56, 26, Theme::$border);
+    drawLabel($x + (56 - labelWidth($name)) / 2, $y + 34, $name, Theme::$mutedForeground);
+}
+
+function main(): void
+{
+    Window::init(0, 0, "TinyPHP Ui — Theme & Typography 主题与字体");
+    Theme::dark();
+
+    // 跨平台系统中文字体回退链（与 02_chinese 一致）
+    $loaded = false;
+    if (!$loaded) { $loaded = loadTtf("fonts/NotoSansSC-Regular.ttf", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/system/fonts/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/system/fonts/DroidSansFallback.ttf", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/msyh.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/simsun.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("C:/Windows/Fonts/simhei.ttf", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+    if (!$loaded) { $loaded = loadTtf("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 24, 32, 65536); }
+
+    if (!$loaded) {
+        for (!Window::shouldClose()) {
+            Window::beginFrame();
+            drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
+            drawLabel(20, 20, "Font load failed! Put NotoSansSC-Regular.ttf in assets/fonts or install a system CJK font.", Theme::$danger);
+            Window::endFrame();
+            sleep(1);
+        }
+        Window::shutdown();
+        return;
+    }
+
+    $isDark = true;
+
+    for (!Window::shouldClose()) {
+        Window::beginFrame();
+
+        $mx = (int)Input::$mouseX;
+        $my = (int)Input::$mouseY;
+
+        // 主题切换：右上角按钮 或 T 键
+        $tx = Window::$windowW - 200;
+        $ty = 24;
+        $tw = 180;
+        $th = 36;
+        $tHot = hit($mx, $my, $tx, $ty, $tw, $th);
+        if (($tHot && Input::$mouseClicked) || Input::$keyPressed == 84) {
+            $isDark = !$isDark;
+            if ($isDark) { Theme::dark(); } else { Theme::light(); }
+        }
+
+        // 背景
+        drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
+
+        // 页眉（TTF，y 为基线）
+        drawTextTtf("主题与字体 — Theme & Typography", 20, 54, Theme::$foreground);
+        drawTextTtf("点击右上角按钮或按 T 切换主题 · 多行文本 / 字体度量 / 令牌色板", 20, 82, Theme::$mutedForeground);
+        drawFPS(Window::$windowW - 110, 70);
+
+        // 主题切换按钮
+        $btnCol = Theme::$accent;
+        if ($tHot) { $btnCol = Theme::$accentHover; }
+        drawRectangleRounded($tx, $ty, $tw, $th, 10, $btnCol);
+        $btnText = "切换主题 (T)";
+        $bw = measureTtf($btnText);
+        drawTextTtf($btnText, $tx + ($tw - $bw) / 2, $ty + 25, Theme::$accentForeground);
+
+        // ===== 卡片 1：主题令牌色板 =====
+        drawRectangleRounded(20, 100, Window::$windowW - 40, 180, 12, Theme::$surface);
+        drawTextTtf("主题色板 · Theme Tokens", 44, 132, Theme::$foreground);
+        $sx = 44;
+        $sy = 150;
+        swatch($sx, $sy, Theme::$background, "bg");
+        swatch($sx + 70, $sy, Theme::$surface, "surface");
+        swatch($sx + 140, $sy, Theme::$muted, "muted");
+        swatch($sx + 210, $sy, Theme::$foreground, "fg");
+        swatch($sx + 280, $sy, Theme::$mutedForeground, "mutedFg");
+        swatch($sx + 350, $sy, Theme::$accent, "accent");
+        swatch($sx + 420, $sy, Theme::$accentHover, "accentHv");
+        swatch($sx + 490, $sy, Theme::$danger, "danger");
+        swatch($sx + 560, $sy, Theme::$border, "border");
+        swatch($sx + 630, $sy, Theme::$borderStrong, "borderStr");
+        drawTextTtf("卡片底色 = surface，色块 = 对应令牌（正文 ≥4.5:1，边界 ≥3:1）", 44, 244, Theme::$mutedForeground);
+
+        // ===== 卡片 2：按钮与文本 =====
+        drawRectangleRounded(20, 296, 370, 190, 12, Theme::$surface);
+        drawTextTtf("按钮与文本 · Buttons", 44, 326, Theme::$foreground);
+        // 主按钮
+        drawRectangleRounded(44, 340, 150, 40, 10, Theme::$accent);
+        $t1 = "主要按钮";
+        drawTextTtf($t1, 44 + (150 - measureTtf($t1)) / 2, 367, Theme::$accentForeground);
+        // 次按钮（muted 底 + 圆角边框）
+        drawRectangleRounded(210, 340, 150, 40, 10, Theme::$borderStrong);
+        drawRectangleRounded(212, 342, 146, 36, 8, Theme::$muted);
+        $t2 = "次要按钮";
+        drawTextTtf($t2, 210 + (150 - measureTtf($t2)) / 2, 367, Theme::$foreground);
+        // 危险按钮
+        drawRectangleRounded(44, 394, 150, 40, 10, Theme::$danger);
+        $t3 = "危险操作";
+        drawTextTtf($t3, 44 + (150 - measureTtf($t3)) / 2, 421, Theme::$background);
+        // 次要说明文字
+        drawTextTtf("次要文字 mutedForeground", 44, 462, Theme::$mutedForeground);
+
+        // ===== 卡片 3：多行文本与度量 =====
+        drawRectangleRounded(410, 296, Window::$windowW - 430, 190, 12, Theme::$surface);
+        drawTextTtf("多行文本 · Multiline", 434, 326, Theme::$foreground);
+        drawTextTtf("第一行：中文换行测试\nSecond line: ASCII 123\n第三行：End", 434, 356, Theme::$foreground);
+        $mw = measureTtf("中文文本宽度测试");
+        $lh = ttfLineHeight();
+        drawTextTtf("measure = " + strval($mw) + "px（中文文本宽度测试）", 434, 442, Theme::$mutedForeground);
+        drawTextTtf("lineHeight = " + strval($lh) + "px", 434, 466, Theme::$mutedForeground);
+
+        // 页脚（'$windowW/H' 用单引号片段避免插值）
+        drawTextTtf("窗口可拉伸/最大化：布局引用 Window::" + '$windowW/H' + " 自适应 · 字体：24px TTF", 20, Window::$windowH - 24, Theme::$mutedForeground);
+
+        Window::endFrame();
+        sleep(1);
+    }
+
+    freeTtf();
+    Window::shutdown();
+}

@@ -1,8 +1,10 @@
 namespace Ui;
 
-// Framebuffer：u32 像素数组（RGBA8888，行优先）+ 绘制原语。
+// Framebuffer：u32 像素数组（0xAARRGGBB，行优先）+ 绘制原语。
 // 纯 TP、零 C。Gui 层 100% 平台无关。
 // 坐标系：左上原点，Y 向下（屏幕坐标）。
+
+use function Math\sqrt;
 
 // ---- 颜色工具 ----
 
@@ -105,17 +107,30 @@ class Framebuffer {
         return $this->pixels[$y * $this->width + $x];
     }
 
-    /** 矩形填充 */
+    /** 矩形填充：裁剪到「帧缓冲 ∩ 当前 clipRect」后行内直写（不逐像素走 setPixel） */
     public function fill(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
         $d = $this->dirty;
         if ($d != null) {
             $d->add($rx, $ry, $rw, $rh);
         }
-        $yEnd = $ry + $rh;
-        $xEnd = $rx + $rw;
-        for ($y = $ry; $y < $yEnd; $y = $y + 1) {
-            for ($x = $rx; $x < $xEnd; $x = $x + 1) {
-                $this->setPixel($x, $y, $color);
+        $x0 = $rx;
+        if ($x0 < $this->clipX) { $x0 = $this->clipX; }
+        if ($x0 < 0) { $x0 = 0; }
+        $y0 = $ry;
+        if ($y0 < $this->clipY) { $y0 = $this->clipY; }
+        if ($y0 < 0) { $y0 = 0; }
+        $x1 = $rx + $rw;
+        $cx1 = $this->clipX + $this->clipW;
+        if ($x1 > $cx1) { $x1 = $cx1; }
+        if ($x1 > $this->width) { $x1 = $this->width; }
+        $y1 = $ry + $rh;
+        $cy1 = $this->clipY + $this->clipH;
+        if ($y1 > $cy1) { $y1 = $cy1; }
+        if ($y1 > $this->height) { $y1 = $this->height; }
+        for ($y = $y0; $y < $y1; $y = $y + 1) {
+            $row = $y * $this->width;
+            for ($x = $x0; $x < $x1; $x = $x + 1) {
+                $this->pixels[$row + $x] = $color;
             }
         }
     }
@@ -175,10 +190,23 @@ class Framebuffer {
         $this->setPixel($x, $y, rgb($r, $g, $b));
     }
 
-    /** 圆角矩形填充（简化：直角 + 去四角） */
+    /** 圆角矩形填充（固定圆角半径 4，按逐行内缩逼近四分之一圆） */
     public function fillRound(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
-        $this->fill($rx + 1, $ry, $rw - 2, $rh, $color);
-        $this->fill($rx, $ry + 1, $rw, $rh - 2, $color);
+        $r = 4;
+        if ($r > $rw / 2) { $r = $rw / 2; }
+        if ($r > $rh / 2) { $r = $rh / 2; }
+        if ($r <= 0) {
+            $this->fill($rx, $ry, $rw, $rh, $color);
+            return;
+        }
+        $this->fill($rx, $ry + $r, $rw, $rh - $r * 2, $color);
+        for ($i = 0; $i < $r; $i = $i + 1) {
+            $dy = (float)$r - (float)$i - 0.5;
+            $dx = sqrt((float)($r * $r) - $dy * $dy);
+            $inset = $r - (int)($dx + 0.5);
+            $this->fill($rx + $inset, $ry + $i, $rw - $inset * 2, 1, $color);
+            $this->fill($rx + $inset, $ry + $rh - 1 - $i, $rw - $inset * 2, 1, $color);
+        }
     }
 }
 

@@ -23,6 +23,8 @@ typedef enum {
     GUI_EVENT_KEY_UP,
     GUI_EVENT_CHAR,
     GUI_EVENT_RESIZE,
+    GUI_EVENT_MOUSE_WHEEL,
+    GUI_EVENT_DOUBLE_CLICK,
 } GuiEventType;
 
 typedef struct {
@@ -39,6 +41,8 @@ static int gui_poll_type(void) { return (int)gui_last_event.type; }
 static int gui_poll_x(void) { return gui_last_event.x; }
 static int gui_poll_y(void) { return gui_last_event.y; }
 static int gui_poll_key(void) { return gui_last_event.key; }
+static int gui_poll_width(void) { return gui_last_event.width; }
+static int gui_poll_height(void) { return gui_last_event.height; }
 
 /* ============================================================
  * Windows（Win32 GDI + StretchDIBits）
@@ -51,8 +55,20 @@ static HWND gui_hwnd;
 static BITMAPINFO gui_bmi;
 static int gui_w, gui_h;
 static int gui_closed;
+static uint32_t *gui_pixels;      /* 最近一次推屏的像素指针：WM_PAINT 重绘用它（不再读全 0 的 bmiColors） */
+static int gui_fb_w, gui_fb_h;    /* 最近一次推屏的帧缓冲尺寸 */
 static GuiEvent gui_pending[64];
 static int gui_pending_head, gui_pending_tail;
+
+static void gui_enqueue(GuiEvent e)
+{
+    int next = (gui_pending_tail + 1) % 64;
+    if (next == gui_pending_head) {
+        return; /* 队列满：丢弃新事件，不覆盖未读事件 */
+    }
+    gui_pending[gui_pending_tail] = e;
+    gui_pending_tail = next;
+}
 
 static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -60,32 +76,57 @@ static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
         case WM_CLOSE:
             e.type = GUI_EVENT_QUIT;
-            gui_pending[gui_pending_tail] = e;
-            gui_pending_tail = (gui_pending_tail + 1) % 64;
+            gui_enqueue(e);
             gui_closed = 1;
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            StretchDIBits(hdc, 0, 0, gui_w, gui_h, 0, 0, gui_w, gui_h,
-                gui_bmi.bmiColors, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
+            if (gui_pixels != NULL && gui_fb_w > 0 && gui_fb_h > 0) {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                int cw = rc.right - rc.left;
+                int ch = rc.bottom - rc.top;
+                int pw = gui_fb_w < cw ? gui_fb_w : cw;
+                int ph = gui_fb_h < ch ? gui_fb_h : ch;
+                if (pw > 0 && ph > 0) {
+                    StretchDIBits(hdc, 0, 0, pw, ph, 0, 0, pw, ph,
+                        gui_pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
+                }
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
         case WM_MOUSEMOVE:
             e.type = GUI_EVENT_MOUSE_MOVE;
-            e.x = LOWORD(lp);
-            e.y = HIWORD(lp);
+            e.x = (int)(short)LOWORD(lp);
+            e.y = (int)(short)HIWORD(lp);
             break;
         case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
             e.type = GUI_EVENT_MOUSE_DOWN;
-            e.x = LOWORD(lp);
-            e.y = HIWORD(lp);
+            e.key = (msg == WM_RBUTTONDOWN) ? 2 : ((msg == WM_MBUTTONDOWN) ? 3 : 1);
+            e.x = (int)(short)LOWORD(lp);
+            e.y = (int)(short)HIWORD(lp);
             break;
         case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
             e.type = GUI_EVENT_MOUSE_UP;
-            e.x = LOWORD(lp);
-            e.y = HIWORD(lp);
+            e.key = (msg == WM_RBUTTONUP) ? 2 : ((msg == WM_MBUTTONUP) ? 3 : 1);
+            e.x = (int)(short)LOWORD(lp);
+            e.y = (int)(short)HIWORD(lp);
+            break;
+        case WM_LBUTTONDBLCLK:
+            e.type = GUI_EVENT_DOUBLE_CLICK;
+            e.key = 1;
+            e.x = (int)(short)LOWORD(lp);
+            e.y = (int)(short)HIWORD(lp);
+            break;
+        case WM_MOUSEWHEEL:
+            e.type = GUI_EVENT_MOUSE_WHEEL;
+            e.key = (int)(short)HIWORD(wp);
             break;
         case WM_KEYDOWN:
             e.type = GUI_EVENT_KEY_DOWN;
@@ -95,21 +136,30 @@ static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             e.type = GUI_EVENT_KEY_UP;
             e.key = (int)wp;
             break;
+        case WM_SYSKEYDOWN:
+            /* Alt 按下/抬起走 WM_SYSKEYDOWN/UP（其它系统键如 Alt+F4、F10 仍交回默认处理） */
+            if ((int)wp == 18) { e.type = GUI_EVENT_KEY_DOWN; e.key = 18; break; }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        case WM_SYSKEYUP:
+            if ((int)wp == 18) { e.type = GUI_EVENT_KEY_UP; e.key = 18; break; }
+            return DefWindowProcW(hwnd, msg, wp, lp);
         case WM_CHAR:
             e.type = GUI_EVENT_CHAR;
             e.key = (int)wp;
             break;
         case WM_SIZE:
+            gui_w = LOWORD(lp);
+            gui_h = HIWORD(lp);
             e.type = GUI_EVENT_RESIZE;
-            e.width = LOWORD(lp);
-            e.height = HIWORD(lp);
+            e.width = gui_w;
+            e.height = gui_h;
             break;
         default:
-            return DefWindowProc(hwnd, msg, wp, lp);
+            /* 明确走 W 版：若走默认宏（A 版）DefWindowProcA 会把宽字符标题按 ANSI 截断成首字符 */
+            return DefWindowProcW(hwnd, msg, wp, lp);
     }
     if (e.type != GUI_EVENT_NONE) {
-        gui_pending[gui_pending_tail] = e;
-        gui_pending_tail = (gui_pending_tail + 1) % 64;
+        gui_enqueue(e);
     }
     return 0;
 }
@@ -117,17 +167,26 @@ static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 static int gui_win_open(int w, int h, const char *title)
 {
     HINSTANCE hi = GetModuleHandle(NULL);
-    WNDCLASSA wc = {0};
+    WNDCLASSW wc = {0};
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = gui_wndproc;
     wc.hInstance = hi;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.lpszClassName = "TphpUiWindow";
-    RegisterClassA(&wc);
+    wc.lpszClassName = L"TphpUiWindow";
+    RegisterClassW(&wc);
+
+    /* 标题按 UTF-8 进来，转 UTF-16 走宽字符 API（CreateWindowA 会把 UTF-8 当 GBK 出乱码） */
+    wchar_t wtitle[512];
+    wtitle[0] = 0;
+    if (title != NULL) {
+        MultiByteToWideChar(CP_UTF8, 0, title, -1, wtitle, 512);
+        wtitle[511] = 0;
+    }
 
     DWORD style = WS_OVERLAPPEDWINDOW;
     RECT r = {0, 0, w, h};
     AdjustWindowRect(&r, style, 0);
-    gui_hwnd = CreateWindowA("TphpUiWindow", title, style,
+    gui_hwnd = CreateWindowW(L"TphpUiWindow", wtitle, style,
         CW_USEDEFAULT, CW_USEDEFAULT,
         r.right - r.left, r.bottom - r.top, NULL, NULL, hi, NULL);
     if (!gui_hwnd) return -1;
@@ -135,6 +194,9 @@ static int gui_win_open(int w, int h, const char *title)
     gui_w = w;
     gui_h = h;
     gui_closed = 0;
+    gui_pixels = NULL;
+    gui_fb_w = w;
+    gui_fb_h = h;
     gui_pending_head = gui_pending_tail = 0;
 
     memset(&gui_bmi, 0, sizeof(gui_bmi));
@@ -155,11 +217,17 @@ static void gui_win_close(void)
         DestroyWindow(gui_hwnd);
         gui_hwnd = NULL;
     }
+    gui_pixels = NULL;
 }
 
 static void gui_win_present(const uint32_t *pixels, int w, int h)
 {
     if (!gui_hwnd) return;
+    gui_pixels = (uint32_t *)pixels;
+    gui_fb_w = w;
+    gui_fb_h = h;
+    gui_bmi.bmiHeader.biWidth = w;
+    gui_bmi.bmiHeader.biHeight = -h;
     HDC hdc = GetDC(gui_hwnd);
     StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(gui_hwnd, hdc);
@@ -168,6 +236,7 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
 static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
 {
     if (!gui_hwnd) return;
+    gui_pixels = (uint32_t *)pixels;
     HDC hdc = GetDC(gui_hwnd);
     StretchDIBits(hdc, x, y, w, h, x, y, w, h, pixels, &gui_bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(gui_hwnd, hdc);

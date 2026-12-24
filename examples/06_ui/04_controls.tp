@@ -1,0 +1,355 @@
+// TinyPHP Ui 示例 04：DIY 控件集（按钮 / 复选框 / 单选 / 滑块 / 进度条 / 文本框 + 实时事件面板）
+// 演示即时模式：控件状态全部由调用方保存，每一帧用绘图原语重画
+// 运行：cd examples/06_ui && php ../../main.php run ./04_controls.tp
+
+use Ui\Window;
+use Ui\Theme;
+use Ui\Input;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawRectangleRounded;
+use function Ui\drawCircle;
+use function Ui\drawCircleLines;
+use function Ui\drawLine;
+use function Ui\drawLineH;
+use function Ui\drawLabel;
+use function Ui\labelWidth;
+use function Ui\drawFPS;
+use function Time\nowMs;
+
+// 事件日志：环形移位保留最近 6 条（e0 最新）
+class Log {
+    public static string $e0 = "";
+    public static string $e1 = "";
+    public static string $e2 = "";
+    public static string $e3 = "";
+    public static string $e4 = "";
+    public static string $e5 = "";
+    public static function add(string $s): void {
+        self::$e5 = self::$e4;
+        self::$e4 = self::$e3;
+        self::$e3 = self::$e2;
+        self::$e2 = self::$e1;
+        self::$e1 = self::$e0;
+        self::$e0 = $s;
+    }
+}
+
+function hit(int $mx, int $my, int $x, int $y, int $w, int $h): bool {
+    return $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
+}
+
+function main(): void
+{
+    Window::init(0, 0, "TinyPHP Ui — Controls 控件示例");
+    Theme::dark();
+
+    // ---- 控件状态（即时模式：由调用方持有） ----
+    $isDark = true;
+    $btnClicks = 0;
+    $optA = true;
+    $optB = false;
+    $radio = 0;
+    $slider = 0.5;
+    $dragging = false;
+    $focused = false;
+    $text = "";
+    $leftClicks = 0;
+    $rightClicks = 0;
+    $dblClicks = 0;
+    $wheelTotal = 0;
+    $typedChars = 0;
+    $keyDowns = 0;
+    $keyUps = 0;
+    $lastDown = 0;
+    $lastUp = 0;
+
+    for (!Window::shouldClose()) {
+        Window::beginFrame();
+
+        $mx = (int)Input::$mouseX;
+        $my = (int)Input::$mouseY;
+
+        // ---- 先处理输入（同帧反馈） ----
+        if (Input::$mouseClicked) { $leftClicks = $leftClicks + 1; }
+        if (Input::$mouseRightClicked) { $rightClicks = $rightClicks + 1; Log::add("Right click"); }
+        if (Input::$mouseDoubleClicked) { $dblClicks = $dblClicks + 1; Log::add("Double click"); }
+        if (Input::$wheel != 0) { $wheelTotal = $wheelTotal + Input::$wheel; }
+        if (Input::$keyPressed != 0) { $lastDown = Input::$keyPressed; $keyDowns = $keyDowns + 1; }
+        if (Input::$keyReleased != 0) { $lastUp = Input::$keyReleased; $keyUps = $keyUps + 1; }
+
+        // 主题切换按钮（或按 T 键）
+        $tx = Window::$windowW - 170;
+        $ty = 18;
+        $themeHot = hit($mx, $my, $tx, $ty, 150, 32);
+        $themeClick = $themeHot && Input::$mouseClicked;
+        if ($themeClick || Input::$keyPressed == 84) {
+            $isDark = !$isDark;
+            if ($isDark) { Theme::dark(); Log::add("Theme -> dark"); }
+            else { Theme::light(); Log::add("Theme -> light"); }
+        }
+
+        // 主按钮
+        $bx = 30;
+        $by = 74;
+        $bw = 150;
+        $bh = 38;
+        $btnHot = hit($mx, $my, $bx, $by, $bw, $bh);
+        if ($btnHot && Input::$mouseClicked) {
+            $btnClicks = $btnClicks + 1;
+            Log::add("Button clicked #" + strval($btnClicks));
+        }
+
+        // 重置按钮
+        $rx = 196;
+        $ry = 74;
+        $rw = 110;
+        $rh = 38;
+        $resetHot = hit($mx, $my, $rx, $ry, $rw, $rh);
+        if ($resetHot && Input::$mouseClicked) {
+            $optA = true; $optB = false; $radio = 0; $slider = 0.5; $text = ""; $focused = false; $btnClicks = 0;
+            Log::add("Reset all controls");
+        }
+
+        // 复选框
+        $caY = 144;
+        $cbY = 180;
+        if (Input::$mouseClicked && hit($mx, $my, 30, $caY, 230, 24)) {
+            $optA = !$optA;
+            Log::add("Checkbox A -> " + strval($optA));
+        }
+        if (Input::$mouseClicked && hit($mx, $my, 30, $cbY, 230, 24)) {
+            $optB = !$optB;
+            Log::add("Checkbox B -> " + strval($optB));
+        }
+
+        // 单选组
+        $r0Y = 244;
+        if (Input::$mouseClicked && hit($mx, $my, 30, $r0Y - 12, 230, 24)) { if ($radio != 0) { Log::add("Radio -> Option 1"); } $radio = 0; }
+        if (Input::$mouseClicked && hit($mx, $my, 30, $r0Y + 20, 230, 24)) { if ($radio != 1) { Log::add("Radio -> Option 2"); } $radio = 1; }
+        if (Input::$mouseClicked && hit($mx, $my, 30, $r0Y + 52, 230, 24)) { if ($radio != 2) { Log::add("Radio -> Option 3"); } $radio = 2; }
+
+        // 滑块（按住拖动 + 悬停滚轮微调）
+        $sx = 30;
+        $sy = 362;
+        $sw = 280;
+        $sh = 10;
+        $sliderHot = hit($mx, $my, $sx, $sy - 12, $sw, 34);
+        if (Input::$mouseDown) {
+            if (Input::$mouseClicked && $sliderHot) {
+                $dragging = true;
+                Log::add("Slider drag start");
+            }
+        } else {
+            $dragging = false;
+        }
+        if ($dragging) {
+            $v = (float)($mx - $sx) / (float)$sw;
+            if ($v < 0.0) { $v = 0.0; }
+            if ($v > 1.0) { $v = 1.0; }
+            $slider = $v;
+        }
+        if ($sliderHot && Input::$wheel != 0) {
+            $notches = (int)(Input::$wheel / 120);
+            $nv = $slider + (float)$notches * 0.05;
+            if ($nv < 0.0) { $nv = 0.0; }
+            if ($nv > 1.0) { $nv = 1.0; }
+            $slider = $nv;
+            Log::add("Slider wheel " + strval($notches) + " notch");
+        }
+
+        // 文本框：点击聚焦，输入 ASCII 追加，Backspace 删除，Enter 提交，Esc 失焦
+        $inX = 30;
+        $inY = 470;
+        $inW = 280;
+        $inH = 34;
+        $inHot = hit($mx, $my, $inX, $inY, $inW, $inH);
+        if (Input::$mouseClicked) {
+            if ($inHot && !$focused) {
+                $focused = true;
+                Log::add("Input focused");
+            } elseif (!$inHot && $focused) {
+                $focused = false;
+                Log::add("Input blurred");
+            }
+        }
+        if ($focused) {
+            if (Input::$keyPressed == 8 && $text->length() > 0) {
+                $text = $text->substr(0, $text->length() - 1);
+            }
+            if (Input::$keyPressed == 13) {
+                Log::add("Submit [" + $text + "]");
+                $focused = false;
+            }
+            if (Input::$keyPressed == 27) {
+                $focused = false;
+                Log::add("Esc -> blur");
+            }
+            if (Input::$textInput->length() > 0 && $text->length() < 28) {
+                $add = Input::$textInput;
+                $room = 28 - $text->length();
+                if ($add->length() > $room) {
+                    $add = $add->substr(0, $room);
+                }
+                $text = $text + $add;
+                $typedChars = $typedChars + $add->length();
+                Log::add("Typed [" + $add + "]");
+            }
+        }
+
+        // ---- 绘制 ----
+        // 背景
+        drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
+
+        // 页眉
+        drawLabel(20, 16, "Controls Demo - DIY widgets", Theme::$foreground);
+        drawLabel(20, 34, "Buttons / Checkbox / Radio / Slider / Progress / TextInput + event log", Theme::$mutedForeground);
+        drawFPS(Window::$windowW - 270, 26);
+
+        // 主题切换按钮
+        $themeBg = Theme::$surface;
+        $themeFg = Theme::$foreground;
+        if ($themeHot) { $themeBg = Theme::$muted; }
+        drawRectangleRounded($tx, $ty, 150, 32, 8, $themeBg);
+        drawRectangleRounded($tx, $ty, 150, 32, 8, Theme::$border); // 外框
+        drawRectangleRounded($tx + 2, $ty + 2, 146, 28, 6, $themeBg); // 内底
+        $tLabel = "Dark Theme";
+        if ($isDark) { $tLabel = "Light Theme"; }
+        drawLabel($tx + (150 - labelWidth($tLabel)) / 2, $ty + 12, $tLabel, $themeFg);
+
+        // 主按钮
+        $btnColor = Theme::$accent;
+        if ($btnHot) { $btnColor = Theme::$accentHover; }
+        if ($btnHot && Input::$mouseDown) { $btnColor = Theme::$borderStrong; }
+        drawRectangleRounded($bx, $by, $bw, $bh, 10, $btnColor);
+        $bLabel = "Click me";
+        drawLabel($bx + ($bw - labelWidth($bLabel)) / 2, $by + 15, $bLabel, Theme::$accentForeground);
+        if ($btnHot && Input::$mouseClicked) {
+            drawRectangleLines($bx - 3, $by - 3, $bw + 6, $bh + 6, Theme::$ring);
+        }
+        drawLabel($bx, $by + 46, "Clicked: " + strval($btnClicks), Theme::$mutedForeground);
+
+        // 重置按钮
+        $resetColor = Theme::$danger;
+        if ($resetHot) { $resetColor = Theme::$mutedForeground; }
+        drawRectangleRounded($rx, $ry, $rw, $rh, 10, $resetColor);
+        $rLabel = "Reset";
+        drawLabel($rx + ($rw - labelWidth($rLabel)) / 2, $ry + 15, $rLabel, Theme::$background);
+
+        // 复选框 A / B
+        $aHot = hit($mx, $my, 30, $caY, 230, 24);
+        drawRectangleRounded(30, $caY, 22, 22, 5, $optA ? Theme::$accent : Theme::$surface);
+        drawRectangleRounded(30, $caY, 22, 22, 5, $aHot ? Theme::$borderStrong : Theme::$border);
+        drawRectangleRounded(32, $caY + 2, 18, 18, 4, $optA ? Theme::$accent : Theme::$surface);
+        if ($optA) {
+            drawLine(35, $caY + 11, 39, $caY + 16, Theme::$accentForeground);
+            drawLine(39, $caY + 16, 47, $caY + 6, Theme::$accentForeground);
+        }
+        drawLabel(62, $caY + 7, "Enable option A", Theme::$foreground);
+
+        $bHot = hit($mx, $my, 30, $cbY, 230, 24);
+        drawRectangleRounded(30, $cbY, 22, 22, 5, $optB ? Theme::$accent : Theme::$surface);
+        drawRectangleRounded(30, $cbY, 22, 22, 5, $bHot ? Theme::$borderStrong : Theme::$border);
+        drawRectangleRounded(32, $cbY + 2, 18, 18, 4, $optB ? Theme::$accent : Theme::$surface);
+        if ($optB) {
+            drawLine(35, $cbY + 11, 39, $cbY + 16, Theme::$accentForeground);
+            drawLine(39, $cbY + 16, 47, $cbY + 6, Theme::$accentForeground);
+        }
+        drawLabel(62, $cbY + 7, "Enable option B", Theme::$foreground);
+
+        // 单选组
+        drawLabel(30, $r0Y - 30, "Radio group:", Theme::$mutedForeground);
+        for ($ri = 0; $ri < 3; $ri = $ri + 1) {
+            $ryi = $r0Y + $ri * 32;
+            $rHot = hit($mx, $my, 30, $ryi - 12, 230, 24);
+            $ringCol = Theme::$borderStrong;
+            if ($rHot) { $ringCol = Theme::$accent; }
+            drawCircleLines(40, $ryi, 9, $ringCol);
+            if ($radio == $ri) {
+                drawCircle(40, $ryi, 5, Theme::$accent);
+            }
+            $rName = "Option " + strval($ri + 1);
+            drawLabel(60, $ryi - 4, $rName, Theme::$foreground);
+        }
+
+        // 滑块
+        drawLabel(30, 340, "Slider (drag / wheel): " + strval((int)($slider * 100.0 + 0.5)) + "%", Theme::$foreground);
+        drawRectangleRounded($sx, $sy, $sw, $sh, 5, Theme::$surface);
+        $fillW = (int)((float)$sw * $slider);
+        if ($fillW >= 2) {
+            drawRectangleRounded($sx, $sy, $fillW, $sh, 5, Theme::$accent);
+        }
+        $kx = $sx + $fillW;
+        drawCircle($kx, $sy + 5, 9, Theme::$accentHover);
+        drawCircle($kx, $sy + 5, 3, Theme::$accentForeground);
+
+        // 进度条（跟随滑块）
+        $pct = (int)($slider * 100.0 + 0.5);
+        drawLabel(30, 404, "Progress: " + strval($pct) + "%", Theme::$mutedForeground);
+        drawRectangleRounded(30, 424, $sw, 16, 8, Theme::$surface);
+        $pwFill = (int)((float)$sw * $slider);
+        if ($pwFill >= 4) {
+            drawRectangleRounded(30, 424, $pwFill, 16, 8, Theme::$accent);
+        }
+        drawRectangleLines(30, 424, $sw, 16, Theme::$border);
+
+        // 文本框
+        drawLabel(30, 450, "Text input (click to focus, ASCII):", Theme::$mutedForeground);
+        $borderCol = Theme::$border;
+        if ($inHot) { $borderCol = Theme::$borderStrong; }
+        if ($focused) { $borderCol = Theme::$accent; }
+        drawRectangleRounded($inX, $inY, $inW, $inH, 8, $borderCol);
+        drawRectangleRounded($inX + 2, $inY + 2, $inW - 4, $inH - 4, 6, Theme::$surface);
+        if ($text->length() == 0 && !$focused) {
+            drawLabel($inX + 10, $inY + 13, "Type here...", Theme::$mutedForeground);
+        } else {
+            $cursor = "";
+            // nowMs() 是毫秒级 i64 大数：先取模再比较，不要直接 (int) 强转（会触发 i32 range 检查）
+            if ($focused && (nowMs() % 1000) < 500) { $cursor = "|"; }
+            drawLabel($inX + 10, $inY + 13, $text + $cursor, Theme::$foreground);
+        }
+
+        // ---- 右侧事件面板 ----
+        $px = 352;
+        $py = 64;
+        $pw = Window::$windowW - 372;
+        if ($pw < 260) { $pw = 260; }
+        drawRectangleRounded($px, $py, $pw, 444, 12, Theme::$surface);
+        $lx = $px + 16;
+        $ly = $py + 18;
+        drawLabel($lx, $ly, "Live Input / Event Log", Theme::$foreground);
+
+        $y = $py + 44;
+        drawLabel($lx, $y, "Mouse: (" + strval($mx) + ", " + strval($my) + ")", Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "L:" + strval(Input::$mouseDown) + " R:" + strval(Input::$mouseRightDown) + " M:" + strval(Input::$mouseMiddleDown), Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "LClicks:" + strval($leftClicks) + " RClicks:" + strval($rightClicks) + " Dbl:" + strval($dblClicks), Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "Wheel:" + strval(Input::$wheel) + " Total:" + strval($wheelTotal), Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "Shift:" + strval(Input::$shiftDown) + " Ctrl:" + strval(Input::$ctrlDown) + " Alt:" + strval(Input::$altDown), Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "KeyDown:" + strval($lastDown) + " KeyUp:" + strval($lastUp) + "  " + strval($keyDowns) + "/" + strval($keyUps), Theme::$foreground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "Typed chars: " + strval($typedChars) + "  Buffer len: " + strval($text->length()), Theme::$foreground);
+        $y = $y + 26;
+        drawLineH($lx, $lx + $pw - 32, $y, Theme::$border);
+        $y = $y + 12;
+        drawLabel($lx, $y, "Event log (newest first):", Theme::$mutedForeground);
+        $y = $y + 22;
+        drawLabel($lx, $y, "> " + Log::$e0, Theme::$accent); $y = $y + 20;
+        drawLabel($lx, $y, "  " + Log::$e1, Theme::$foreground); $y = $y + 20;
+        drawLabel($lx, $y, "  " + Log::$e2, Theme::$mutedForeground); $y = $y + 20;
+        drawLabel($lx, $y, "  " + Log::$e3, Theme::$mutedForeground); $y = $y + 20;
+        drawLabel($lx, $y, "  " + Log::$e4, Theme::$mutedForeground); $y = $y + 20;
+        drawLabel($lx, $y, "  " + Log::$e5, Theme::$mutedForeground);
+
+        // 页脚
+        drawLabel(20, Window::$windowH - 22, 'Click | Drag slider | Wheel slider | Type in input | Right-click / double-click logged', Theme::$mutedForeground);
+
+        Window::endFrame();
+        sleep(1);
+    }
+    Window::shutdown();
+}

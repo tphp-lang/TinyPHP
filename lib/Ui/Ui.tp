@@ -6,6 +6,7 @@ namespace Ui;
 
 use function Ui\rgb;
 use function Math\sqrt;
+use function Time\nowMs;
 use function Ui\drawText;
 use function Ui\textWidth;
 
@@ -14,11 +15,20 @@ use function Ui\textWidth;
 class Input {
     public static float $mouseX = 0.0;
     public static float $mouseY = 0.0;
-    public static bool $mouseDown = false;
-    public static bool $mouseClicked = false;
-    public static bool $mouseReleased = false;
-    public static int $keyPressed = 0;
-    public static string $textInput = "";
+    public static bool $mouseDown = false;          // 左键按下中
+    public static bool $mouseClicked = false;       // 本帧左键按下沿
+    public static bool $mouseReleased = false;      // 本帧左键抬起沿
+    public static bool $mouseRightDown = false;     // 右键按下中
+    public static bool $mouseRightClicked = false;  // 本帧右键按下沿
+    public static bool $mouseMiddleDown = false;    // 中键按下中
+    public static bool $mouseDoubleClicked = false; // 本帧左键双击
+    public static int $wheel = 0;                   // 本帧滚轮增量（一格 ±120，多格累加）
+    public static int $keyPressed = 0;              // 本帧按下沿（虚拟键码，多个取最后一个）
+    public static int $keyReleased = 0;             // 本帧抬起沿（虚拟键码）
+    public static bool $shiftDown = false;
+    public static bool $ctrlDown = false;
+    public static bool $altDown = false;
+    public static string $textInput = "";           // 本帧累积文本（可打印 ASCII）
 }
 
 // ---- 主题（设计令牌） ----
@@ -38,17 +48,18 @@ class Theme {
     public static u32 $ring = 0;
 
     public static function dark(): void {
+        // 对比度按 WCAG 2.x 校准：正文 ≥4.5:1，非文本边界 ≥3:1（见 doc/modules/Ui.md）
         self::$background = rgb(32, 32, 32);
         self::$foreground = rgb(220, 220, 220);
         self::$surface = rgb(45, 45, 45);
         self::$muted = rgb(55, 55, 55);
-        self::$mutedForeground = rgb(140, 140, 140);
-        self::$border = rgb(70, 70, 70);
-        self::$borderStrong = rgb(100, 100, 100);
+        self::$mutedForeground = rgb(160, 160, 160);
+        self::$border = rgb(122, 122, 122);
+        self::$borderStrong = rgb(150, 150, 150);
         self::$accent = rgb(80, 160, 255);
         self::$accentHover = rgb(110, 180, 255);
-        self::$accentForeground = rgb(255, 255, 255);
-        self::$danger = rgb(220, 80, 80);
+        self::$accentForeground = rgb(11, 22, 38);
+        self::$danger = rgb(242, 116, 116);
         self::$ring = rgb(80, 160, 255);
     }
 
@@ -57,14 +68,14 @@ class Theme {
         self::$foreground = rgb(30, 30, 30);
         self::$surface = rgb(255, 255, 255);
         self::$muted = rgb(235, 235, 235);
-        self::$mutedForeground = rgb(120, 120, 120);
-        self::$border = rgb(200, 200, 200);
-        self::$borderStrong = rgb(160, 160, 160);
-        self::$accent = rgb(50, 120, 220);
-        self::$accentHover = rgb(30, 100, 200);
+        self::$mutedForeground = rgb(102, 102, 102);
+        self::$border = rgb(138, 138, 138);
+        self::$borderStrong = rgb(102, 102, 102);
+        self::$accent = rgb(31, 95, 208);
+        self::$accentHover = rgb(26, 79, 184);
         self::$accentForeground = rgb(255, 255, 255);
-        self::$danger = rgb(200, 60, 60);
-        self::$ring = rgb(50, 120, 220);
+        self::$danger = rgb(180, 58, 58);
+        self::$ring = rgb(31, 95, 208);
     }
 }
 
@@ -92,7 +103,9 @@ class Window {
         self::$fb = new Framebuffer($w, $h);
         self::$shouldClose = false;
         Theme::dark();
-        C_gui_win_open($w, $h, cStr($title));
+        if (C_gui_win_open($w, $h, cStr($title)) != 0) {
+            error("Ui\\Window: 窗口创建失败");
+        }
     }
 
     public static function shutdown(): void {
@@ -107,11 +120,27 @@ class Window {
     public static function beginFrame(): void {
         Input::$mouseClicked = false;
         Input::$mouseReleased = false;
+        Input::$mouseRightClicked = false;
+        Input::$mouseDoubleClicked = false;
+        Input::$wheel = 0;
         Input::$keyPressed = 0;
+        Input::$keyReleased = 0;
         Input::$textInput = "";
 
         for (C_gui_win_poll_event() != 0) {
             self::processEvent();
+        }
+
+        // 尺寸变化（Resize 事件只更新 windowW/H，帧缓冲在本帧开头统一重建一次，
+        // 避免拖动窗口时堆积的多个 WM_SIZE 各分配一次）
+        $cur = self::$fb;
+        if ($cur != null && ($cur->width != self::$windowW || $cur->height != self::$windowH)) {
+            $nfb = new Framebuffer(self::$windowW, self::$windowH);
+            $nfb->clear(Theme::$background);
+            self::$fb = $nfb;
+            $px = $nfb->pixels;
+            // 同步 C 侧的 BITMAPINFO 宽高与重绘指针（其它平台为整帧上屏）
+            C_gui_win_present(&$px[0], self::$windowW, self::$windowH);
         }
 
         $fb = self::$fb;
@@ -155,21 +184,56 @@ class Window {
             Input::$mouseX = (float)C_gui_poll_x();
             Input::$mouseY = (float)C_gui_poll_y();
         } elseif ($et == EventType::MouseDown->value) {
+            $btn = C_gui_poll_key(); // 1=左 2=右 3=中（其它平台可能为 0，按左键处理）
+            if ($btn == 2) {
+                Input::$mouseRightDown = true;
+                Input::$mouseRightClicked = true;
+            } elseif ($btn == 3) {
+                Input::$mouseMiddleDown = true;
+            } else {
+                Input::$mouseX = (float)C_gui_poll_x();
+                Input::$mouseY = (float)C_gui_poll_y();
+                Input::$mouseDown = true;
+                Input::$mouseClicked = true;
+            }
+        } elseif ($et == EventType::MouseUp->value) {
+            $btn = C_gui_poll_key();
+            if ($btn == 2) {
+                Input::$mouseRightDown = false;
+            } elseif ($btn == 3) {
+                Input::$mouseMiddleDown = false;
+            } else {
+                Input::$mouseDown = false;
+                Input::$mouseReleased = true;
+            }
+        } elseif ($et == EventType::DoubleClick->value) {
             Input::$mouseX = (float)C_gui_poll_x();
             Input::$mouseY = (float)C_gui_poll_y();
-            Input::$mouseDown = true;
-            Input::$mouseClicked = true;
-        } elseif ($et == EventType::MouseUp->value) {
-            Input::$mouseDown = false;
-            Input::$mouseReleased = true;
+            Input::$mouseDoubleClicked = true;
+        } elseif ($et == EventType::MouseWheel->value) {
+            Input::$wheel = Input::$wheel + C_gui_poll_key();
         } elseif ($et == EventType::KeyDown->value) {
             $vk = C_gui_poll_key();
             Input::$keyPressed = $vk;
-            if ($vk >= 96 && $vk <= 105) {
-                Input::$textInput = Input::$textInput + asciiChar($vk - 96 + 48);
-            }
+            if ($vk == 16) { Input::$shiftDown = true; }
+            elseif ($vk == 17) { Input::$ctrlDown = true; }
+            elseif ($vk == 18) { Input::$altDown = true; }
+        } elseif ($et == EventType::KeyUp->value) {
+            $vk = C_gui_poll_key();
+            Input::$keyReleased = $vk;
+            if ($vk == 16) { Input::$shiftDown = false; }
+            elseif ($vk == 17) { Input::$ctrlDown = false; }
+            elseif ($vk == 18) { Input::$altDown = false; }
         } elseif ($et == EventType::Char->value) {
+            // 数字键（含小键盘）统一由 WM_CHAR 走这里，不再在 KeyDown 里重复追加
             Input::$textInput = Input::$textInput + asciiChar(C_gui_poll_key());
+        } elseif ($et == EventType::Resize->value) {
+            $rw = C_gui_poll_width();
+            $rh = C_gui_poll_height();
+            if ($rw > 0 && $rh > 0) {
+                self::$windowW = $rw;
+                self::$windowH = $rh;
+            }
         }
     }
 
@@ -178,13 +242,11 @@ class Window {
     }
 }
 
+/** ASCII 字节 → 单字符串：放行全部 95 个可打印字符（32..126），其余返回 "" */
 function asciiChar(int $b): string {
     if ($b < 32 || $b > 126) { return ""; }
-    if ($b == 32) { return " "; }
-    if ($b >= 48 && $b <= 57) { $d = "0123456789"; return $d->substr($b - 48, 1); }
-    if ($b >= 65 && $b <= 90) { $a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; return $a->substr($b - 65, 1); }
-    if ($b >= 97 && $b <= 122) { $a = "abcdefghijklmnopqrstuvwxyz"; return $a->substr($b - 97, 1); }
-    return "?";
+    $table = ' !"' + '#$%&' + '\'' + '()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[' + '\\' + ']^_`abcdefghijklmnopqrstuvwxyz{|}~';
+    return $table->substr($b - 32, 1);
 }
 
 // ---- 绘画原语（raylib 风格，全局函数） ----
@@ -311,21 +373,28 @@ function clearBackground(u32 $color): void {
     }
 }
 
-/** 圆角矩形填充（简化：直角 + 去四角） */
+/** 圆角矩形填充（真圆角：四角按半径逐行内缩，半径钳位到 min(radius, w/2, h/2)；radius<=0 即普通矩形） */
 function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $color): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
+    if ($w <= 0 || $h <= 0) { return; }
     $r = $radius;
     if ($r > $w / 2) { $r = $w / 2; }
     if ($r > $h / 2) { $r = $h / 2; }
-    // 主体
-    $fb->fill($x + $r, $y, $w - $r * 2, $h, $color);
+    if ($r <= 0) {
+        $fb->fill($x, $y, $w, $h, $color);
+        return;
+    }
+    // 中段（上下各去掉 r 行）
     $fb->fill($x, $y + $r, $w, $h - $r * 2, $color);
-    // 四角（简化：用 fill 近似）
-    $fb->fill($x + 1, $y + 1, $r * 2 - 2, $r * 2 - 2, $color);
-    $fb->fill($x + $w - $r * 2 + 1, $y + 1, $r * 2 - 2, $r * 2 - 2, $color);
-    $fb->fill($x + 1, $y + $h - $r * 2 + 1, $r * 2 - 2, $r * 2 - 2, $color);
-    $fb->fill($x + $w - $r * 2 + 1, $y + $h - $r * 2 + 1, $r * 2 - 2, $r * 2 - 2, $color);
+    // 上下各 r 行：按圆方程逐行算左右内缩量
+    for ($i = 0; $i < $r; $i = $i + 1) {
+        $dy = (float)$r - (float)$i - 0.5;
+        $dx = sqrt((float)($r * $r) - $dy * $dy);
+        $inset = $r - (int)($dx + 0.5);
+        $fb->fill($x + $inset, $y + $i, $w - $inset * 2, 1, $color);
+        $fb->fill($x + $inset, $y + $h - 1 - $i, $w - $inset * 2, 1, $color);
+    }
 }
 
 /** 椭圆填充 */
@@ -398,9 +467,27 @@ function measureText(string $text): int {
     return textWidth($text);
 }
 
-/** 显示 FPS（P0：用帧计数近似） */
+/** 帧率计（drawFPS 内部使用）：每满 1 秒结算一次 fps = 窗口内帧数 * 1000 / 实际毫秒数 */
+class FpsMeter {
+    public static int $frames = 0;
+    public static i64 $lastMs = 0;
+    public static int $fps = 0;
+}
+
+/** 显示实时 FPS：输出 "FPS: <n>"，每秒刷新一次（第一秒内显示 FPS: 0） */
 function drawFPS(int $x, int $y): void {
-    drawLabel($x, $y, "FPS", Theme::$mutedForeground);
+    $now = nowMs();
+    if (FpsMeter::$lastMs == 0) {
+        FpsMeter::$lastMs = $now;
+    }
+    FpsMeter::$frames = FpsMeter::$frames + 1;
+    $dt = $now - FpsMeter::$lastMs;
+    if ($dt >= 1000) {
+        FpsMeter::$fps = (int)((float)FpsMeter::$frames * 1000.0 / (float)$dt + 0.5);
+        FpsMeter::$frames = 0;
+        FpsMeter::$lastMs = $now;
+    }
+    drawLabel($x, $y, "FPS: " + strval(FpsMeter::$fps), Theme::$mutedForeground);
 }
 
 /** 颜色透明度（0-255 alpha） */

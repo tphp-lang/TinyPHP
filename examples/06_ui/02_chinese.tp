@@ -98,10 +98,11 @@ function main(): void
         $my = (int)Input::$mouseY;
         drawTextTtf("鼠标位置: (" + strval($mx) + ", " + strval($my) + ")", 20, $y0 + 460, Theme::$foreground);
 
-        // 边框（宽度自适应）
-        drawRectangleLines(15, $y0 + 75, Window::$windowW - 30, 350, Theme::$border);
+        // 边框（宽度自适应；顶边在标题下方、底边包住「鼠标位置」一行）
+        drawRectangleLines(15, $y0 + 56, Window::$windowW - 30, 420, Theme::$border);
 
         Window::endFrame();
+        sleep(1); // 让出一拍 CPU（全速空转单核 ~80%，见 doc/modules/Ui.md）
     }
 
     freeTtf();

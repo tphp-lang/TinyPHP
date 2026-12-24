@@ -1,0 +1,141 @@
+// TinyPHP Ui 示例 03：图形原语画廊（圆角矩形 / 圆 / 椭圆 / 三角形 / 线 / 裁剪 / 透明度）
+// 运行：cd examples/06_ui && php ../../main.php run ./03_shapes.tp
+
+use Ui\Window;
+use Ui\Theme;
+use function Ui\drawLabel;
+use function Ui\labelWidth;
+use function Ui\drawRectangle;
+use function Ui\drawRectangleLines;
+use function Ui\drawRectangleRounded;
+use function Ui\drawCircle;
+use function Ui\drawCircleLines;
+use function Ui\drawEllipse;
+use function Ui\drawEllipseLines;
+use function Ui\drawTriangle;
+use function Ui\drawTriangleLines;
+use function Ui\drawLine;
+use function Ui\drawLineH;
+use function Ui\drawLineV;
+use function Ui\drawPixel;
+use function Ui\setClipRect;
+use function Ui\clearClipRect;
+use function Ui\drawFPS;
+
+// 一张圆角卡片：底色 surface + 标题
+function card(int $x, int $y, int $w, int $h, string $title): void
+{
+    drawRectangleRounded($x, $y, $w, $h, 12, Theme::$surface);
+    drawLabel($x + 14, $y + 12, $title, Theme::$mutedForeground);
+}
+
+function main(): void
+{
+    Window::init(0, 0, "TinyPHP Ui — Shape Gallery 图形原语");
+    Theme::dark();
+
+    for (!Window::shouldClose()) {
+        Window::beginFrame();
+
+        // 背景
+        drawRectangle(0, 0, Window::$windowW, Window::$windowH, Theme::$background);
+
+        // 顶部标题
+        drawLabel(20, 16, "Shape Gallery - draw primitives", Theme::$foreground);
+        drawLabel(20, 34, "Everything on this page is drawn with Ui free functions", Theme::$mutedForeground);
+        drawFPS(Window::$windowW - 110, 16);
+
+        // ===== 第一行 =====
+        // 1) 圆角矩形：不同半径（真圆角，角上逐行内缩）
+        card(20, 64, 240, 150, "drawRectangleRounded");
+        drawRectangleRounded(36, 92, 56, 40, 0, Theme::$accentHover);
+        drawRectangleRounded(104, 92, 56, 40, 6, Theme::$accent);
+        drawRectangleRounded(172, 92, 56, 40, 20, Theme::$ring);
+        drawRectangleRounded(36, 146, 120, 36, 18, Theme::$accent);
+        drawRectangleRounded(168, 146, 72, 36, 8, Theme::$danger);
+        drawLabel(36, 194, "r=0 / 6 / 20 / pill", Theme::$mutedForeground);
+
+        // 2) 圆与圆环
+        card(274, 64, 240, 150, "drawCircle / Lines");
+        drawCircle(330, 138, 32, Theme::$accent);
+        drawCircleLines(330, 138, 40, Theme::$borderStrong);
+        drawCircleLines(412, 138, 32, Theme::$accentHover);
+        drawCircle(412, 138, 12, Theme::$danger);
+        drawCircle(470, 106, 10, Theme::$danger);
+        drawCircle(455, 166, 16, Theme::$muted);
+
+        // 3) 椭圆
+        card(528, 64, 240, 150, "drawEllipse / Lines");
+        drawEllipse(648, 126, 78, 34, Theme::$accent);
+        drawEllipseLines(648, 126, 92, 44, Theme::$borderStrong);
+        drawLabel(592, 182, "rh=78 rv=34", Theme::$mutedForeground);
+
+        // ===== 第二行 =====
+        // 4) 三角形（扫描线填充 + 描边）
+        card(20, 230, 240, 150, "drawTriangle / Lines");
+        drawTriangle(52, 350, 130, 266, 208, 350, Theme::$accent);
+        drawTriangleLines(110, 350, 158, 300, 228, 350, Theme::$danger);
+        drawLabel(36, 360, "scanline fill", Theme::$mutedForeground);
+
+        // 5) 线：星形 + 十字辅助线
+        card(274, 230, 240, 150, "drawLine / HLine / VLine");
+        $cx = 394;
+        $cy = 302;
+        // 五角星（内接 / 外接点固定坐标，避免依赖三角函数）
+        drawLine($cx, $cy - 44, $cx + 26, $cy + 36, Theme::$accentHover);
+        drawLine($cx + 26, $cy + 36, $cx - 42, $cy - 14, Theme::$accentHover);
+        drawLine($cx - 42, $cy - 14, $cx + 42, $cy - 14, Theme::$accentHover);
+        drawLine($cx + 42, $cy - 14, $cx - 26, $cy + 36, Theme::$accentHover);
+        drawLine($cx - 26, $cy + 36, $cx, $cy - 44, Theme::$accentHover);
+        // 水平/垂直线
+        drawLineH(300, 330, 250, Theme::$border);
+        drawLineV(486, 244, 300, Theme::$border);
+        drawLabel(300, 360, "HLine / VLine / Line", Theme::$mutedForeground);
+
+        // 6) 裁剪矩形：超出裁剪区的图形和文字都被切掉
+        card(528, 230, 240, 150, "setClipRect / clearClipRect");
+        setClipRect(556, 276, 120, 62);
+        drawRectangle(540, 260, 180, 120, Theme::$accent);       // 大底色被切
+        drawCircle(556, 276, 40, Theme::$danger);                 // 圆角越过左上边界
+        drawLabel(548, 300, "TEXT CLIPPED HERE", Theme::$foreground); // 文字右侧被切
+        clearClipRect();
+        drawRectangleLines(556, 276, 120, 62, Theme::$borderStrong);
+        drawLabel(700, 296, "clip", Theme::$mutedForeground);
+        drawLabel(700, 312, "120x62", Theme::$mutedForeground);
+
+        // ===== 第三行：透明度与像素 =====
+        card(20, 396, 748, 150, "fade() + blendPixel() alpha steps + drawPixel");
+        // 透明度阶梯：同一种 accent 以 alpha 0..255 混合到 muted 底色上（逐像素 blendPixel）
+        $fb = Window::fb();
+        if ($fb != null) {
+            for ($i = 0; $i < 12; $i = $i + 1) {
+                $alpha = (int)((float)$i * 255.0 / 11.0);
+                $bx0 = 40 + $i * 44;
+                $fb->fill($bx0, 442, 40, 40, Theme::$muted);
+                for ($ay = 0; $ay < 40; $ay = $ay + 1) {
+                    for ($ax = 0; $ax < 40; $ax = $ax + 1) {
+                        $fb->blendPixel($bx0 + $ax, 442 + $ay, Theme::$accent, $alpha);
+                    }
+                }
+            }
+        }
+        drawLabel(40, 492, "blendPixel(accent, alpha) over muted, alpha 0 .. 255", Theme::$mutedForeground);
+        // 点阵棋盘
+        for ($py = 0; $py < 12; $py = $py + 1) {
+            for ($px = 0; $px < 12; $px = $px + 1) {
+                $col = Theme::$accent;
+                if (($px + $py) % 2 == 0) { $col = Theme::$danger; }
+                drawPixel(600 + $px * 8, 442 + $py * 4, $col);
+                drawPixel(600 + $px * 8 + 4, 442 + $py * 4 + 2, Theme::$borderStrong);
+            }
+        }
+        drawLabel(640, 510, "drawPixel", Theme::$mutedForeground);
+
+        // ===== 页脚提示 =====
+        drawLabel(20, Window::$windowH - 22, 'Resize / maximize the window: background fills automatically (Window::$windowW/H)', Theme::$mutedForeground);
+
+        Window::endFrame();
+        sleep(1);
+    }
+    Window::shutdown();
+}
