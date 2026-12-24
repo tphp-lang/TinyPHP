@@ -1,0 +1,8 @@
+// expect-error: integer literal exceeds the u64 range
+// 规范 05 章：u64 是最宽整数类型，超过其上限的字面量在任何上下文都非法
+//（此前 (int) 饱和 + 文本透传会静默产生垃圾值）
+function main(): void
+{
+    $a: u64 = 99999999999999999999;
+    println(strval($a));
+}

@@ -378,10 +378,17 @@ final class Checker
         if ($dst === Type::I_F32 && $src->type === Type::I_F64 && $this->isFloatLiteral($src)) {
             return true; // f64 浮点字面量 → f32（编译期取值）
         }
-        // 整数字面量按值域吸附：u16 $x = 300、i8 $y = -100（规范 03 章按值检查）
-        $v = $this->intLiteralValue($src);
-        if ($v !== null && $this->table->isIntLike($dst) && $this->intLiteralFits($v, $dst)) {
+        // 整数字面量按值域吸附：u16 $x = 300、i8 $y = -100（规范 03 章按值检查）；
+        // 文本判定优先（u64 段 PHP int 装不下，饱和值会误判），hex/非字面量回退 intLiteralValue 路径
+        $litFit = $this->intLiteralTextFits($src, $dst);
+        if ($litFit === true) {
             return true;
+        }
+        if ($litFit === null) {
+            $v = $this->intLiteralValue($src);
+            if ($v !== null && $this->table->isIntLike($dst) && $this->intLiteralFits($v, $dst)) {
+                return true;
+            }
         }
         return false;
     }
@@ -1015,13 +1022,24 @@ final class Checker
     private function numericPromoteExpr(int $a, Expr $ea, int $b, Expr $eb): int
     {
         if ($this->table->isIntLike($a) && $this->table->isIntLike($b)) {
-            $va = $this->intLiteralValue($ea);
-            if ($va !== null && $this->intLiteralFits($va, $b)) {
+            // 文本判定优先（u64 段 PHP int 装不下），hex/非字面量回退 intLiteralValue 路径
+            $fa = $this->intLiteralTextFits($ea, $b);
+            if ($fa === true) {
                 return $b;
             }
-            $vb = $this->intLiteralValue($eb);
-            if ($vb !== null && $this->intLiteralFits($vb, $a)) {
+            $fb = $this->intLiteralTextFits($eb, $a);
+            if ($fb === true) {
                 return $a;
+            }
+            if ($fa === null || $fb === null) {
+                $va = $this->intLiteralValue($ea);
+                if ($va !== null && $this->intLiteralFits($va, $b)) {
+                    return $b;
+                }
+                $vb = $this->intLiteralValue($eb);
+                if ($vb !== null && $this->intLiteralFits($vb, $a)) {
+                    return $a;
+                }
             }
         }
         if ($this->table->isFloatLike($a) && $this->table->isFloatLike($b)) {
@@ -1062,6 +1080,118 @@ final class Checker
             Type::I_U64 => $v >= 0 && ((float) $v <= 18446744073709551615.0), // >2^63 字面量以浮点比较
             default => false,
         };
+    }
+
+    /** 十进制整数字面量的数字串（剥前导零，'' = 值为 0）；hex（0x 前缀全串含字母）返回 null。 */
+    private function decLitDigits(IntLit $e): ?string
+    {
+        $t = strtolower($e->text);
+        // 全串必须是纯数字：0x7e 的首字符 '0' 也是数字，不能只查首字符
+        if ($t === '' || !ctype_digit($t)) {
+            return null;
+        }
+        return ltrim($t, '0');
+    }
+
+    /**
+     * 十进制整数字面量的按值分型（规范 05 章：int=i32 别名）。
+     * 字面量本体无符号，按文本值域吸附到能容纳的最小类型：
+     * ≤i32max → int(i32)；≤i64max → i64；≤u64max → u64。
+     * hex 走 C 兼容语义（normalizeInt 原样透传），保持 I_INT。
+     */
+    private function intLitBandType(IntLit $e): int
+    {
+        $d = $this->decLitDigits($e);
+        if ($d === null || $d === '') {
+            return Type::I_INT;
+        }
+        if (IntLit::decGt($d, '9223372036854775807')) {
+            return Type::I_U64;
+        }
+        if (IntLit::decGt($d, '2147483647')) {
+            return Type::I_I64;
+        }
+        return Type::I_INT;
+    }
+
+    /**
+     * -IntLit 负字面量按值归型（字面量本体无符号，负号在此归型）：
+     * -2147483648 → int(i32)、-9223372036854775808 → i64（均为合法边界值）；
+     * 低于 i64min 无任何整型可容纳 → 专属报错后返回 i64（抑制级联错误）。
+     * 返回 null = 非十进制字面量（hex 走 C 兼容语义，按正数分型处理）。
+     */
+    private function negDecLitType(IntLit $inner, Pos $pos): ?int
+    {
+        $d = $this->decLitDigits($inner);
+        if ($d === null) {
+            return null;
+        }
+        if ($d === '') {
+            return Type::I_INT;
+        }
+        if (IntLit::decGt($d, '9223372036854775808')) {
+            $this->error('negative integer literal is below the i64 range (min -9223372036854775808)', $pos);
+            return Type::I_I64;
+        }
+        if ($d === '9223372036854775808' || IntLit::decGt($d, '2147483648')) {
+            return Type::I_I64;
+        }
+        return Type::I_INT;
+    }
+
+    /**
+     * 整数字面量 → 目标整型的按值判定（规范 03 章按值检查）。
+     * 十进制用数字串比较——u64 段（>i64max）PHP int 装不下，(int) 饱和会误判；
+     * hex 走 C 兼容语义返回 null（回退 intLiteralValue 路径）。
+     * 返回 null = 无法文本判定（非字面量/hex/目标非整型）。
+     */
+    private function intLiteralTextFits(Expr $e, int $dst): ?bool
+    {
+        if (!$this->table->isIntLike($dst)) {
+            return null;
+        }
+        $neg = false;
+        $inner = $e;
+        while ($inner instanceof UnaryExpr && in_array($inner->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
+            if ($inner->op === TokenKind::Minus) {
+                $neg = !$neg;
+            }
+            $inner = $inner->expr;
+        }
+        if (!($inner instanceof IntLit)) {
+            return null;
+        }
+        $d = $this->decLitDigits($inner);
+        if ($d === null) {
+            return null;
+        }
+        if ($d === '') {
+            $d = '0';
+        }
+        if (!$neg) {
+            return match ($dst) {
+                Type::I_I8 => !IntLit::decGt($d, '127'),
+                Type::I_I16 => !IntLit::decGt($d, '32767'),
+                Type::I_I32 => !IntLit::decGt($d, '2147483647'),
+                Type::I_I64 => !IntLit::decGt($d, '9223372036854775807'),
+                Type::I_U8 => !IntLit::decGt($d, '255'),
+                Type::I_U16 => !IntLit::decGt($d, '65535'),
+                Type::I_U32 => !IntLit::decGt($d, '4294967295'),
+                Type::I_U64 => !IntLit::decGt($d, '18446744073709551615'),
+                default => false,
+            };
+        }
+        // 负数：|v| ≤ 2^63 时 PHP int 可精确表示（含 -2^63 = i64min 本身）
+        if ($d === '0') {
+            return true;
+        }
+        if (IntLit::decGt($d, '9223372036854775808')) {
+            return false;
+        }
+        if ($d === '9223372036854775808') {
+            return $dst === Type::I_I64;
+        }
+        return $this->intLiteralFits(-((int) $d), $dst);
     }
 
     /** 三元/数组元素统合的公共类型。 */

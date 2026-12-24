@@ -1,0 +1,8 @@
+// expect-error: expected i64, got u64
+// 规范 03 章按值检查：2^63 超出 i64 值域（此前饱和值冒充 i64max 通过检查，
+// 运行期按 C 无符号字面量回绕成 i64min）
+function main(): void
+{
+    $a: i64 = 9223372036854775808;
+    println(strval($a));
+}

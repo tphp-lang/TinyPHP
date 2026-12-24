@@ -1,0 +1,8 @@
+// expect-error: below the i64 range
+// 规范 03/05 章：低于 i64min 的负字面量无任何整型可容纳
+//（此前 -(饱和值) 冒充通过，运行期产生错误值）
+function main(): void
+{
+    $a: i64 = -9223372036854775809;
+    println(strval($a));
+}

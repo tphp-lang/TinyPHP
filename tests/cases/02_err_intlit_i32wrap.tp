@@ -1,0 +1,8 @@
+// expect-error: expected int, got i64
+// 规范 03 章按值检查：int=i32，5000000000 超出 i32（此前同型赋值绕过值检查，
+// 静默回绕成 705032704）
+function main(): void
+{
+    $a: int = 5000000000;
+    println(strval($a));
+}

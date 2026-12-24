@@ -110,7 +110,7 @@ trait CheckExprTrait
     private function doCheckExpr(Expr $e, int $expect = Type::NONE): int
     {
         if ($e instanceof IntLit) {
-            return Type::I_INT;
+            return $this->intLitBandType($e);
         }
         if ($e instanceof FloatLit) {
             return Type::I_F64;
@@ -1630,6 +1630,14 @@ trait CheckExprTrait
                 if (!$this->table->isNumeric($t) || $t === Type::I_BOOL) {
                     $this->error('unary +/- only supports numeric types', $e->pos);
                     return Type::NONE;
+                }
+                // 负整数字面量按值归型：-2147483648 → int(i32)、-9223372036854775808 → i64
+                //（band 分型只看无符号文本，负号边界在此校正；低于 i64min 专属报错）
+                if ($e->op === TokenKind::Minus && $e->expr instanceof IntLit) {
+                    $neg = $this->negDecLitType($e->expr, $e->pos);
+                    if ($neg !== null) {
+                        return $neg;
+                    }
                 }
                 return $t;
             case TokenKind::Not:

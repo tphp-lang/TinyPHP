@@ -233,10 +233,21 @@ trait CheckDeclTrait
                     continue;
                 }
                 if ($decl->value !== null && !$this->literalMatchesType($decl->value, $type)) {
-                    $this->error(
-                        "constant value type does not match {$this->table->displayName($type)}",
-                        $decl->value->pos,
-                    );
+                    $inner = $decl->value;
+                    while ($inner instanceof UnaryExpr && in_array($inner->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
+                        $inner = $inner->expr;
+                    }
+                    if ($inner instanceof IntLit && $this->table->isIntLike($type) && $this->decLitDigits($inner) !== null) {
+                        $this->error(
+                            'constant integer value out of range for ' . $this->table->displayName($type),
+                            $decl->value->pos,
+                        );
+                    } else {
+                        $this->error(
+                            "constant value type does not match {$this->table->displayName($type)}",
+                            $decl->value->pos,
+                        );
+                    }
                 }
                 $this->table->consts[$fq] = new ConstSymbol($fq, $type, $decl->value, pos: $decl->pos);
                 $this->registerCSymbol('TPHP_CONST_' . strtoupper(Type::mangleName($fq)), $fq, $decl->pos);
@@ -275,7 +286,7 @@ trait CheckDeclTrait
             return Type::NONE;
         }
         if ($e instanceof IntLit) {
-            return Type::I_INT;
+            return $this->intLitBandType($e);
         }
         if ($e instanceof FloatLit) {
             return Type::I_F64;
@@ -286,7 +297,11 @@ trait CheckDeclTrait
         if ($e instanceof BoolLit) {
             return Type::I_BOOL;
         }
-        if ($e instanceof UnaryExpr && in_array($e->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
+        if ($e instanceof UnaryExpr && $e->op === TokenKind::Minus && $e->expr instanceof IntLit) {
+            // 负字面量按值归型：-2147483648 → int(i32)、-9223372036854775808 → i64
+            return $this->negDecLitType($e->expr, $e->pos) ?? $this->inferLiteralType($e->expr);
+        }
+        if ($e instanceof UnaryExpr && in_array($e->op, [TokenKind::Plus, TokenKind::Tilde], true)) {
             return $this->inferLiteralType($e->expr);
         }
         if ($e instanceof ArrayLit) {
@@ -1487,15 +1502,21 @@ trait CheckDeclTrait
             }
             return true;
         }
-        $unwrapUnary = static function (Expr $x) use (&$unwrapUnary): ?Expr {
-            if ($x instanceof UnaryExpr && in_array($x->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
-                return $unwrapUnary($x->expr);
+        $neg = false;
+        $inner = $e;
+        while ($inner instanceof UnaryExpr && in_array($inner->op, [TokenKind::Minus, TokenKind::Plus, TokenKind::Tilde], true)) {
+            if ($inner->op === TokenKind::Minus) {
+                $neg = !$neg;
             }
-            return $x;
-        };
-        $inner = $unwrapUnary($e);
+            $inner = $inner->expr;
+        }
         if ($inner instanceof IntLit) {
-            return $this->table->isIntLike($type);
+            if (!$this->table->isIntLike($type)) {
+                return false;
+            }
+            // 按值核对（与变量初始化同口径，规范 03/07 章）；hex 文本不可判 → 维持旧口径
+            $fit = $this->intLiteralTextFits($e, $type);
+            return $fit ?? true;
         }
         if ($inner instanceof FloatLit) {
             return $this->table->isFloatLike($type);

@@ -1,0 +1,7 @@
+// expect-error: constant integer value out of range
+// 规范 07 章：常量字面量按声明类型核对值域（此前只查类别不查值，静默回绕）
+const BIG: i64 = 9223372036854775808;
+function main(): void
+{
+    println(strval(BIG));
+}

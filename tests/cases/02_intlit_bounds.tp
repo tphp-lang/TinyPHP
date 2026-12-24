@@ -1,0 +1,28 @@
+// expect:
+// imax = 9223372036854775807
+// imin = -9223372036854775808
+// umax = 18446744073709551615
+// ubin = 18446744073709551615
+// i32min = -2147483648
+// wide = 5000000000
+// lead = 10
+
+// 规范 03/05 章：整数字面量按值域吸附（>i32max → i64、>i64max → u64），
+// 边界值（i64min/i64max/u64max/i32min）与 0b/0o 精确换算、前导零十进制语义
+function main(): void
+{
+    $imax: i64 = 9223372036854775807;
+    println("imax = " + strval($imax));
+    $imin: i64 = -9223372036854775808;
+    println("imin = " + strval($imin));
+    $umax: u64 = 18446744073709551615;
+    println("umax = " + strval($umax));
+    $ubin: u64 = 0b1111111111111111111111111111111111111111111111111111111111111111;
+    println("ubin = " + strval($ubin));
+    $i32min: int = -2147483648;
+    println("i32min = " + strval($i32min));
+    $wide: i64 = 5000000000;
+    println("wide = " + strval($wide));
+    $lead: int = 010;
+    println("lead = " + strval($lead));
+}

@@ -559,7 +559,7 @@ trait ParserExprTrait
         switch ($t->kind) {
             case TokenKind::IntLit:
                 $this->next();
-                [$text, $value] = $this->normalizeInt($t->lit);
+                [$text, $value] = $this->normalizeInt($t->lit, $t->pos);
                 return $this->at(new IntLit($text, $value), $t->pos);
             case TokenKind::FloatLit:
                 $this->next();
@@ -847,25 +847,82 @@ trait ParserExprTrait
     // ------------------------------------------------------- 字面量与字符串
 
     /**
-     * 归一化整数字面量：hex 保持原样（C 兼容），二进制/八进制转十进制。
+     * 归一化整数字面量：hex 保持原样（C 兼容），二进制/八进制转十进制，十进制剥前导零。
      *
-     * @return array{string, int}
+     * 值域门禁：u64 是最宽整数类型，任何上下文都无法容纳超过其上限的值。
+     * PHP int 只有 63 位精度，(int) 转换会静默饱和（9223372036854775808 → i64max），
+     * 所以超界判定必须用数字串比较（IntLit::decGt），不能用 (int) 后的值。
+     * bindec/octdec 对 >2^53 的返回浮点、(int) 再饱和——0b/0o 也必须手工换算。
+     *
+     * @return array{string, int} [进入 C 的字面文本, PHP 侧近似值（超 i64max 时饱和，仅诊断用）]
      */
-    private function normalizeInt(string $lit): array
+    private function normalizeInt(string $lit, Pos $pos): array
     {
         $low = strtolower($lit);
         if (str_starts_with($low, '0x')) {
+            // hex 保持原样进 C：超 u64 的十六进制字面量由 C 编译器按 C 规则报错
             return [strtolower($lit), (int) hexdec(substr($lit, 2))];
         }
         if (str_starts_with($low, '0b')) {
-            $v = (int) bindec(substr($lit, 2));
-            return [(string) $v, $v];
+            $dec = $this->binStrToDec(substr($low, 2));
+        } elseif (str_starts_with($low, '0o')) {
+            $dec = $this->octStrToDec(substr($low, 2));
+        } else {
+            // 剥前导零：C 把 010 当八进制（010 = 8），本语言语义是十进制（见 (int) 值），
+            // 文本透传会让 Gen 生成八进制字面量——必须归一化
+            $dec = ltrim($low, '0');
+            if ($dec === '') {
+                $dec = '0';
+            }
         }
-        if (str_starts_with($low, '0o')) {
-            $v = (int) octdec(substr($lit, 2));
-            return [(string) $v, $v];
+        if ($dec !== '0' && IntLit::decGt($dec, '18446744073709551615')) {
+            $this->errors->add('integer literal exceeds the u64 range (max 18446744073709551615)', $pos);
         }
-        return [$lit, (int) $lit];
+        // 饱和值仅作诊断用（值域真伪由 Checker 按文本判定）；
+        // 超过 i64max 的数字串不能直接 (int)——PHP 8 对 float-string 会发 Warning
+        $v = IntLit::decGt($dec, '9223372036854775807') ? PHP_INT_MAX : (int) $dec;
+        return [$dec, $v];
+    }
+
+    /** 二进制数字串 → 精确十进制串（逐位 dec*2+bit）。 */
+    private function binStrToDec(string $bits): string
+    {
+        $dec = '0';
+        $n = strlen($bits);
+        for ($i = 0; $i < $n; $i++) {
+            $dec = $this->decMulAdd($dec, 2, $bits[$i] === '1' ? 1 : 0);
+        }
+        return $dec;
+    }
+
+    /** 八进制数字串 → 精确十进制串（逐位 dec*8+digit）。 */
+    private function octStrToDec(string $digits): string
+    {
+        $dec = '0';
+        $n = strlen($digits);
+        for ($i = 0; $i < $n; $i++) {
+            $dec = $this->decMulAdd($dec, 8, (int) $digits[$i]);
+        }
+        return $dec;
+    }
+
+    /** 十进制串 × mul + add（schoolbook 逐位进位；mul ≤ 16，add < mul）。 */
+    private function decMulAdd(string $dec, int $mul, int $add): string
+    {
+        $out = '';
+        $carry = $add;
+        for ($i = strlen($dec) - 1; $i >= 0; $i--) {
+            $v = ((int) $dec[$i]) * $mul + $carry;
+            $out .= (string) ($v % 10);
+            $carry = intdiv($v, 10);
+        }
+        while ($carry > 0) {
+            $out .= (string) ($carry % 10);
+            $carry = intdiv($carry, 10);
+        }
+        // $out 是逆序数字；rtrim 去掉数值前导零后反转
+        $rev = rtrim($out, '0');
+        return $rev === '' ? '0' : strrev($rev);
     }
 
     private function resolveSingleQuoted(string $s): string
