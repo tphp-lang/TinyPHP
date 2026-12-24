@@ -1,0 +1,9 @@
+// expect-panic: does not contain [xyz]
+// assertContains 失败路径（消息含双方内容）
+use function Testing\{assertContains};
+
+function main(): void
+{
+    assertContains("hello world", "xyz", "substring");
+    println("unreachable");
+}

@@ -1,0 +1,34 @@
+// expect:
+// == collect ==
+// collected 2
+// still running
+// testing done
+
+// 进阶模式：or {} 捕获断言失败做「失败收集」——默认语句位调用是失败即 panic，
+// 套件需要收集全部失败再统一报告时，在断言后接 or 块（!void 兜底语义）
+use function Testing\{section, assertTrue, assertEqInt, done};
+
+function checkAll(string[] $fails): void
+{
+    assertTrue(1 > 2, "case-a") or {
+        $fails->push("case-a");
+    };
+    assertEqInt(1 + 1, 3, "case-b") or {
+        $fails->push("case-b");
+    };
+    assertTrue(2 > 1, "case-c") or {
+        $fails->push("case-c");
+    };
+}
+
+function main(): void
+{
+    section("collect");
+    $fails: string[] = [];
+    checkAll($fails);
+    if ($fails->length() == 2 && $fails[0] == "case-a" && $fails[1] == "case-b") {
+        println("collected 2");
+    }
+    println("still running");
+    done();
+}

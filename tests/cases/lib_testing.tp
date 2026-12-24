@@ -1,0 +1,70 @@
+// expect:
+// == math ==
+// == strings ==
+// == collections ==
+// == nullable ==
+// testing done
+
+// Testing 断言库全 API 正向（通过静默，失败 panic）：eq 系列 / near / contains /
+// 序关系 / 可空判空 / 数组三型 / fail 不可达分支不触发
+use function Testing\{section, assertTrue, assertFalse, assertEqInt, assertEqI64,
+    assertEqF64, assertNear, assertEqStr, assertEqBool, assertEqIntArr,
+    assertEqStrArr, assertEqBytes, assertNullStr, assertNullInt,
+    assertContains, assertGtInt, assertLtInt, done};
+
+function add(int $a, int $b): int
+{
+    return $a + $b;
+}
+
+function testMath(): void
+{
+    assertEqInt(add(1, 2), 3, "add basic");
+    assertEqInt(add(-1, 1), 0, "add negation");
+    assertEqI64(9223372036854775806 + 1, 9223372036854775807, "i64 add");
+    assertEqF64(1.5 * 2.0, 3.0, "f64 exact");
+    assertNear(0.1 + 0.2, 0.3, 0.0001, "float assoc");
+    assertNear(1.0 / 3.0, 0.333333, 0.000001, "repeating");
+    assertTrue(1 < 2, "lt true");
+    assertFalse(1 > 2, "lt false");
+}
+
+function testStrings(): void
+{
+    assertEqStr("a" + "b", "ab", "concat");
+    assertEqStr("", "", "empty");
+    assertEqBool("ab" == "ab", true, "eq true");
+    assertContains("hello world", "world", "contains");
+    assertContains("hello", "hello", "contains self");
+}
+
+function testCollections(): void
+{
+    assertEqIntArr([1, 2, 3], [1, 2, 3], "int arr");
+    assertEqIntArr([], [], "int arr empty");
+    assertEqStrArr(["a", "b"], ["a", "b"], "str arr");
+    assertEqBytes([1, 2, 255], [1, 2, 255], "bytes");
+    assertGtInt(10, 0, "gt lower");
+    assertLtInt(10, 100, "lt upper");
+}
+
+function testNullable(): void
+{
+    $s: ?string = null;
+    $i: ?int = null;
+    assertNullStr($s, "null str");
+    assertNullInt($i, "null int");
+}
+
+function main(): void
+{
+    section("math");
+    testMath();
+    section("strings");
+    testStrings();
+    section("collections");
+    testCollections();
+    section("nullable");
+    testNullable();
+    done();
+}

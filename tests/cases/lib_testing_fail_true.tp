@@ -1,0 +1,9 @@
+// expect-panic: assert failed: guard (expected true)
+// assertTrue 失败路径
+use function Testing\{assertTrue};
+
+function main(): void
+{
+    assertTrue(1 > 2, "guard");
+    println("unreachable");
+}

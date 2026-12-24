@@ -1,0 +1,22 @@
+// expect:
+// nan == nan
+// near nan
+// testing done
+
+// NaN 特例：位级与近似断言对「两侧同 NaN」视为相等（IEEE754 NaN != NaN 的
+// 语言默认行为会让纯 NaN 路径无法断言）；inf 与 NaN 互不相等
+use function Testing\{assertTrue, assertEqF64, assertNear, done};
+
+function main(): void
+{
+    $nan = 0.0 / 0.0;   // f64 IEEE754：浮点除零不 panic，得 NaN
+    $inf = 1.0 / 0.0;
+    assertEqF64($nan, $nan, "nan self eq");
+    assertNear($nan, $nan, 0.0, "nan near");
+    assertTrue($nan != $inf, "nan vs inf distinct");
+    assertEqF64($inf, $inf, "inf self eq");
+    assertTrue($nan != $nan, "raw NaN inequality still holds");
+    println("nan == nan");
+    println("near nan");
+    done();
+}

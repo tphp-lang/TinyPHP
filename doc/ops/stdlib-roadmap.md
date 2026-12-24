@@ -4,7 +4,8 @@
 > 线程/锁/原子/条件同步/Event/RwLock/Once/Semaphore/Channel/线程池，15 用例 + TSan 轨道）；
 > **P2 已落地 Uuid/Semver/Crypto/Io/Net 五项**（2026-12-24：Uuid v4/v5；Semver 纯 TP 全语义；
 > Crypto HMAC-SHA256/constantTimeEq/CSPRNG；Io 常开流缓冲 Reader/Writer；Net TCP/UDP IPv4
-> 阻塞原语——Uuid v4 同步升级 OS 熵源）。对照 TinyPHP 现有
+> 阻塞原语——Uuid v4 同步升级 OS 熵源）；**Testing 断言库落地**（2026-12-24：纯 TP 零依赖，
+> 失败即 panic + or 收集模式）。对照 TinyPHP 现有
 > `lib/`、runtime 内建，与 Go / Rust / Zig / V（v0.5.3 `vlib/`）的模块划分，
 > 给出「还缺哪些基础库」。原则沿用 Threads v2.1：**TP 优先；C 只在不得不或显著更快**；
 > 无类型擦除。
@@ -46,7 +47,7 @@
 | 正则 | `regexp` | `regex` crate | — | `regex` | ❌ 不急（纯 TP bug 面大 / pcre2 重） |
 | 压缩 | `compress/*` | flate2 | `std.compress` | `compress` | ❌ C 依赖重，看需求 |
 | 网络 | `net` | `std::net` | `std.net` | `net` | ✅ `Net`（TCP/UDP IPv4 阻塞原语）+ `Http` |
-| 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ⚠️ 有 `tests/`，无用户态断言库 |
+| 测试 | `testing` | `#[test]` | `std.testing` | `v test` | ✅ `Testing` 用户态断言库（失败即 panic + or 收集模式） |
 | 集合/容器 | `container/*` | `std::collections` | ArrayList 等 | `datatypes` | ⚠️ 数组够用，树/堆/有序 map 无 |
 
 **学什么、不学什么**：
@@ -230,7 +231,7 @@ $p->parse(Os\args()) or { error(ERR); };
 | **Yaml / Toml** | 配置 | 与 Json 定位重叠，看需求 |
 | **Regex** | 正则 | 纯 TP 子集 bug 面大；C 绑 pcre2 又重。**不急** |
 | **容器** | 堆/双端队列/有序 map | 数组+排序够用一阵 |
-| **Testing** | 用户态 `assertEq` 等 | 现有 `tests/` 体系先跑；库化看反馈 |
+| **Testing** | 用户态 `assertEq` 等 | ✅ 已落地 `lib/Testing`（2026-12-24）：纯 TP 零依赖，按类型命名断言 + or 收集模式 |
 
 ### P3 / 明确不做
 

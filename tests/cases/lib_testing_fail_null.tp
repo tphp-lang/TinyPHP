@@ -1,0 +1,17 @@
+// expect-panic: expected null, got [
+// assertNullStr 收到非空值的失败路径
+use function Testing\{assertNullStr};
+
+function find(int $id): ?string
+{
+    if ($id > 0) {
+        return "found";
+    }
+    return null;
+}
+
+function main(): void
+{
+    assertNullStr(find(1), "lookup");
+    println("unreachable");
+}

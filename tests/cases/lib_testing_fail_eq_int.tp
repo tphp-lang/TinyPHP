@@ -1,0 +1,9 @@
+// expect-panic: assert failed: add wrong expected 3, got 2
+// assertEqInt 失败：消息含 label 与期望/实际值，exit 1
+use function Testing\{assertEqInt};
+
+function main(): void
+{
+    assertEqInt(1 + 1, 3, "add wrong");
+    println("unreachable");
+}

@@ -1,0 +1,9 @@
+// expect-panic: expected 0.3 (+-
+// assertNear 超差：浮点 0.1+0.2 与 0.3 的差约 5.5e-17，收紧 eps 到 1e-18 触发
+use function Testing\{assertNear};
+
+function main(): void
+{
+    assertNear(0.1 + 0.2, 0.3, 0.000000000000000001, "precision");
+    println("unreachable");
+}

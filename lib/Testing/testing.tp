@@ -1,0 +1,220 @@
+namespace Testing;
+
+// 测试断言库——纯 TP、零 C。
+//
+// 形态对齐 Semver/Encoding（namespace + 纯函数）；失败语义直接复用语言的错误
+// 模型（规范 15 章）：断言失败 = error() 软 raise，调用方不写 or 时沿调用链
+// 传播到顶层 panic（exit 1，stderr 消息含 label 与期望/实际值）——「测试失败
+// 即终止」与 CI 的 expect-panic / 退出码门禁天然衔接。
+//
+// 设计取舍：
+//   - 无重载/无泛型 → 按类型一一命名（assertEqInt/assertEqStr/...）；
+//     struct/无类型擦除数组不在覆盖面（无值比较的公共基座），用 eqStr 等逐字段断言。
+//   - 无 __LINE__/反射 → 失败定位靠调用方传入 label（约定写「函数名+行为」）。
+//   - 无全局变量/无异常 → 通过计数省略：失败即 panic，能执行到 done() 即全过；
+//     section() 打印分组标题供 CI 日志定位。
+//   - 断言函数返回 !void：语句位直接调用（不写 or）即默认「失败 panic」；
+//     需要失败继续收集时调用方自行 or {} 处理。
+//
+// 用法（doc/modules/Testing.md 有完整示例）：
+//   use function Testing\{section, assertEqInt, assertEqStr, done};
+//
+//   function testAdd(): void
+//   {
+//       assertEqInt(add(1, 2), 3, "add basic");
+//       assertEqInt(add(-1, 1), 0, "add negation");
+//   }
+//
+//   function main(): void
+//   {
+//       section("math");
+//       testAdd();
+//       done();
+//   }
+
+// ------------------------------------------------------- 基础
+
+/** 无条件失败（前置条件不满足 / 标记不可达分支）。 */
+function fail(string $label): !void
+{
+    error("test failed: " + $label);
+}
+
+/** 条件为真（通过静默）；为假 panic，消息含 label。 */
+function assertTrue(bool $cond, string $label): !void
+{
+    if (!$cond) {
+        error("assert failed: " + $label + " (expected true)");
+    }
+}
+
+/** 条件为假；为真 panic。 */
+function assertFalse(bool $cond, string $label): !void
+{
+    if ($cond) {
+        error("assert failed: " + $label + " (expected false)");
+    }
+}
+
+// ------------------------------------------------------- 相等
+
+/** int（i32）相等。 */
+function assertEqInt(int $got, int $want, string $label): !void
+{
+    if ($got != $want) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+}
+
+/** i64 相等。 */
+function assertEqI64(i64 $got, i64 $want, string $label): !void
+{
+    if ($got != $want) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+}
+
+/** f64 位级相等（NaN == NaN 视为相等；算术结果建议用 assertNear）。 */
+function assertEqF64(f64 $got, f64 $want, string $label): !void
+{
+    $gotNan = $got != $got;
+    $wantNan = $want != $want;
+    if ($gotNan != $wantNan) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+    if (!$gotNan && $got != $want) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+}
+
+/** f64 近似相等（|got - want| <= eps；NaN 两侧都 NaN 视为相等）。 */
+function assertNear(f64 $got, f64 $want, f64 $eps, string $label): !void
+{
+    $gotNan = $got != $got;
+    $wantNan = $want != $want;
+    if ($gotNan != $wantNan) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+    if (!$gotNan) {
+        $d = $got - $want;
+        if ($d < 0.0) {
+            $d = 0.0 - $d;
+        }
+        if ($d > $eps) {
+            error("assert failed: " + $label + " expected " + strval($want) + " (+-" + strval($eps) + "), got " + strval($got));
+        }
+    }
+}
+
+/** 字符串相等。 */
+function assertEqStr(string $got, string $want, string $label): !void
+{
+    if ($got != $want) {
+        error("assert failed: " + $label + " expected [" + $want + "], got [" + $got + "]");
+    }
+}
+
+/** bool 相等。 */
+function assertEqBool(bool $got, bool $want, string $label): !void
+{
+    if ($got != $want) {
+        error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
+    }
+}
+
+/** int 数组相等（长度与逐元素）。 */
+function assertEqIntArr(int[] $got, int[] $want, string $label): !void
+{
+    if ($got->length() != $want->length()) {
+        error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
+    }
+    for ($i = 0; $i < $want->length(); $i = $i + 1) {
+        if ($got[$i] != $want[$i]) {
+            error("assert failed: " + $label + " element " + strval($i) + " expected " + strval($want[$i]) + ", got " + strval($got[$i]));
+        }
+    }
+}
+
+/** 字符串数组相等（长度与逐元素）。 */
+function assertEqStrArr(string[] $got, string[] $want, string $label): !void
+{
+    if ($got->length() != $want->length()) {
+        error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
+    }
+    for ($i = 0; $i < $want->length(); $i = $i + 1) {
+        if ($got[$i] != $want[$i]) {
+            error("assert failed: " + $label + " element " + strval($i) + " expected [" + $want[$i] + "], got [" + $got[$i] + "]");
+        }
+    }
+}
+
+/** 字节数组相等（Hash/Crypto 摘要比对的常见形态）。 */
+function assertEqBytes(u8[] $got, u8[] $want, string $label): !void
+{
+    if ($got->length() != $want->length()) {
+        error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
+    }
+    for ($i = 0; $i < $want->length(); $i = $i + 1) {
+        if ($got[$i] != $want[$i]) {
+            error("assert failed: " + $label + " byte " + strval($i) + " expected " + strval($want[$i]) + ", got " + strval($got[$i]));
+        }
+    }
+}
+
+// ------------------------------------------------------- 可空
+
+/** ?string 为 null。 */
+function assertNullStr(?string $v, string $label): !void
+{
+    if ($v != null) {
+        error("assert failed: " + $label + " expected null, got [" + $v + "]");
+    }
+}
+
+/** ?int 为 null。 */
+function assertNullInt(?int $v, string $label): !void
+{
+    if ($v != null) {
+        error("assert failed: " + $label + " expected null, got " + strval($v));
+    }
+}
+
+// ------------------------------------------------------- 字符串包含 / 数值序
+
+/** haystack 包含 needle。 */
+function assertContains(string $haystack, string $needle, string $label): !void
+{
+    if (!$haystack->contains($needle)) {
+        error("assert failed: " + $label + " [" + $haystack + "] does not contain [" + $needle + "]");
+    }
+}
+
+/** int 严格大于下界。 */
+function assertGtInt(int $got, int $min, string $label): !void
+{
+    if ($got <= $min) {
+        error("assert failed: " + $label + " expected > " + strval($min) + ", got " + strval($got));
+    }
+}
+
+/** int 严格小于上界。 */
+function assertLtInt(int $got, int $max, string $label): !void
+{
+    if ($got >= $max) {
+        error("assert failed: " + $label + " expected < " + strval($max) + ", got " + strval($got));
+    }
+}
+
+// ------------------------------------------------------- 组织输出
+
+/** 打印分组标题（CI 日志定位；纯排版，无状态）。 */
+function section(string $name): void
+{
+    println("== " + $name + " ==");
+}
+
+/** 收尾标记：能执行到这里即全部断言通过（失败断言早已 panic 终止）。 */
+function done(): void
+{
+    println("testing done");
+}

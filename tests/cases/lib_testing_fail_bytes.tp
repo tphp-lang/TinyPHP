@@ -1,0 +1,9 @@
+// expect-panic: length 2 != 3
+// assertEqBytes 长度不等：只报长度，不越界访问
+use function Testing\{assertEqBytes};
+
+function main(): void
+{
+    assertEqBytes([1, 2], [1, 2, 3], "digest");
+    println("unreachable");
+}
