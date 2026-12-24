@@ -1,0 +1,28 @@
+// expect:
+// caught [tail]
+// after [tail]
+// mem-ok
+
+// 规范 15 章：or { error() } 转译再抛 + 两级帧的堆局部清理——调用方 or 块
+// 读自身堆数组元素（soft raise 内联 return 路径的 rcCleanupScopeText 覆盖）
+function leaf(bool $fail): !string
+{
+    if ($fail) {
+        error("leaf-fail");
+    }
+    return "leaf-ok";
+}
+function mid(bool $fail): !string
+{
+    $pad = "deep";
+    $r = leaf($fail) or { error("mid-raise") };
+    return $r + "-" + $pad;
+}
+function main(): void
+{
+    $arr = ["tail"];
+    $r = mid(true) or { "caught [" + $arr[0] + "]" };
+    println($r);
+    println("after [" + $arr[0] + "]");
+    println("mem-ok");
+}

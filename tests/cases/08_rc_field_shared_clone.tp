@@ -1,0 +1,25 @@
+// expect:
+// shared 2
+// isolated 2 3
+// mem-ok
+
+// 规范 17 章：struct 赋值 = 值拷贝 + 堆字段共享（字段级 incref）；
+// 数组 clone() 深拷贝隔离——push 只影响副本
+struct Box
+{
+    public string $s;
+    public string[] $tags;
+}
+function main(): void
+{
+    $b = new Box();
+    $b->s = "x";
+    $b->tags = ["x"];
+    $sh = $b;
+    $sh->tags->push("y");
+    println("shared " + strval($b->tags->length()));
+    $c = Box{s: "copy", tags: $b->tags->clone()};
+    $c->tags->push("z");
+    println("isolated " + strval($b->tags->length()) + " " + strval($c->tags->length()));
+    println("mem-ok");
+}

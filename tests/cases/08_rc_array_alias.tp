@@ -1,0 +1,18 @@
+// expect:
+// 2 2
+// alias [q]
+// 3 3
+// mem-ok
+
+// 规范 08 章：数组赋值共享底层缓冲（引用类型）——别名 push/pop 的引用计数平衡
+function main(): void
+{
+    $a: string[] = ["p"];
+    $b = $a;
+    $a->push("q");
+    println(strval($a->length()) + " " + strval($b->length()));
+    println("alias [" + $b[1] + "]");
+    $b->push("r");
+    println(strval($a->length()) + " " + strval($b->length()));
+    println("mem-ok");
+}

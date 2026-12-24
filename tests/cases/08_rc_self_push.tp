@@ -1,0 +1,15 @@
+// expect:
+// 2 [s0][s0]
+// 3 [s0][s0][s0]
+// mem-ok
+
+// 规范 08 章：下标借用读作 push 实参（容器助手 incref，借用值不 hoist）——自引用持有不失衡
+function main(): void
+{
+    $a: string[] = ["s0"];
+    $a->push($a[0]);
+    println(strval($a->length()) + " [" + $a[0] + "][" + $a[1] + "]");
+    $a->push($a[0]);
+    println(strval($a->length()) + " [" + $a[0] + "][" + $a[1] + "][" + $a[2] + "]");
+    println("mem-ok");
+}
