@@ -349,14 +349,12 @@ final class Installer
                     continue;
                 }
                 // 符号链接条目一律拒绝（Unix mode 高 16 位的文件类型位 == S_IFLNK）
-                if (method_exists($zip, 'getExternalAttributesIndex')) {
-                    $opsys = 0;
-                    $attr = 0;
-                    if ($zip->getExternalAttributesIndex($i, $opsys, $attr)
-                        && (((int)$attr >> 16) & 0170000) === 0120000) {
-                        $err = '[extract] zip entry is a symlink (rejected, RFC 12.2): ' . $rawName;
-                        return false;
-                    }
+                $opsys = 0;
+                $attr = 0;
+                if ($zip->getExternalAttributesIndex($i, $opsys, $attr)
+                    && (((int)$attr >> 16) & 0170000) === 0120000) {
+                    $err = '[extract] zip entry is a symlink (rejected, RFC 12.2): ' . $rawName;
+                    return false;
                 }
                 $stat = $zip->statIndex($i);
                 $size = is_array($stat) ? (int)$stat['size'] : 0;
@@ -493,7 +491,7 @@ final class Installer
                 }
                 $content = $f->getContent();
                 $size = $f->getSize();
-                if ($content === false || strlen($content) !== $size || $size > self::MAX_ENTRY_BYTES) {
+                if (strlen($content) !== $size || $size > self::MAX_ENTRY_BYTES) {
                     $content = null;
                     $err = "[extract] cannot read zip entry: {$rel}";
                     return false;
