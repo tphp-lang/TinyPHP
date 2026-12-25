@@ -149,51 +149,25 @@ jobs:
   # tag 发布门禁：仅 v* tag 触发；等同 commit 的 Test workflow 全部通过后，
   # 把四平台产物打成 tphp-<target>.zip 创建/更新 GitHub Release。
   release:
+    # 手动发布：Actions → Package → Run workflow，运行 ref 选择 v* tag。
+    # 不再自动跟随 tag push，也没有 Test 门禁轮询——发版时机由人工把控。
     name: release ${{ github.ref_name }}
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch'
     needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: 等待同 commit 的 Test 门禁通过
+      - name: 校验运行 ref 是 v* tag（防呆：从分支误触发时不创建无效 Release）
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          TAG="${GITHUB_REF_NAME}"
-          SHA="${GITHUB_SHA}"
-          echo "等待 Test workflow 在 ${SHA}（${TAG}）上通过..."
-          deadline=$((SECONDS + 3300))
-          while [ $SECONDS -lt $deadline ]; do
-            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?head_sha=${SHA}&event=push&per_page=20" \
-              --jq '.workflow_runs[] | [.head_branch, .status, (.conclusion // "")] | @tsv' 2>/dev/null || true)
-            state=$(printf '%s\n' "$runs" | awk -F '\t' -v tag="$TAG" '$1 == tag { print $2 ":" $3; exit }')
-            case "$state" in
-              completed:success)
-                echo "Test 门禁通过（${TAG} @ ${SHA}）"
-                exit 0
-                ;;
-              completed:*)
-                echo "FAIL: Test 门禁未通过（${state}）"
-                exit 1
-                ;;
-              "")
-                echo "Test workflow 尚未出现，等待..."
-                ;;
-              *)
-                echo "Test 进行中（${state}）..."
-                ;;
-            esac
-            sleep 20
-          done
-          echo "FAIL: 等待 Test 门禁超时（55 分钟）"
-          exit 1
+          case "${GITHUB_REF_NAME}" in
+            v*) echo "发布目标：${GITHUB_REF_NAME} @ ${GITHUB_SHA}" ;;
+            *) echo "FAIL: 请从 v* tag 触发（当前 ref: ${GITHUB_REF_NAME}）"; exit 1 ;;
+          esac
 
       - name: 下载四平台打包产物
         uses: actions/download-artifact@v4
