@@ -504,6 +504,11 @@ $callExtract = static function (string $method, string $zip, string $dst, ?strin
     return (bool)$m->invokeArgs($instObj, $args);
 };
 
+// ZipArchive 直调用例需要 ext-zip；无 ext-zip 的宿主（如 CI 精简 php-cli）改测 PharData
+// 同语义——两条解压路径共用 validateEntriesMeta（entry limit / case-colliding /
+// 总解压字节门禁），安全预检等价。参照 embedded 轨道哲学：按环境降级，永不 fatal。
+$hasZipExt = class_exists('ZipArchive');
+
 // 1) PharData 正常嵌套解压（不经 ZipArchive 间接验证，单独覆盖回退分支的目录结构）
 $okSrc = $workspace . '/zok-src';
 @mkdir($okSrc . '/Acme/Deep', 0777, true);
@@ -535,13 +540,14 @@ for ($i = 0; $i < 3; $i++) {
 }
 $bombZip = $workspace . '/bomb-total.zip';
 writeForgedZip($bombZip, $bombRows);
-foreach (['extractZipArchive', 'extractPharData'] as $extractor) {
+foreach ($hasZipExt ? ['extractZipArchive', 'extractPharData'] : ['extractPharData'] as $extractor) {
     $dst = $workspace . '/bomb-dst-' . $extractor;
     @mkdir($dst, 0777, true);
     $e = null;
     $r = $callExtract($extractor, $bombZip, $dst, $e);
     ok(!$r && $e !== null && str_contains($e, 'archive uncompressed size exceeds limit') && countFilesIn($dst) === 0,
-        "{$extractor} rejects inflated total size before reading/writing any entry");
+        "{$extractor} rejects inflated total size before reading/writing any entry"
+        . ($hasZipExt ? '' : ' (no ext-zip on host, ZipArchive case covered via shared gate)'));
 }
 
 // 4) 完整 installPackages 路径解压炸弹失败：vendor 内无包目录、无残留 .tphp-tmp-*、无任何残留文件
@@ -570,13 +576,14 @@ for ($i = 0; $i < 10001; $i++) {
 }
 $manyZip = $workspace . '/bomb-count.zip';
 writeForgedZip($manyZip, $manyRows);
-foreach (['extractZipArchive', 'extractPharData'] as $extractor) {
+foreach ($hasZipExt ? ['extractZipArchive', 'extractPharData'] : ['extractPharData'] as $extractor) {
     $dst = $workspace . '/count-dst-' . $extractor;
     @mkdir($dst, 0777, true);
     $e = null;
     $r = $callExtract($extractor, $manyZip, $dst, $e);
     ok(!$r && $e !== null && str_contains($e, 'entry limit') && countFilesIn($dst) === 0,
-        "{$extractor} rejects >MAX_ENTRIES before extracting");
+        "{$extractor} rejects >MAX_ENTRIES before extracting"
+        . ($hasZipExt ? '' : ' (no ext-zip on host, ZipArchive case covered via shared gate)'));
 }
 
 // 6) 大小写碰撞条目（Windows 上会互相覆盖）拒绝
@@ -594,9 +601,10 @@ $ze = null;
 $colDst = $workspace . '/col-dst';
 @mkdir($colDst, 0777, true);
 $e = null;
-$okCol = $callExtract('extractZipArchive', $colZip, $colDst, $e);
+$okCol = $callExtract($hasZipExt ? 'extractZipArchive' : 'extractPharData', $colZip, $colDst, $e);
 ok(!$okCol && $e !== null && str_contains($e, 'case-colliding') && countFilesIn($colDst) === 0,
-    'case-colliding entry names rejected before extraction');
+    'case-colliding entry names rejected before extraction'
+    . ($hasZipExt ? '' : ' (via PharData, no ext-zip on host)'));
 
 // ---------------------------------------------------------------- T11 remove
 // 先移除 binary（T10 在清单留下了装不上的依赖，先恢复干净状态）
