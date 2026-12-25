@@ -31,6 +31,7 @@ final class Cli
                 'list' => $this->cmdList($rest),
                 'pack' => $this->cmdPack($rest),
                 'validate' => $this->cmdValidate($rest),
+                'migrate' => $this->cmdMigrate($rest),
                 'help', '--help', '-h' => $this->usage(0),
                 default => $this->failUsage($sub === '' ? 'missing sub-command' : "unknown sub-command: {$sub}"),
             };
@@ -46,15 +47,20 @@ final class Cli
 Usage: tphp pkg <sub-command> [args]
 
 Sub-commands:
-    init [--name vendor/name] [--version x.y.z]   create a minimal tphp.json in the current directory
-    add <name>[@constraint]... [--offline]        add dependencies, resolve, write lockfile and install
-    remove <name>...                              remove dependencies and re-resolve
-    install [--frozen] [--offline]                install from lockfile (frozen = lockfile must match manifest, never rewritten)
-    update [name...]                              re-resolve to newest satisfying versions (names: keep others pinned)
-    list [--tree] [--json]                        list installed packages from the lockfile
-    pack [--out <path>]                           pack the current package project into a reproducible zip (dist/)
-    validate                                      check manifest/lockfile/vendor consistency (no network, CI lint)
+    init [vendor/name] [--type lib|app] [--version x.y.z]   create a minimal tphp.json in the current directory
+    add <url>[:ref] | <name>[@constraint]... [--offline]    add dependencies, resolve, write lockfile and install
+    remove <name>|<url>[:ref]...                            remove dependencies and re-resolve
+    install [--frozen] [--offline]                          install from lockfile (frozen = lockfile must match manifest, never rewritten)
+    update [name...]                                        re-resolve to newest satisfying versions (names: keep others pinned)
+    list [--tree] [--json]                                  list installed packages from the lockfile
+    pack [--out <path>]                                     pack the current package project into a reproducible zip (dist/)
+    validate                                                check manifest/lockfile/vendor consistency (no network, CI lint)
+    migrate [--dry-run]                                     convert a v1 map-form "require" to the v2 array form
 
+Sources: entries with a url are fetched from git platforms as archive downloads (no git
+binary needed: GitHub / Gitee / GitLab / Bitbucket); entries without a url use the registry.
+--with-git: fallback for hosts without an archive adapter (clone via host git, archive
+cached; installs then read the cache - the default path never needs git).
 Registry: --registry <url> option > TPHP_REGISTRY env > ~/.tinyphp/pkg.json "registry".
 Local file:// registries and HTTPS/HTTP static registries are supported.
 Lifecycle scripts: add / remove / install / update accept --scripts (opt in to running
@@ -525,16 +531,19 @@ TXT;
     private function cmdInit(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--name', '--version'], [], $rest);
+        $e = $this->parseArgs($args, ['--name', '--version', '--type'], [], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
+        }
+        if (count($rest) > 1) {
+            return $this->failUsage('init accepts at most one positional name');
         }
         $dir = str_replace('\\', '/', (string)getcwd());
         $path = $dir . '/tphp.json';
         if (is_file($path)) {
             return $this->error("[manifest] tphp.json already exists: {$path}");
         }
-        $name = $this->opt('--name');
+        $name = $this->opt('--name') ?? ($rest[0] ?? null);
         if ($name === null) {
             // 非交互默认 local/<目录名>（local/ vendor 段保留给未发布/本地项目）
             $base = basename($dir);
@@ -545,16 +554,22 @@ TXT;
             }
             $name = 'local/' . $safe;
         }
-        if (preg_match(Manifest::NAME_RE, $name) !== 1) {
-            return $this->error("[manifest] --name must be 'vendor/name' (lowercase letters/digits/hyphen): {$name}");
+        if (!Manifest::validName($name)) {
+            return $this->error("[manifest] --name must be 'vendor/name' (v1 lowercase form"
+                . " or v2 PascalCase form): {$name}");
         }
         $version = $this->opt('--version') ?? '0.1.0';
         if (SemVer::parse($version) === null) {
             return $this->error("[manifest] --version must be a valid semver: {$version}");
         }
+        $type = $this->opt('--type') ?? 'app';
+        if (!in_array($type, ['lib', 'app'], true)) {
+            return $this->error("[manifest] --type must be 'lib' or 'app': {$type}");
+        }
         $data = [
             'name' => $name,
             'version' => SemVer::normalize($version),
+            'type' => $type,
             'require' => new \stdClass(), // 保留空对象形态，json 输出 {}
         ];
         $err = null;
@@ -569,12 +584,12 @@ TXT;
     private function cmdAdd(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
         if ($rest === []) {
-            return $this->failUsage('add requires at least one package name: add <name>[@constraint]...');
+            return $this->failUsage('add requires at least one package: add <url>[:ref] or <name>[@constraint]');
         }
         $err = null;
         $root = $this->findProjectRoot($err);
@@ -584,11 +599,17 @@ TXT;
         if (!Manifest::load($root . '/tphp.json', $manifest, $err)) {
             return $this->error($err);
         }
-        // 新依赖合并进清单 require
+        // 新依赖合并进清单 require：URL spec = v2 git 源，name spec = v1 registry 源（RFC §3）
         $require = $manifest->require;
+        $sources = $manifest->sources;
+        $urlSpecs = [];
         foreach ($rest as $arg) {
+            if (preg_match('#^(https?://|git@)#', $arg) === 1) {
+                $urlSpecs[] = $arg;
+                continue;
+            }
             if (preg_match('/^([^@]+)(?:@(.+))?$/', $arg, $m) !== 1) {
-                return $this->error("[usage] invalid package spec: {$arg} (expected <name>[@constraint])");
+                return $this->error("[usage] invalid package spec: {$arg} (expected <name>[@constraint] or <url>[:ref])");
             }
             $name = trim($m[1]);
             if (preg_match(Manifest::NAME_RE, $name) !== 1) {
@@ -598,27 +619,67 @@ TXT;
             if (!Manifest::validConstraint($con)) {
                 return $this->error("[manifest] constraint for {$name} is not valid: {$con}");
             }
+            if (isset($sources[$name])) {
+                return $this->error("[git] {$name} is already sourced from {$sources[$name]}"
+                    . " (remove it before adding it from the registry)");
+            }
             $require[$name] = $con;
         }
         // 联网解析（add 需要新包元数据；--offline 拒绝——新约束无法离线解析）
         if ($this->flag('--offline')) {
-            return $this->error('[usage] --offline cannot add new dependencies (metadata fetch needs the registry); run without --offline');
+            return $this->error('[usage] --offline cannot add new dependencies (metadata fetch needs the network); run without --offline');
         }
-        $reg = $this->openRegistry($err);
-        if ($reg === null) {
-            return $this->error($err);
+        // v2：先取归档读包根清单，name 为唯一主键（RFC §3：add 必须先知道 name）
+        foreach ($urlSpecs as $spec) {
+            $info = GitSource::fetchRecord($spec, $err, $this->flag('--verbose'), $this->flag('--with-git'));
+            if ($info === null) {
+                return $this->error($err);
+            }
+            $name = $info['name'];
+            $src = $info['record']['source']['url'];
+            if (($info['record']['source']['ref'] ?? GitUrl::DEFAULT_REF) !== GitUrl::DEFAULT_REF) {
+                $src .= ':' . $info['record']['source']['ref'];
+            }
+            if (isset($sources[$name])) {
+                if (self::gitCompareKey($sources[$name]) !== self::gitCompareKey($src)) {
+                    return $this->error("[git] {$name} is already sourced from {$sources[$name]};"
+                        . " same name from a different url requires a package rename (fork collision)");
+                }
+            } elseif (isset($require[$name])) {
+                return $this->error("[git] {$name} is already required from the registry;"
+                    . " remove it before adding it from a git source");
+            }
+            $require[$name] = $info['version'];
+            $sources[$name] = $src;
         }
-        // 用合并后的 require 重新构造清单数据（内存对象），解析
-        $newRequire = $require;
-        $resolved = Resolver::resolve($newRequire, $reg, $this->currentVersion(), $err);
-        if ($resolved === null) {
-            return $this->error($err);
-        }
-        // 无约束添加的缺省约束（RFC §9.2）：^<major>.<minor>（与解析结果同左非零段）
-        foreach ($newRequire as $dep => $con) {
-            if ($con === '' && isset($resolved[$dep])
-                && preg_match('/^(\d+)\.(\d+)\./', $resolved[$dep]['version'], $vm) === 1) {
-                $newRequire[$dep] = "^{$vm[1]}.{$vm[2]}";
+        if ($sources !== []) {
+            $mixed = $this->resolveMixed($require, $sources, $err);
+            if ($mixed === null) {
+                return $this->error($err);
+            }
+            $resolved = $mixed['resolved'];
+            $reg = $mixed['registry'];
+            // 无约束添加的缺省约束（RFC §9.2）：^<major>.<minor>（与解析结果同左非零段）
+            foreach ($require as $dep => $con) {
+                if ($con === '' && isset($mixed['registryRequire'][$dep])) {
+                    $require[$dep] = $mixed['registryRequire'][$dep];
+                }
+            }
+        } else {
+            $reg = $this->openRegistry($err);
+            if ($reg === null) {
+                return $this->error($err);
+            }
+            $resolved = Resolver::resolve($require, $reg, $this->currentVersion(), $err);
+            if ($resolved === null) {
+                return $this->error($err);
+            }
+            // 无约束添加的缺省约束（RFC §9.2）：^<major>.<minor>
+            foreach ($require as $dep => $con) {
+                if ($con === '' && isset($resolved[$dep])
+                    && preg_match('/^(\d+)\.(\d+)\./', $resolved[$dep]['version'], $vm) === 1) {
+                    $require[$dep] = "^{$vm[1]}.{$vm[2]}";
+                }
             }
         }
         // 卸载钩子（被新解析结果移除/替换的已装包）先于改清单/改锁：哈希基线在旧锁里
@@ -629,7 +690,7 @@ TXT;
         }
         // 写清单（require 更新）+ 锁
         $data = $manifest->data;
-        $data['require'] = $newRequire === [] ? new \stdClass() : $newRequire;
+        $data['require'] = self::encodeRequire($require, $sources);
         $err2 = null;
         if (!Manifest::write($manifest->path, $data, $err2)) {
             return $this->error($err2 ?? 'cannot write manifest');
@@ -643,6 +704,10 @@ TXT;
         }
         $lock = Lockfile::fromPackages($root, $resolved);
         foreach ($resolved as $name => $rec) {
+            $kind = $rec['source']['kind'] ?? 'registry';
+            if ($kind === 'git-archive' || $kind === 'git-clone') {
+                continue; // git 源无 registry 元数据（yanked/deprecated 不适用）
+            }
             $yanked = !empty($rec['yanked']);
             $depr = $this->deprecatedNote($reg, $name, $rec['version']);
             if ($yanked) {
@@ -654,6 +719,99 @@ TXT;
             }
         }
         return $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+    }
+
+    /**
+     * v2 混合解析（packages-v2-rfc §8/§10）：带 url 的条目走 git 归档管道，
+     * 不带 url 的走 v1 registry 管道（含 git 包清单里无 url 的传递依赖）。
+     *
+     * @param array<string,string> $require name → 版本/约束
+     * @param array<string,string> $sources name → git spec（url[:ref]）
+     * @return array{resolved:array<string,array<string,mixed>>, registry:Registry,
+     *               registryRequire:array<string,string>}|null
+     */
+    private function resolveMixed(array $require, array $sources, ?string &$err, ?Registry $reg = null): ?array
+    {
+        $verbose = $this->flag('--verbose');
+        $registryRequire = [];
+        foreach ($require as $dep => $con) {
+            if (!isset($sources[$dep])) {
+                $registryRequire[$dep] = $con;
+            }
+        }
+        $git = [];
+        if ($sources !== []) {
+            $gitWant = [];
+            foreach ($sources as $dep => $_) {
+                $gitWant[$dep] = $require[$dep] ?? '';
+            }
+            $gitRes = GitResolver::resolve($sources, $gitWant, $err, $verbose, $this->flag('--with-git'));
+            if ($gitRes === null) {
+                return null;
+            }
+            $git = $gitRes['git'];
+            foreach ($gitRes['registry'] as $dep => $con) {
+                if (!isset($registryRequire[$dep])) {
+                    $registryRequire[$dep] = $con;
+                }
+            }
+        }
+        $registryResolved = [];
+        if ($registryRequire !== []) {
+            $reg ??= $this->openRegistry($err);
+            if ($reg === null) {
+                return null;
+            }
+            $registryResolved = Resolver::resolve($registryRequire, $reg, $this->currentVersion(), $err);
+            if ($registryResolved === null) {
+                return null;
+            }
+            foreach ($registryRequire as $dep => $con) {
+                if ($con === '' && isset($registryResolved[$dep])
+                    && preg_match('/^(\d+)\.(\d+)\./', $registryResolved[$dep]['version'], $vm) === 1) {
+                    $registryRequire[$dep] = "^{$vm[1]}.{$vm[2]}";
+                }
+            }
+        }
+        foreach ($git as $name => $_) {
+            if (isset($registryResolved[$name])) {
+                $err = "[git] package {$name} is required both from a git source and the registry"
+                    . " (remove one of the sources)";
+                return null;
+            }
+        }
+        return [
+            'resolved' => $git + $registryResolved,
+            'registry' => $reg ?? Registry::fetcher($verbose),
+            'registryRequire' => $registryRequire,
+        ];
+    }
+
+    /**
+     * 清单 require 回写形态（packages-v2-rfc §10）：无 git 源 = v1 map；
+     * 有 git 源 = v2 数组 `[{name, version, url?}]`（两者并存一个迁移期）。
+     */
+    private static function encodeRequire(array $require, array $sources): array|\stdClass
+    {
+        if ($sources === []) {
+            return $require === [] ? new \stdClass() : $require;
+        }
+        $out = [];
+        foreach ($require as $dep => $con) {
+            $entry = ['name' => $dep, 'version' => $con];
+            if (isset($sources[$dep])) {
+                $entry['url'] = $sources[$dep];
+            }
+            $out[] = $entry;
+        }
+        return $out;
+    }
+
+    /** git spec 的规范化比较键（url 段，不含 ref）；解析失败原样返回。 */
+    private static function gitCompareKey(string $spec): string
+    {
+        $g = GitUrl::parse($spec);
+        return $g === null ? $spec : GitUrl::canonicalUrl($g);
     }
 
     /** 从 registry 读弃用说明（缺失/失败 → null）。 */
@@ -677,7 +835,7 @@ TXT;
             return $this->failUsage($e);
         }
         if ($rest === []) {
-            return $this->failUsage('remove requires at least one package name');
+            return $this->failUsage('remove requires at least one package name or url');
         }
         $err = null;
         $root = $this->findProjectRoot($err);
@@ -688,22 +846,49 @@ TXT;
             return $this->error($err);
         }
         $require = $manifest->require;
-        foreach ($rest as $name) {
-            if (!isset($require[$name])) {
-                return $this->error("[manifest] {$name} is not a direct dependency in tphp.json");
+        $sources = $manifest->sources;
+        // 按 name 或 url 移除（RFC §3）：url 形态先匹配 sources 条目再删对应 name
+        foreach ($rest as $arg) {
+            if (preg_match('#^(https?://|git@)#', $arg) === 1) {
+                $want = self::gitCompareKey($arg);
+                $hit = null;
+                foreach ($sources as $dep => $spec) {
+                    if (self::gitCompareKey($spec) === $want) {
+                        $hit = $dep;
+                        break;
+                    }
+                }
+                if ($hit === null) {
+                    return $this->error("[manifest] no dependency is sourced from {$arg}");
+                }
+                unset($require[$hit], $sources[$hit]);
+                continue;
             }
-            unset($require[$name]);
+            if (!isset($require[$arg])) {
+                return $this->error("[manifest] {$arg} is not a direct dependency in tphp.json");
+            }
+            unset($require[$arg], $sources[$arg]);
         }
-        $reg = $this->openRegistry($err);
-        if ($reg === null) {
-            return $this->error($err);
-        }
-        $resolved = $require === [] ? [] : Resolver::resolve($require, $reg, $this->currentVersion(), $err);
-        if ($require !== [] && $resolved === null) {
-            return $this->error($err);
+        if ($sources !== []) {
+            $mixed = $this->resolveMixed($require, $sources, $err);
+            if ($mixed === null) {
+                return $this->error($err);
+            }
+            $resolved = $mixed['resolved'];
+            $reg = $mixed['registry'];
+        } else {
+            // 无剩余依赖：无需 registry 元数据（fetcher 仅供安装器下载绝对 URL）
+            $reg = $require === [] ? Registry::fetcher($this->flag('--verbose')) : $this->openRegistry($err);
+            if ($reg === null) {
+                return $this->error($err);
+            }
+            $resolved = $require === [] ? [] : Resolver::resolve($require, $reg, $this->currentVersion(), $err);
+            if ($require !== [] && $resolved === null) {
+                return $this->error($err);
+            }
         }
         $data = $manifest->data;
-        $data['require'] = $require === [] ? new \stdClass() : $require;
+        $data['require'] = self::encodeRequire($require, $sources);
         $err2 = null;
         // 卸载钩子先于改清单/改锁：哈希基线在旧锁里；失败 = 磁盘状态不变
         $cacheErr = null;
@@ -728,7 +913,7 @@ TXT;
     private function cmdInstall(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline', '--scripts', '--yes'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline', '--scripts', '--yes', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -747,9 +932,16 @@ TXT;
         }
         // 改锁前的锁记录（重解析时被替换包的卸载钩子基线）
         $prev = $lockRes === true ? $lock->packages : [];
-        $reg = $this->openRegistry($err);
-        if ($reg === null) {
-            return $this->error($err);
+        // registry 只在存在 v1 管道条目时需要（v2 git 源零 registry 配置即可安装，RFC §6）
+        $registryNeeded = $lockRes === true
+            ? $this->lockNeedsRegistry($lock->packages)
+            : ($manifest->require !== [] && !$this->onlyGitRequirements($manifest));
+        $reg = null;
+        if ($registryNeeded) {
+            $reg = $this->openRegistry($err);
+            if ($reg === null) {
+                return $this->error($err);
+            }
         }
         if ($lockRes === null) {
             if ($frozen) {
@@ -762,7 +954,7 @@ TXT;
             if ($this->flag('--offline')) {
                 return $this->error('[lock] no lockfile and --offline forbids resolving (run once without --offline)');
             }
-            $resolved = Resolver::resolve($manifest->require, $reg, $this->currentVersion(), $err);
+            $resolved = $this->resolveForInstall($manifest, $reg, $err);
             if ($resolved === null) {
                 return $this->error($err);
             }
@@ -781,7 +973,7 @@ TXT;
                     return $this->error($inconsistent . " (--offline forbids re-resolving)");
                 }
                 // 非 frozen：不一致 = 重新解析并重写锁
-                $resolved = Resolver::resolve($manifest->require, $reg, $this->currentVersion(), $err);
+                $resolved = $this->resolveForInstall($manifest, $reg, $err);
                 if ($resolved === null) {
                     return $this->error($err);
                 }
@@ -797,11 +989,17 @@ TXT;
                 $lock = Lockfile::fromPackages($root, $resolved);
             }
         }
+        // 纯 git 路径不需要 registry 元数据；安装器只用它下载绝对 URL（含 file:// fixture）
+        $reg ??= Registry::fetcher($this->flag('--verbose'));
         $enginesErr = $lock->checkEngines($this->currentVersion());
         if ($enginesErr !== null) {
             return $this->error($enginesErr);
         }
         foreach ($lock->packages as $name => $rec) {
+            $kind = $rec['source']['kind'] ?? 'registry';
+            if ($kind === 'git-archive' || $kind === 'git-clone') {
+                continue; // git 源无 registry 元数据（yanked/deprecated 不适用）
+            }
             if (!empty($rec['yanked'])) {
                 fwrite(STDERR, "tphp pkg: warning: {$name}@{$rec['version']} is yanked"
                     . " (pinned in lockfile; prefer another version)\n");
@@ -814,10 +1012,67 @@ TXT;
         return $this->installFromLock($manifest, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'), $frozen);
     }
 
+    /** 锁内是否含 v1 管道条目（非 git 源标记）——决定是否需要 registry 配置。 */
+    private function lockNeedsRegistry(array $packages): bool
+    {
+        foreach ($packages as $rec) {
+            $kind = $rec['source']['kind'] ?? 'registry';
+            if ($kind !== 'git-archive' && $kind !== 'git-clone') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 清单 require 是否全为 git 源（此时 install 无需 registry；空清单保持 v1 行为）。 */
+    private function onlyGitRequirements(Manifest $manifest): bool
+    {
+        if ($manifest->require === [] || $manifest->sources === []) {
+            return false;
+        }
+        foreach ($manifest->require as $dep => $_) {
+            if (!isset($manifest->sources[$dep])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** install/update 的解析入口：有 git 源走混合管道，否则 v1 registry 求解。
+     *  $reg 可为 null（纯 git 清单无需 registry）；解析若用到 registry 会回填。 */
+    private function resolveForInstall(Manifest $manifest, ?Registry &$reg, ?string &$err, array $pins = []): ?array
+    {
+        if ($manifest->sources !== []) {
+            $want = $manifest->require;
+            foreach ($pins as $dep => $con) {
+                if (isset($want[$dep])) {
+                    $want[$dep] = $con;
+                }
+            }
+            foreach ($manifest->sources as $dep => $_) {
+                // git 条目的 version 是精确值（不参与求解）：update 未指定时跟随 url/ref
+                if (!isset($pins[$dep])) {
+                    $want[$dep] = '';
+                }
+            }
+            $mixed = $this->resolveMixed($want, $manifest->sources, $err, $reg);
+            if ($mixed === null) {
+                return null;
+            }
+            $reg = $mixed['registry'];
+            return $mixed['resolved'];
+        }
+        $reg ??= $this->openRegistry($err);
+        if ($reg === null) {
+            return null;
+        }
+        return Resolver::resolve($manifest->require, $reg, $this->currentVersion(), $err, $pins);
+    }
+
     private function cmdUpdate(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -836,9 +1091,13 @@ TXT;
             echo "Nothing to update (manifest has no require entries).\n";
             return 0;
         }
-        $reg = $this->openRegistry($err);
-        if ($reg === null) {
-            return $this->error($err);
+        // registry 只在存在 v1 管道条目时需要（git 源跟随 url/ref 重新取归档）
+        $reg = null;
+        if (!$this->onlyGitRequirements($manifest)) {
+            $reg = $this->openRegistry($err);
+            if ($reg === null) {
+                return $this->error($err);
+            }
         }
         // 指定 name：其余包以锁内版本精确 pin（保持不动），指定包重选最新满足约束版
         $pins = [];
@@ -861,10 +1120,12 @@ TXT;
                 }
             }
         }
-        $resolved = Resolver::resolve($manifest->require, $reg, $this->currentVersion(), $err, $pins);
+        $resolved = $this->resolveForInstall($manifest, $reg, $err, $pins);
         if ($resolved === null) {
             return $this->error($err);
         }
+        // 纯 git 路径不需要 registry 元数据；安装器只用它下载绝对 URL
+        $reg ??= Registry::fetcher($this->flag('--verbose'));
         // 卸载钩子（升级/降级被替换的包）先于改锁：哈希基线在旧锁里
         $cacheErr = null;
         $hookErr = $this->runRemoveHooks($root, $this->previousPackages($root), $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
@@ -919,7 +1180,14 @@ TXT;
             return 0;
         }
         foreach ($lock->packages as $name => $rec) {
-            echo "{$name} {$rec['version']}\n";
+            $note = '';
+            $kind = $rec['source']['kind'] ?? 'registry';
+            if ($kind === 'git-archive' || $kind === 'git-clone') {
+                $ref = $rec['source']['ref'] ?? '';
+                $note = ' (git ' . ($rec['source']['url'] ?? '')
+                    . ($ref !== '' && $ref !== GitUrl::DEFAULT_REF ? '#' . $ref : '') . ')';
+            }
+            echo "{$name} {$rec['version']}{$note}\n";
         }
         $n = count($lock->packages);
         echo "{$n} package(s).\n";
@@ -976,6 +1244,10 @@ TXT;
         foreach ($it as $f) {
             $path = str_replace('\\', '/', $f->getPathname());
             $rel = substr($path, strlen($root) + 1);
+            // 清单 ignore 与默认 tests/ 不进包（RFC §4；scripts/ 保留——钩子需随包分发）
+            if ($m->ignoredFromPack($rel)) {
+                continue;
+            }
             $segs = explode('/', $rel);
             $skip = false;
             foreach ($segs as $seg) {
@@ -992,9 +1264,10 @@ TXT;
             if ($skip || $f->isDir()) {
                 continue;
             }
-            // 包根顶层不放 .tp（RFC §11.2：顶层无命名空间语义）
-            if (count($segs) === 1 && str_ends_with($rel, '.tp')) {
-                return $this->error("[manifest] package root must not contain top-level .tp files (RFC 11.2): {$rel}");
+            // 包根顶层不放 .tp（lib，v1 §11.2；v2 app 允许全局入口，packages-v2-rfc §5.3）
+            if (count($segs) === 1 && str_ends_with($rel, '.tp') && ($m->type ?? 'lib') === 'lib') {
+                return $this->error("[manifest] lib package root must not contain top-level .tp files"
+                    . " (RFC 11.2 / packages-v2-rfc §5.3): {$rel}");
             }
             if (Installer::isBinaryEntry($rel)) {
                 return $this->error("[integrity] binary artifact entries are not allowed in packages (RFC 12.1): {$rel}");
@@ -1034,6 +1307,53 @@ TXT;
      * `tphp pkg validate`（RFC §9.2）：清单/锁/vendor 一致性校验——不联网不安装，
      * 供 CI lint。错误报对应类别；全部一致输出 OK。
      */
+    /**
+     * `pkg migrate`（packages-v2-rfc §10）：v1 map 形态 require 机械转换为
+     * v2 数组 `[{name, version}]`（url 缺省 = 走 registry 管道，语义不变）。
+     */
+    private function cmdMigrate(array $args): int
+    {
+        $rest = [];
+        $e = $this->parseArgs($args, [], ['--dry-run'], $rest);
+        if ($e !== null) {
+            return $this->failUsage($e);
+        }
+        $err = null;
+        $root = $this->findProjectRoot($err);
+        if ($root === null) {
+            return $this->error($err);
+        }
+        if (!Manifest::load($root . '/tphp.json', $m, $err)) {
+            return $this->error($err);
+        }
+        $raw = json_decode($m->raw, true);
+        $req = is_array($raw) ? ($raw['require'] ?? null) : null;
+        if (!is_array($req) || $req === []) {
+            echo "Nothing to migrate (manifest has no require entries).\n";
+            return 0;
+        }
+        if (array_is_list($req)) {
+            echo "tphp.json already uses the v2 array form (nothing to migrate).\n";
+            return 0;
+        }
+        $arr = [];
+        foreach ($req as $dep => $con) {
+            $arr[] = ['name' => (string)$dep, 'version' => (string)$con];
+        }
+        if ($this->flag('--dry-run')) {
+            echo json_encode(['require' => $arr], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+            return 0;
+        }
+        $raw['require'] = $arr;
+        if (!Manifest::write($m->path, $raw, $err)) {
+            return $this->error($err ?? 'cannot write manifest');
+        }
+        $n = count($arr);
+        echo "Migrated {$n} require entr" . ($n === 1 ? 'y' : 'ies') . " to the v2 array form: {$m->path}\n";
+        echo "Entries without a url keep using the registry pipeline (RFC 10).\n";
+        return 0;
+    }
+
     private function cmdValidate(array $args): int
     {
         $rest = [];
@@ -1081,6 +1401,11 @@ TXT;
             if ($vm->name !== $name || $vm->version !== $rec['version']) {
                 return $this->error("[integrity] vendor/{$name} holds {$vm->name}@" . ($vm->version ?? '(none)')
                     . " but lock says {$name}@{$rec['version']} (run 'tphp pkg install')");
+            }
+            // v2 布局（§5）：lib 根级 .tp / 目录段 PascalCase / namespace 映射
+            $layoutErr = null;
+            if (!Installer::validateV2Layout($vPath, $name, $vm, $layoutErr)) {
+                return $this->error($layoutErr ?? '[layout] invalid package layout');
             }
         }
         foreach (glob($vendor . '/*/*', GLOB_ONLYDIR) ?: [] as $dir) {

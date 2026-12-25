@@ -66,7 +66,7 @@ final class Lockfile
             return false;
         }
         foreach ($packages as $name => $rec) {
-            if (!is_string($name) || preg_match(Manifest::NAME_RE, $name) !== 1 || !is_array($rec)) {
+            if (!is_string($name) || !Manifest::validName($name) || !is_array($rec)) {
                 $err = "[lock] lockfile package entry invalid: {$name}";
                 return false;
             }
@@ -98,6 +98,15 @@ final class Lockfile
                     || ((($b['archive'] ?? null) !== null) && !is_string($b['archive']));
                 if ($bad) {
                     $err = "[lock] lockfile package {$name} has an invalid build mirror";
+                    return false;
+                }
+            }
+            // source（v2，packages-v2-rfc §6.4）：kind 决定安装路径（git 归档需剥顶层目录）
+            if (isset($rec['source'])) {
+                $src = $rec['source'];
+                if (!is_array($src) || !is_string($src['kind'] ?? null)
+                    || !in_array($src['kind'], ['git-archive', 'git-clone', 'registry'], true)) {
+                    $err = "[lock] lockfile package {$name} has an invalid source marker";
                     return false;
                 }
             }
@@ -174,7 +183,7 @@ final class Lockfile
         $out = [];
         foreach ($packages as $name => $rec) {
             $entry = [];
-            foreach (['version', 'url', 'sha256', 'size', 'engines', 'require', 'scripts', 'build'] as $k) {
+            foreach (['version', 'url', 'sha256', 'size', 'source', 'engines', 'require', 'scripts', 'build'] as $k) {
                 if (isset($rec[$k]) && $rec[$k] !== '' && $rec[$k] !== []) {
                     $entry[$k] = $rec[$k];
                 }

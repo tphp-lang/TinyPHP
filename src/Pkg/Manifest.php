@@ -8,14 +8,60 @@ namespace Tphp\Pkg;
  * 项目/包清单 `tphp.json`（RFC §5）：读取与严格校验。
  *
  * 已知字段：name（必需）、version（可选，存在则需合法）、description、license、
- * engines（可选 `{ "tphp": "约束" }`）、require（可选 依赖表）、scripts（可选，
- * v1.1 能力——v1 校验格式但不执行）、build（可选，v1.1——v1 遇非空 build 报错
- * 提示升级，不静默忽略导致链接期困惑）。未知字段忽略（向前兼容）。
+ * engines（可选 `{ "tphp": "约束" }`）、require（可选：v1 map 或 v2 数组
+ * `[{name, version, url?}]`）、scripts（可选，v1.1 能力——v1 校验格式但不执行）、
+ * build（可选，v1.1——v1 遇非空 build 报错提示升级，不静默忽略导致链接期困惑）、
+ * type（v2：lib|app）、ignore（v2：黑名单相对路径）。未知字段忽略（向前兼容）。
  */
 final class Manifest
 {
-    /** 包名约束：vendor/name，全小写字母数字与连字符，段长 1–64。 */
+    /** 包名约束（v1 registry）：vendor/name，全小写字母数字与连字符，段长 1–64。 */
     public const NAME_RE = '/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/';
+
+    /** 包名约束（v2 git 源，packages-v2-rfc §5.2）：PascalCase 唯一形态——包名即命名空间根。 */
+    public const NAME_V2_RE = '/^[A-Z][a-zA-Z0-9]*\/[A-Z][a-zA-Z0-9]*$/';
+
+    /** 包名合法性：兼容 v1 registry 形态与 v2 git 形态（两条管道各自的规则，§10）。 */
+    public static function validName(string $name): bool
+    {
+        return preg_match(self::NAME_RE, $name) === 1 || preg_match(self::NAME_V2_RE, $name) === 1;
+    }
+
+    /** 编译输入默认忽略目录（packages-v2-rfc §4）：钩子脚本/测试/构建产物不进编译。 */
+    public const DEFAULT_BUILD_IGNORE = ['scripts/', 'tests/', '.tphp-build/'];
+
+    /** 相对路径是否被编译输入忽略（默认集 + 清单 ignore，§4）。 */
+    public function ignoredFromBuild(string $rel): bool
+    {
+        return self::matchIgnore($rel, self::DEFAULT_BUILD_IGNORE)
+            || self::matchIgnore($rel, $this->ignore);
+    }
+
+    /** 打包排除（§4）：默认 tests/ + 清单 ignore；scripts/ 需随包分发以支持钩子（§13.2）。 */
+    public function ignoredFromPack(string $rel): bool
+    {
+        return self::matchIgnore($rel, ['tests/']) || self::matchIgnore($rel, $this->ignore);
+    }
+
+    /** 黑名单匹配：`dir/` 或裸目录名按目录前缀匹配，其余按文件/目录整体匹配。 */
+    private static function matchIgnore(string $rel, array $list): bool
+    {
+        $rel = ltrim(str_replace('\\', '/', $rel), '/');
+        foreach ($list as $ig) {
+            $ig = ltrim(str_replace('\\', '/', (string)$ig), '/');
+            if ($ig === '') {
+                continue;
+            }
+            $dir = rtrim($ig, '/');
+            if ($dir === '') {
+                continue;
+            }
+            if ($rel === $dir || str_starts_with($rel, $dir . '/')) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private function __construct(
         public readonly string $path,      // 清单文件绝对路径（/ 归一）
@@ -24,9 +70,12 @@ final class Manifest
         public readonly string $raw,       // 原始 JSON 文本
         public readonly array $data,       // 解码后的完整数据
         public readonly array $engines,    // { "tphp": "约束" }（缺省 = 空 = 无要求）
-        public readonly array $require,    // name → 约束串
+        public readonly array $require,    // name → 约束串（v2 数组形态归一为 name→精确 version）
         public readonly array $scripts,    // 事件名 → .tp 脚本路径（v1.1）
         public readonly ?array $build,     // 声明式构建 { cxx, include, cxxflags, archive }（v1.1，RFC §11.5）
+        public readonly array $sources = [],   // v2：name → git url[:ref]（数组 require 条目带 url）
+        public readonly ?string $type = null,  // v2：lib | app
+        public readonly array $ignore = [],    // v2：忽略的文件/目录（黑名单，scripts/ tests/ 默认）
     ) {}
 
     /** 从文件加载并校验；失败返回错误消息（null = 成功）。 */
@@ -48,8 +97,9 @@ final class Manifest
             return false;
         }
         $name = $data['name'] ?? null;
-        if (!is_string($name) || preg_match(self::NAME_RE, $name) !== 1) {
-            $err = "[manifest] manifest field 'name' must be 'vendor/name' (lowercase letters/digits/hyphen): {$norm}";
+        if (!is_string($name) || !self::validName($name)) {
+            $err = "[manifest] manifest field 'name' must be 'vendor/name' (v1 lowercase form"
+                . " or v2 PascalCase form): {$norm}";
             return false;
         }
         $version = null;
@@ -78,21 +128,83 @@ final class Manifest
             }
         }
         $require = [];
+        $sources = [];
         if (isset($data['require'])) {
             if (!is_array($data['require'])) {
-                $err = "[manifest] manifest field 'require' must be an object: {$norm}";
+                $err = "[manifest] manifest field 'require' must be an object (v1) or array (v2): {$norm}";
                 return false;
             }
-            foreach ($data['require'] as $dep => $con) {
-                if (!is_string($dep) || preg_match(self::NAME_RE, $dep) !== 1) {
-                    $err = "[manifest] require key must be 'vendor/name': {$dep}";
+            if (array_is_list($data['require'])) {
+                // v2 数组形态（packages-v2-rfc §4）：[{name, version, url?}]——
+                // 归一为 require map（name → version 串）+ sources map（name → url）
+                foreach ($data['require'] as $i => $entry) {
+                    if (!is_array($entry) || array_is_list($entry)) {
+                        $err = "[manifest] require[{$i}] must be an object {name, version, url?}: {$norm}";
+                        return false;
+                    }
+                    $dep = $entry['name'] ?? null;
+                    if (!is_string($dep) || !self::validName($dep)) {
+                        $err = "[manifest] require[{$i}].name must be 'Vendor/Name': " . var_export($dep, true);
+                        return false;
+                    }
+                    if (isset($require[$dep])) {
+                        $err = "[manifest] duplicate require entry for {$dep}: {$norm}";
+                        return false;
+                    }
+                    $con = $entry['version'] ?? '';
+                    if (!is_string($con) || !self::validConstraint($con)) {
+                        $err = "[manifest] require[{$i}].version for {$dep} is not a valid version: {$norm}";
+                        return false;
+                    }
+                    $require[$dep] = trim($con);
+                    $url = $entry['url'] ?? null;
+                    if ($url !== null) {
+                        if (!is_string($url) || preg_match('#^(https?://|git@)#', $url) !== 1) {
+                            $err = "[manifest] require[{$i}].url for {$dep} must be an http(s):// or git@ url";
+                            return false;
+                        }
+                        $sources[$dep] = $url;
+                    }
+                }
+            } else {
+                foreach ($data['require'] as $dep => $con) {
+                    if (!is_string($dep) || !self::validName($dep)) {
+                        $err = "[manifest] require key must be 'vendor/name': {$dep}";
+                        return false;
+                    }
+                    if (!is_string($con) || !self::validConstraint($con)) {
+                        $err = "[manifest] require constraint for {$dep} is not a valid version constraint";
+                        return false;
+                    }
+                    $require[$dep] = trim($con);
+                }
+            }
+        }
+        // type（packages-v2-rfc §5.3）：lib | app——根级 .tp 规则与编译输入过滤
+        $type = null;
+        if (isset($data['type'])) {
+            if (!is_string($data['type']) || !in_array($data['type'], ['lib', 'app'], true)) {
+                $err = "[manifest] manifest field 'type' must be 'lib' or 'app': {$norm}";
+                return false;
+            }
+            $type = $data['type'];
+        }
+        // ignore（packages-v2-rfc §4）：黑名单相对路径（目录以 / 结尾），不带入编译与打包
+        $ignore = [];
+        if (isset($data['ignore'])) {
+            if (!is_array($data['ignore']) || !array_is_list($data['ignore'])) {
+                $err = "[manifest] manifest field 'ignore' must be an array of paths: {$norm}";
+                return false;
+            }
+            foreach ($data['ignore'] as $ig) {
+                if (!is_string($ig) || $ig === '' || str_starts_with($ig, '/')
+                    || str_contains($ig, '\\') || preg_match('/^[A-Za-z]:/', $ig) === 1
+                    || in_array('..', explode('/', $ig), true)) {
+                    $err = "[manifest] ignore entries must be relative paths without '..': "
+                        . (is_string($ig) ? $ig : '(non-string)');
                     return false;
                 }
-                if (!is_string($con) || !self::validConstraint($con)) {
-                    $err = "[manifest] require constraint for {$dep} is not a valid version constraint";
-                    return false;
-                }
-                $require[$dep] = trim($con);
+                $ignore[] = $ig;
             }
         }
         $scripts = [];
@@ -103,8 +215,8 @@ final class Manifest
                 return false;
             }
             foreach ($data['scripts'] as $event => $script) {
-                if (!is_string($event) || !in_array($event, ['install', 'remove'], true)) {
-                    $err = "[manifest] scripts event must be 'install' or 'remove': {$event}";
+                if (!is_string($event) || !in_array($event, ['install', 'remove', 'uninstall'], true)) {
+                    $err = "[manifest] scripts event must be 'install', 'remove' or 'uninstall': {$event}";
                     return false;
                 }
                 if (!is_string($script) || !str_ends_with($script, '.tp')) {
@@ -118,7 +230,14 @@ final class Manifest
                     $err = "[manifest] scripts.{$event} must be a package-relative path without '..': {$script}";
                     return false;
                 }
-                $scripts[$event] = $script;
+                // 事件别名（v2 CLI 草案口径：install/uninstall）归一为 v1 事件名 remove
+                $normalized = $event === 'uninstall' ? 'remove' : $event;
+                if (isset($scripts[$normalized])) {
+                    $err = "[manifest] scripts declares both '{$event}' and '{$normalized}'"
+                        . " (uninstall is an alias of remove; keep only one)";
+                    return false;
+                }
+                $scripts[$normalized] = $script;
             }
         }
         // build：声明式构建要求（RFC §11.5，v1.1）——cxx 源列表 / include 头目录 /
@@ -181,7 +300,7 @@ final class Manifest
                 'archive' => $archive,
             ];
         }
-        $out = new self($norm, $name, $version, $raw, $data, $engines, $require, $scripts, $build);
+        $out = new self($norm, $name, $version, $raw, $data, $engines, $require, $scripts, $build, $sources, $type, $ignore);
         return true;
     }
 

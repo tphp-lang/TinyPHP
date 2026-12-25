@@ -2,7 +2,8 @@
 
 > 项目级依赖管理的使用说明。编译器集成：[compiler.md](compiler.md)「项目包」节。
 > 原设计稿 package-manager-rfc.md 已随实现与决策收口（2026-12-18）退役，定案口径
-> 见下方「设计定案速览」。
+> 见下方「设计定案速览」。**git 源（v2）请先看 [packages-v2.md](packages-v2.md)**——
+> 本文的 registry 细节仍适用于无 `url` 的依赖条目。
 
 ## 快速开始
 

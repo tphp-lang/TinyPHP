@@ -69,6 +69,15 @@ final class Registry
         return new self($url, $path, $verbose);
     }
 
+    /**
+     * 纯下载器（v2 git 源用）：只处理绝对 dist URL，不需要任何 registry 配置。
+     * 相对 URL 会以占位根拼接而失败——git 源记录恒为绝对 URL（packages-v2-rfc §6）。
+     */
+    public static function fetcher(bool $verbose = false): self
+    {
+        return new self('https://absolute-url-only.invalid/', null, $verbose);
+    }
+
     /** 拉取单包元数据；缺失/非法返回 null（$err 带原因）。 */
     public function fetchPackage(string $name, ?string &$err = null): ?array
     {
@@ -143,12 +152,13 @@ final class Registry
             }
             return $raw;
         }
-        // 网络根：绝对 http(s) URL 原样；相对路径按 registry 根拼接（静态布局）
+        // 绝对 http(s) URL 原样下载（与 registry 根形态无关——v2 git 归档记录恒为绝对 URL）；
+        // 相对路径按 registry 根拼接（静态布局）
+        if (str_starts_with($url, 'https://') || str_starts_with($url, 'http://')) {
+            return $this->httpGet($url, $err, Installer::MAX_ARCHIVE_BYTES, self::TOTAL_TIMEOUT);
+        }
         if ($this->dir === null) {
-            $httpUrl = str_starts_with($url, 'https://') || str_starts_with($url, 'http://')
-                ? $url
-                : $this->url . '/' . ltrim(str_replace('\\', '/', $url), '/');
-            return $this->httpGet($httpUrl, $err, Installer::MAX_ARCHIVE_BYTES, self::TOTAL_TIMEOUT);
+            return $this->httpGet($this->url . '/' . ltrim(str_replace('\\', '/', $url), '/'), $err, Installer::MAX_ARCHIVE_BYTES, self::TOTAL_TIMEOUT);
         }
         $err = "[network] unsupported dist URL: {$url}";
         return null;
@@ -185,7 +195,7 @@ final class Registry
      */
     private function httpGet(string $url, ?string &$err, int $limit, int $timeout = self::TOTAL_TIMEOUT): ?string
     {
-        $ctx = $this->httpContext($timeout);
+        $ctx = $this->httpContext($timeout, $url);
         if ($this->verbose) {
             fwrite(STDERR, "tphp pkg: GET {$url}\n");
         }
@@ -218,7 +228,7 @@ final class Registry
         }
     }
 
-    private function httpContext(int $timeout)
+    private function httpContext(int $timeout, ?string $url = null)
     {
         $opts = [
             'method' => 'GET',
@@ -229,7 +239,18 @@ final class Registry
             'header' => "User-Agent: tphp-pkg/" . (defined('TPHP_VERSION') ? TPHP_VERSION : '0.0.0-dev') . "\r\n"
                 . "Accept: application/json, application/zip\r\n",
         ];
-        $proxy = self::proxyFor($this->url);
+        // 私有仓库凭据（RFC §6.5，阶段 3）：按目标 host 注入 Bearer 头
+        if ($url !== null) {
+            $host = (string)(parse_url($url, PHP_URL_HOST) ?? '');
+            $port = parse_url($url, PHP_URL_PORT);
+            if ($host !== '') {
+                $token = self::authToken($host . (is_int($port) ? ':' . $port : ''));
+                if ($token !== null) {
+                    $opts['header'] .= 'Authorization: Bearer ' . $token . "\r\n";
+                }
+            }
+        }
+        $proxy = self::proxyFor($url ?? $this->url);
         if ($proxy !== null) {
             $opts['proxy'] = $proxy;
             $opts['request_fulluri'] = true;
@@ -238,6 +259,40 @@ final class Registry
             'http' => $opts,
             'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
         ]);
+    }
+
+    /**
+     * 私有仓库凭据（RFC §6.5，阶段 3）：host（可含端口）→ token。
+     * 来源优先级：环境变量 `TPHP_PKG_AUTH`（JSON）> `~/.tinyphp/pkg.json` 的 `auth` 对象。
+     * token 中的 CR/LF 被剔除（防头注入）；不进入任何日志/锁文件。
+     */
+    public static function authToken(string $host): ?string
+    {
+        $map = [];
+        $env = getenv('TPHP_PKG_AUTH');
+        $data = ($env === false || $env === '') ? null : json_decode($env, true);
+        if (!is_array($data)) {
+            $data = [];
+            $home = getenv('USERPROFILE') ?: getenv('HOME');
+            $cfgFile = $home === false ? null : rtrim($home, '/\\') . '/.tinyphp/pkg.json';
+            if ($cfgFile !== null && is_file($cfgFile)) {
+                $cfg = json_decode((string)file_get_contents($cfgFile), true);
+                if (is_array($cfg) && is_array($cfg['auth'] ?? null)) {
+                    $data = $cfg['auth'];
+                }
+            }
+        }
+        foreach ($data as $h => $t) {
+            if (is_string($h) && is_string($t) && $t !== '') {
+                $map[strtolower($h)] = str_replace(["\r", "\n"], '', $t);
+            }
+        }
+        $key = strtolower($host);
+        if (isset($map[$key])) {
+            return $map[$key];
+        }
+        $bare = preg_replace('/:\d+$/', '', $key) ?? $key;
+        return $map[$bare] ?? null;
     }
 
     /** 标准代理环境变量（RFC §9.3）；NO_PROXY 按 host 匹配豁免。 */

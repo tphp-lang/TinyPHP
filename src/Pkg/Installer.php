@@ -192,16 +192,29 @@ final class Installer
 
         // 先验全部中央目录元数据（数量/名称/单条与总解压字节/重复路径/符号链接/根清单），
         // 通过后才写任何文件——杜绝先把整包解压进内存再查总大小导致的 zip bomb OOM。
+        // git 平台归档有单一顶层目录（`repo-sha/`）——根清单在剥层后才校验（§6.4），
+        // 故预检时放宽「归档根含 tphp.json」这一 v1 registry 布局要求。
+        $gitArchive = ($rec['source']['kind'] ?? '') === 'git-archive';
         if (class_exists('ZipArchive')) {
-            $okExtract = $this->extractZipArchive($zipPath, $tmpDir, $err);
+            $okExtract = $this->extractZipArchive($zipPath, $tmpDir, $err, !$gitArchive);
         } elseif (class_exists('PharData')) {
-            $okExtract = $this->extractPharData($zipPath, $tmpDir, $err);
+            $okExtract = $this->extractPharData($zipPath, $tmpDir, $err, !$gitArchive);
         } else {
             $okExtract = false;
             $err = '[extract] neither ZipArchive nor PharData is available in this PHP build';
         }
         if (!$okExtract) {
             return $fail($err ?? '[extract] archive extraction failed');
+        }
+        if ($gitArchive && !is_file($tmpDir . '/tphp.json')) {
+            // 归档自带单一顶层目录（`repo-sha/`）→ 剥层；根即包根（pack pack 产物）
+            // 则无需剥层，直接按 v1 布局校验。
+            $stripped = $this->stripSingleTopDir($tmpDir, $tmpRoot, $err);
+            if ($stripped === null) {
+                return $fail($err ?? '[extract] cannot strip archive top-level directory');
+            }
+            self::rmDirAll($tmpDir);
+            $tmpDir = $stripped;
         }
         if (!is_file($tmpDir . '/tphp.json')) {
             return $fail("[extract] archive root must contain tphp.json (archive root = package root, RFC 10.2): {$name}");
@@ -215,6 +228,11 @@ final class Installer
         if ($m->name !== $name || $m->version !== $rec['version']) {
             return $fail("[integrity] archive identity mismatch: manifest says {$m->name}@"
                 . ($m->version ?? '(none)') . " but plan is {$name}@{$rec['version']}");
+        }
+        // v2 布局校验（阶段 2）：仅 PascalCase 包名（git 源）生效
+        $layoutErr = null;
+        if (!self::validateV2Layout($tmpDir, $name, $m, $layoutErr)) {
+            return $fail($layoutErr ?? '[layout] invalid package layout');
         }
         if ($tmpFile !== null) {
             @unlink($tmpFile);
@@ -267,7 +285,7 @@ final class Installer
      *
      * @param list<array{name:string, size:int, isDir:bool}> $meta
      */
-    private function validateEntriesMeta(array $meta, bool $hasRootManifest, ?string &$err): bool
+    private function validateEntriesMeta(array $meta, bool $hasRootManifest, ?string &$err, bool $requireRootManifest = true): bool
     {
         if (count($meta) > self::MAX_ENTRIES) {
             $err = '[extract] archive exceeds ' . self::MAX_ENTRIES . ' entry limit';
@@ -304,7 +322,7 @@ final class Installer
                 return false;
             }
         }
-        if (!$hasRootManifest) {
+        if (!$hasRootManifest && $requireRootManifest) {
             $err = '[extract] archive root must contain tphp.json';
             return false;
         }
@@ -327,7 +345,7 @@ final class Installer
      * ZipArchive 主路径：先只读中央目录元数据做预检；预检全过后逐条流式拷贝落盘，
      * 边读边核对累计字节不超过声明大小，峰值内存只有一个 64 KiB 缓冲块。
      */
-    private function extractZipArchive(string $zipPath, string $tmpDir, ?string &$err): bool
+    private function extractZipArchive(string $zipPath, string $tmpDir, ?string &$err, bool $requireRootManifest = true): bool
     {
         $zip = new \ZipArchive();
         $code = $zip->open($zipPath, \ZipArchive::RDONLY);
@@ -365,7 +383,7 @@ final class Installer
                 }
                 $meta[] = ['name' => $rel, 'size' => $size, 'isDir' => $isDir, 'raw' => $rawName];
             }
-            if (!$this->validateEntriesMeta($meta, $hasRoot, $err)) {
+            if (!$this->validateEntriesMeta($meta, $hasRoot, $err, $requireRootManifest)) {
                 return false;
             }
 
@@ -443,7 +461,7 @@ final class Installer
      * 第一遍迭代只收集 name/size/isDir 标量（绝不调 getContent），预检全过后第二遍
      * 逐条读取并立即写盘释放，峰值驻留内存至多 1 个已通过 ≤32 MiB 预检的条目（总量 ≤64 MiB）。
      */
-    private function extractPharData(string $zipPath, string $tmpDir, ?string &$err): bool
+    private function extractPharData(string $zipPath, string $tmpDir, ?string &$err, bool $requireRootManifest = true): bool
     {
         try {
             $phar = new \PharData($zipPath);
@@ -475,7 +493,7 @@ final class Installer
                 }
                 $meta[] = ['name' => $rel, 'size' => $f->getSize(), 'isDir' => $isDir];
             }
-            if (!$this->validateEntriesMeta($meta, $hasRoot, $err)) {
+            if (!$this->validateEntriesMeta($meta, $hasRoot, $err, $requireRootManifest)) {
                 return false;
             }
 
@@ -517,7 +535,10 @@ final class Installer
      */
     private function checkNsConflicts(string $newPkgRoot, string $newName, ?string &$err): bool
     {
-        $newNs = self::scanNsDirs($newPkgRoot);
+        $newManifest = null;
+        $me = null;
+        Manifest::load($newPkgRoot . '/tphp.json', $newManifest, $me);
+        $newNs = self::scanNsDirs($newPkgRoot, $newManifest);
         if ($newNs === []) {
             return true;
         }
@@ -540,7 +561,10 @@ final class Installer
                 if ($otherName === $newName || !is_file($otherRoot . '/tphp.json')) {
                     continue;
                 }
-                $otherNs = self::scanNsDirs($otherRoot);
+                $otherManifest = null;
+                $oe = null;
+                Manifest::load($otherRoot . '/tphp.json', $otherManifest, $oe);
+                $otherNs = self::scanNsDirs($otherRoot, $otherManifest);
                 $hit = self::prefixOverlap(array_keys($newNs), array_keys($otherNs));
                 if ($hit !== null) {
                     $err = "[conflict] namespace '{$hit}' is provided by both {$newName} and"
@@ -552,8 +576,9 @@ final class Installer
         return true;
     }
 
-    /** 扫描根下全部「含 .tp 文件的目录」相对路径集合（Acme/Http 形态）。 */
-    public static function scanNsDirs(string $root): array
+    /** 扫描根下全部「含 .tp 文件的目录」相对路径集合（Acme/Http 形态）。
+     *  给定包清单时按 ignore/默认忽略集过滤（§4：被忽略内容不带入编译输入）。 */
+    public static function scanNsDirs(string $root, ?Manifest $manifest = null): array
     {
         $out = [];
         if (!is_dir($root)) {
@@ -566,6 +591,9 @@ final class Installer
         foreach ($it as $f) {
             if ($f->isFile() && str_ends_with($f->getFilename(), '.tp')) {
                 $rel = str_replace('\\', '/', substr($f->getPathname(), strlen(rtrim(str_replace('\\', '/', $root), '/')) + 1));
+                if ($manifest !== null && $manifest->ignoredFromBuild($rel)) {
+                    continue;
+                }
                 $segs = explode('/', $rel);
                 // scripts/ 与 .tphp-build/ 非命名空间目录（RFC §13.2）：钩子脚本为
                 // 全局命名空间入口、产物目录不参与映射
@@ -597,6 +625,122 @@ final class Installer
             }
         }
         return null;
+    }
+
+    /**
+     * v2 包布局校验（packages-v2-rfc §5，阶段 2）：包名即命名空间根、零变换。
+     * 仅对 PascalCase 包名（git 源）生效——v1 registry 包沿用编译期 v1 规则（§10）。
+     *  - type=lib（缺省）禁止包根级 .tp；type=app 允许（全局命名空间入口，§5.3）
+     *  - 包内目录段必须 PascalCase（`^[A-Z][a-zA-Z0-9]*$`，§5.2）
+     *  - 目录内 .tp 必须声明与相对目录一致的 namespace（大小写敏感，§5.1）
+     * ignore 命中（含默认 scripts//tests/）的文件不参与校验——不带入编译输入（§4）。
+     */
+    public static function validateV2Layout(string $pkgRoot, string $name, Manifest $manifest, ?string &$err = null): bool
+    {
+        if (preg_match(Manifest::NAME_V2_RE, $name) !== 1) {
+            return true; // v1 registry 包：命名空间变换规则保留给 registry 管道
+        }
+        $root = rtrim(str_replace('\\', '/', $pkgRoot), '/');
+        if (!is_dir($root)) {
+            $err = "[layout] package directory not found: {$root}";
+            return false;
+        }
+        $type = $manifest->type ?? 'lib';
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::LEAVES_ONLY,
+        );
+        foreach ($it as $f) {
+            if (!$f->isFile() || !str_ends_with($f->getFilename(), '.tp')) {
+                continue;
+            }
+            $rel = str_replace('\\', '/', substr((string)$f->getPathname(), strlen($root) + 1));
+            if ($manifest->ignoredFromBuild($rel)) {
+                continue;
+            }
+            $src = (string)file_get_contents((string)$f->getPathname());
+            $segs = explode('/', $rel);
+            array_pop($segs); // 去文件名 → 目录段
+            if ($segs === []) {
+                // 包根级 .tp：lib 禁止（防向全局命名空间注入）；app 允许但必须是
+                // 全局入口——不得声明 namespace（规范 10 章 L188）
+                if ($type === 'lib') {
+                    $err = "[layout] lib package {$name} must not contain top-level .tp files"
+                        . " (packages-v2-rfc §5.3): {$rel}";
+                    return false;
+                }
+                $ns = self::declaredNamespace($src);
+                if ($ns !== null) {
+                    $err = "[layout] app package {$name} root-level .tp must not declare a namespace"
+                        . " (global entry, packages-v2-rfc §5.3): {$rel} declares {$ns}";
+                    return false;
+                }
+                continue;
+            }
+            foreach ($segs as $seg) {
+                if (preg_match('/^[A-Z][a-zA-Z0-9]*$/', $seg) !== 1) {
+                    $err = "[layout] package {$name} directory segment must be PascalCase"
+                        . " (packages-v2-rfc §5.2): {$rel}";
+                    return false;
+                }
+            }
+            $expected = implode('\\', $segs);
+            $ns = self::declaredNamespace($src);
+            if ($ns !== $expected) {
+                $err = "[layout] namespace mapping mismatch: {$name}/{$rel} requires namespace {$expected},"
+                    . " but declares " . ($ns === null ? '(missing)' : $ns)
+                    . " (packages-v2-rfc §5.1)";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 轻量读 .tp 的 namespace 声明（安装期静态校验用；编译期仍走 AST 校验）。 */
+    private static function declaredNamespace(string $src): ?string
+    {
+        if (preg_match('/^[ \t]*namespace[ \t]+([A-Za-z_][A-Za-z0-9_\\\\]*)[ \t]*;/m', $src, $m) === 1) {
+            return $m[1];
+        }
+        return null;
+    }
+
+    /**
+     * git 归档剥单一顶层目录（packages-v2-rfc §6.4）：解压结果须恰有一个顶层目录
+     * 且其下含 tphp.json；成功返回新临时目录（内容 = 该顶层目录内容）。
+     */
+    private function stripSingleTopDir(string $tmpDir, string $tmpRoot, ?string &$err): ?string
+    {
+        $entries = @scandir($tmpDir);
+        if ($entries === false) {
+            $err = "[extract] cannot list extracted archive: {$tmpDir}";
+            return null;
+        }
+        $dirs = [];
+        foreach ($entries as $e) {
+            if ($e === '.' || $e === '..') {
+                continue;
+            }
+            if (is_dir($tmpDir . '/' . $e)) {
+                $dirs[] = $e;
+            }
+        }
+        if (count($dirs) !== 1) {
+            $err = '[extract] git archive must contain exactly one top-level directory (found '
+                . count($dirs) . ')';
+            return null;
+        }
+        $top = $tmpDir . '/' . $dirs[0];
+        if (!is_file($top . '/tphp.json')) {
+            $err = "[extract] git archive top-level directory must contain tphp.json: {$dirs[0]}";
+            return null;
+        }
+        $final = $tmpRoot . '/.tphp-tmp-' . getmypid() . '-' . bin2hex(random_bytes(4));
+        if (!@rename($top, $final)) {
+            $err = "[fs] cannot move stripped package dir into place: {$final}";
+            return null;
+        }
+        return $final;
     }
 
     /** 临时目录原子落位（先移除旧目录再 rename）。 */

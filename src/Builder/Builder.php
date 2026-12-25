@@ -610,7 +610,11 @@ final class Builder
         $checked = []; // 已检查过的包根 → ns 集合
         foreach ($pkgRoots as $pkgRoot) {
             $pkgName = basename(dirname($pkgRoot)) . '/' . basename($pkgRoot);
-            $pkgNs = Installer::scanNsDirs($pkgRoot);
+            // 包清单的 ignore（含默认 scripts//tests/）不参与命名空间扫描（RFC §4）
+            $pm = null;
+            $pe = null;
+            Manifest::load($pkgRoot . '/tphp.json', $pm, $pe);
+            $pkgNs = Installer::scanNsDirs($pkgRoot, $pm);
             if ($pkgNs === []) {
                 $checked[$pkgRoot] = $pkgNs;
                 continue;
@@ -759,12 +763,16 @@ final class Builder
         }
         // 查找根：安装库 lib/ 优先，其后各项目包根（RFC §11.2）——
         // 预检保证跨根命名空间无重叠，use 前缀在首个命中根解析完成。
+        // 项目包根携带清单：ignore（含默认 scripts//tests/）命中的文件不进编译输入（§4）。
         $roots = [];
         if ($libRootOk) {
-            $roots[] = [$libRoot, null];
+            $roots[] = [$libRoot, null, null];
         }
         foreach ($pkgRoots as $pr) {
-            $roots[] = [$pr, $pr];
+            $pm = null;
+            $pe = null;
+            Manifest::load($pr . '/tphp.json', $pm, $pe);
+            $roots[] = [$pr, $pr, $pm];
         }
         while ($queue !== []) {
             $fq = array_shift($queue);
@@ -773,13 +781,16 @@ final class Builder
             foreach (explode('\\', $fq) as $seg) {
                 $prefix[] = $seg;
                 $nsPath = implode('/', $prefix);
-                foreach ($roots as [$baseRoot, $pkgBase]) {
+                foreach ($roots as [$baseRoot, $pkgBase, $pkgManifest]) {
                     $dir = $baseRoot . '/' . $nsPath;
                     $rootFile = $baseRoot . '/' . $nsPath . '.tp';
                     // 目录命中 = 存在且有顶层 .tp：只有子目录的目录不是提供者
-                    //（如 extra 包的 Acme/ 只容纳子段），继续查下一根（RFC §11.2）
-                    $dirHit = is_dir($dir) && glob($dir . '/*.tp') !== [] && glob($dir . '/*.tp') !== false;
-                    $fileHit = is_file($rootFile);
+                    //（如 extra 包的 Acme/ 只容纳子段），继续查下一根（RFC §11.2）；
+                    // 全被 ignore 的目录同样不算提供者
+                    $dirTp = is_dir($dir) ? $this->tpFilesIn($dir, $pkgManifest, $nsPath) : [];
+                    $dirHit = $dirTp !== [];
+                    $fileHit = is_file($rootFile)
+                        && !($pkgManifest !== null && $pkgManifest->ignoredFromBuild($nsPath . '.tp'));
                     if (!$dirHit && !$fileHit) {
                         continue;
                     }
@@ -788,8 +799,8 @@ final class Builder
                         $loaded[$baseRoot . '/' . $nsPath] = true;
                         // C 源/头不再隐式收集：由库 .tp 用 #flag "path.c" / #include 显式声明
                         // （相对路径按声明文件所在目录解析，安装根动态也无需静态写绝对路径）
-                        foreach (glob($dir . '/*.tp') ?: [] as $libPath) {
-                            if (!$loadTp(str_replace('\\', '/', $libPath), $pkgBase)) {
+                        foreach ($dirTp as $libPath) {
+                            if (!$loadTp($libPath, $pkgBase)) {
                                 return [$libFiles, $pkgFiles];
                             }
                         }
@@ -808,6 +819,24 @@ final class Builder
             }
         }
         return [$libFiles, $pkgFiles];
+    }
+
+    /**
+     * 目录内顶层 .tp 文件列表（按包清单 ignore 过滤，RFC §4：被忽略内容不带入编译输入）。
+     * $relPrefix = 该目录相对包根的路径（用于匹配清单黑名单）。
+     * @return list<string>
+     */
+    private function tpFilesIn(string $dir, ?Manifest $manifest, string $relPrefix): array
+    {
+        $out = [];
+        foreach (glob($dir . '/*.tp') ?: [] as $p) {
+            $p = str_replace('\\', '/', $p);
+            if ($manifest !== null && $manifest->ignoredFromBuild($relPrefix . '/' . basename($p))) {
+                continue;
+            }
+            $out[] = $p;
+        }
+        return $out;
     }
 
     /**
