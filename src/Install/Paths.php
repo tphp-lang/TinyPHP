@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Install;
 
 /**
- * 安装根解析：定位**含 `runtime/`、`tcc/`、`ext/` 的那个目录**。
+ * 安装根解析：定位**含 `runtime/prelude.h` 的那个目录**。
  *
  * 两种运行形态：
  *  - **源码运行**（`php main.php ...`）：仓库根目录；
@@ -14,8 +14,10 @@ namespace Tphp\Install;
  * 打包形态下这些资源以**真文件随包分发**，运行期零解压 —— TCC 读不了 `phar://`，
  * 也无法执行 phar 内的二进制，所以不能像旧版那样把 runtime/tcc 塞进 phar 再首跑解压。
  *
- * 探测方式：按候选目录依次检查 `runtime/` 与 `tcc/` 是否**同时存在**（自校验），
- * 命中即用；全部落空时回退到源码根（保证源码模式永远可用）。
+ * 探测方式：按候选目录依次检查 `runtime/prelude.h` 是否存在（自校验），
+ * 命中即用；`tcc/` 只影响默认 TCC 后端是否可用，不参与安装根判定
+ *（`--cc gcc` / `--emit-c` 等用法允许无 `tcc/` 的发布目录）。全部落空时回退到
+ * 源码根（保证源码模式永远可用）。
  */
 final class Paths
 {
@@ -27,7 +29,7 @@ final class Paths
             return self::$root;
         }
         foreach (self::candidates() as $dir) {
-            if (is_dir($dir . '/runtime') && is_dir($dir . '/tcc')) {
+            if (is_file($dir . '/runtime/prelude.h')) {
                 return self::$root = $dir;
             }
         }

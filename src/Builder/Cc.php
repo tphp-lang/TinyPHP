@@ -84,22 +84,7 @@ final class Cc
      */
     private static function runCmd(string $escaped): array
     {
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-        $proc = proc_open($escaped, $descriptors, $pipes);
-        if (!is_resource($proc)) {
-            return [127, '', "TinyPHP: cannot start C compiler\n"];
-        }
-        fclose($pipes[0]);
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($proc);
-        return [$code, $stdout === false ? '' : $stdout, $stderr === false ? '' : $stderr];
+        return ProcRunner::run($escaped);
     }
 
     /**
@@ -463,10 +448,14 @@ final class Cc
     private static function ndkClang(string $arch): ?string
     {
         $ndk = getenv('ANDROID_NDK');
-        if ($ndk === false || $ndk === '' || !is_dir($ndk)) {
-            fwrite(STDERR, 'TinyPHP: -os android requires ANDROID_NDK environment variable\n');
-            fwrite(STDERR, '  -> install Android NDK: https://developer.android.com/ndk\n');
-            fwrite(STDERR, '  -> set ANDROID_NDK=C:////env////android-ndk (or your NDK path)\n');
+        if ($ndk === false || $ndk === '') {
+            fwrite(STDERR, "TinyPHP: -os android requires ANDROID_NDK environment variable\n");
+            fwrite(STDERR, "  -> install Android NDK: https://developer.android.com/ndk\n");
+            fwrite(STDERR, "  -> set ANDROID_NDK=C:/env/android-ndk (or your NDK path)\n");
+            return null;
+        }
+        if (!is_dir($ndk)) {
+            fwrite(STDERR, "TinyPHP: ANDROID_NDK path not found: {$ndk}\n");
             return null;
         }
         // NDK 工具链路径：toolchains/llvm/prebuilt/<host>/bin/

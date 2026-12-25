@@ -181,68 +181,40 @@ final class Installer
             $err = "[fs] cannot create temp directory: {$tmpDir}";
             return null;
         }
-        $entries = self::readZipEntries($zipPath, $err);
-        if ($entries === null) {
+        $fail = function (string $msg) use (&$err, $tmpDir, $tmpFile): ?string {
+            $err = $msg;
+            self::rmDirAll($tmpDir);
+            if ($tmpFile !== null) {
+                @unlink($tmpFile);
+            }
             return null;
+        };
+
+        // 先验全部中央目录元数据（数量/名称/单条与总解压字节/重复路径/符号链接/根清单），
+        // 通过后才写任何文件——杜绝先把整包解压进内存再查总大小导致的 zip bomb OOM。
+        if (class_exists('ZipArchive')) {
+            $okExtract = $this->extractZipArchive($zipPath, $tmpDir, $err);
+        } elseif (class_exists('PharData')) {
+            $okExtract = $this->extractPharData($zipPath, $tmpDir, $err);
+        } else {
+            $okExtract = false;
+            $err = '[extract] neither ZipArchive nor PharData is available in this PHP build';
         }
-        if (count($entries) > self::MAX_ENTRIES) {
-            $err = '[extract] archive exceeds ' . self::MAX_ENTRIES . ' entry limit';
-            return null;
+        if (!$okExtract) {
+            return $fail($err ?? '[extract] archive extraction failed');
         }
-        $hasRootManifest = false;
-        $total = 0;
-        foreach ($entries as $entry) {
-            $rel = $entry['name'];
-            if ($rel === 'tphp.json') {
-                $hasRootManifest = true;
-            }
-            if (!$this->safeEntryName($rel, $err)) {
-                return null;
-            }
-            $total += $entry['size'];
-            if ($total > self::MAX_ARCHIVE_BYTES) {
-                $err = '[extract] archive uncompressed size exceeds limit';
-                return null;
-            }
-            if ($entry['isDir']) {
-                continue;
-            }
-            if (self::isBinaryEntry($rel)) {
-                $err = "[extract] binary artifact entries are not allowed in packages (RFC 12.1): {$rel}"
-                    . " - ship sources and build locally instead";
-                return null;
-            }
-            $target = $tmpDir . '/' . $rel;
-            $parent = dirname($target);
-            if (!is_dir($parent) && !@mkdir($parent, 0777, true) && !is_dir($parent)) {
-                $err = "[fs] cannot create directory: {$parent}";
-                return null;
-            }
-            $content = $entry['content'];
-            if ($content === null || strlen($content) !== $entry['size']) {
-                $err = "[extract] cannot read zip entry: {$rel}";
-                return null;
-            }
-            if (@file_put_contents($target, $content) === false) {
-                $err = "[fs] cannot write extracted file: {$target}";
-                return null;
-            }
-        }
-        if (!$hasRootManifest) {
-            $err = "[extract] archive root must contain tphp.json (archive root = package root, RFC 10.2): {$name}";
-            return null;
+        if (!is_file($tmpDir . '/tphp.json')) {
+            return $fail("[extract] archive root must contain tphp.json (archive root = package root, RFC 10.2): {$name}");
         }
         // 参数化校验：包根清单与计划一致
         $m = null;
         $e2 = null;
         if (!Manifest::load($tmpDir . '/tphp.json', $m, $e2)) {
-            $err = "[extract] extracted package manifest invalid: {$e2}";
-            return null;
+            return $fail("[extract] extracted package manifest invalid: {$e2}");
         }
         if ($m->name !== $name || $m->version !== $rec['version']) {
-            $err = "[integrity] archive identity mismatch: manifest says {$m->name}@"
-                . ($m->version ?? '(none)') . " but plan is {$name}@{$rec['version']}";
-            return null;
+            return $fail("[integrity] archive identity mismatch: manifest says {$m->name}@"
+                . ($m->version ?? '(none)') . " but plan is {$name}@{$rec['version']}");
         }
         if ($tmpFile !== null) {
             @unlink($tmpFile);
@@ -290,114 +262,255 @@ final class Installer
     }
 
     /**
-     * 读取 zip 全部条目（ZipArchive 优先，PharData 回退）。
-     * @return list<array{name:string, size:int, isDir:bool, content:?string}>|null
+     * 元数据统一预检（在读取/写出任何条目内容之前执行）：
+     * 条目数、单条与总未压缩字节上限、安全路径、重复/大小写冲突路径、根 tphp.json 存在性。
+     *
+     * @param list<array{name:string, size:int, isDir:bool}> $meta
      */
-    private static function readZipEntries(string $zipPath, ?string &$err): ?array
+    private function validateEntriesMeta(array $meta, bool $hasRootManifest, ?string &$err): bool
     {
-        $entries = [];
-        if (class_exists('ZipArchive')) {
-            $zip = new \ZipArchive();
-            $code = $zip->open($zipPath, \ZipArchive::RDONLY);
-            if ($code !== true) {
-                $err = "[extract] cannot open zip (ZipArchive code {$code}): {$zipPath}";
-                return null;
+        if (count($meta) > self::MAX_ENTRIES) {
+            $err = '[extract] archive exceeds ' . self::MAX_ENTRIES . ' entry limit';
+            return false;
+        }
+        $total = 0;
+        $seen = []; // 规范化小写键 → 原始相对路径：同时拦截重复条目与 Windows 大小写碰撞覆盖
+        foreach ($meta as $entry) {
+            $rel = $entry['name'];
+            if ($rel === 'tphp.json' && !$entry['isDir']) {
+                $hasRootManifest = true;
             }
-            try {
-                $n = $zip->numFiles;
-                for ($i = 0; $i < $n; $i++) {
-                    $name = $zip->getNameIndex($i);
-                    if ($name === false || $name === '') {
-                        continue;
+            if (!$this->safeEntryName($rel, $err)) {
+                return false;
+            }
+            $lower = strtolower($rel);
+            if (isset($seen[$lower])) {
+                $err = "[extract] duplicate or case-colliding zip entry path: {$seen[$lower]} vs {$rel}";
+                return false;
+            }
+            $seen[$lower] = $rel;
+            if ($entry['size'] < 0 || $entry['size'] > self::MAX_ENTRY_BYTES) {
+                $err = "[extract] zip entry exceeds per-entry size limit: {$rel}";
+                return false;
+            }
+            if (!$entry['isDir'] && self::isBinaryEntry($rel)) {
+                $err = "[extract] binary artifact entries are not allowed in packages (RFC 12.1): {$rel}"
+                    . " - ship sources and build locally instead";
+                return false;
+            }
+            $total += $entry['size'];
+            if ($total > self::MAX_ARCHIVE_BYTES) {
+                $err = '[extract] archive uncompressed size exceeds limit';
+                return false;
+            }
+        }
+        if (!$hasRootManifest) {
+            $err = '[extract] archive root must contain tphp.json';
+            return false;
+        }
+        return true;
+    }
+
+    /** 建目标父目录（所有路径已由 safeEntryName 校验且在全新临时目录内写，无符号链接可跟随）。 */
+    private function prepareTarget(string $tmpDir, string $rel, ?string &$err): ?string
+    {
+        $target = $tmpDir . '/' . $rel;
+        $parent = dirname($target);
+        if (!is_dir($parent) && !@mkdir($parent, 0777, true) && !is_dir($parent)) {
+            $err = "[fs] cannot create directory: {$parent}";
+            return null;
+        }
+        return $target;
+    }
+
+    /**
+     * ZipArchive 主路径：先只读中央目录元数据做预检；预检全过后逐条流式拷贝落盘，
+     * 边读边核对累计字节不超过声明大小，峰值内存只有一个 64 KiB 缓冲块。
+     */
+    private function extractZipArchive(string $zipPath, string $tmpDir, ?string &$err): bool
+    {
+        $zip = new \ZipArchive();
+        $code = $zip->open($zipPath, \ZipArchive::RDONLY);
+        if ($code !== true) {
+            $err = "[extract] cannot open zip (ZipArchive code {$code}): {$zipPath}";
+            return false;
+        }
+        try {
+            $n = $zip->numFiles;
+            if ($n > self::MAX_ENTRIES) {
+                $err = '[extract] archive exceeds ' . self::MAX_ENTRIES . ' entry limit';
+                return false;
+            }
+            $meta = [];
+            $hasRoot = false;
+            for ($i = 0; $i < $n; $i++) {
+                $rawName = $zip->getNameIndex($i);
+                if ($rawName === false || $rawName === '') {
+                    continue;
+                }
+                // 符号链接条目一律拒绝（Unix mode 高 16 位的文件类型位 == S_IFLNK）
+                if (method_exists($zip, 'getExternalAttributesIndex')) {
+                    $opsys = 0;
+                    $attr = 0;
+                    if ($zip->getExternalAttributesIndex($i, $opsys, $attr)
+                        && (((int)$attr >> 16) & 0170000) === 0120000) {
+                        $err = '[extract] zip entry is a symlink (rejected, RFC 12.2): ' . $rawName;
+                        return false;
                     }
-                    $stat = $zip->statIndex($i);
-                    $size = is_array($stat) ? (int)$stat['size'] : 0;
-                    if ($size > self::MAX_ENTRY_BYTES) {
-                        $err = "[extract] zip entry exceeds per-entry size limit: {$name}";
-                        return null;
+                }
+                $stat = $zip->statIndex($i);
+                $size = is_array($stat) ? (int)$stat['size'] : 0;
+                $isDir = str_ends_with($rawName, '/');
+                $rel = rtrim($rawName, '/');
+                if ($rel === 'tphp.json' && !$isDir) {
+                    $hasRoot = true;
+                }
+                $meta[] = ['name' => $rel, 'size' => $size, 'isDir' => $isDir, 'raw' => $rawName];
+            }
+            if (!$this->validateEntriesMeta($meta, $hasRoot, $err)) {
+                return false;
+            }
+
+            // 元数据全过才开始落盘（$meta 只含小标量描述符，不含文件内容）
+            foreach ($meta as $entry) {
+                $rel = $entry['name'];
+                $parentTarget = $tmpDir . '/' . $rel;
+                if ($entry['isDir']) {
+                    if (!is_dir($parentTarget) && !@mkdir($parentTarget, 0777, true) && !is_dir($parentTarget)) {
+                        $err = "[fs] cannot create directory: {$parentTarget}";
+                        return false;
                     }
-                    $isDir = str_ends_with($name, '/');
+                    continue;
+                }
+                $target = $this->prepareTarget($tmpDir, $rel, $err);
+                if ($target === null) {
+                    return false;
+                }
+                $in = $zip->getStream((string)$entry['raw']);
+                if ($in === false) {
+                    $err = "[extract] cannot open zip entry stream: {$rel}";
+                    return false;
+                }
+                $out = @fopen($target, 'wb');
+                if ($out === false) {
+                    fclose($in);
+                    $err = "[fs] cannot write extracted file: {$target}";
+                    return false;
+                }
+                $written = 0;
+                $okCopy = true;
+                try {
+                    while (!feof($in)) {
+                        $buf = fread($in, 65536);
+                        if ($buf === false) {
+                            $okCopy = false;
+                            break;
+                        }
+                        if ($buf === '') {
+                            continue;
+                        }
+                        $written += strlen($buf);
+                        if ($written > (int)$entry['size'] || $written > self::MAX_ENTRY_BYTES) {
+                            $okCopy = false; // 实际流超出声明大小：立即停止，防伪造头部放大写盘
+                            break;
+                        }
+                        $off = 0;
+                        $len = strlen($buf);
+                        while ($off < $len) {
+                            $nw = fwrite($out, substr($buf, $off));
+                            if ($nw === false || $nw === 0) {
+                                $okCopy = false;
+                                break 2;
+                            }
+                            $off += $nw;
+                        }
+                    }
+                } finally {
+                    fclose($in);
+                    fclose($out);
+                }
+                if (!$okCopy || $written !== (int)$entry['size']) {
+                    $err = "[extract] cannot read zip entry (size mismatch or stream error): {$rel}";
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * PharData 回退路径（micro 无 zip 扩展时用）：与 ZipArchive 同一元数据预检。
+     * 第一遍迭代只收集 name/size/isDir 标量（绝不调 getContent），预检全过后第二遍
+     * 逐条读取并立即写盘释放，峰值驻留内存至多 1 个已通过 ≤32 MiB 预检的条目（总量 ≤64 MiB）。
+     */
+    private function extractPharData(string $zipPath, string $tmpDir, ?string &$err): bool
+    {
+        try {
+            $phar = new \PharData($zipPath);
+        } catch (\Exception $e) {
+            $err = '[extract] cannot open zip (PharData): ' . $e->getMessage();
+            return false;
+        }
+        try {
+            // 相对路径一律取迭代器 getSubPathName（与 phar:// 头形态、盘符大小写/短路径无关）
+            $meta = [];
+            $hasRoot = false;
+            $it1 = new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY);
+            foreach ($it1 as $f) {
+                if (!$f instanceof \PharFileInfo) {
+                    continue;
+                }
+                $rel = str_replace('\\', '/', $it1->getSubPathName());
+                if ($rel === '' || $rel === '.' || $rel === '..' || str_starts_with($rel, '/')) {
+                    $err = "[extract] zip entry has unexpected relative path (PharData): '{$rel}'";
+                    return false;
+                }
+                if ($f->isLink()) {
+                    $err = "[extract] zip entry is a symlink (rejected, RFC 12.2): {$rel}";
+                    return false;
+                }
+                $isDir = $f->isDir();
+                if ($rel === 'tphp.json' && !$isDir) {
+                    $hasRoot = true;
+                }
+                $meta[] = ['name' => $rel, 'size' => $f->getSize(), 'isDir' => $isDir];
+            }
+            if (!$this->validateEntriesMeta($meta, $hasRoot, $err)) {
+                return false;
+            }
+
+            $it2 = new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY);
+            foreach ($it2 as $f) {
+                if (!$f instanceof \PharFileInfo || $f->isDir()) {
+                    continue;
+                }
+                $rel = str_replace('\\', '/', $it2->getSubPathName());
+                $target = $this->prepareTarget($tmpDir, $rel, $err);
+                if ($target === null) {
+                    return false;
+                }
+                $content = $f->getContent();
+                $size = $f->getSize();
+                if ($content === false || strlen($content) !== $size || $size > self::MAX_ENTRY_BYTES) {
                     $content = null;
-                    if (!$isDir) {
-                        $fp = $zip->getStream($name);
-                        if ($fp !== false) {
-                            $content = stream_get_contents($fp);
-                            fclose($fp);
-                        }
-                        if ($content === false || strlen($content) !== $size) {
-                            $err = "[extract] cannot read zip entry: {$name}";
-                            return null;
-                        }
-                    }
-                    $entries[] = [
-                        'name' => rtrim(str_replace('\\', '/', $name), '/'),
-                        'size' => $size,
-                        'isDir' => $isDir,
-                        'content' => $content, // 逐条目直接读入（zip 对象随函数返回关闭，不能延迟读）
-                    ];
+                    $err = "[extract] cannot read zip entry: {$rel}";
+                    return false;
                 }
-            } finally {
-                $zip->close();
-            }
-            return $entries;
-        }
-        if (class_exists('PharData')) {
-            try {
-                $phar = new \PharData($zipPath);
-            } catch (\Exception $e) {
-                $err = '[extract] cannot open zip (PharData): ' . $e->getMessage();
-                return null;
-            }
-            // in-archive 相对路径：PharFileInfo::getFilename() 只返回 basename
-            //（根级文件恰好等于相对路径，嵌套文件会被拍平到包根）。
-            // 相对路径从 **迭代器自身** 取（getSubPathName）——PharFileInfo::getPathname()
-            // 的 phar:// 前缀由 PHP 按「打开路径经 stream resolve 后的形态」生成
-            //（relative 打开 → realpath 形态；不同 PHP 构建/平台还会盘符大小写、
-            // 8.3 短路径差异），与传入 $zipPath 字面拼接的前缀比对在 CI 双平台都
-            // 实测出现过不匹配（path outside archive root 假错，2026-12-21）。
-            // getSubPathName 由 RecursiveIteratorIterator 基于内层迭代器的相对段
-            // 计算，与 phar:// 头形态完全无关；isDir/getSize/getContent/isLink
-            // 仍走条目对象（本机 zip/tar 双形态验证）。
-            try {
-                $it = new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY);
-                foreach ($it as $f) {
-                    if (!$f instanceof \PharFileInfo) {
-                        continue;
-                    }
-                    $rel = str_replace('\\', '/', $it->getSubPathName());
-                    if ($rel === '' || $rel === '.' || $rel === '..' || str_starts_with($rel, '/')) {
-                        $err = "[extract] zip entry has unexpected relative path (PharData): '{$rel}'";
-                        return null;
-                    }
-                    if ($f->isLink()) {
-                        $err = "[extract] zip entry is a symlink (rejected, RFC 12.2): {$rel}";
-                        return null;
-                    }
-                    $isDir = $f->isDir();
-                    $size = $f->getSize();
-                    if ($size > self::MAX_ENTRY_BYTES) {
-                        $err = "[extract] zip entry exceeds per-entry size limit: {$rel}";
-                        return null;
-                    }
-                    $entries[] = [
-                        'name' => $rel,
-                        'size' => $size,
-                        'isDir' => $isDir,
-                        'content' => $isDir ? null : $f->getContent(),
-                    ];
+                $okWrite = @file_put_contents($target, $content) === $size;
+                $content = null; // 立即释放本条内容后再取下一条
+                if (!$okWrite) {
+                    $err = "[fs] cannot write extracted file: {$target}";
+                    return false;
                 }
-            } catch (\Exception $e) {
-                // PharData 对非 phar-stub 归档的兼容面随 PHP 构建/INI 差异波动
-                //（本机 require_hash=1 的 Windows 构建迭代 zip 条目即抛
-                // "Cannot access phar file entry"）——异常转显式错误，与
-                // ZipArchive 主路径的 fail-fast 语义一致
-                $err = '[extract] cannot read zip entries (PharData): ' . $e->getMessage();
-                return null;
             }
-            return $entries;
+            return true;
+        } catch (\Exception $e) {
+            // 兼容面异常显式转错误（与 ZipArchive fail-fast 一致）
+            $err = '[extract] cannot read zip entries (PharData): ' . $e->getMessage();
+            return false;
         }
-        $err = '[extract] neither ZipArchive nor PharData is available in this PHP build';
-        return null;
     }
 
     /**

@@ -28,6 +28,10 @@ $filter = $argv[1] ?? null;
 // bridge.h #error 拦截（多线程与单进入冲突）——跳过其用例，
 // 本轨道验证 NO_TLS 变体本身（embedded.php C 轨道全量断言）
 $noTls = str_contains((string) getenv('TPHP_TEST_CFLAGS'), 'TPHP_NO_TLS');
+// 单用例超时（秒）：编译与运行分别计时，超时杀进程树并判失败——
+// 死循环/死锁用例不再拖到整个 CI 步骤超时（可用环境变量覆盖）。
+$compileTimeout = (float)(getenv('TPHP_TEST_COMPILE_TIMEOUT') ?: 120);
+$runTimeout = (float)(getenv('TPHP_TEST_RUN_TIMEOUT') ?: 30);
 
 /** @var array<string, array{expected: string, inputs: list<string>}> 名字 → 用例 */
 $cases = [];
@@ -166,6 +170,83 @@ function extractExpectError(string $file): ?string
     return null;
 }
 
+/**
+ * 运行子进程并合并 stdout+stderr（非阻塞双管道，带单用例超时与进程树清理）。
+ * @param list<string> $cmd
+ * @return array{code:int, out:string, timedOut:bool}
+ */
+function runTestCmd(array $cmd, float $timeout): array
+{
+    $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return ['code' => 127, 'out' => 'proc_open failed', 'timedOut' => false];
+    }
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $out = '';
+    $open = [1 => true, 2 => true];
+    $start = microtime(true);
+    $timedOut = false;
+    $code = 0;
+    while (true) {
+        $r = [];
+        if ($open[1]) {
+            $r[] = $pipes[1];
+        }
+        if ($open[2]) {
+            $r[] = $pipes[2];
+        }
+        $w = null;
+        $e = null;
+        $sel = $r === [] ? 0 : @stream_select($r, $w, $e, 0, 50000);
+        if ($sel !== false && $sel > 0) {
+            foreach ($r as $stream) {
+                $idx = $stream === $pipes[1] ? 1 : 2;
+                $chunk = @fread($stream, 65536);
+                if ($chunk === false || $chunk === '') {
+                    if (feof($stream)) {
+                        $open[$idx] = false;
+                    }
+                    continue;
+                }
+                $out .= $chunk;
+            }
+        } elseif ($r === []) {
+            usleep(1000);
+        }
+        $st = proc_get_status($proc);
+        if (!$st['running']) {
+            $code = (int)$st['exitcode'];
+            break;
+        }
+        if (microtime(true) - $start > $timeout) {
+            $timedOut = true;
+            $pid = (int)$st['pid'];
+            if (PHP_OS_FAMILY === 'Windows') {
+                @exec('taskkill /F /T /PID ' . $pid . ' >nul 2>&1');
+            } else {
+                @exec('pkill -KILL -P ' . $pid . ' >/dev/null 2>&1');
+            }
+            @proc_terminate($proc, 9);
+            $code = 124;
+            break;
+        }
+    }
+    foreach ([1, 2] as $idx) {
+        if (!$open[$idx]) {
+            continue;
+        }
+        while (($chunk = @fread($pipes[$idx], 65536)) !== false && $chunk !== '') {
+            $out .= $chunk;
+        }
+    }
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    // Windows 管道文本模式会把 \n 写成 \r\n：统一换行，leaks=0$ 行尾断言才稳定
+    return ['code' => $code, 'out' => str_replace("\r\n", "\n", $out), 'timedOut' => $timedOut];
+}
+
 if ($cases === []) {
     fwrite(STDERR, "没有找到测试用例\n");
     exit(1);
@@ -182,27 +263,37 @@ foreach ($cases as $name => $case) {
     $exe = $builtDir . '/' . $name . '.exe';
     @unlink($exe);
 
-    // 编译（直接调用 CLI，测试真实路径）
-    $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php');
+    // 编译（直接调用 CLI，测试真实路径；数组参数不经 shell，超时可杀进程树）
+    $cmd = [$php, $root . '/main.php'];
     foreach ($case['inputs'] as $input) {
-        $cmd .= ' ' . escapeshellarg($input);
+        $cmd[] = $input;
     }
     // 环境注入的编译轨道（M1，doc/ops/embedded.md §5）：TPHP_TEST_CC 换编译器、
     // TPHP_TEST_CFLAGS 空格拆分逐个透传 --cflag（如 -DTPHP_NO_TLS / -include ...）
     $ccEnv = getenv('TPHP_TEST_CC');
     if ($ccEnv !== false && $ccEnv !== '') {
-        $cmd .= ' --cc ' . escapeshellarg($ccEnv);
+        $cmd[] = '--cc';
+        $cmd[] = $ccEnv;
     }
     $cflagsEnv = getenv('TPHP_TEST_CFLAGS');
     if ($cflagsEnv !== false && trim($cflagsEnv) !== '') {
         foreach (preg_split('/\s+/', trim($cflagsEnv)) as $flag) {
             if ($flag !== '') {
-                $cmd .= ' --cflag ' . escapeshellarg($flag);
+                $cmd[] = '--cflag';
+                $cmd[] = $flag;
             }
         }
     }
-    $cmd .= ' --mem-stats -o ' . escapeshellarg($exe) . ' 2>&1';
-    $out = shell_exec($cmd);
+    $cmd[] = '--mem-stats';
+    $cmd[] = '-o';
+    $cmd[] = $exe;
+    $compiled = runTestCmd($cmd, $compileTimeout);
+    $out = $compiled['out'];
+    if ($compiled['timedOut']) {
+        echo "FAIL {$name}（编译超时 " . (int)$compileTimeout . "s，已终止进程树）\n{$out}\n";
+        $fail++;
+        continue;
+    }
 
     if ($case['expectError'] !== null) {
         if (is_file($exe)) {
@@ -240,10 +331,14 @@ foreach ($cases as $name => $case) {
 
     // 运行时 panic 用例：退出码必须为 1，输出含指定子串（panic 打印 mem 统计后 exit）
     if ($case['expectPanic'] !== null) {
-        $po = [];
-        $code = 0;
-        exec(escapeshellarg($exe) . ' 2>&1', $po, $code);
-        $text = implode("\n", $po);
+        $ran = runTestCmd([$exe], $runTimeout);
+        $code = $ran['code'];
+        $text = $ran['out'];
+        if ($ran['timedOut']) {
+            echo "FAIL {$name}（运行超时 " . (int)$runTimeout . "s，已终止进程树）\n{$text}\n";
+            $fail++;
+            continue;
+        }
         if ($code === 1 && str_contains($text, $case['expectPanic'])) {
             echo "PASS {$name}\n";
             $pass++;
@@ -254,7 +349,13 @@ foreach ($cases as $name => $case) {
         continue;
     }
 
-    $actual = shell_exec(escapeshellarg($exe) . ' 2>&1') ?? '';
+    $ran = runTestCmd([$exe], $runTimeout);
+    if ($ran['timedOut']) {
+        echo "FAIL {$name}（运行超时 " . (int)$runTimeout . "s，已终止进程树）\n{$ran['out']}\n";
+        $fail++;
+        continue;
+    }
+    $actual = $ran['out'];
     if (!preg_match('/leaks=0$/m', $actual)) {
         echo "FAIL {$name}（内存泄漏：" . (preg_match('/leaks=\d+/m', $actual, $m) ? $m[0] : '无统计') . "）\n";
         $fail++;

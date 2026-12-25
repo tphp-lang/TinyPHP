@@ -52,4 +52,8 @@ class AtomicInt {
         $this->released = true;
         C_threads_atomic_destroy($this->slot);
     }
+
+    public function __destruct(): void {
+        $this->release();
+    }
 }

@@ -1,0 +1,115 @@
+// expect:
+// alive=true
+// alive-after=false
+// id-after-release=0
+// concurrent-joins=2
+// spawn-slots=4106
+// leaf-raii=ok
+// composite-raii=ok
+// pool-shutdown-alive-at-exit=ok
+
+// 线程句柄、槽位复用与同步原语 RAII 回归：
+// 1) running 在 spawn 起线程前置位 → sleep 期间 isAlive 恒真（不依赖调度竞态），join 后恒假；
+// 2) 顺序 >4096 次 spawn+join（不显式 release）靠 Thread 析构自动回收槽，不再耗尽 4096 槽表；
+// 3) join/detach 完成后 release() 幂等，释放后重复 join 为安全 no-op；
+// 4) 两个线程并发 join 同一个 Thread 对象只执行一次 OS join，双方均成功返回；
+// 5) Mutex/CondVar/AtomicInt 不显式 release 时由 __destruct 回收槽；
+// 6) 组合类型 Event/Once/RwLock/Semaphore/IntChan 块退出经字段释放链自动清理底层原生资源；
+// 7) ThreadPool 仅 shutdown（不 release）且对象存活到 main 退出也不触发 pending 退出 panic。
+
+use Threads\Thread;
+use Threads\AtomicInt;
+use Threads\Mutex;
+use Threads\CondVar;
+use Threads\Event;
+use Threads\Once;
+use Threads\RwLock;
+use Threads\Semaphore;
+use Threads\IntChan;
+use Threads\ThreadPool;
+use function Threads\spawn;
+use function Testing\assertTrue;
+
+function runAutoPool(): i64 {
+    $p = new ThreadPool(2);
+    $n = new AtomicInt(0);
+    for (0..4 as $i) {
+        $p->submit(function () use ($n): void {
+            $n->inc();
+        }) or { error(ERR); };
+    }
+    $p->shutdown();
+    // 故意不调用 release()：返回时局部 p 析构 → __destruct → release 清理池槽与同步原语
+    return $n->load();
+}
+
+function main(): void
+{
+    $h = spawn(function (): void {
+        sleep(120);
+    }) or { error(ERR); };
+    println("alive=" + strval($h->isAlive()));
+    $h->join() or { error(ERR); };
+    println("alive-after=" + strval($h->isAlive()));
+    $h->join() or { error(ERR); }; // 幂等重入
+
+    $h->release();
+    $h->release(); // 幂等
+    $h->join() or { error(ERR); }; // 释放后重复 join 安全 no-op
+    println("id-after-release=" + strval($h->id()));
+
+    // 并发 join 同一个 Thread 对象
+    $slow = spawn(function (): void {
+        sleep(60);
+    }) or { error(ERR); };
+    $jc = new AtomicInt(0);
+    $j1 = spawn(function () use ($slow, $jc): void {
+        $slow->join() or { error(ERR); };
+        $jc->inc();
+    }) or { error(ERR); };
+    $j2 = spawn(function () use ($slow, $jc): void {
+        $slow->join() or { error(ERR); };
+        $jc->inc();
+    }) or { error(ERR); };
+    $j1->join() or { error(ERR); };
+    $j2->join() or { error(ERR); };
+    println("concurrent-joins=" + strval($jc->load()));
+
+    // 顺序 4106 次 spawn+join（槽容量 4095 可用），循环变量覆盖触发旧 Thread 析构回收槽
+    $doneN = 0;
+    for (0..4105 as $i) {
+        $t = spawn(function (): void {
+        }) or { error(ERR); };
+        $t->join() or { error(ERR); };
+        $doneN = $doneN + 1;
+    }
+    println("spawn-slots=" + strval($doneN));
+
+    // 叶子原生资源不显式 release，靠析构回收槽（>4096 次验证槽真复用）
+    for (0..4200 as $k) {
+        $m = new Mutex();
+        $cv = new CondVar();
+        $a = new AtomicInt($k);
+    }
+    println("leaf-raii=ok");
+
+    // 组合类型块退出字段级 unref → 子对象析构自动释放底层槽（槽位数远小于循环数才证明复用）
+    for (0..800 as $j) {
+        $e = new Event();
+        $o = new Once();
+        $rw = new RwLock();
+        $sem = new Semaphore(1);
+        $ch = new IntChan(2);
+    }
+    println("composite-raii=ok");
+
+    // 池 shutdown 后句柄对象仍存活至 main 退出：shutdown 已核减退出检查计数，不应误报活线程
+    $keepPool = new ThreadPool(2);
+    $keepPool->submit(function (): void {
+    }) or { error(ERR); };
+    $keepPool->shutdown();
+    $keepPool->shutdown(); // 幂等
+    assertTrue($keepPool->activeCount() == 0, "pool active count after shutdown");
+    assertTrue(runAutoPool() == 5, "auto-released pool task count");
+    println("pool-shutdown-alive-at-exit=ok");
+}

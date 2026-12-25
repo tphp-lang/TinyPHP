@@ -287,8 +287,8 @@ Options:
     --emit-c      generate C source only, do not invoke the C compiler
     --mem-stats   print memory allocation/free statistics on exit (leaks=N)
     --cc <name>   C compiler: tcc (default) / gcc / clang / arm-none-eabi-gcc (freestanding default)
-    -os <name>    target OS: windows / linux / darwin / freestanding (default darwin on macOS hosts)
-    -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux) / arm(freestanding)
+    -os <name>    target OS: windows / linux / darwin / android / freestanding (default: host OS)
+    -arch <name>  target architecture: x86_64 (default) / i386(windows) / arm64(linux/android) / arm(android/freestanding)
     --no-main     do not generate main() (library mode, for firmware/host programs)
     -shared       build a shared library (.so/.dll/.dylib) for C hosts to link (spec 18; --shared alias accepted)
     --cflag <arg> pass arguments through to the C compiler (may be repeated; default -O2, later -O* overrides)

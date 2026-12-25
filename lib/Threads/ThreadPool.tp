@@ -29,14 +29,14 @@ class ThreadPool {
     /** 提交任务（无界立即返回；有界且队列满 → 阻塞至出队，停收唤醒拒收）；
      * 已 shutdown → error。字面量闭包 env 任务专属（worker 收尾回收，§7.1）。 */
     public function submit(fn (): void $task): !void {
-        if (C_threads_pool_submit($this->slot, &$task) != 0) {
+        if ($this->released || C_threads_pool_submit($this->slot, &$task) != 0) {
             error("Threads\\ThreadPool: pool is shut down");
         }
     }
 
     /** 停止接收 + 等已提交任务全部完成 + 工人退出。幂等；阻塞至完成。 */
     public function shutdown(): !void {
-        if ($this->stopped) {
+        if ($this->stopped || $this->released) {
             return;
         }
         C_threads_pool_shutdown($this->slot);
@@ -45,20 +45,32 @@ class ThreadPool {
 
     /** 阻塞至队列与运行中任务全清（诊断/同步；不停止接收）。 */
     public function waitIdle(): void {
+        if ($this->released) {
+            return;
+        }
         C_threads_pool_wait_idle($this->slot);
     }
 
     /** 诊断：队列中 + 运行中任务数。 */
     public function activeCount(): i64 {
+        if ($this->released) {
+            return 0;
+        }
         return C_threads_pool_active($this->slot);
     }
 
-    /** 销毁（未 shutdown 则内部先停收——工人不悬空）。幂等。 */
+    /** 销毁（未 shutdown 则内部先停收并等工人退出——工人不悬空）。幂等。 */
     public function release(): void {
         if ($this->released) {
             return;
         }
         $this->released = true;
         C_threads_pool_destroy($this->slot);
+        $this->stopped = true;
+    }
+
+    /** 引用归零自动销毁池（确保工人已退出并释放槽与内嵌同步原语）。 */
+    public function __destruct(): void {
+        $this->release();
     }
 }

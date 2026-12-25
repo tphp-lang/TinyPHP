@@ -80,9 +80,11 @@ typedef struct {
 | 零捕获闭包 / 只访问静态成员 | 同上——静态成员并发写过 `Mutex::with`/`Atomic` |
 | 引用捕获 `use (&$a)` | **禁止跨线程**（两线程写竞争同一堆盒子；后续 Sendable 类比 RFC 拦截） |
 
-另注：闭包 env 随进程退出统一回收（§3.5）——`spawn` 的 env 不随 `join()` 释放，
-常驻服务的每任务一 `spawn` 会累积；循环任务写成**单 spawn 内 while 循环**
-（一次 env 服务整个生命周期），见 `doc/modules/Threads.md` 使用须知。
+另注：闭包 env 默认随进程退出统一回收（§3.5）；但作为 `Threads\spawn` 入口的
+**字面量闭包**其捕获环境为任务专属（`taskOwned`），随任务结束回收——高频短命任务
+不累积（`spawnInt`/`spawnStr` 的外层字面量闭包同样由包装闭包在结果入库后释放）。
+从外部变量传入的闭包仍走全局链（进程期存活）；常驻循环任务写成**单 spawn 内
+`for (true)` 循环**（一次 env 服务整个生命周期），见 `doc/modules/Threads.md` 使用须知。
 
 ## 4. 变量访问门控
 

@@ -4,7 +4,8 @@ namespace Threads;
 // 主 API 是 with（任何出口放锁）；lock/unlock 是底层出口——能用 with 就别用。
 // body 契约：fn (): void（不可软 raise）——body 内 !T 调用自行 or{} 处理
 //（与主线程同规则），错误不走 with 通道。
-// 假性唤醒真实存在：条件等待一律 `while (谓词) { $m->waitFor($cv); }`。
+// 假性唤醒真实存在：条件等待一律 `for (谓词) { $m->waitFor($cv); }`（TPHP 无 while，条件循环写 for(expr)）。
+// 生命周期：离开作用域/引用归零时 __destruct 自动调用 release() 释放原生锁与槽；显式 release() 仍可提前释放。
 class Mutex {
 
     private i64 $slot;
@@ -53,5 +54,9 @@ class Mutex {
         }
         $this->released = true;
         C_threads_mutex_destroy($this->slot);
+    }
+
+    public function __destruct(): void {
+        $this->release();
     }
 }

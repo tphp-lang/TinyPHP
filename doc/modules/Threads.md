@@ -8,21 +8,29 @@
 
 - **线程入口**：`fn (): void`，可带 `use` 捕获；错误与主线程同规则——
   函数体内未 `or{}` 的 `error()` 即 panic 进程。
-- **join 拿错误**：`$t->join() or { ... }` 会重放线程内错误（`ERR`）。
+- **join 不重放错误**：工作线程内未捕获的 `error()` 已直接 panic 整个进程；
+  `join()` 返回 `!void` 只报告「已 detach / 句柄已释放，无法 join」。
 - **退出**：`main` 返回时还有未 `join`/`detach` 的线程 → panic
   （`join or detach first`）；线程内 panic 直接终止整个进程。
   `detach()` = 守护任务，进程退出时其工作可能被截断。
+- **资源回收**：`Mutex` / `CondVar` / `AtomicInt`（以及基于它们组合的
+  `AtomicBool` / `Event` / `RwLock` / `Once` / `Semaphore` / `IntChan` / `StrChan`）
+  在对象析构时自动释放原生资源；`release()` / `close()` 仍可显式提前释放。
+  `Thread` 在 `join`/`detach` 后随对象析构回收 C 槽位（也可显式 `release()`），
+  循环 `spawn + join` 不会累积/耗尽槽表；`ThreadPool` 析构时会先停收并等工人退出。
 - **共享规则**（写多线程代码必须遵守）：
 
   | 捕获 / 共享形态 | 跨线程 |
   | --- | --- |
   | struct 值捕获、string | ✅ 免锁（独立存储 / 不可变） |
   | 对象、接口、数组按值捕获 | ⚠️ 引用共享——**写必须过 `Mutex::with` 或原子**，只读安全 |
+  | `weak<T>` 并发判活/升级 | ✅ `upgrade()` 与 `?->` 为原子状态机（先钉住强引用再访问，死对象返回 null） |
   | `use (&$a)` 引用捕获 | ❌ 禁止跨线程（双方共享同一盒子，写即竞争） |
 
 - **闭包 env**：入口写**字面量闭包**时捕获环境随任务回收（高频短命任务
-  不累积）；常驻循环任务写成**单个 spawn 内 `while` 循环**（一次捕获服务
-  全程）；任务内不得把入口闭包存进静态字段/全局再用（逃逸 = 悬垂）。
+  不累积；`spawnInt`/`spawnStr` 的外层字面量闭包也由包装闭包在结果入库后释放）；
+  常驻循环任务写成**单个 spawn 内 `for (true)` 循环**（一次捕获服务全程）；
+  任务内不得把入口闭包存进静态字段/全局再用（逃逸 = 悬垂）。
 - **协作取消**：没有强杀线程——`AtomicBool` 标志 + 循环检查（示例见
   AtomicInt 节）。
 - **freestanding / `TPHP_NO_TLS`** 下不能使用 Threads（编译期拦截）。
@@ -40,10 +48,11 @@ function worker(int $id): void {
 }
 
 function main(): void {
+    $id = 7;
     $t = spawn(function () use ($id): void {
         worker($id);
     }) or { error(ERR); };
-    $t->join() or { println("failed: " + ERR); };
+    $t->join() or { println("cannot join: " + ERR); };
 }
 ```
 
@@ -67,30 +76,30 @@ scope(function (): void {
 
 - `scope` 可嵌套，`spawn` 登记最内层；body 出错也先 join 全部子线程再传播。
 - `scope`/`spawn` 的签名是 `void`/`!Thread`——`fn` 类型不支持 `!void`，
-  线程内错误经 `join()` 重放。
+  线程内错误直接 panic 进程（不经 `join()` 重放）。
 
 ## Thread
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `join()` | `!void` | 等待；幂等。重放线程内错误（语言支持 `fn !void` 后可演进为直传） |
-| `detach()` | `!void` | 转守护任务；已 join → error |
-| `isAlive()` | `!bool` | join/detach 后恒 false |
-| `id()` | `i64` | 任务 id |
-| `release()` | `void` | 清任务登记（须在 join/detach 后）；幂等 |
+| `join()` | `!void` | 等待；幂等。已 detach / 句柄已释放 → error |
+| `detach()` | `!void` | 转守护任务；已 join/detach 或已释放 → error |
+| `isAlive()` | `bool` | 诊断快照：未 join/detach 且线程体仍在运行；已释放 → false |
+| `id()` | `i64` | 诊断句柄编号（0 = 已释放） |
+| `release()` | `void` | 显式释放句柄引用（幂等）：已 join/detach 后立即回收 C 槽位；不调用则由析构兜底 |
 
 ```php
 $t = spawn(function () use ($p): void {
     Os\readFile($p) or { error(ERR); };
 }) or { error(ERR); };
 
-$t->join() or { println("worker died: " + ERR); };
+$t->join() or { println("cannot join: " + ERR); };
 ```
 
 ## Mutex
 
 **非递归**：同线程重入（`with` 内再 `with` 同一把锁）= 死锁挂起。
-条件等待一律 `while (谓词) { $cv->wait($m); }`（假性唤醒真实存在）。
+条件等待一律 `for (谓词) { $cv->wait($m); }`（假性唤醒真实存在；TPHP 条件循环写 `for(expr)`）。
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
@@ -98,7 +107,7 @@ $t->join() or { println("worker died: " + ERR); };
 | **`with(fn (): void $body)`** | `!void` | **主路径**：持锁跑 `$body`，任何出口（含 `error()`）都放锁 |
 | `lock()` / `unlock()` | `!void` | 底层出口（跨多语句/跨函数的高级场景） |
 | `tryLock()` | `!bool` | 非阻塞 |
-| `release()` | `void` | 毁锁清槽；幂等 |
+| `release()` | `void` | 提前毁锁清槽（幂等）；析构自动调用 |
 
 ```php
 use Threads\Mutex;
@@ -152,7 +161,7 @@ $wg->wait() or { error(ERR); };
 | `inc()` / `dec()` | `i64` | `add(±1)` |
 | `swap(i64 $v)` | `i64` | 原子交换，返回**旧值** |
 | `cas(i64 $expect, i64 $v)` | `bool` | 真比较交换（仅当前值 `== expect` 才写） |
-| `release()` | `void` | 清槽；幂等 |
+| `release()` | `void` | 提前清槽（幂等）；析构自动调用 |
 
 **AtomicBool**（协作取消标配）：
 
@@ -162,7 +171,7 @@ $wg->wait() or { error(ERR); };
 | `load()` / `store(bool)` | `bool` / `void` | 原子读写 |
 | `swap(bool $v)` | `bool` | 原子交换，返回旧值 |
 | `cas(bool $expect, bool $v)` | `bool` | 比较交换 |
-| `release()` | `void` | 清槽；幂等 |
+| `release()` | `void` | 提前清槽（幂等）；析构自动调用 |
 
 取消配方：
 
@@ -173,7 +182,7 @@ class Job {
 
 // 工作线程：循环内查标志，协作退出
 spawn(function () use ($job): void {
-    while (!Job::$done->load()) {
+    for (!Job::$done->load()) {
         step($job);
     }
 }) or { error(ERR); };
@@ -193,9 +202,9 @@ $t->join() or { error(ERR); };
 | `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m` |
 | **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时 |
 | `signal()` / `broadcast()` | `void` | 唤醒 ≥1 / 全部 |
-| `release()` | `void` | 幂等 |
+| `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
-等待必须写成谓词循环：`while (!cond) { $cv->wait($m); }`。
+等待必须写成谓词循环：`for (!cond) { $cv->wait($m); }`。
 
 ## Event
 
@@ -207,7 +216,7 @@ $t->join() or { error(ERR); };
 | `wait()` | `!void` | 阻塞至置位 |
 | `timedWait(int $ms)` | `!bool` | 超时返回 `false` |
 | `reset()` | `void` | 复位 |
-| `release()` | `void` | 幂等毁清 |
+| `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
 ## RwLock
 
@@ -219,7 +228,7 @@ $t->join() or { error(ERR); };
 | `withWrite(fn (): void $body)` | `void` | **主路径**：持写锁（独占）跑 body，出口放锁 |
 | `readLock()` / `readUnlock()` | `void` | 低层：阻塞取读锁 / 放 |
 | `writeLock()` / `writeUnlock()` | `void` | 低层：阻塞取写锁（独占）/ 放 |
-| `release()` | `void` | 幂等毁清（要求无竞争方） |
+| `release()` | `void` | 提前毁清（幂等，要求无竞争方）；析构自动调用 |
 
 ## Once
 
@@ -230,7 +239,7 @@ $t->join() or { error(ERR); };
 | --- | --- | --- |
 | `run(fn (): void $body)` | `void` | 首调执行；并发调用等待完成；后续调用直接返回 |
 | `isDone()` | `bool` | 是否已执行（诊断级） |
-| `release()` | `void` | 幂等毁清 |
+| `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
 ## Semaphore
 
@@ -313,7 +322,7 @@ $pool->release();                      // 销毁（幂等）
 | `shutdown()` | `!void` | 停止接收 + 等已提交任务全部完成 + 工人退出；幂等、阻塞至完成 |
 | `waitIdle()` | `void` | 阻塞至队列与运行中任务全清（不停止接收） |
 | `activeCount()` | `i64` | 诊断：队列中 + 运行中任务数 |
-| `release()` | `void` | 销毁（未 shutdown 则内部先停收）；幂等 |
+| `release()` | `void` | 销毁（未 shutdown 则内部先停收并等工人退出）；幂等；析构自动调用 |
 
 - 任务契约与 `spawn` 相同：`fn (): void`、错误与主线程同规则；
   字面量任务的捕获环境随任务回收（见「使用须知」）。

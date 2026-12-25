@@ -1,8 +1,8 @@
 namespace Threads;
 
 // 原子布尔（协作取消的标配——C++ stop_token 同思想的轻量版，v2.1 §6.5）。
-// 取消配方：worker 循环内 `while (!$done->load()) { step(); }`，发起方 store(true) 后 join。
-// 底层复用 AtomicInt（值域 0/1，32 位原子承载，bridge.c §4 注记）。
+// 取消配方：worker 循环内 `for (!$done->load()) { ... }`（TPHP 无 while），发起方 store(true) 后 join。
+// 底层复用 AtomicInt（值域 0/1，64 位原子槽，bridge.c §5 注记），随引用归零由 AtomicInt 自动释放。
 class AtomicBool {
 
     private AtomicInt $a;

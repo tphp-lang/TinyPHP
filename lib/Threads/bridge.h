@@ -22,7 +22,8 @@ extern "C" {
 #endif
 
 /* ---- 槽表 ---- */
-/* 全部 new 返回槽 id，永不失败（槽表动态扩容；OOM 直接 panic）。 */
+/* 固定容量槽表（TPHP_THREADS_SLOT_MAX=4096）：Thread 句柄在 join/detach 后随
+ * Thread 对象析构或显式 release() 回收槽位，可长期循环复用；耗尽/池 OOM 显式 panic。 */
 
 /* ---- Thread ----
  * spawn：callable 指向 TPHP 双字闭包 {fn, env}（借用——本调用内立即拷贝进任务）。
@@ -34,8 +35,16 @@ int64_t threads_thread_spawn(void *callable);
 /* join：等待收尾。返回 0 = 成功（含幂等重入）；1 = 已 detach（不可 join）。 */
 int64_t threads_thread_join(int64_t slot);
 
-/* detach：转守护；返回 0 = 成功；1 = 已收尾（重复 detach）。 */
+/* detach：转守护；返回 0 = 成功；1 = 已收尾/正在收尾（重复 detach/join 冲突）。 */
 int64_t threads_thread_detach(int64_t slot);
+
+/* Thread 句柄对象释放引用（__destruct / release() 调用，幂等安全）：
+ * join/detach 完成后或 detach 线程已退出后回收槽位；线程未收尾时不丢 OS 句柄。 */
+void threads_thread_handle_drop(int64_t slot);
+
+/* spawnInt/spawnStr 包装闭包收尾：同步读取 {fn, env}，释放 taskOwned 的外层闭包 env
+ *（在生成 C TU 内用宿主 TPHP_FREE 释放；全局链 env no-op）。 */
+void threads_callable_env_release(void *callable);
 
 /* alive：未 join 未 detach 且仍在运行 → 1（诊断级；join/detach 后恒 0）。 */
 int threads_thread_alive(int64_t slot);

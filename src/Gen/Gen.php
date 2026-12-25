@@ -131,6 +131,7 @@ final class Gen
         $this->emitConsts();
         $this->emitTypes($decls);
         $this->emitProtos($decls);
+        $this->emitTaskEnvReleaseExport();
         $this->emitBodies($decls);
         $this->flushClosures(); // 嵌套闭包的 thunk/dtor 收集在 pendingClosures，此处统一落位
         if (!$this->noMain) {
@@ -166,6 +167,19 @@ final class Gen
     private function begin(string $section): void
     {
         $this->cur = $section;
+    }
+
+    /**
+     * 供独立编译的 Threads bridge.o 调用的任务 env 释放出口（非 static，全程序唯一）。
+     * task env 在生成 C 中由 tphp_env_alloc_task 用 prelude.h 的 TPHP_ALLOC 分配，
+     * 释放必须回到本 TU 调 tphp_env_on_task_exit（内部使用本 TU 的 TPHP_FREE），
+     * 保证宿主注入自定义分配器时分配与释放严格同源。
+     */
+    private function emitTaskEnvReleaseExport(): void
+    {
+        $this->sections['protos'] .= "void tphp_task_env_release(void *env);\n";
+        $this->sections['helpers'] .= "void tphp_task_env_release(void *env)\n{\n"
+            . "    tphp_env_on_task_exit(env);\n}\n\n";
     }
 
     private function tmp(string $hint = 't'): string

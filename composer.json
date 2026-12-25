@@ -1,7 +1,7 @@
 {
     "name": "tphplang/tinyphp",
     "type": "project",
-    "license": "MIT",
+    "license": "Apache-2.0",
     "description": "TinyPHP——类 PHP 语法的强类型语言：AOT 编译器将 .tp 源码转译为人类可读 C，再编译为原生可执行文件。",
     "require": {
         "php": ">=8.4"

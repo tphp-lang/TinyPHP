@@ -62,8 +62,9 @@ static char *tphp_args_get(int i)
  * Http 等并发场景下不成立）。
  *   Windows：__thread（tcc-win / gcc-win / clang-win 实测可用）。
  *   POSIX（Linux/macOS）：**tcc ELF 不支持 __thread**（0.9.27/0.28-mob 实测
- *   解析报错）——改用 pthread_key 按线程隔离（见本文件末尾 tphp_tls_state）
- *   Cc 对 linux 目标统一补 -pthread）。 */
+ *   解析报错）——改用 pthread_key 按线程隔离（见本文件末尾 tphp_tls_state）。
+ *   新 glibc 已将 pthread 符号并入 libc；老平台/交叉工具链若报未定义，
+ *   用 `--cflag -pthread` 透传。 */
 #if defined(TPHP_NO_TLS)
 /* 单进入变体（M1，doc/ops/embedded.md §2.3）：宿主保证 runtime 单进入
  * （单线程或多任务串行化）时 TLS 状态退化为普通全局，且不引入 pthread.h
@@ -121,10 +122,33 @@ static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
     __asm__ volatile("lock xaddl %0, %1" : "=r"(old), "+m"(*p) : "0"(v) : "memory");
     return old;
 }
+static int32_t tphp_atomic_load32(const int32_t *p)
+{
+    int32_t v = *(volatile const int32_t *)p;
+    __asm__ volatile("" ::: "memory");
+    return v;
+}
+static bool tphp_atomic_cas32(int32_t *p, int32_t expected, int32_t desired)
+{
+    int32_t old = expected;
+    __asm__ volatile("lock cmpxchgl %2, (%1)"
+                     : "+a"(old)
+                     : "r"(p), "r"(desired)
+                     : "memory", "cc");
+    return old == expected;
+}
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
 static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
 {
     return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL);
+}
+static int32_t tphp_atomic_load32(const int32_t *p)
+{
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+}
+static bool tphp_atomic_cas32(int32_t *p, int32_t expected, int32_t desired)
+{
+    return __atomic_compare_exchange_n(p, &expected, desired, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 #elif defined(TPHP_TLS_PTHREAD)
 static pthread_mutex_t tphp_rc_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -137,12 +161,43 @@ static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
     pthread_mutex_unlock(&tphp_rc_lock);
     return old;
 }
+static int32_t tphp_atomic_load32(const int32_t *p)
+{
+    int32_t v;
+    pthread_mutex_lock(&tphp_rc_lock);
+    v = *p;
+    pthread_mutex_unlock(&tphp_rc_lock);
+    return v;
+}
+static bool tphp_atomic_cas32(int32_t *p, int32_t expected, int32_t desired)
+{
+    bool ok;
+    pthread_mutex_lock(&tphp_rc_lock);
+    ok = (*p == expected);
+    if (ok) {
+        *p = desired;
+    }
+    pthread_mutex_unlock(&tphp_rc_lock);
+    return ok;
+}
 #else
 static int32_t tphp_atomic_add32(int32_t *p, int32_t v)
 {
     int32_t old = *p;
-    *p += v; /* 非原子兜底：仅 exotic 编译器路径 */
+    *p += v; /* 非原子兜底：仅 NO_TLS 单进入或 exotic 编译器路径 */
     return old;
+}
+static int32_t tphp_atomic_load32(const int32_t *p)
+{
+    return *p;
+}
+static bool tphp_atomic_cas32(int32_t *p, int32_t expected, int32_t desired)
+{
+    if (*p != expected) {
+        return false;
+    }
+    *p = desired;
+    return true;
 }
 #endif
 

@@ -75,6 +75,9 @@ tphp pkg pack                             # → dist/acme-greet-1.0.0.zip + sha2
 安装侧 zip 读取：`ZipArchive` 优先，缺失时回退 `PharData`（发布包 micro PHP
 常无 zip 扩展、phar 恒在）——两条路径等价（嵌套目录条目、二进制条目拒绝、
 符号链接拒绝均已验证），`tests/pkg.php` 在两种 PHP 构建下都须全绿。
+解压前先按归档元数据预检（条目数 ≤ 10000、单条 ≤ 32 MiB、总解压 ≤ 64 MiB、
+重名条目拒绝、根清单 `tphp.json` 存在），预检通过后才逐条落盘并累计实际写入字节，
+压缩炸弹无法在进入体积检查前把 PHP 内存撑爆；失败清理临时目录、不留半成品。
 
 ## CI 集成
 
@@ -117,7 +120,8 @@ tphp build src/main.tp
 ```
 
 - 工具链：`CXX` env → `c++` → `g++` → `clang++`；交叉目标需显式 `CXX`；
-- 产物落包内 `.tphp-build/`（stamp 缓存，声明未变直接复用）；
+- 产物落包内 `.tphp-build/`（stamp 缓存 = 源/头文件内容哈希 + 旗标 + 工具链/ar + 目标；
+  任一项变化即重建）；
 - **安装期预检**：install 时包声明 build 而 C++ 工具链缺失 → 只警告不阻断
   （硬错误在激活编译期；探测用 `CXX` 指向不可用工具链时视为缺失，不静默回退）；
 - **锁镜像 + 防漂移**：build 声明镜像进锁（安装时从 vendor 清单写入，kept 包
@@ -156,7 +160,7 @@ tphp build src/main.tp
 ## 设计定案速览（原 RFC 评审收口，2026-12-18）
 
 设计稿 package-manager-rfc.md 已随 v1 + v1.1 交付与决策收口退役；以下为
-关键定案口径（实现以此为准，行为由 `tests/pkg.php` 85 用例覆盖）：
+关键定案口径（实现以此为准，行为由 `tests/pkg.php` 103 用例覆盖）：
 
 | 决策点 | 定案 |
 | ---- | ---- |

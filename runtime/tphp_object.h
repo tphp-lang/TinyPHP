@@ -1,9 +1,17 @@
 /*
- * 对象：编译期单态化的 C struct。头三字段为引用计数、vtable、析构指针。
- * 引用计数归零时先调用 dtor 释放堆字段，再释放对象本身。
- * weak_count：弱引用观察数（weak<T> 赋值/形参/捕获持有）；refcount 归零但
- * weak_count > 0 时保留僵尸壳（dtor 已清堆字段，rc=0 标记），最后一个
- * weak 持有 drop 归零后才 free——weak<T> 读壳安全（upgrade/live 判 rc）。
+ * 对象：编译期单态化的 C struct。头字段为强引用计数、弱引用计数、vtable、析构指针。
+ *
+ * 并发状态机（refcount / weak_count 全部经原子 load/CAS/add 访问）：
+ * - refcount > 0：强引用数；强引用归零不经 0 停顿，而是 CAS 原子地把 1 → -1
+ *   （-1 = dtor 执行中），最后一名强引用持有者独占执行 dtor；dtor 完成后 CAS
+ *   把 -1 → 0 发布「僵尸已收尾」，再释放下方隐式弱引用钉壳。
+ * - weak_count：初始为 1（隐式壳钉，由对象头自身持有），显式 weak 观察者各 +1。
+ *   显式 weak_drop 在隐式钉尚存时 old 必 ≥2，绝不会误 free；隐式钉只在 dtor 完成
+ *   且 refcount=0 后释放。因此「把 weak_count 减到 0（old==1）」的唯一一线程负责
+ *   TPHP_FREE 壳——既不提前释放、不漏释放，也无需普通非原子读写 refcount。
+ * - weak<T> 变量本身持有 1 个显式 weak 引用，故 upgrade/live 执行期间壳恒在；
+ *   upgrade 只用 CAS 从 rc>0 提升到 rc+1，rc≤0 立即失败返回 NULL，绝不复活死对象。
+ *
  * weak_count 恰好填满原头部的对齐 padding，头大小不变（24 字节）。
  */
 #ifndef TPHP_OBJECT_H
@@ -120,6 +128,7 @@ static void *tphp_object_alloc(size_t size, void *vt, void (*dtor)(void *))
         tphp_panic("out of memory");
     }
     o->refcount = 1;
+    o->weak_count = 1; /* 隐式壳钉：dtor 完成后释放 */
     o->vt = vt;
     o->dtor = dtor;
     tphp_mem_track_object(1);
@@ -135,6 +144,7 @@ static void *tphp_object_alloc_static(size_t size, void *vt, void (*dtor)(void *
         tphp_panic("out of memory");
     }
     o->refcount = 1 << 30;
+    o->weak_count = 1; /* 隐式壳钉常驻：静态单例永不 free，显式 weak_drop 不会误减穿 */
     o->vt = vt;
     o->dtor = dtor;
     return o;
@@ -149,18 +159,30 @@ static void tphp_object_ref(void *obj)
 
 static void tphp_object_unref(void *obj)
 {
-    /* 原子减：旧值==1 → 减完归零 → 本线程独占释放（丢更新会提前 free → UAF，P1） */
-    if (obj && tphp_atomic_add32(&((TphpObjHead *)obj)->refcount, -1) == 1) {
-        TphpObjHead *h = (TphpObjHead *)obj;
-        void (*dtor)(void *) = h->dtor;
-        h->refcount = -1; /* dtoring 标记：dtor 递归链中子孙的 weak_drop 不得 free 本壳 */
-        if (dtor) {
-            dtor(obj); /* 先释放字段（可能递归触发子孙 dtor 与对 self 的 weak_drop） */
+    if (!obj) {
+        return;
+    }
+    TphpObjHead *h = (TphpObjHead *)obj;
+    /* CAS 直接把 1 → -1（dtor 中）：中间不出现可被并发观察者误读的 0 窗口 */
+    for (;;) {
+        int32_t rc = tphp_atomic_load32(&h->refcount);
+        if (rc <= 0) {
+            return; /* 防御：已处析构/僵尸态不再重复放强引用 */
         }
-        if (h->weak_count > 0) {
-            h->refcount = 0; /* 僵尸态（rc=0）：堆字段已清，等最后一个观察者 drop 时 free */
-            return;
+        if (tphp_atomic_cas32(&h->refcount, rc, rc == 1 ? -1 : rc - 1)) {
+            if (rc != 1) {
+                return;
+            }
+            break;
         }
+    }
+    void (*dtor)(void *) = h->dtor;
+    if (dtor) {
+        dtor(obj); /* 先释放字段（期间隐式壳钉仍在，子孙 weak_drop 不会 free 本壳） */
+    }
+    tphp_atomic_cas32(&h->refcount, -1, 0); /* ACQ_REL 发布 dtor 已完成、进入僵尸态 */
+    /* 释放隐式壳钉：只有显式观察者一个都不剩时 old==1，由本线程 free 壳 */
+    if (tphp_atomic_add32(&h->weak_count, -1) == 1) {
         TPHP_FREE(obj);
         tphp_mem_track_object(-1);
     }
@@ -168,7 +190,7 @@ static void tphp_object_unref(void *obj)
 
 /* ------------------------------------------------- weak<T> 弱引用 */
 
-/* 弱持有：weak<T> 赋值/形参/捕获 +1（不持有强引用，仅钉住壳） */
+/* 弱持有：weak<T> 赋值/形参/捕获 +1（不持有强引用，仅钉住壳；调用方持强引用或既有弱引用，壳恒在） */
 static void tphp_weak_hold(void *obj)
 {
     if (obj) {
@@ -177,38 +199,47 @@ static void tphp_weak_hold(void *obj)
 }
 
 /*
- * 放弃弱持有：壳的最后一个观察者离开且对象处于僵尸态（rc=0）→ free。
- * 活对象（rc>0）不 free；dtor 执行中（rc=-1，释放中标记）绝不 free——
- * 此刻子孙 dtor 可能正沿引用链 drop 对 self 的观察，self 栈帧仍在使用。
+ * 放弃弱持有：把 weak_count 减到 0（old==1）的唯一线程 free 壳。
+ * 显式观察者 drop 时若隐式钉仍在则 old≥2 不 free；隐式钉释放（dtor 完成后）之后，
+ * 最后一个显式观察者离开即得到 old==1 → free。全程无普通非原子字段读写。
  */
 static void tphp_weak_drop(void *obj)
 {
     if (!obj) {
         return;
     }
-    TphpObjHead *h = (TphpObjHead *)obj;
-    if (tphp_atomic_add32(&h->weak_count, -1) == 1 && h->refcount == 0) {
+    if (tphp_atomic_add32(&((TphpObjHead *)obj)->weak_count, -1) == 1) {
         TPHP_FREE(obj);
         tphp_mem_track_object(-1);
     }
 }
 
-/* weak 指向的对象是否存活（rc > 0；僵尸壳 rc=0 视为死） */
+/* weak 指向的对象此刻是否存活（rc > 0；诊断快照，解引用请用 upgrade 或 ?->） */
 static bool tphp_weak_live(const void *obj)
 {
-    return obj != NULL && ((const TphpObjHead *)obj)->refcount > 0;
+    return obj != NULL && tphp_atomic_load32(&((const TphpObjHead *)obj)->refcount) > 0;
 }
 
-/* upgrade：活对象强引用 +1 返回（?T），死/null 返回 NULL。
- * 注意 live 检查与递增之间存在 TOCTOU 窗口（并发下对象可能恰被释放）——
- * 弱引用并发 upgrade 的完整语义需 CAS，见 TODO P3 共享状态条目；此处先原子化防丢更新。 */
+/*
+ * upgrade：CAS 将活对象强引用 rc → rc+1 并返回（?T 强持有），死/null 返回 NULL。
+ * 调用方持有弱引用（隐式壳钉 + 显式弱钉均在）→ 壳在循环期间绝不释放；
+ * 若最后一个强引用先 CAS 1→-1，则后续循环读到 rc≤0 直接返回 NULL，不会复活对象。
+ */
 static void *tphp_weak_upgrade(void *obj)
 {
-    if (!tphp_weak_live(obj)) {
+    if (!obj) {
         return NULL;
     }
-    tphp_atomic_add32(&((TphpObjHead *)obj)->refcount, 1);
-    return obj;
+    TphpObjHead *h = (TphpObjHead *)obj;
+    for (;;) {
+        int32_t rc = tphp_atomic_load32(&h->refcount);
+        if (rc <= 0) {
+            return NULL;
+        }
+        if (tphp_atomic_cas32(&h->refcount, rc, rc + 1)) {
+            return obj;
+        }
+    }
 }
 
 /* 经 vtable 分发方法调用：TPHP_VT(obj, tphp_vt_Animal)->speak(obj) */

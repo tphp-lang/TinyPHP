@@ -13,9 +13,10 @@ use Tphp\Pref\Pref;
  *
  * 关键语义：
  *  - 编译期按需触发：包被 use 激活且声明了 build 才构建（未激活不构建）；
- *  - 缓存：`.tphp-build/build.stamp` 记录（源列表+mtime+flags+工具链+目标），
- *    stamp 未变直接复用产物；变了则清空重建；
+ *  - 缓存：`.tphp-build/build.stamp` 记录（源/头文件内容哈希 + 旗标 + 工具链/ar + 目标），
+ *    stamp 未变且归档存在直接复用产物；任一项变化则清空重建；
  *  - 工具链：`CXX` 环境变量优先（交叉构建入口）→ `c++` → `g++` → `clang++`；
+ *    `AR` 环境变量可覆盖归档器（交叉构建），缺省按工具链前缀探测 `ar`；
  *    交叉目标（--os/--arch 非宿主）且未设 CXX 时显式报错（产物架构必不匹配）；
  *  - 失败显式报错（g++ stderr 原样透出），不静默降级；
  *  - 推荐清单 cxxflags 携带 `-static-libstdc++ -static-libgcc`，保持产物
@@ -60,22 +61,35 @@ final class CxxBuild
             return false;
         }
 
+        $archBin = self::pickArchiver($tool);
+        if ($archive !== null && !self::toolAvailable($archBin)) {
+            $err = "[build] archiver not found: {$archBin} (set the AR environment variable to a valid ar tool for cross builds)";
+            return false;
+        }
+
         $buildDir = rtrim(str_replace('\\', '/', $pkgRoot), '/') . '/.tphp-build';
         if (!is_dir($buildDir) && !@mkdir($buildDir, 0777, true) && !is_dir($buildDir)) {
             $err = "[fs] cannot create build directory: {$buildDir}";
             return false;
         }
 
-        // stamp：源列表 + mtime + flags + 工具链 + 目标 —— 任何变化全量重建
+        // stamp：源文件 + 依赖头文件的「内容哈希」（非秒级 mtime）+ flags + 工具链/ar + 目标
+        // ——只改头文件或同秒内连续修改都能准确失效，stamp 本地使用故可含绝对路径。
         $stampParts = [implode('|', $cxx), implode('|', $includes), implode('|', $cxxflags),
-            $tool, $pref->os . '-' . $pref->arch, (string)$archive];
+            $tool, $archBin, $pref->os . '-' . $pref->arch, (string)$archive];
         foreach ($cxx as $src) {
-            $stampParts[] = (string)@filemtime($pkgRoot . '/' . $src);
+            $sp = $pkgRoot . '/' . $src;
+            $stampParts[] = 'src:' . $src . ':' . (is_file($sp) ? (string)hash_file('sha256', $sp) : 'missing');
+        }
+        $headerPaths = self::collectHeaderFiles($pkgRoot, $includes, $cxx);
+        foreach ($headerPaths as $hp) {
+            $stampParts[] = 'hdr:' . $hp . ':' . (string)hash_file('sha256', $hp);
         }
         $stamp = hash('sha256', implode("\n", $stampParts));
         $stampFile = $buildDir . '/build.stamp';
-        if (is_file($stampFile) && (string)file_get_contents($stampFile) === $stamp) {
-            return true; // 缓存命中（工具链已随引用参数回填；stamp 内含工具链名）
+        $archiveReady = $archive === null || is_file($buildDir . '/' . $archive);
+        if (is_file($stampFile) && (string)file_get_contents($stampFile) === $stamp && $archiveReady) {
+            return true; // 缓存命中且归档产物在（工具链已随引用参数回填）
         }
 
         // 失效：清空产物目录重建
@@ -93,9 +107,10 @@ final class CxxBuild
 
         $objects = [];
         foreach ($cxx as $src) {
-            $base = basename($src);
-            $dot = strrpos($base, '.');
-            $obj = $buildDir . '/' . substr($base, 0, $dot) . '.o';
+            // 带包内相对路径哈希，防止 src/a/x.cpp 与 src/b/x.cpp 共用 x.o 互相覆盖
+            $relKey = str_replace('\\', '/', $src);
+            $stem = pathinfo(basename($src), PATHINFO_FILENAME);
+            $obj = $buildDir . '/' . $stem . '-' . substr(sha1($relKey), 0, 12) . '.o';
             $cmd = array_merge([$tool], $flags, ['-c', $pkgRoot . '/' . $src, '-o', $obj]);
             $escaped = implode(' ', array_map('escapeshellarg', $cmd));
             [$code, , $stderr] = self::runCmd($escaped);
@@ -108,13 +123,12 @@ final class CxxBuild
 
         if ($archive !== null) {
             $archPath = $buildDir . '/' . $archive;
-            $archBin = PHP_OS_FAMILY === 'Windows' ? 'ar' : 'ar';
             $cmd = array_merge([$archBin, 'rcs', $archPath], $objects);
             $escaped = implode(' ', array_map('escapeshellarg', $cmd));
             [$code, , $stderr] = self::runCmd($escaped);
             if ($code !== 0) {
-                $err = "[build] ar failed for {$archive}:\n" . $stderr
-                    . "\n(build.archive requires the ar tool, e.g. from MinGW/MSYS on Windows)";
+                $err = "[build] archiver failed ({$archBin}) for {$archive}:\n" . $stderr
+                    . "\n(set the AR environment variable for cross builds; on Windows ensure MinGW/MSYS ar is on PATH)";
                 return false;
             }
         }
@@ -123,6 +137,68 @@ final class CxxBuild
             // stamp 写失败非致命：下次重建（产物已可用）
         }
         return true;
+    }
+
+    /**
+     * 归档器选择：AR env 显式优先（交叉构建入口）→ 从 CXX 前缀推导同前缀 ar（可用时）→ PATH ar。
+     */
+    private static function pickArchiver(string $tool): string
+    {
+        $env = getenv('AR');
+        if (is_string($env) && trim($env) !== '') {
+            return trim($env); // 显式指定不可用时不静默回退（与 CXX 规则一致）
+        }
+        foreach (['clang++', 'g++', 'c++'] as $suffix) {
+            if (str_ends_with(strtolower($tool), $suffix)) {
+                $candidate = substr($tool, 0, strlen($tool) - strlen($suffix)) . 'ar';
+                if ($candidate !== 'ar' && self::toolAvailable($candidate)) {
+                    return $candidate;
+                }
+                break;
+            }
+        }
+        return 'ar';
+    }
+
+    /**
+     * 收集包构建相关头文件（include 目录递归 + 各源文件所在目录递归，去重排序）。
+     * @param list<string> $includes @param list<string> $cxx @return list<string>
+     */
+    private static function collectHeaderFiles(string $pkgRoot, array $includes, array $cxx): array
+    {
+        $dirs = [];
+        foreach ($includes as $inc) {
+            $dirs[] = rtrim($pkgRoot . '/' . $inc, '/');
+        }
+        foreach ($cxx as $src) {
+            $dirs[] = rtrim($pkgRoot . '/' . dirname(str_replace('\\', '/', $src)), '/');
+        }
+        $headers = [];
+        foreach (array_unique($dirs) as $dir) {
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            );
+            foreach ($it as $f) {
+                if (!$f->isFile()) {
+                    continue;
+                }
+                $p = str_replace('\\', '/', $f->getPathname());
+                if (str_contains($p, '/.tphp-build/') || str_contains($p, '/.git/')) {
+                    continue;
+                }
+                $ext = strtolower($f->getExtension());
+                if ($ext !== '' && !in_array($ext, ['h', 'hpp', 'hh', 'hxx', 'inc'], true)) {
+                    continue;
+                }
+                $headers[$p] = true;
+            }
+        }
+        $out = array_keys($headers);
+        sort($out, SORT_STRING);
+        return $out;
     }
 
     /** 工具链选择：CXX env → c++ → g++ → clang++（首个 `--version` 成功者）。 */
@@ -185,48 +261,6 @@ final class CxxBuild
      */
     private static function runCmd(string $cmd): array
     {
-        $proc = proc_open($cmd, [
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ], $pipes);
-        if (!is_resource($proc)) {
-            return [1, '', 'cannot start process'];
-        }
-        // Windows 管道非阻塞不可靠：stream_select 轮询防死锁（与 tests/pkg.php 同法）
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
-        $stdout = '';
-        $stderr = '';
-        while (true) {
-            $r = [$pipes[1], $pipes[2]];
-            $w = null;
-            $e = null;
-            $sel = @stream_select($r, $w, $e, 0, 100000);
-            if ($sel !== false && $sel > 0) {
-                foreach ($r as $idx => $stream) {
-                    $chunk = (string)fread($stream, 65536);
-                    if ($idx === 0) {
-                        $stdout .= $chunk;
-                    } else {
-                        $stderr .= $chunk;
-                    }
-                }
-            }
-            $st = proc_get_status($proc);
-            if (!$st['running']) {
-                while (($chunk = (string)fread($pipes[1], 65536)) !== '') {
-                    $stdout .= $chunk;
-                }
-                while (($chunk = (string)fread($pipes[2], 65536)) !== '') {
-                    $stderr .= $chunk;
-                }
-                $code = $st['exitcode'];
-                break;
-            }
-        }
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        proc_close($proc);
-        return [$code, $stdout, $stderr];
+        return ProcRunner::run($cmd);
     }
 }

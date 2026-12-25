@@ -147,6 +147,47 @@ function writeZip(string $zipPath, string $srcDir): void
     }
 }
 
+/**
+ * 手工构造中央目录声明大小的 ZIP（stored method=0），无需真实分配声明的未压缩字节。
+ * 用于验证安装器在「读取/写盘前」就拒绝虚报超大解压尺寸/超大条目数的归档。
+ * @param list<array{0:string, 1:int, 2:string}> $rows [name, declaredUncompressedSize, payload]
+ */
+function writeForgedZip(string $zipPath, array $rows): void
+{
+    $chunks = [];
+    $central = [];
+    $offset = 0;
+    foreach ($rows as [$name, $usize, $payload]) {
+        $nb = $name;
+        $crc = crc32($payload);
+        $csize = strlen($payload);
+        $flags = 0x0800;
+        $chunks[] = pack('VvvvvvVVVvv', 0x04034b50, 20, $flags, 0, 0, 0x0021, $crc, $csize, $usize, strlen($nb), 0) . $nb . $payload;
+        $central[] = pack('VvvvvvvVVVvvvvvVV', 0x02014b50, (3 << 8) | 20, 20, $flags, 0, 0, 0x0021,
+            $crc, $csize, $usize, strlen($nb), 0, 0, 0, 0, 0644 << 16, $offset) . $nb;
+        $offset += strlen($chunks[count($chunks) - 1]);
+    }
+    $cd = implode('', $central);
+    $count = count($central);
+    $eocd = pack('VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen($cd), $offset, 0);
+    file_put_contents($zipPath, implode('', $chunks) . $cd . $eocd);
+}
+
+function countFilesIn(string $dir): int
+{
+    if (!is_dir($dir)) {
+        return 0;
+    }
+    $n = 0;
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        if ($f->isFile()) {
+            $n++;
+        }
+    }
+    return $n;
+}
+
 $root = dirname(__DIR__);
 $main = $root . '/main.php';
 $workspace = sys_get_temp_dir() . '/tphp-pkg-test-' . getmypid() . '-' . bin2hex(random_bytes(3));
@@ -194,8 +235,8 @@ function fake(): int
     'demo/native' => [
         'tphp.json' => '{"name":"demo/native","version":"0.1.0","build":{"cxx":["src/native.cpp"],"include":["include"],"cxxflags":["-O2"],"archive":"libdemo.a"}}',
         'Demo/Native/Native.tp' => "namespace Demo\Native;\n\n#include \"include/native.h\"\nextern fn C_demo_add(int \$a, int \$b): int;\n#flag \"../../.tphp-build/libdemo.a\"\n\nfunction add10(int \$x): int\n{\n    return C_demo_add(\$x, 10);\n}\n",
-        'include/native.h' => "#pragma once\n\nextern \"C\" int demo_add(int a, int b);\n",
-        'src/native.cpp' => "#include \"native.h\"\n\nextern \"C\" int demo_add(int a, int b)\n{\n    return a * 100 + b;\n}\n",
+        'include/native.h' => "#pragma once\n#define DEMO_MUL 100\n\nextern \"C\" int demo_add(int a, int b);\n",
+        'src/native.cpp' => "#include \"native.h\"\n\nextern \"C\" int demo_add(int a, int b)\n{\n    return a * DEMO_MUL + b;\n}\n",
     ],
     'demo/badflags' => [
         'tphp.json' => '{"name":"demo/badflags","version":"0.1.0","build":{"cxx":["src/x.cpp"],"cxxflags":["-O2","`rm -rf /`"],"archive":"libbad.a"}}',
@@ -453,6 +494,110 @@ ok($code !== 0 && str_contains($out, '[extract]') && str_contains($out, '.exe'),
     'binary artifact entry rejected at install');
 ok(!is_dir($project . '/vendor/acme/binary'), 'rejected package not placed in vendor');
 
+// ---------------------------------------------------------------- T10b 解压元数据预检（防 zip bomb OOM）与双读取器独立验证
+require_once $root . '/src/Pkg/Installer.php';
+$instObj = \Tphp\Pkg\Installer::forProject($workspace . '/zip-unit-inst', null);
+$refInst = new ReflectionClass(\Tphp\Pkg\Installer::class);
+$callExtract = static function (string $method, string $zip, string $dst, ?string &$err) use ($instObj, $refInst): bool {
+    $m = $refInst->getMethod($method);
+    $args = [$zip, $dst, &$err];
+    return (bool)$m->invokeArgs($instObj, $args);
+};
+
+// 1) PharData 正常嵌套解压（不经 ZipArchive 间接验证，单独覆盖回退分支的目录结构）
+$okSrc = $workspace . '/zok-src';
+@mkdir($okSrc . '/Acme/Deep', 0777, true);
+file_put_contents($okSrc . '/tphp.json', '{"name":"acme/zok","version":"0.1.0"}');
+file_put_contents($okSrc . '/Acme/Deep/Nested.tp', "namespace Acme\\Deep;\nfunction v(): int { return 1; }\n");
+file_put_contents($okSrc . '/Acme/Top.tp', "namespace Acme;\nfunction w(): int { return 2; }\n");
+$okZip = $workspace . '/zok.zip';
+writeZip($okZip, $okSrc);
+$okDst = $workspace . '/zok-phar-dst';
+@mkdir($okDst, 0777, true);
+$e = null;
+$okP = $callExtract('extractPharData', $okZip, $okDst, $e);
+ok($okP && is_file($okDst . '/Acme/Deep/Nested.tp') && is_file($okDst . '/Acme/Top.tp'), 'PharData extractor preserves nested paths after metadata gate');
+
+// 2) PharData 二进制条目预检拒绝：一个文件都不写出
+$binDst = $workspace . '/zbin-phar-dst';
+@mkdir($binDst, 0777, true);
+$e = null;
+$okBinP = $callExtract('extractPharData', $workspace . '/zips/acme-binary-0.1.0.zip', $binDst, $e);
+ok(!$okBinP && $e !== null && str_contains($e, 'binary artifact') && countFilesIn($binDst) === 0,
+    'PharData rejects binary entry during pre-check (zero files written)');
+
+// 3) 伪造声明未压缩总大小 75 MiB（单条 25 MiB < 32 MiB 单条上限，合计 > 64 MiB 总上限）：
+//    两条解压器路径都必须报「uncompressed size exceeds limit」，且目标目录 0 文件落盘。
+$m = '{"name":"acme/bomb","version":"0.1.0"}';
+$bombRows = [['tphp.json', strlen($m), $m]];
+for ($i = 0; $i < 3; $i++) {
+    $bombRows[] = ['Acme/Big' . $i . '.tp', 25 * 1024 * 1024, 'x'];
+}
+$bombZip = $workspace . '/bomb-total.zip';
+writeForgedZip($bombZip, $bombRows);
+foreach (['extractZipArchive', 'extractPharData'] as $extractor) {
+    $dst = $workspace . '/bomb-dst-' . $extractor;
+    @mkdir($dst, 0777, true);
+    $e = null;
+    $r = $callExtract($extractor, $bombZip, $dst, $e);
+    ok(!$r && $e !== null && str_contains($e, 'archive uncompressed size exceeds limit') && countFilesIn($dst) === 0,
+        "{$extractor} rejects inflated total size before reading/writing any entry");
+}
+
+// 4) 完整 installPackages 路径解压炸弹失败：vendor 内无包目录、无残留 .tphp-tmp-*、无任何残留文件
+$bombProj = $workspace . '/bomb-install-proj';
+@mkdir($bombProj, 0777, true);
+$inst2 = \Tphp\Pkg\Installer::forProject($bombProj, null);
+$regLocal = Registry::open($registryDir, $e);
+$recBomb = [[
+    'version' => '0.1.0',
+    'url' => 'file:///' . str_replace('\\', '/', $bombZip),
+    'sha256' => hash_file('sha256', $bombZip),
+    'size' => filesize($bombZip),
+]];
+$recByName = ['acme/bomb' => $recBomb[0]];
+$e = null;
+$instRes = $regLocal !== null ? $inst2->installPackages($recByName, $regLocal, $e) : null;
+$tmpLeftovers = glob($bombProj . '/vendor/.tphp-tmp-*') ?: [];
+ok($instRes === null && $e !== null && str_contains($e, 'uncompressed size exceeds limit')
+    && !is_dir($bombProj . '/vendor/acme/bomb') && $tmpLeftovers === [] && countFilesIn($bombProj . '/vendor') === 0,
+    'installPackages cleans temp dir and leaves vendor clean on bomb rejection');
+
+// 5) 条目数超限（>10000）：先拒绝条目数，不解压任何条目
+$manyRows = [['tphp.json', strlen($m), $m]];
+for ($i = 0; $i < 10001; $i++) {
+    $manyRows[] = ['Acme/F' . $i . '.tp', 1, 'a'];
+}
+$manyZip = $workspace . '/bomb-count.zip';
+writeForgedZip($manyZip, $manyRows);
+foreach (['extractZipArchive', 'extractPharData'] as $extractor) {
+    $dst = $workspace . '/count-dst-' . $extractor;
+    @mkdir($dst, 0777, true);
+    $e = null;
+    $r = $callExtract($extractor, $manyZip, $dst, $e);
+    ok(!$r && $e !== null && str_contains($e, 'entry limit') && countFilesIn($dst) === 0,
+        "{$extractor} rejects >MAX_ENTRIES before extracting");
+}
+
+// 6) 大小写碰撞条目（Windows 上会互相覆盖）拒绝
+$colSrc = $workspace . '/col-src';
+@mkdir($colSrc, 0777, true);
+$colZip = $workspace . '/col.zip';
+// ZipWriter 允许大小写不同的键同时写入
+require_once $root . '/src/Pkg/ZipWriter.php';
+$ze = null;
+\Tphp\Pkg\ZipWriter::write($colZip, [
+    'tphp.json' => $m,
+    'Acme/Name.tp' => 'a',
+    'acme/name.tp' => 'b',
+], $ze);
+$colDst = $workspace . '/col-dst';
+@mkdir($colDst, 0777, true);
+$e = null;
+$okCol = $callExtract('extractZipArchive', $colZip, $colDst, $e);
+ok(!$okCol && $e !== null && str_contains($e, 'case-colliding') && countFilesIn($colDst) === 0,
+    'case-colliding entry names rejected before extraction');
+
 // ---------------------------------------------------------------- T11 remove
 // 先移除 binary（T10 在清单留下了装不上的依赖，先恢复干净状态）
 [$out, $code] = runInDir($project, $pkgCmd($project, 'remove acme/binary'));
@@ -638,6 +783,10 @@ serverlog=" . (string)file_get_contents($serverLog) . "
     $reg404 = Registry::open($httpUrl, $e, true);
     $none = $reg404 === null ? null : $reg404->fetchPackage('demo/none', $e);
     ok($none === null && str_contains((string)$e, '404'), 'http registry 404 reported (in-process)');
+    // 重定向/CONNECT 头链状态码必须取末条（旧实现取首条 302 会漏报后续 404）
+    $rsM = (new ReflectionClass(Registry::class))->getMethod('responseStatus');
+    $chainCode = $rsM->invoke(null, ['HTTP/1.1 200 Connection established', 'HTTP/1.1 302 Found', 'HTTP/1.1 404 Not Found']);
+    ok($chainCode === 404, 'HTTP redirect/proxy header chain uses final status code');
     $srvLog = (string)file_get_contents($serverLog);
     ok(str_contains($srvLog, 'GET /packages/demo/none.json'), 'verbose request reached server (server log)');
     stopServer($proc);
@@ -737,6 +886,61 @@ TP);
         fwrite(STDERR, "T20-DBG run2 exit={$code} stamp1={$stamp1} stamp2={$stamp2} out={$out}\n");
     }
     ok($code === 0 && $stamp1 === $stamp2, 'second build hits cache (archive untouched)');
+
+    // 只改头文件（不动 .cpp，不 sleep 跨秒）：内容哈希 stamp 必须失效并重编出新行为
+    $stampRaw1 = (string)file_get_contents($nativeProj . '/vendor/demo/native/.tphp-build/build.stamp');
+    $hdrPath = $nativeProj . '/vendor/demo/native/include/native.h';
+    $hdrSrc = (string)file_get_contents($hdrPath);
+    file_put_contents($hdrPath, str_replace('#define DEMO_MUL 100', '#define DEMO_MUL 200', $hdrSrc));
+    [$out, $code] = $runNative();
+    $stampRaw2 = (string)file_get_contents($nativeProj . '/vendor/demo/native/.tphp-build/build.stamp');
+    ok($code === 0 && str_contains($out, 'native=1010') && $stampRaw1 !== $stampRaw2,
+        'header-only change invalidates C++ build cache and updates linked binary');
+}
+
+// ---------------------------------------------------------------- T20b C++ 同名源对象名与 AR 覆盖
+if (!$hasCxx) {
+    ok(true, 'same-basename cpp object isolation skipped (no C++ toolchain)'); // SKIP
+    ok(true, 'AR env override honored skipped (no C++ toolchain)'); // SKIP
+} else {
+    require_once $root . '/src/Pref/Pref.php';
+    require_once $root . '/src/Builder/ProcRunner.php';
+    require_once $root . '/src/Builder/CxxBuild.php';
+    $prefU = \Tphp\Pref\Pref::parse(['tphp', 'build', 'dummy.tp']);
+    $uDir = $workspace . '/cxx-same-basename';
+    @mkdir($uDir . '/src/a', 0777, true);
+    @mkdir($uDir . '/src/b', 0777, true);
+    file_put_contents($uDir . '/src/a/unit.cpp', "extern \"C\" int from_a(){return 11;}\n");
+    file_put_contents($uDir . '/src/b/unit.cpp', "extern \"C\" int from_b(){return 22;}\n");
+    $uBuild = ['cxx' => ['src/a/unit.cpp', 'src/b/unit.cpp'], 'include' => [], 'cxxflags' => [], 'archive' => 'libboth.a'];
+    $ue = null;
+    $utool = null;
+    $okU = \Tphp\Builder\CxxBuild::buildForPackage($uDir, $uBuild, $prefU, $ue, $utool);
+    $objFiles = glob($uDir . '/.tphp-build/*.o') ?: [];
+    $linkOk = false;
+    if ($okU && count($objFiles) === 2 && $utool !== null) {
+        file_put_contents($uDir . '/check.cpp', "extern \"C\" int from_a(); extern \"C\" int from_b();\nint main(){return (from_a()+from_b()==33)?0:1;}\n");
+        $appName = PHP_OS_FAMILY === 'Windows' ? 'check.exe' : './check';
+        $outBin = PHP_OS_FAMILY === 'Windows' ? 'check.exe' : 'check';
+        [$lo, $lc] = runInDirT($uDir, escapeshellarg($utool) . ' check.cpp .tphp-build/libboth.a -o ' . escapeshellarg($outBin), 60);
+        if ($lc === 0) {
+            [, $rc] = runInDirT($uDir, $appName, 30);
+            $linkOk = $rc === 0;
+        }
+    }
+    ok($okU && count($objFiles) === 2 && $linkOk, 'same-basename cpp files produce distinct objects and both link');
+
+    // AR 环境变量显式指定不可用工具：不静默回退，给出含 AR 提示的显式错误
+    putenv('AR=tphp-definitely-missing-ar-xyz');
+    $ue2 = null;
+    $ut2 = null;
+    $u2Dir = $workspace . '/cxx-ar-env';
+    @mkdir($u2Dir, 0777, true);
+    file_put_contents($u2Dir . '/x.cpp', 'int x(){return 1;}');
+    $okArBad = \Tphp\Builder\CxxBuild::buildForPackage($u2Dir,
+        ['cxx' => ['x.cpp'], 'include' => [], 'cxxflags' => [], 'archive' => 'libx.a'], $prefU, $ue2, $ut2);
+    putenv('AR');
+    ok($okArBad === false && $ue2 !== null && str_contains($ue2, 'AR'), 'AR env override honored (invalid explicit AR fails explicitly)');
 }
 
 // ---------------------------------------------------------------- T21 scripts 钩子（默认关闭 + opt-in）

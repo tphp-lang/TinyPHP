@@ -203,12 +203,16 @@ function main(): void {
 ## 测试与静态分析
 
 ```sh
-php tests/run.php [过滤子串]   # 语言与标准库全量用例（tests/cases/，每个正常用例断言 leaks=0）
+php tests/run.php [过滤子串]   # 语言与标准库全量用例（tests/cases/，每个正常用例断言 leaks=0；
+                               # 单用例编译/运行超时默认 120s/30s，可用 TPHP_TEST_COMPILE_TIMEOUT /
+                               # TPHP_TEST_RUN_TIMEOUT 覆盖，超时终止进程树）
 php tests/dot.php             # `.` 目录输入
 php tests/cross.php           # 自带 TCC 交叉编译（宿主无目标后端时 SKIP）
 php tests/pkg.php             # 包管理端到端（缺 C++ 工具链的组自动 SKIP）
+php tests/android.php         # android.json 打包配置校验
+php tests/toolchain.php       # 入口 AST 识别 / 无 tcc 安装根 / 外部进程执行器边界
 php tests/embedded.php        # 嵌入式轨道 A–G（见 embedded.md §7；工具链缺失自动 SKIP）
-PHP_BIN=/path/to/php sh tests/native.sh   # 原生平台全量 = run + dot + cross + pkg（CI 同款）
+PHP_BIN=/path/to/php sh tests/native.sh   # 原生平台全量 = run + dot + cross + pkg + android + toolchain（CI 同款）
 ```
 
 CI（`.github/workflows/test.yml`）：

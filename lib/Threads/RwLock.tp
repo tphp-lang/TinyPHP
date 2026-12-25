@@ -4,7 +4,7 @@ namespace Threads;
 // **写者优先**防饿：写者等待期间新读者让路（Go sync.RWMutex 的 writerPending 同思想）。
 // 主路径 withRead/withWrite（body 契约 fn (): void，同 Mutex::with——
 // body 内 error 即 panic 进程终止，锁随进程消亡）；低层 lock/unlock 是出口。
-// 条件等待一律 `while (谓词) { waitFor }`——假性唤醒由谓词循环复核。
+// 条件等待一律 `for (谓词) { $this->m->waitFor($this->cv); }`——假性唤醒由谓词循环复核。
 class RwLock {
 
     private Mutex $m;

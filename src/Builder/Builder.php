@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tphp\Builder;
 
+use Tphp\Ast\decl\FunctionDecl;
 use Tphp\Ast\dir\CondNode;
+use Tphp\Ast\File;
 use Tphp\Checker\Checker;
 use Tphp\Errors\Errors;
 use Tphp\Gen\Gen;
@@ -45,7 +47,6 @@ final class Builder
 
         // 多文件（与旧版机制一致）：入口 = 含全局 function main 的文件（可只有一个），
         // 第一个参数仅用于输出命名；解析顺序为辅助文件在前、入口在后。
-        $entryIndex = null;
         $sources = [];
         foreach ($this->pref->inputs as $idx => $input) {
             $src = file_get_contents($input);
@@ -53,43 +54,46 @@ final class Builder
                 fwrite(STDERR, "TinyPHP: cannot read file: {$input}\n");
                 return 1;
             }
-            // 顶层 function main（列首，避免把类内无修饰符的 main 方法误判为入口）
-            if (preg_match('/^function\s+main\s*\(/m', $src) === 1) {
+            $sources[$idx] = $src;
+        }
+
+        $errors = new Errors();
+        $parser = new Parser($errors);
+        $parsed = [];
+        foreach ($sources as $idx => $src) {
+            $parsed[$idx] = $parser->parseFile(str_replace('\\', '/', $this->pref->inputs[$idx]), $src);
+        }
+        if ($errors->hasErrors()) {
+            return $this->report($errors);
+        }
+
+        // 入口判定基于 AST 顶层声明（不扫源码文本：块注释里的假 main 不会误判，
+        // 缩进的合法 main 也不会漏判；类内无修饰符的 main 方法不是顶层函数声明）
+        $entryIndex = null;
+        foreach ($parsed as $idx => $file) {
+            if ($this->fileDefinesEntry($file)) {
                 if ($entryIndex !== null) {
-                    fwrite(STDERR, "TinyPHP: multiple entry files containing function main: {$this->pref->inputs[$entryIndex]} and {$input}\n");
+                    fwrite(STDERR, "TinyPHP: multiple entry files containing function main: {$this->pref->inputs[$entryIndex]} and {$this->pref->inputs[$idx]}\n");
                     return 1;
                 }
                 $entryIndex = $idx;
             }
-            $sources[$idx] = $src;
         }
 
         // TPHP_USE（规范 07 章）= 入口文件（含 function main）所在目录；无入口时取首个输入
         $entryInput = $this->pref->inputs[$entryIndex ?? 0];
         $entryReal = realpath($entryInput) ?: $entryInput;
-        $errors = new Errors();
         $table = new Table(dirname($entryReal), $this->pref->os, $this->pref->arch);
-        $parser = new Parser($errors);
 
-        // 解析顺序：CLI 辅助文件 → 入口（含全局 function main）最后
-        $ordered = array_keys($sources);
+        // 检查/生成顺序：CLI 辅助文件 → 入口（含全局 function main）最后
+        $ordered = array_keys($parsed);
         if ($entryIndex !== null) {
-            $ordered = array_diff($ordered, [$entryIndex]);
+            $ordered = array_values(array_diff($ordered, [$entryIndex]));
+            $ordered[] = $entryIndex;
         }
-        $plan = [];
-        foreach ($ordered as $idx) {
-            $plan[] = [str_replace('\\', '/', $this->pref->inputs[$idx]), $sources[$idx]];
-        }
-        if ($entryIndex !== null) {
-            $plan[] = [str_replace('\\', '/', $this->pref->inputs[$entryIndex]), $sources[$entryIndex]];
-        }
-
         $files = [];
-        foreach ($plan as [$path, $src]) {
-            $files[] = $parser->parseFile($path, $src);
-        }
-        if ($errors->hasErrors()) {
-            return $this->report($errors);
+        foreach ($ordered as $idx) {
+            $files[] = $parsed[$idx];
         }
 
         // 项目包解析（RFC §11.1）：入口目录向上找 tphp.json；有清单则校验锁一致性
@@ -233,43 +237,45 @@ final class Builder
         echo "Build finished: {$exe}\n";
 
         // Android 目标：.so → APK 打包（NativeActivity）
-        fwrite(STDERR, 'TinyPHP: build finished, checking android APK...' . PHP_EOL);
         if ($this->pref->os === 'android' && !$this->pref->shared) {
-            fwrite(STDERR, 'TinyPHP: starting APK packaging...' . PHP_EOL);
             $sdk = getenv('ANDROID_SDK');
             if ($sdk === false || $sdk === '' || !is_dir($sdk)) {
                 $sdk = getenv('ANDROID_HOME');
             }
-            if ($sdk !== false && $sdk !== '' && is_dir($sdk)) {
-                require_once __DIR__ . '/../Android/ApkBuilder.php';
-                // 打包配置：--config 显式指定 > 入口 .tp 同目录 android.json 自动探测 >
-                // 无配置（全默认值，零配置可打包）；校验失败显式报错不静默降级
-                $configErr = null;
-                $config = null;
-                if ($this->pref->config !== null) {
-                    $config = \Tphp\Android\AppConfig::tryLoad($this->pref->config, $configErr);
-                } else {
-                    $autoJson = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/android.json';
-                    if (is_file($autoJson)) {
-                        $config = \Tphp\Android\AppConfig::tryLoad($autoJson, $configErr);
-                    }
-                }
-                if ($config === null && $configErr !== null) {
-                    fwrite(STDERR, "TinyPHP: {$configErr}\n");
-                    return 1;
-                }
-                $apkB = new \Tphp\Android\ApkBuilder($sdk);
-                $outApk = $exe . '.apk';
-                // 入口 .tp 同目录的 assets/ 自动打进 APK（字体等资源：assets/fonts/…，
-                // C 桥 ttf_load fopen 失败时从 assets 读取，见 lib/Ui/ttf_impl.h）
-                $assetsDir = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/assets';
-                $assetsDir = is_dir($assetsDir) ? $assetsDir : null;
-                if ($apkB->build($exe, $outApk, $config, '', $assetsDir)) {
-                    echo "APK generated: {$outApk}\n";
-                }
-            } else {
-                fwrite(STDERR, 'TinyPHP: APK packaging requires ANDROID_SDK (set ANDROID_SDK=C:////env////android-sdk)//n');
+            if ($sdk === false || $sdk === '' || !is_dir($sdk)) {
+                fwrite(STDERR, "TinyPHP: APK packaging requires ANDROID_SDK environment variable\n");
+                fwrite(STDERR, "  -> install Android SDK build-tools: https://developer.android.com/studio\n");
+                fwrite(STDERR, "  -> set ANDROID_SDK=C:/env/android-sdk (or your SDK path)\n");
+                return 1;
             }
+            require_once __DIR__ . '/../Android/ApkBuilder.php';
+            // 打包配置：--config 显式指定 > 入口 .tp 同目录 android.json 自动探测 >
+            // 无配置（全默认值，零配置可打包）；校验失败显式报错不静默降级
+            $configErr = null;
+            $config = null;
+            if ($this->pref->config !== null) {
+                $config = \Tphp\Android\AppConfig::tryLoad($this->pref->config, $configErr);
+            } else {
+                $autoJson = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/android.json';
+                if (is_file($autoJson)) {
+                    $config = \Tphp\Android\AppConfig::tryLoad($autoJson, $configErr);
+                }
+            }
+            if ($config === null && $configErr !== null) {
+                fwrite(STDERR, "TinyPHP: {$configErr}\n");
+                return 1;
+            }
+            $apkB = new \Tphp\Android\ApkBuilder($sdk);
+            $outApk = $exe . '.apk';
+            // 入口 .tp 同目录的 assets/ 自动打进 APK（字体等资源：assets/fonts/…，
+            // C 桥 ttf_load fopen 失败时从 assets 读取，见 lib/Ui/ttf_impl.h）
+            $assetsDir = dirname($this->pref->inputs[$entryIndex ?? 0]) . '/assets';
+            $assetsDir = is_dir($assetsDir) ? $assetsDir : null;
+            if (!$apkB->build($exe, $outApk, $config, '', $assetsDir)) {
+                fwrite(STDERR, "TinyPHP: APK packaging failed: {$outApk}\n");
+                return 1;
+            }
+            echo "APK generated: {$outApk}\n";
         }
 
         if ($this->pref->run) {
@@ -280,6 +286,20 @@ final class Builder
             return $this->runExe($exe);
         }
         return 0;
+    }
+
+    /** 文件是否声明了全局入口 `function main`（AST 顶层声明判定；extern 声明不算）。 */
+    private function fileDefinesEntry(File $file): bool
+    {
+        if ($file->namespace !== '') {
+            return false;
+        }
+        foreach ($file->decls as $decl) {
+            if ($decl instanceof FunctionDecl && !$decl->extern && $decl->name === 'main') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** run 命令仅对本机目标可用。 */

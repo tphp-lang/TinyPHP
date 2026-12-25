@@ -1,0 +1,79 @@
+// expect:
+// overlap-upgrades=yes
+// post-join-upgrade-null=true
+// post-join-ns-null=true
+
+// 并发 weak<T> 生死竞争回归：
+// 4 个工作线程各自捕获同一 weak 观察者（各自闭包 env 持有独立显式弱引用，无共享弱变量写竞争），
+// 主线程在它们 upgrade / ?-> 循环期间释放最后一个强引用：
+// - upgrade 必须 CAS 判活，绝不把已 dtor（堆字段已释放）的对象复活给调用方；
+// - ?-> 内部走 upgrade 持临时强引用访问，访问期间对象不会因其他线程释放而死；
+// - 任务结束各 worker env 并发 tphp_weak_drop 同一壳的 weak_count，最后主线程退出 drop 后壳恰释放一次，
+//   由测试架统一断言 leaks=0。
+
+use Threads\AtomicBool;
+use Threads\AtomicInt;
+use function Threads\spawn;
+use function Testing\assertTrue;
+
+class SharedBox {
+    public int[] $items;
+
+    public function __construct(public int $val) {
+        $items: int[] = [];
+        $items->push(11);
+        $items->push(22);
+        $items->push(33);
+        $this->items = $items;
+    }
+
+    public function check(): bool {
+        return $this->val == 777 && $this->items->length() == 3 && $this->items[2] == 33;
+    }
+}
+
+function main(): void
+{
+    $target: ?SharedBox = new SharedBox(777);
+    $w: weak<SharedBox> = null;
+    if ($target != null) {
+        $w = $target;
+    }
+    $done = new AtomicBool(false);
+    $hits = new AtomicInt(0);
+
+    $threads: Threads\Thread[] = [];
+    for (0..3 as $i) {
+        $t = spawn(function () use ($w, $done, $hits): void {
+            for (!$done->load()) {
+                $u = $w->upgrade();
+                if ($u != null) {
+                    $hits->inc();
+                    assertTrue($u->check(), "weak upgrade must never resurrect destructed object");
+                }
+                $v = $w?->val;
+                if ($v != null) {
+                    assertTrue($v == 777, "weak ?-> must read valid value while held");
+                }
+            }
+        }) or { error(ERR); };
+        $threads->push($t);
+    }
+
+    sleep(50); // 保证 4 个 worker 已多轮并发 upgrade 活对象
+    $target = null; // 主线程放掉最后一个常驻强引用，与 worker upgrade/?-> 正面竞争
+    sleep(20); // 对象进入 dtor/僵尸态后 worker 继续并发判活
+    $done->store(true);
+
+    for ($threads->length() > 0) {
+        $t = $threads->pop();
+        if ($t != null) {
+            $t->join() or { error(ERR); };
+        }
+    }
+
+    println("overlap-upgrades=" + ($hits->load() > 0 ? "yes" : "no"));
+    println("post-join-upgrade-null=" + strval($w->upgrade() == null));
+    $last = $w?->val;
+    println("post-join-ns-null=" + strval($last == null));
+}

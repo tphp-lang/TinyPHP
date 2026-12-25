@@ -1,0 +1,53 @@
+// expect:
+// early=early-return
+// normal=tag:9
+// dead=null-ret
+// still-alive=true
+
+// weak 接收者 ?-> 的临时强引用清理：
+// - 内部参数表达式触发软 raise 并由 or 块 return 直接跳出外层函数（非局部跳转）；
+// - 正常路径取值；
+// - 已死观察者短路路径；
+// 三条路径临时 upgrade 强引用均须恰好释放一次（测试架断言 leaks=0，且无重复释放崩溃）。
+
+class Holder {
+    public string $label;
+
+    public function __construct() {
+        $this->label = "holder-heap-payload-longer-than-sso";
+    }
+
+    public function tag(int $n): string {
+        return "tag:" + strval($n);
+    }
+}
+
+function failInt(): !int {
+    error("fail-int");
+}
+
+function runWeak(weak<Holder> $w, int $mode): string {
+    if ($mode == 1) {
+        $r = $w?->tag((failInt() or { return "early-return"; }));
+        return $r != null ? $r : "null-ret";
+    }
+    $r = $w?->tag((failInt() or { 9 }));
+    return $r != null ? $r : "null-ret";
+}
+
+function main(): void
+{
+    $obj: ?Holder = new Holder();
+    $w: weak<Holder> = null;
+    if ($obj != null) {
+        $w = $obj;
+    }
+    println("early=" + runWeak($w, 1));
+    println("normal=" + runWeak($w, 0));
+    $obj = null;
+    println("dead=" + runWeak($w, 1));
+    $obj2 = new Holder();
+    $w2: weak<Holder> = $obj2;
+    $tmp = $w2?->label;
+    println("still-alive=" + strval($tmp != null && $tmp->length() > 30));
+}

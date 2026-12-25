@@ -591,6 +591,22 @@ static inline int32_t tphp_atomic_add32(int32_t *p, int32_t v)
     return old;
 }
 
+/* CAS / load（单进入纯 C 版，与 prelude.h 非原子兜底同语义）：刻意不用 __atomic，
+ * 避免 Cortex-M 等目标对原子内建落 libatomic（M3 链接实测约束）。 */
+static inline int32_t tphp_atomic_load32(const int32_t *p)
+{
+    return *p;
+}
+
+static inline bool tphp_atomic_cas32(int32_t *p, int32_t expected, int32_t desired)
+{
+    if (*p != expected) {
+        return false;
+    }
+    *p = desired;
+    return true;
+}
+
 /* ================================================================ 共享 runtime 头
  * 与 prelude.h 同序引入（panic/echo/格式化的替身已在上方宏生效）。 */
 #include "tphp_string.h"

@@ -20,22 +20,39 @@ function currentId(): i64 {
     return C_threads_current_id();
 }
 
-/** 起线程跑 $f 并回传 int 结果（Threads.md spawnInt）：$task->join() 取值。 */
+/**
+ * 起线程跑 $f 并回传 int 结果（Threads.md spawnInt）：$task->join() 取值。
+ * 外层字面量 $f 被标 taskOwned（不入全局链）：由内层包装闭包在结果入库后显式释放其 env；
+ * 若 $f 来自外部变量（全局链 env，taskOwned=0），C 侧释放函数自动 no-op，不误放共享闭包。
+ */
 function spawnInt(fn (): int $f): !IntTask {
     $task = new IntTask();
     $t = spawn(function () use ($f, $task): void {
-        $task->store($f());
-    }) or { error(ERR); };
+        $call = $f; // 局部 Callable 副本（同一 env 指针），局部取地址符合第 18 章借用规则
+        $r = $call();
+        $task->store($r);
+        C_threads_callable_env_release(&$call);
+    }) or {
+        // 线程创建失败：内层包装 env 已由 C 回滚释放，这里配对外层字面量 taskOwned env（全局链 no-op）
+        C_threads_callable_env_release(&$f);
+        error(ERR);
+    };
     $task->bind($t);
     return $task;
 }
 
-/** 起线程跑 $f 并回传 string 结果（Threads.md spawnInt）。 */
+/** 起线程跑 $f 并回传 string 结果（生命周期配对规则同 spawnInt）。 */
 function spawnStr(fn (): string $f): !StrTask {
     $task = new StrTask();
     $t = spawn(function () use ($f, $task): void {
-        $task->store($f());
-    }) or { error(ERR); };
+        $call = $f;
+        $r = $call();
+        $task->store($r);
+        C_threads_callable_env_release(&$call);
+    }) or {
+        C_threads_callable_env_release(&$f);
+        error(ERR);
+    };
     $task->bind($t);
     return $task;
 }

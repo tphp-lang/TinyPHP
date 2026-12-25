@@ -54,7 +54,8 @@ final class Registry
             if (preg_match('#^/([A-Za-z]):(/.*)$#', $path, $m) === 1) {
                 $path = $m[1] . ':' . $m[2];
             }
-        } elseif (str_starts_with($url, '/')) {
+        } elseif (str_starts_with($url, '/') || preg_match('/^[A-Za-z]:[\/\\\\]/', $url) === 1) {
+            // POSIX 根路径或 Windows 盘符绝对路径（C:\... / C:/...）——后者原先被误当相对路径拼 cwd
             $path = $url;
         } else {
             // 相对路径按当前工作目录解析
@@ -270,14 +271,15 @@ final class Registry
         return $proxy;
     }
 
-    /** 最近一次 http 响应的状态码（无响应/非 http wrapper 返回 null）。 */
+    /** 最终一次 HTTP 响应的状态码（重定向/CONNECT 代理链会有多条 HTTP/... 头，须取末条而非首条）。 */
     private static function responseStatus(?array $headers): ?int
     {
+        $status = null;
         foreach ($headers ?? [] as $h) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m) === 1) {
-                return (int)$m[1];
+                $status = (int)$m[1];
             }
         }
-        return null;
+        return $status;
     }
 }

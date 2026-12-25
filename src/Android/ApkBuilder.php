@@ -85,7 +85,6 @@ final class ApkBuilder
         // 清理临时目录
         $this->removeDir($workDir);
 
-        fwrite(STDERR, "TinyPHP: APK generated: {$outApk}\n");
         return true;
     }
 
@@ -371,19 +370,9 @@ XML;
             . ' --out ' . escapeshellarg($outApk)
             . ' ' . escapeshellarg($inApk);
         // 用 proc_open 直接执行（cmd //c 在 exec 里会开新提示符）
-        $descriptors = [1 => ["pipe", "w"], 2 => ["pipe", "w"]];
-        $proc = proc_open($cmd, $descriptors, $pipes);
-        if (!is_resource($proc)) {
-            fwrite(STDERR, "TinyPHP: proc_open failed\n");
-            return false;
-        }
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($proc);
+        [$code, $stdout, $stderr] = \Tphp\Builder\ProcRunner::run($cmd);
         if ($code !== 0) {
-            fwrite(STDERR, "TinyPHP: apksigner failed (exit {$code})\n{$stdout}\n{\}\n");
+            fwrite(STDERR, "TinyPHP: apksigner failed (exit {$code})\n{$stdout}\n{$stderr}\n");
             return false;
         }
         return file_exists($outApk);

@@ -27,16 +27,16 @@
 #include <unistd.h> /* _exit：活线程 panic 立即死（不跑 atexit 清理） */
 #endif
 
-/* env 块布局与任务收尾（Threads.md 使用须知）：与生成代码共享
- * tphp_callable.h 定义（-I runtime）。本独立 TU 的依赖桩走 libc + 本文件风格。 */
-#define TPHP_ALLOC(sz) malloc(sz)
-#define TPHP_FREE(p) free(p)
-static void tphp_panic(const char *m)
-{
-    fprintf(stderr, "panic: %s\n", m);
-    exit(1);
-}
-#include "tphp_callable.h"
+/* 任务专属 env 的最终释放由生成 C TU 导出的包装函数执行：
+ * env 块在生成 C 中经 prelude.h 的 TPHP_ALLOC 分配，释放必须回到同一 TU 的 TPHP_FREE
+ *（旧实现本 TU 自带 malloc/free 宏包含 tphp_callable.h，自定义分配器下跨堆释放）。 */
+extern void tphp_task_env_release(void *env);
+
+/* 与生成 C 的 Callable{fn, env} 同布局（仅在调用期间同步借用读取，不持有指针） */
+typedef struct {
+    void *fn;
+    void *env;
+} TphpCallableView;
 
 /* ============================================================
  * 1. 平台原子原语（int64）
@@ -185,12 +185,11 @@ enum { SLOT_THREAD = 1, SLOT_MUTEX = 2, SLOT_COND = 3, SLOT_ATOMIC = 4, SLOT_POO
 typedef struct {
     int used;
     int kind;
-    void *res;   /* Task / MutexStruct / CondStruct / int64_t*（atomic 值） */
-    int state;   /* thread 专用：0 = active，1 = joined，2 = detached */
-    int running; /* thread 专用：trampoline 运行中（诊断级，isAlive 用） */
-    int64_t handle; /* thread 专用：OS 线程句柄（Win HANDLE / pthread_t 位转）——
-                     * Task 由 trampoline free，join/detach 需要的句柄存静态槽，
-                     * 不得再读 Task（TSan heap-use-after-free 实证） */
+    void *res;   /* MutexStruct / CondStruct / int64_t* / Pool*（Thread 槽恒 NULL，不存已释放 Task） */
+    int state;   /* thread 专用：0 = active（未 join/detach），1 = joined，2 = detached，3 = join 执行中 */
+    int running; /* thread 专用：trampoline 尚未完成收尾（spawn 置 1，trampoline 尾在槽锁内清 0） */
+    int refs;    /* thread 专用：TPHP Thread 句柄引用（spawn=1，release/析构清 0）；仅槽锁内访问 */
+    int64_t handle; /* thread 专用：OS 线程句柄（Win HANDLE / pthread_t 位转），join/detach 后清零 */
 } Slot;
 
 static Slot slots[TPHP_THREADS_SLOT_MAX];
@@ -248,12 +247,14 @@ static int64_t slot_alloc(int kind, void *res)
     s->res = res;
     s->state = 0;
     s->running = 0;
+    s->refs = 1;
     s->handle = 0;
     SLOT_LOCK_LEAVE();
     return id;
 }
 
-/* 取槽（校验 kind）；无效返回 NULL。固定表：无锁安全（alloc 一次写就、free 后不再读）。 */
+/* 取槽（校验 kind）；无效返回 NULL。
+ * 注意：仅不加锁读取的单线程/已同步路径可直接调用；Thread 生命周期路径一律在 SLOT_LOCK 内调用。 */
 static Slot *slot_get(int64_t id, int kind)
 {
     if (id <= 0 || id >= TPHP_THREADS_SLOT_MAX) {
@@ -266,17 +267,37 @@ static Slot *slot_get(int64_t id, int kind)
     return s;
 }
 
-static void slot_free(int64_t id)
+/* 调用方须已持有 SLOT_LOCK。 */
+static void slot_free_locked(int64_t id)
 {
-    SLOT_LOCK_ENTER();
     if (id > 0 && id < TPHP_THREADS_SLOT_MAX) {
         slots[id].used = 0;
+        slots[id].kind = 0;
         slots[id].res = NULL;
         slots[id].state = 0;
         slots[id].running = 0;
+        slots[id].refs = 0;
         slots[id].handle = 0;
     }
+}
+
+static void slot_free(int64_t id)
+{
+    SLOT_LOCK_ENTER();
+    slot_free_locked(id);
     SLOT_LOCK_LEAVE();
+}
+
+/* 调用方须已持有 SLOT_LOCK：Thread 槽只有在「无句柄引用（refs=0）+ 已完成 join/detach
+ *（state 1/2）+ trampoline 已清 running」三条件同时满足时才回收，杜绝 ABA 与 OS 句柄泄漏。 */
+static void thread_slot_try_free_locked(int64_t id, Slot *s)
+{
+    if (s == NULL || !s->used || s->kind != SLOT_THREAD || s->refs > 0) {
+        return;
+    }
+    if ((s->state == 1 || s->state == 2) && !s->running) {
+        slot_free_locked(id);
+    }
 }
 
 /* ============================================================
@@ -285,8 +306,8 @@ static void slot_free(int64_t id)
 
 typedef struct {
     void *fn;  /* TPHP 生成的 thunk */
-    void *env; /* 捕获环境（可为 NULL）；进程退出统一回收（closure.md §5） */
-    int64_t slot_id; /* 归属槽（trampoline 尾清 running 标志用） */
+    void *env; /* 捕获环境（可为 NULL）：taskOwned 尾释放，全局链不动 */
+    int64_t slot_id; /* 归属槽（trampoline 尾在槽锁内清 running 并尝试回收） */
     /* OS 线程句柄不在 Task——trampoline 尾部 free(Task) 后 join/detach 仍要
      * 用句柄，存槽 Slot.handle（静态表），本结构只活在线程自己手里 */
 } Task;
@@ -335,14 +356,15 @@ static void *trampoline(void *arg)
 {
     Task *t = (Task *)arg;
     ((void (*)(void *))t->fn)(t->env);
-    /* 任务专属 env 收尾释放（spawn* 字面量旁路；全局链 env 在此不动——
-     * 创建者持有，atexit 统一回收）。fn panic 即进程终止，无此路径。 */
-    tphp_env_on_task_exit(t->env);
-    /* running 清零（诊断级）；Task 由本线程 free——join/detach 方不再碰。 */
+    /* 任务专属 env 收尾释放：回到生成 C TU 用匹配的分配器宏释放（fn panic 即进程终止，无此路径）。 */
+    tphp_task_env_release(t->env);
+    /* running 清零与槽回收判定放在同一槽锁临界区：解锁后除 free(t) 外不再访问
+     * slots/slot_id，杜绝槽被回收复用后的 ABA 写入。 */
     SLOT_LOCK_ENTER();
     Slot *s = slot_get(t->slot_id, SLOT_THREAD);
     if (s != NULL) {
         s->running = 0;
+        thread_slot_try_free_locked(t->slot_id, s);
     }
     SLOT_LOCK_LEAVE();
     free(t);
@@ -356,16 +378,25 @@ static void *trampoline(void *arg)
 int64_t threads_thread_spawn(void *callable)
 {
     /* callable 指向 TPHP 栈上的 Callable{fn, env}（借用）——立即拷贝双字。 */
-    void **c = (void **)callable;
+    TphpCallableView *c = (TphpCallableView *)callable;
     Task *t = (Task *)malloc(sizeof(Task));
     if (t == NULL) {
         slot_nomem();
     }
-    t->fn = c[0];
-    t->env = c[1];
+    t->fn = c->fn;
+    t->env = c->env;
+    t->slot_id = 0;
 
-    int64_t id = slot_alloc(SLOT_THREAD, t);
+    /* 槽内不存 Task 指针（trampoline 会 free(t)），只存静态槽元数据与 OS 句柄 */
+    int64_t id = slot_alloc(SLOT_THREAD, NULL);
     t->slot_id = id;
+
+    SLOT_LOCK_ENTER();
+    Slot *s0 = slot_get(id, SLOT_THREAD);
+    if (s0 != NULL) {
+        s0->running = 1; /* 先置运行态再起线程，isAlive 启动窗口不假阴性 */
+    }
+    SLOT_LOCK_LEAVE();
 
     ensure_exit_check_registered();
     tatomic_add(&pending_count, 1);
@@ -377,14 +408,21 @@ int64_t threads_thread_spawn(void *callable)
     pthread_t h;
     if (pthread_create(&h, NULL, trampoline, t) != 0) {
 #endif
-        /* 创建失败：回滚槽与计数，Task 归还方释放 */
+        /* 创建失败：回滚槽与计数，任务专属 env 也须释放（否则未起跑即漏 env） */
         tatomic_add(&pending_count, -1);
-        slot_free(id);
+        SLOT_LOCK_ENTER();
+        Slot *sf = slot_get(id, SLOT_THREAD);
+        if (sf != NULL) {
+            sf->running = 0;
+            sf->refs = 0;
+        }
+        slot_free_locked(id);
+        SLOT_LOCK_LEAVE();
+        tphp_task_env_release(t->env);
         free(t);
         return 0;
     }
-    /* 句柄入槽（锁内写）：id 由本函数返回后才可能被 join/detach 读到——
-     * 程序序（同线程）或传 id 的同步原语保证 happens-before，读侧无锁安全 */
+    /* 句柄入槽（锁内写）：C spawn 返回后才构造 TPHP Thread 对象并暴露 id */
     SLOT_LOCK_ENTER();
     Slot *s = slot_get(id, SLOT_THREAD);
     if (s != NULL) {
@@ -394,58 +432,144 @@ int64_t threads_thread_spawn(void *callable)
     return id;
 }
 
+void threads_thread_handle_drop(int64_t slot)
+{
+    SLOT_LOCK_ENTER();
+    Slot *s = slot_get(slot, SLOT_THREAD);
+    if (s != NULL) {
+        if (s->refs > 0) {
+            s->refs--;
+        }
+        thread_slot_try_free_locked(slot, s);
+    }
+    SLOT_LOCK_LEAVE();
+}
+
+void threads_callable_env_release(void *callable)
+{
+    if (callable == NULL) {
+        return;
+    }
+    TphpCallableView *c = (TphpCallableView *)callable;
+    tphp_task_env_release(c->env);
+}
+
 int64_t threads_thread_join(int64_t slot)
 {
-    Slot *s = slot_get(slot, SLOT_THREAD);
-    if (s == NULL) {
-        return 1; /* 无效槽视为已不可 join */
-    }
-    if (s->state == 2) {
-        return 1; /* detached：不可 join（Threads.md Thread） */
-    }
-    if (s->state == 1) {
-        return 0; /* 幂等：已 join */
-    }
-    /* 句柄在静态槽——Task 可能已被 trampoline free，绝不读 s->res
-     *（TSan heap-use-after-free：join 读 t->handle 撞 trampoline free(t)） */
+    for (;;) {
+        SLOT_LOCK_ENTER();
+        Slot *s = slot_get(slot, SLOT_THREAD);
+        if (s == NULL || s->state == 2) {
+            SLOT_LOCK_LEAVE();
+            return 1; /* 无效/已 detach：不可 join */
+        }
+        if (s->state == 1) {
+            SLOT_LOCK_LEAVE();
+            return 0; /* 幂等：已 join */
+        }
+        if (s->state == 3) {
+            /* 另一线程正在 join 同一槽：锁外短暂等待后复查（防双重 pthread_join/CloseHandle） */
+            SLOT_LOCK_LEAVE();
 #if defined(_WIN32)
-    WaitForSingleObject((HANDLE)s->handle, INFINITE);
-    CloseHandle((HANDLE)s->handle);
+            Sleep(1);
 #else
-    pthread_join((pthread_t)s->handle, NULL);
+            usleep(1000);
 #endif
-    s->state = 1;
-    tatomic_add(&pending_count, -1);
-    return 0;
+            continue;
+        }
+        if (s->handle == 0) {
+            SLOT_LOCK_LEAVE();
+            return 1;
+        }
+        s->state = 3; /* join 执行中：阻止并发 detach/join 与槽回收 */
+        int64_t h = s->handle;
+        SLOT_LOCK_LEAVE();
+
+        /* 阻塞等待期间绝不持 SLOT_LOCK——trampoline 尾清 running 需要拿同一把锁，持锁等待必死锁 */
+#if defined(_WIN32)
+        DWORD wrc = WaitForSingleObject((HANDLE)h, INFINITE);
+        if (wrc == WAIT_FAILED) {
+            SLOT_LOCK_ENTER();
+            Slot *sr = slot_get(slot, SLOT_THREAD);
+            if (sr != NULL && sr->state == 3) {
+                sr->state = 0;
+            }
+            SLOT_LOCK_LEAVE();
+            return 1;
+        }
+        CloseHandle((HANDLE)h);
+#else
+        int prc = pthread_join((pthread_t)h, NULL);
+        if (prc != 0) {
+            SLOT_LOCK_ENTER();
+            Slot *sr = slot_get(slot, SLOT_THREAD);
+            if (sr != NULL && sr->state == 3) {
+                sr->state = 0;
+            }
+            SLOT_LOCK_LEAVE();
+            return 1;
+        }
+#endif
+
+        SLOT_LOCK_ENTER();
+        Slot *s2 = slot_get(slot, SLOT_THREAD);
+        if (s2 != NULL) {
+            s2->handle = 0;
+            s2->running = 0;
+            s2->state = 1;
+            tatomic_add(&pending_count, -1);
+            thread_slot_try_free_locked(slot, s2);
+        }
+        SLOT_LOCK_LEAVE();
+        return 0;
+    }
 }
 
 int64_t threads_thread_detach(int64_t slot)
 {
+    int64_t h;
+    SLOT_LOCK_ENTER();
     Slot *s = slot_get(slot, SLOT_THREAD);
-    if (s == NULL) {
+    if (s == NULL || s->state != 0 || s->handle == 0) {
+        SLOT_LOCK_LEAVE();
+        return 1; /* 已 join/detach/join 中/无效 */
+    }
+    h = s->handle;
+    s->state = 2; /* 先占状态位，阻止并发 join 同时进入 OS 等待 */
+    SLOT_LOCK_LEAVE();
+
+#if defined(_WIN32)
+    int ok = (CloseHandle((HANDLE)h) != 0); /* Close = 分离，线程照跑 */
+#else
+    int ok = (pthread_detach((pthread_t)h) == 0);
+#endif
+
+    SLOT_LOCK_ENTER();
+    Slot *s2 = slot_get(slot, SLOT_THREAD);
+    if (!ok) {
+        if (s2 != NULL && s2->state == 2) {
+            s2->state = 0;
+        }
+        SLOT_LOCK_LEAVE();
         return 1;
     }
-    if (s->state != 0) {
-        return 1; /* 已 join/已 detach：重复 detach */
+    if (s2 != NULL) {
+        s2->handle = 0;
+        tatomic_add(&pending_count, -1);
+        /* 若句柄已释放且线程也已收尾，立即回收槽；否则留给 trampoline 尾/析构尾回收 */
+        thread_slot_try_free_locked(slot, s2);
     }
-    /* 同 join：句柄在静态槽，不读 Task */
-#if defined(_WIN32)
-    CloseHandle((HANDLE)s->handle); /* 句柄即引用；Close = 分离，线程照跑 */
-#else
-    pthread_detach((pthread_t)s->handle);
-#endif
-    s->state = 2;
-    tatomic_add(&pending_count, -1);
+    SLOT_LOCK_LEAVE();
     return 0;
 }
 
 int threads_thread_alive(int64_t slot)
 {
+    SLOT_LOCK_ENTER();
     Slot *s = slot_get(slot, SLOT_THREAD);
-    if (s == NULL) {
-        return 0;
-    }
-    return (s->state == 0 && s->running) ? 1 : 0;
+    int alive = (s != NULL && s->state == 0 && s->running != 0) ? 1 : 0;
+    SLOT_LOCK_LEAVE();
+    return alive;
 }
 
 int64_t threads_thread_pending(void)
@@ -756,7 +880,8 @@ typedef struct {
     int64_t queued;      /* 仅队列中（背压计数；pending 含运行中，二者语义不同） */
     int64_t cap;         /* 队列容量：<= 0 = 无界；> 0 = 满时 submit 阻塞（背压） */
     int shutting;        /* 1 = 停收（qm 保护） */
-    int shut_done;       /* shutdown 已完成（幂等，免重复 join） */
+    int shut_state;      /* 0 = 运行中，1 = 停收/回收工人进行中，2 = 工人已全部 join（qm 保护） */
+    int pending_counted; /* 1 = 本池仍计入全局 pending_count（qm 保护；首次 shutdown 清零并减计数） */
     int nworkers;
 #if defined(_WIN32)
     uintptr_t *handles;
@@ -795,7 +920,7 @@ static void *pool_worker(void *arg)
         TMUTEX_UNLOCK(&p->qm);
 
         ((void (*)(void *))t->fn)(t->env); /* 线程体与主线程同规则（§9.3：未 or{} 即 panic） */
-        tphp_env_on_task_exit(t->env);      /* 任务型 env 收尾；全局链 env no-op */
+        tphp_task_env_release(t->env);      /* 任务型 env 经生成 C 分配器收尾；全局链 env no-op */
         free(t);
 
         TMUTEX_LOCK(&p->qm);
@@ -814,14 +939,18 @@ static void *pool_worker(void *arg)
 
 static Pool *pool_of(int64_t slot)
 {
+    Pool *p = NULL;
     SLOT_LOCK_ENTER();
     Slot *s = slot_get(slot, SLOT_POOL);
+    if (s != NULL) {
+        p = (Pool *)s->res;
+    }
     SLOT_LOCK_LEAVE();
-    if (s == NULL || s->res == NULL) {
+    if (p == NULL) {
         fprintf(stderr, "panic: Threads: pool slot %lld is released\n", (long long)slot);
         exit(1);
     }
-    return (Pool *)s->res;
+    return p;
 }
 
 int64_t threads_pool_new(int64_t workers, int64_t queueCap)
@@ -846,6 +975,9 @@ int64_t threads_pool_new(int64_t workers, int64_t queueCap)
     p->handles = (pthread_t *)malloc(sizeof(pthread_t) * (size_t)workers);
 #endif
     if (p->handles == NULL) {
+        TCOND_DESTROY(&p->qDrained);
+        TCOND_DESTROY(&p->qNotFull);
+        TCOND_DESTROY(&p->qNotEmpty);
         TMUTEX_DESTROY(&p->qm);
         free(p);
         goto fail_oom;
@@ -870,6 +1002,9 @@ int64_t threads_pool_new(int64_t workers, int64_t queueCap)
                 pthread_join(p->handles[j], NULL);
 #endif
             }
+            TCOND_DESTROY(&p->qDrained);
+            TCOND_DESTROY(&p->qNotFull);
+            TCOND_DESTROY(&p->qNotEmpty);
             TMUTEX_DESTROY(&p->qm);
             free(p->handles);
             free(p);
@@ -877,7 +1012,8 @@ int64_t threads_pool_new(int64_t workers, int64_t queueCap)
         }
     }
     p->slot_id = slot_alloc(SLOT_POOL, p);
-    /* 计入退出检查（§9.1）：main 返回时池未 shutdown → panic 提示 */
+    /* 计入退出检查（§9.1）：首次 shutdown 完成停收即核减一次（destroy 不重复减） */
+    p->pending_counted = 1;
     tatomic_add(&pending_count, 1);
     return p->slot_id;
 
@@ -906,8 +1042,8 @@ int threads_pool_submit(int64_t slot, void *callable)
     if (p->shutting) {
         TMUTEX_UNLOCK(&p->qm);
         /* 拒收时释放任务专属 env（字面量提交被拒 → 未入队无人收尾；全局链 env
-         * 此处 no-op，仍由创建者持有到 atexit）——①置标通路的配套免漏 */
-        tphp_env_on_task_exit(t->env);
+         * 此处 no-op，仍由创建者持有到 atexit） */
+        tphp_task_env_release(t->env);
         free(t);
         return 1; /* 停收 */
     }
@@ -924,23 +1060,35 @@ int threads_pool_submit(int64_t slot, void *callable)
     return 0;
 }
 
-int threads_pool_shutdown(int64_t slot)
+/* 停收 + 等任务排空 + join 全部工人（不持 SLOT_LOCK 执行，防与池操作/句柄操作锁序死锁）。
+ * shut_state 1 期间其他 shutdown 调用方在 qDrained 上等 state=2，绝不重复 join 同一批工人。 */
+static void pool_shutdown_inner(Pool *p)
 {
-    Pool *p = pool_of(slot);
     TMUTEX_LOCK(&p->qm);
-    if (p->shut_done) {
-        TMUTEX_UNLOCK(&p->qm);
-        return 0; /* 幂等 */
+    for (;;) {
+        if (p->shut_state == 2) {
+            TMUTEX_UNLOCK(&p->qm);
+            return;
+        }
+        if (p->shut_state == 0) {
+            break;
+        }
+        TCOND_WAIT(&p->qDrained, &p->qm);
     }
+    p->shut_state = 1;
     p->shutting = 1;
-    TCOND_BROADCAST(&p->qNotEmpty);
-    TCOND_BROADCAST(&p->qNotFull); /* 唤醒被背压阻塞的 submit → 见 shutting 拒收 */
-    while (p->pending > 0) {
-        TCOND_WAIT(&p->qDrained, &p->qm); /* 等已提交任务全部完成 */
+    if (p->pending_counted) {
+        p->pending_counted = 0;
+        tatomic_add(&pending_count, -1);
     }
-    p->shut_done = 1;
+    TCOND_BROADCAST(&p->qNotEmpty);
+    TCOND_BROADCAST(&p->qNotFull);
+    while (p->pending > 0) {
+        TCOND_WAIT(&p->qDrained, &p->qm);
+    }
     TMUTEX_UNLOCK(&p->qm);
-    for (int i = 0; i < p->nworkers; i++) { /* 工人见 shutting+队空逐个退出 */
+
+    for (int i = 0; i < p->nworkers; i++) {
 #if defined(_WIN32)
         WaitForSingleObject((HANDLE)p->handles[i], INFINITE);
         CloseHandle((HANDLE)p->handles[i]);
@@ -948,6 +1096,17 @@ int threads_pool_shutdown(int64_t slot)
         pthread_join(p->handles[i], NULL);
 #endif
     }
+
+    TMUTEX_LOCK(&p->qm);
+    p->shut_state = 2;
+    TCOND_BROADCAST(&p->qDrained);
+    TMUTEX_UNLOCK(&p->qm);
+}
+
+int threads_pool_shutdown(int64_t slot)
+{
+    Pool *p = pool_of(slot);
+    pool_shutdown_inner(p);
     return 0;
 }
 
@@ -972,36 +1131,26 @@ int64_t threads_pool_active(int64_t slot)
 
 void threads_pool_destroy(int64_t slot)
 {
+    Pool *p = NULL;
     SLOT_LOCK_ENTER();
     Slot *s = slot_get(slot, SLOT_POOL);
     if (s != NULL && s->res != NULL) {
-        Pool *p = (Pool *)s->res;
-        /* 未 shutdown 的池：先停收 + join（免工人持悬空指针）——destroy 幂等 */
-        if (!p->shut_done) {
-            TMUTEX_LOCK(&p->qm);
-            p->shutting = 1;
-            TCOND_BROADCAST(&p->qNotEmpty);
-            TCOND_BROADCAST(&p->qNotFull); /* 同 shutdown：被阻塞的 submit 拒收取回 */
-            while (p->pending > 0) {
-                TCOND_WAIT(&p->qDrained, &p->qm);
-            }
-            p->shut_done = 1;
-            TMUTEX_UNLOCK(&p->qm);
-            for (int i = 0; i < p->nworkers; i++) {
-#if defined(_WIN32)
-                WaitForSingleObject((HANDLE)p->handles[i], INFINITE);
-                CloseHandle((HANDLE)p->handles[i]);
-#else
-                pthread_join(p->handles[i], NULL);
-#endif
-            }
-        }
-        TMUTEX_DESTROY(&p->qm);
-        free(p->handles);
-        free(p);
-        s->res = NULL;
+        p = (Pool *)s->res;
+        s->res = NULL; /* 摘内指针但保持 used=1 占位：阻止并发重复进入，且槽不会被提前分配给他人 */
     }
     SLOT_LOCK_LEAVE();
-    slot_free(slot);
-    tatomic_add(&pending_count, -1); /* 退出检查配平（pool_new 计入的 1） */
+    if (p == NULL) {
+        return; /* 幂等：已释放/无效槽不再误减 pending_count */
+    }
+
+    pool_shutdown_inner(p); /* 内部先停收 + join 全部工人（未 shutdown 自动停收；已 shutdown 幂等） */
+
+    /* 工人已全部 join，安全销毁内嵌同步原语（旧实现漏销毁 3 个 pthread_cond_t） */
+    TCOND_DESTROY(&p->qDrained);
+    TCOND_DESTROY(&p->qNotFull);
+    TCOND_DESTROY(&p->qNotEmpty);
+    TMUTEX_DESTROY(&p->qm);
+    free(p->handles);
+    free(p);
+    slot_free(slot); /* 全程仅此一次释放槽占位 */
 }

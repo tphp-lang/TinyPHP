@@ -30,14 +30,16 @@ tphp-<os>-<arch>/
 
 ## 二、安装根解析（`src/Install/Paths.php`）
 
-编译器按候选顺序探测「同时存在 `runtime/` 与 `tcc/`」的目录（自校验，命中即用）：
+编译器按候选顺序探测**含 `runtime/prelude.h`** 的目录（自校验，命中即用）：
 
 1. `Phar::running(false)` 的所在目录 —— phar/micro 打包形态
 2. `$_SERVER['SCRIPT_FILENAME']` 的所在目录 —— micro 下指向可执行文件
 3. `$_SERVER['argv'][0]` 的所在目录 —— 源码模式 `php main.php ...`
 4. 源码根 `dirname(__DIR__, 2)` —— 兜底
 
-`runtime/`、`tcc/` 一律按 `Paths::root()` 解析，**与 CWD 无关**。
+`runtime/`、`lib/` 一律按 `Paths::root()` 解析，**与 CWD 无关**。`tcc/` 只影响默认
+TCC 后端是否可用，不参与安装根判定——无 `tcc/` 的目录用 `--cc gcc` / `--emit-c`
+仍可正常定位 runtime 与安装库（发布包仍建议带完整 `tcc/`）。
 
 ## 三、随包 TCC 的 host × target 映射
 

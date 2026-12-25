@@ -20,6 +20,10 @@ extern fn C_threads_thread_detach(i64 $slot): i64;        // 0 = 成功；1 = �
 extern fn C_threads_thread_alive(i64 $slot): int;         // 1 = 运行中
 extern fn C_threads_thread_pending(): i64;                // 未收尾句柄数（诊断）
 extern fn C_threads_current_id(): i64;
+extern fn C_threads_thread_handle_drop(i64 $slot): void;  // Thread 句柄析构/release：释放句柄引用并安全回收槽
+
+// ---- 闭包 env 内部回收（spawnInt/spawnStr 包装闭包配对释放 taskOwned 外层 env） ----
+extern fn C_threads_callable_env_release(voidptr $callable): void;
 
 // ---- Mutex ----
 extern fn C_threads_mutex_new(): i64;

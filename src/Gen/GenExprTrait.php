@@ -1934,7 +1934,8 @@ trait GenExprTrait
             ? $this->rcHoist($recv)
             : $this->genExpr($recv);
 
-        // weak<T> 接收者：解 weak 元素；存活判定走 rc 检查（僵尸壳 != NULL 但已死）
+        // weak<T> 接收者：不能先 weak_live 判活再裸解引用（并发下判活与使用之间存在 TOCTOU）；
+        // 统一先 upgrade() 拿一份临时强引用，整个 ?-> 内部访问持强引用，正常/跳转出口统一释放
         $isWeakRecv = $this->table->isWeak($recv->type);
         $elemT = $isWeakRecv
             ? $this->table->weakElemOf($recv->type)
@@ -1956,22 +1957,38 @@ trait GenExprTrait
             : new MethodCall($fake, $e->name, $e->args);
         $inner->pos = $e->pos;
         $inner->type = $e->nullSafeInnerType;
+        if ($isWeakRecv) {
+            // 临时强引用登记进独立 RC 作用域：$inner 内嵌 or 块的 return/break/continue/goto
+            // 以及软 raise 的 propagateReturn 都会把本临时纳入其内联清理文本
+            $this->rcScopeBegin('weak-access');
+            $this->rcDeclareLocal($o, $elemT);
+        }
         $innerText = $this->genExpr($inner);
+        $weakCleanup = '';
+        if ($isWeakRecv) {
+            $weakScope = array_pop($this->rcScopes);
+            $weakCleanup = $this->rcCleanupScopeText($weakScope);
+        }
 
         $resultT = $e->type;
         // 接口接收者：null = TphpIface.obj 为 NULL（胖指针值结构，不能与 NULL 整体比较）
-        // weak 接收者：存活 = rc > 0（僵尸壳指针非 NULL 但已死）
+        // weak 接收者：$o 已是 upgrade 后的强引用指针或 NULL，直接判 NULL
         $isNull = $this->table->isInterface($elemT)
             ? $o . '.obj == NULL'
-            : ($isWeakRecv
-                ? '(!tphp_weak_live(' . $o . '))'
-                : ($isOptStruct ? '!(' . $o . ').ok' : $o . ' == NULL'));
-        $lines = ['({', $this->indentText() . '    ' . $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';'];
+            : ($isOptStruct ? '!(' . $o . ').ok' : $o . ' == NULL');
+        $oDecl = $isWeakRecv
+            ? $this->cType($elemT) . ' ' . $o . ' = (' . $this->cType($elemT) . ')tphp_weak_upgrade(' . $recvText . ');'
+            : $this->cType($recv->type) . ' ' . $o . ' = ' . $recvText . ';';
+        $lines = ['({', $this->indentText() . '    ' . $oDecl];
 
         if ($resultT === Type::NONE) {
             // void 方法：?-> 只做「非空才调用」的短路，无值
             $lines[] = $this->indentText() . '    if (' . $isNull . ') { }';
             $lines[] = $this->indentText() . '    else { ' . $innerText . '; }';
+            if ($weakCleanup !== '') {
+                $lines[] = $this->indentText() . '    ' . $weakCleanup;
+                $lines[] = $this->indentText() . '    (void)0;';
+            }
         } else {
             // 内部值 → 结果 ?T：值型非空成员回绕 {true, v}；引用型同指针透传
             // 注意：if/else 不能作语句表达式末项（GNU C 中其值为 void，赋给 ?T 非法），
@@ -2001,6 +2018,9 @@ trait GenExprTrait
                 $lines[] = $this->indentText() . '        ' . $v . ' = ' . $innerText . ';';
             }
             $lines[] = $this->indentText() . '    }';
+            if ($weakCleanup !== '') {
+                $lines[] = $this->indentText() . '    ' . $weakCleanup;
+            }
             $lines[] = $this->indentText() . '    ' . $v . ';';
         }
         $lines[] = $this->indentText() . '})';

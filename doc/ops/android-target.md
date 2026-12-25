@@ -279,7 +279,7 @@ export ANDROID_SDK=$HOME/Android/Sdk
 | --- | --- | --- |
 | `ANDROID_NDK` 未设 | `-os android requires ANDROID_NDK environment variable` | 提供下载链接 + `export ANDROID_NDK=` 示例 |
 | NDK 目录不存在 | `ANDROID_NDK path not found: <path>` | 检查路径 |
-| `ANDROID_SDK` 未设（打包时） | `APK packaging requires ANDROID_SDK` | 提供下载链接 |
+| `ANDROID_SDK` 未设（打包时） | `APK packaging requires ANDROID_SDK`（退出码 1） | 提供下载链接 + `ANDROID_SDK=` 示例 |
 | `--cc gcc`/`tcc` + `-os android` | `android target requires NDK clang (use --cc clang)` | 引导切 NDK clang |
 
 **CI**：有 `ANDROID_NDK` 的 runner 跑编译冒烟；无则 SKIP（对齐 C++ 工具链策略）。

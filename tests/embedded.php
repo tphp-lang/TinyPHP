@@ -146,6 +146,32 @@ if (!is_file($pl)) {
         $run);
 }
 
+// ---- A4：自定义分配器跨 TU 同源（Threads task env 在生成 C 分配、bridge 尾释放） ----
+// 注入带魔数头的宿主分配器（tests/threads_alloc_hook.h）：若 bridge.c 用自身 libc free
+// 释放生成 C 的分配块，魔数校验立即 abort。覆盖并发 weak upgrade/drop 与循环 RAII 析构。
+if (hasBin('gcc')) {
+    foreach (['lib_threads_weak_stress', 'lib_threads_lifecycle'] as $name) {
+        $exe = $root . '/build/embedded/hookalloc_' . $name . '.exe';
+        @unlink($exe);
+        $cmd = escapeshellarg($php) . ' ' . escapeshellarg($root . '/main.php')
+            . ' build ' . escapeshellarg('tests/cases/' . $name . '.tp')
+            . ' --cc gcc --cflag -include --cflag tests/threads_alloc_hook.h --mem-stats'
+            . ' -o ' . escapeshellarg($exe);
+        [$out, $bcode] = runTimeout($cmd, 120);
+        $code = 1;
+        $run = '';
+        if ($bcode === 0 && is_file($exe)) {
+            [$run, $code] = runTimeout(escapeshellarg($exe) . ' 2>&1', 60);
+        }
+        report("A4 threads-alloc-homology {$name}",
+            $bcode === 0 && is_file($exe) && $code === 0 && str_contains($run, 'leaks=0')
+            && !str_contains($run, 'threads_alloc_hook:'),
+            "bcode={$bcode} exit={$code}\n{$out}\n{$run}");
+    }
+} else {
+    reportSkip('A4 threads-alloc-homology', '缺少宿主 gcc');
+}
+
 // ---- B：panic 注入钩子（两条 panic 路径） ----
 // 06_panic_error → error() → tphp_err_uncaught → tphp_panic_str（String 版）
 // 05_panic_range_max → 数组越界 → tphp_panic（C 串版）
