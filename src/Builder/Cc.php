@@ -412,9 +412,16 @@ final class Cc
 
         if ($pref->os === 'windows') {
             if ($pref->arch === 'i386') {
-                return $dir . '/i386-win32-tcc' . $suffix;
+                return self::bundled($dir . '/i386-win32-tcc' . $suffix, $target, $hostOs, 'the bundled TCC package does not include the i386-win32 cross compiler (use --cc)');
             }
-            return $hostOs === 'windows' ? $dir . '/tcc.exe' : $dir . '/x86_64-win32-tcc' . $suffix;
+            return self::bundled(
+                $hostOs === 'windows' ? $dir . '/tcc.exe' : $dir . '/x86_64-win32-tcc' . $suffix,
+                $target,
+                $hostOs,
+                $hostOs === 'windows'
+                    ? 'the bundled TCC package is incomplete (missing tcc.exe; it must contain the tcc/ directory)'
+                    : 'the bundled TCC package does not include the x86_64-win32 cross compiler (use --cc)',
+            );
         }
 
         if ($pref->os === 'linux') {
@@ -423,9 +430,14 @@ final class Cc
                 if ($hostArch !== $pref->arch) {
                     return self::noTcc($target, $hostOs . '/' . ($hostArch === '' ? '?' : $hostArch), 'native TCC on a Linux host can only produce ELF for the host architecture');
                 }
-                return $dir . '/tcc';
+                return self::bundled($dir . '/tcc', $target, $hostOs, 'the bundled TCC package is incomplete (missing tcc; it must contain the tcc/ directory)');
             }
-            return $dir . ($pref->arch === 'arm64' ? '/arm64-tcc' . $suffix : '/x86_64-tcc' . $suffix);
+            return self::bundled(
+                $dir . ($pref->arch === 'arm64' ? '/arm64-tcc' . $suffix : '/x86_64-tcc' . $suffix),
+                $target,
+                $hostOs,
+                'the bundled TCC package does not include the ' . ($pref->arch === 'arm64' ? 'arm64' : 'x86_64') . '-linux cross compiler (use --cc)',
+            );
         }
 
         if ($pref->os === 'darwin') {
@@ -434,7 +446,7 @@ final class Cc
             if ($hostOs !== 'darwin') {
                 return self::noTcc($target, $hostOs, 'macOS targets can only be compiled on a macOS host (native tcc is required to produce Mach-O)');
             }
-            return $dir . '/tcc';
+            return self::bundled($dir . '/tcc', $target, $hostOs, 'the bundled TCC package is incomplete (missing tcc; it must contain the tcc/ directory)');
         }
 
         return self::noTcc($target, $hostOs, 'unsupported target system');
@@ -473,6 +485,15 @@ final class Cc
             return null;
         }
         return $clang;
+    }
+
+    /** 按名校验随包 TCC 二进制存在；缺失视为环境能力边界，走 noTcc 统一出口（而非 shell 127 not found）。 */
+    private static function bundled(string $path, string $target, string $host, string $why): ?string
+    {
+        if (!is_file($path)) {
+            return self::noTcc($target, $host, $why);
+        }
+        return $path;
     }
 
     private static function noTcc(string $target, string $host, string $why): null
