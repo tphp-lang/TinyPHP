@@ -1,8 +1,11 @@
 # 打包与分发（CI）
 
 TinyPHP 编译器的发布形态：**单文件 `tphp[.exe]`**（`micro.sfx` + `tphp.phar` 拼接）+ **随包真文件**的
-`runtime/`、`tcc/`。CI 由 `.github/workflows/package.yml` 完成，产物只上传 **Actions Artifacts**
-（不发 GitHub Release）。
+`runtime/`、`lib/`、`tcc/`。CI 由 `.github/workflows/package.yml` 完成：
+- push `main` / PR / 手动触发：打包并上传 **Actions Artifacts**（保留 14 天）；
+- push `v*` tag：先由 `Test` workflow 跑完整门禁，`Package` 的 `release` job 轮询确认
+  **同一 commit 的 Test 全部通过**后，将四平台产物打成 `tphp-<target>.zip` 创建/更新
+  **GitHub Release**（tag 含 `-` 自动标 prerelease）。
 
 > **版本号**：唯一来源是 `main.php` 顶部的 `const TPHP_VERSION`——CLI `-v/--version`、
 > 生成 C 头注释、`TPHP_VERSION` 预定义常量均取此值，发版只需改这一处。
@@ -64,12 +67,28 @@ TCC 的目标平台在编译 tcc 自身时由 `TCC_TARGET_*` 宏决定（`-arch`
 | `macos-aarch64` | `macos-latest` | `php-cli-8.4-macos-aarch64.zip` | `php-micro-8.4-macos-aarch64.zip` | `tcc-macos-aarch64.zip` |
 
 - 宿主 PHP / micro 来自 `KingBes/TinyPHP` release `PHP`（版本以各平台实际可用的包为准：Windows 8.5.7、其余 8.4）
-- TCC 包来自 `tphp-lang/tccbin` **最新 release**（`releases/latest/download/<包名>` 稳定链接，资产名不含版本号）
-- 触发：push `main` / PR / 手动；产物名 `tphp-<target>`
+- TCC 包固定 `tphp-lang/tccbin` **`v0.0.5`**（2026-12-12；不再用 `latest` 可变链接）
+- 全部下载资产（PHP CLI / micro / TCC 四平台）的 SHA-256 固定在 `.github/checksums.sha256`，
+  下载后逐一校验；升级 TCC 或 PHP 资产时同步更新两个 workflow 的 URL 与该清单
+- 触发：push `main` / PR / 手动；`v*` tag（`Test` 门禁通过后自动产出 GitHub Release）
+- 产物名 `tphp-<target>`；Release 资产名 `tphp-<target>.zip`（zip 内顶层目录 `tphp-<target>/`）
 - 组装由 `build.php --dist` 完成 —— **CI 与本地是同一条命令**（拼接/拷贝/解 TCC 包全在 PHP 内）
 - 冒烟：换 CWD 跑 `hello`（纯编译）
 
-## 五、本地手动复现（Windows 示例，全程纯 PHP）
+## 五、发版流程（tag → Test 门禁 → GitHub Release）
+
+1. 改 `main.php` 的 `TPHP_VERSION`（及必要文档），提交并推送到 `main`；
+2. 打并推送 tag（语义化版本，如 `git tag v0.3.3 && git push origin v0.3.3`）；
+3. `Test` 与 `Package` 同时被 tag 触发：`Test` 跑 phpstan/docs/embedded/全矩阵；
+   `Package` 先并行打四平台产物，`release` job 轮询同 commit 的 `Test` 运行状态，
+   仅在 `completed:success` 时继续（失败/取消/55 分钟超时均失败退出）；
+4. `release` job 下载四平台 artifact，打成 `tphp-<target>.zip`，用 `gh release create`
+   创建 Release（`--generate-notes`；tag 含 `-` 自动 `--prerelease`）；同名 Release 已存在时
+   覆盖上传资产（`--clobber`）。
+
+`workflow_dispatch` / PR / `main` push 只产出 Actions Artifacts，不创建 Release。
+
+## 六、本地手动复现（Windows 示例，全程纯 PHP）
 
 ```bash
 # 1) 下载两个包：micro（内含 micro.sfx）与对应平台的 TCC 包（TCC.md）

@@ -274,14 +274,41 @@ static void tphp_mem_report(void)
 }
 
 /* ------------------------------------------------- C 侧内存分配（cAlloc/cFree，规范 18 章 §5）
- * 进 --mem-stats 泄漏统计（忘 cFree → leaks>0，测试基线直接失败）；
- * 头部魔数拦截野指针 free 与双重 free（显式 panic，不做静默 UB）。 */
+ * 进 --mem-stats 泄漏统计（忘 cFree → leaks>0，测试基线直接失败）。
+ *
+ * 双重释放 / 外来指针检测用**存活登记表**（固定桶哈希表 + 自旋锁），
+ * 不再读已释放内存头：旧实现在 TPHP_FREE 后再读 magic 属 use-after-free，
+ * 分配器复用该地址后可能误放行。cFree 只在登记表里按指针值查找——
+ * 外来指针从不被解引用；同一指针并发二次 free 由锁串行化，后者查不到即 panic。 */
 
-#define TPHP_CALLOC_MAGIC ((int64_t)0x54504850434C4F43) /* "TPHPCLOC" */
+#define TPHP_C_ALLOC_BUCKETS 1024
 
-typedef struct {
-    int64_t magic;
+typedef struct TphpCAllocHead {
+    struct TphpCAllocHead *next;
 } TphpCAllocHead;
+
+static TphpCAllocHead *tphp_c_alloc_buckets[TPHP_C_ALLOC_BUCKETS];
+static int32_t tphp_c_alloc_lock = 0;
+
+static void tphp_c_alloc_lock_acquire(void)
+{
+    while (!tphp_atomic_cas32(&tphp_c_alloc_lock, 0, 1)) {
+        /* 自旋：临界区只做哈希桶插入/摘除 */
+    }
+}
+
+static void tphp_c_alloc_lock_release(void)
+{
+    (void)tphp_atomic_cas32(&tphp_c_alloc_lock, 1, 0);
+}
+
+static size_t tphp_c_alloc_bucket(const void *h)
+{
+    uintptr_t v = (uintptr_t)h;
+    v ^= v >> 16;
+    v ^= v >> 8;
+    return (size_t)(v & (TPHP_C_ALLOC_BUCKETS - 1));
+}
 
 static void *tphp_c_alloc(int64_t n)
 {
@@ -292,7 +319,11 @@ static void *tphp_c_alloc(int64_t n)
     if (!h) {
         tphp_panic("out of memory");
     }
-    h->magic = TPHP_CALLOC_MAGIC;
+    size_t b = tphp_c_alloc_bucket(h);
+    tphp_c_alloc_lock_acquire();
+    h->next = tphp_c_alloc_buckets[b];
+    tphp_c_alloc_buckets[b] = h;
+    tphp_c_alloc_lock_release();
     tphp_mem_track_c(1);
     return (void *)(h + 1);
 }
@@ -303,10 +334,22 @@ static void tphp_c_free(void *p)
         return; /* C free(NULL) 惯例：no-op */
     }
     TphpCAllocHead *h = (TphpCAllocHead *)p - 1;
-    if (h->magic != TPHP_CALLOC_MAGIC) {
+    size_t b = tphp_c_alloc_bucket(h);
+    int found = 0;
+    tphp_c_alloc_lock_acquire();
+    TphpCAllocHead **pp = &tphp_c_alloc_buckets[b];
+    while (*pp != NULL) {
+        if (*pp == h) {
+            *pp = h->next;
+            found = 1;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    tphp_c_alloc_lock_release();
+    if (!found) {
         tphp_panic("cFree(): pointer is not a live cAlloc() allocation (double free or foreign pointer)");
     }
-    h->magic = 0; /* 双重 free 在此被拦截 */
     tphp_mem_track_c(-1);
     TPHP_FREE(h);
 }

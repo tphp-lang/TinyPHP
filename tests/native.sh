@@ -10,6 +10,7 @@
 #   pkg.php       包管理端到端（缺 C++ 工具链的组自动 SKIP）
 #   android.php   android.json 打包配置校验
 #   toolchain.php 入口识别 / 安装根 / Android 缺 NDK 报错边界
+#   docs.php      文档代码块卫生与模块 API 表漂移检查
 #
 # 用法：PHP_BIN=/path/to/php sh tests/native.sh
 #   PHP_BIN 缺省为 php；任一套件失败即非零退出（set -e）。
@@ -18,7 +19,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PHP=${PHP_BIN:-php}
 cd "$ROOT"
 
-for suite in run dot cross pkg android toolchain; do
+for suite in run dot cross pkg android toolchain docs; do
     echo "===== tests/${suite}.php ====="
     "$PHP" "tests/${suite}.php"
 done

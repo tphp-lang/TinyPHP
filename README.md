@@ -85,8 +85,10 @@ tphp build app.tp -os android -arch arm64  # → 签名 APK（NativeActivity 自
 
 ## 打包分发
 
-CI 自动打包 `tphp[.exe]` + `runtime/` + `tcc/`（真文件随包、运行期零解压）上传
-Actions Artifacts；本地一键打包见 [doc/ops/release.md](doc/ops/release.md)。
+CI 自动打包 `tphp[.exe]` + `runtime/` + `lib/` + `tcc/`（真文件随包、运行期零解压）：
+push `main` / PR / 手动触发上传 Actions Artifacts；推送 `v*` tag 时，等同 commit 的
+`Test` 门禁通过后自动创建/更新 GitHub Release 并附带四平台 `tphp-<target>.zip`。
+本地一键打包见 [doc/ops/release.md](doc/ops/release.md)。
 
 ## 架构
 
@@ -99,13 +101,14 @@ Checker 标注类型、Gen 纯消费；类型单一事实来源在 `Table`；分
 ## 测试
 
 ```bash
-php tests/run.php        # 全量（253 用例，断言 leaks=0；单用例超时保护）
+php tests/run.php        # 全量（254 用例，断言 leaks=0；单用例超时保护）
 php tests/cross.php      # 交叉编译
 php tests/dot.php        # 目录输入
 php tests/pkg.php        # 包管理端到端
 php tests/android.php    # android.json 打包配置校验
 php tests/toolchain.php  # 入口识别 / 安装根 / 外部进程执行器边界
-sh tests/native.sh       # 以上六套一次跑完（CI 原生 tcc 格同款；PHP_BIN 可指定 php）
+php tests/docs.php       # 文档代码块卫生与模块 API 表漂移检查
+sh tests/native.sh       # 以上七套一次跑完（CI 原生 tcc 格同款；PHP_BIN 可指定 php）
 ```
 
 用例在 `tests/cases/`，文件头 `// expect:` / `// expect-error:` / `// expect-panic:` /

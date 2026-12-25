@@ -211,8 +211,9 @@ php tests/cross.php           # 自带 TCC 交叉编译（宿主无目标后端�
 php tests/pkg.php             # 包管理端到端（缺 C++ 工具链的组自动 SKIP）
 php tests/android.php         # android.json 打包配置校验
 php tests/toolchain.php       # 入口 AST 识别 / 无 tcc 安装根 / 外部进程执行器边界
+php tests/docs.php            # 文档 php/tp 代码块卫生 + 模块 API 表与 lib 声明一致性
 php tests/embedded.php        # 嵌入式轨道 A–G（见 embedded.md §7；工具链缺失自动 SKIP）
-PHP_BIN=/path/to/php sh tests/native.sh   # 原生平台全量 = run + dot + cross + pkg + android + toolchain（CI 同款）
+PHP_BIN=/path/to/php sh tests/native.sh   # 原生平台全量 = run + dot + cross + pkg + android + toolchain + docs（CI 同款）
 ```
 
 CI（`.github/workflows/test.yml`）：
@@ -220,9 +221,16 @@ CI（`.github/workflows/test.yml`）：
 - **原生 tcc 格**跑 `tests/native.sh` 全量——win-x86_64 / linux-x86_64 为阻塞
   门禁；macos-aarch64 / linux-aarch64 尚无全量证据，先以 canary 运行（失败不阻断，
   转绿后去掉步骤上的 `continue-on-error` 转为门禁）。gcc / clang 格与交叉格只跑
-  `hello.tp` 冒烟（三编译器全量由 `embedded` job 承担）；
+  `hello.tp` 冒烟（三编译器全量由 `embedded` job 承担）；交叉格按平台合并为单个
+  作业循环全部交叉目标（矩阵 16 格 + phpstan/embedded 共 18 作业，低于 GitHub Free
+  20 并发上限，避免 macOS 作业排队被取消）。
 - **`embedded` job**（ubuntu-latest）跑 `tests/embedded.php`：tcc+`TPHP_NO_TLS`、
   gcc、clang 三种编译轨道的全量 + QEMU/FreeRTOS/板级轨道 + 体积门禁。
+- **下载资产固定版本 + SHA-256**：TCC 固定 `tphp-lang/tccbin` `v0.0.5`，PHP CLI/micro
+  固定资产名，全部哈希登记在 `.github/checksums.sha256`，下载后逐一校验；升级时同步
+  更新工作流 URL 与该清单。
+- **文档检查**：phpstan job 末尾运行 `php tests/docs.php`，文档代码块出现非本语言
+  语法或模块 API 表成员与 `lib/` 源码不符即失败。
 
 **静态分析（PHPStan）**：配置在 `phpstan.neon.dist`，分析 `src/` 与两个入口脚本，
 **`level: 5` 全量清零**（2026-12-21），并已接入 CI 的 `phpstan` job（固定版本 2.4.0

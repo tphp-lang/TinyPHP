@@ -1,0 +1,9 @@
+// 规范 18 章 §5：cFree 双重释放必须显式 panic（存活登记表检测，不读已释放内存）
+// expect-panic: double free or foreign pointer
+function main(): void
+{
+    $p = cAlloc(16);
+    cFree($p);
+    cFree($p);
+    println("unreachable");
+}

@@ -7,9 +7,12 @@ name: Test
 #
 # 矩阵每个条目 = （平台 × 编译器形态）：
 #   1) 自带 tcc 原生           —— 编译 + 运行（验证产物可执行、安装根/包查找与 CWD 无关）
-#                                 + 全量回归 tests/native.sh（run / dot / cross / pkg）
+#                                 + 全量回归 tests/native.sh（run / dot / cross / pkg / android / toolchain / docs）
 #   2) --cc gcc / --cc clang   —— 编译 + 运行（系统编译器：unix 预装，windows 本工作流 choco 安装）
 #   3) 自带 tcc 交叉编译        —— 仅编译（目标平台不能在当前 runner 直接运行），校验产物 magic 字节
+#                                 每个平台合并为一个 cross 作业、循环跑该平台全部交叉目标：
+#                                 矩阵作业总数 16 + phpstan/embedded = 18（GitHub Free 并发上限 20），
+#                                 避免 macOS 作业长时间排队被取消与同名 job 无法区分。
 #
 # 全量回归的默认配置（tcc、TLS 开启、无注入）只在原生 tcc 格跑；embedded job 另跑
 # tcc+TPHP_NO_TLS / gcc / clang 三种编译轨道的全量（tests/embedded.php 轨道 C / D）。
@@ -24,16 +27,10 @@ name: Test
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'src/**'
-      - 'runtime/**'
-      - 'lib/**'
-      - 'tests/**'
-      - 'main.php'
-      - 'build.php'
-      - 'composer.json'
-      - 'phpstan.neon.dist'
-      - '.github/workflows/test.yml'
+    # 不做 paths 过滤：doc 改动要跑 docs 检查；v* tag 推送必须跑完整门禁
+    # （package.yml 的 release job 会等这次 Test 通过后才创建 GitHub Release）。
+    branches: [main]
+    tags: ['v*']
   pull_request:
 
 # 权限：只读仓库（checkout）+ 通过 gh api 下载 release 包
@@ -41,8 +38,10 @@ permissions:
   contents: read
 
 env:
-  # TCC 二进制包（各平台内部结构见 TCC.md；顶层统一是 tcc/ 目录）
-  TCC_BASE: https://github.com/tphp-lang/tccbin/releases/latest/download
+  # TCC 二进制包固定版本（各平台内部结构见 TCC.md；顶层统一是 tcc/ 目录）；
+  # 资产 SHA-256 固定登记在 .github/checksums.sha256，升级时两处同步。
+  TCC_TAG: v0.0.5
+  TCC_BASE: https://github.com/tphp-lang/tccbin/releases/download/v0.0.5
   # PHP 构建/运行时（cli 供运行编译器前端；测试不需 micro）
   PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
 
@@ -80,6 +79,10 @@ jobs:
         shell: bash
         run: php build/phpstan.phar analyse --no-progress --memory-limit=1G
 
+      - name: 文档代码块与模块 API 表检查
+        shell: bash
+        run: php tests/docs.php
+
   # 嵌入式验收（doc/ops/embedded.md §3.3/§3.4/§5）：M1 三宏四轨道 +
   # M2 freestanding QEMU（E）+ FreeRTOS 参考工程（F）+ 体积跟踪（size_check）。
   # 门禁 job（allow-fail 已于 2026-12-15 转正——本地容器同栈全绿后启用）。
@@ -89,24 +92,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 下载 PHP CLI 与 TCC 包
+      - name: 下载 PHP CLI 与 TCC 包（固定版本 + SHA-256 校验）
         shell: bash
         run: |
           set -e
-          mkdir -p tools build
-          curl -fsSL --retry 3 -o build/php-cli.zip "${{ env.PHP_REL }}/php-cli-8.4-linux-x86_64-glibc.zip"
-          curl -fsSL --retry 3 -o build/tcc.zip     "${{ env.TCC_BASE }}/tcc-linux-x86_64.zip"
+          mkdir -p tools build/dl
+          download() {
+            local name="$1" url="$2"
+            curl -fsSL --retry 3 -o "build/dl/${name}" "${url}/${name}"
+            local line
+            line=$(awk -v n="${name}" '$2 == n { print }' .github/checksums.sha256)
+            [ -n "$line" ] || { echo "FAIL: ${name} 未在 .github/checksums.sha256 登记"; exit 1; }
+            (cd build/dl && echo "$line" | sha256sum -c -)
+          }
+          download "php-cli-8.4-linux-x86_64-glibc.zip" "${{ env.PHP_REL }}"
+          download "tcc-linux-x86_64.zip" "${{ env.TCC_BASE }}"
 
       - name: 解压 PHP CLI 与 TCC 包
         shell: bash
         run: |
           set -e
-          unzip -q build/php-cli.zip -d tools/php
+          unzip -q build/dl/php-cli-8.4-linux-x86_64-glibc.zip -d tools/php
           PHP_BIN=$(find tools/php -type f -name php | head -1)
           test -n "$PHP_BIN"
           chmod +x "$PHP_BIN"
           echo "PHP_BIN=$PHP_BIN" >> "$GITHUB_ENV"
-          unzip -q build/tcc.zip -d .
+          unzip -q build/dl/tcc-linux-x86_64.zip -d .
           chmod +x tcc/* 2>/dev/null || true
 
       - name: 拉取 FreeRTOS-Kernel（F 轨道依赖，不进仓库）
@@ -150,46 +161,48 @@ jobs:
           - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: tcc,   cc: tcc }
           - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: gcc,   cc: gcc }
           - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: clang, cc: clang }
-          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,    magic: '4d5a',     mlen: 2 }
-          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': linux,   'cross-arch': x86_64,  magic: '7f454c46', mlen: 4 }
-          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, 'cross-os': linux,   'cross-arch': arm64,   magic: '7f454c46', mlen: 4 }
+          - { target: win-x86_64, runs-on: windows-latest, php_cli: php-8.5.7-cli-win.zip, tcc_zip: tcc-win-x86_64.zip, variant: cross, cross_targets: "windows/i386:4d5a:2 linux/x86_64:7f454c46:4 linux/arm64:7f454c46:4" }
           # ===== linux-x86_64 =====
           - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: tcc,   cc: tcc }
           - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: gcc,   cc: gcc }
           - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: clang, cc: clang }
-          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a',     mlen: 2 }
-          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,   magic: '4d5a',     mlen: 2 }
+          - { target: linux-x86_64, runs-on: ubuntu-latest, php_cli: php-cli-8.4-linux-x86_64-glibc.zip, tcc_zip: tcc-linux-x86_64.zip, variant: cross, cross_targets: "windows/x86_64:4d5a:2 windows/i386:4d5a:2" }
           # ===== linux-aarch64 =====
           - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: tcc,   cc: tcc }
           - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: gcc,   cc: gcc }
           - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: clang, cc: clang }
-          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a', mlen: 2 }
+          - { target: linux-aarch64, runs-on: ubuntu-24.04-arm, php_cli: php-cli-8.4-linux-aarch64-glibc.zip, tcc_zip: tcc-linux-aarch64.zip, variant: cross, cross_targets: "windows/x86_64:4d5a:2" }
           # ===== macos-aarch64 =====
           - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: tcc,   cc: tcc }
           - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: gcc,   cc: gcc }
           - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: clang, cc: clang }
-          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': x86_64, magic: '4d5a',     mlen: 2 }
-          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': windows, 'cross-arch': i386,   magic: '4d5a',     mlen: 2 }
-          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': linux,   'cross-arch': x86_64, magic: '7f454c46', mlen: 4 }
-          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, 'cross-os': linux,   'cross-arch': arm64,  magic: '7f454c46', mlen: 4 }
+          - { target: macos-aarch64, runs-on: macos-latest, php_cli: php-cli-8.4-macos-aarch64.zip, tcc_zip: tcc-macos-aarch64.zip, variant: cross, cross_targets: "windows/x86_64:4d5a:2 windows/i386:4d5a:2 linux/x86_64:7f454c46:4 linux/arm64:7f454c46:4" }
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: 下载 PHP CLI 与 TCC 包
+      - name: 下载 PHP CLI 与 TCC 包（固定版本 + SHA-256 校验）
         shell: bash
         run: |
           set -e
-          mkdir -p tools build
-          curl -fsSL --retry 3 -o build/php-cli.zip "${{ env.PHP_REL }}/${{ matrix.php_cli }}"
-          curl -fsSL --retry 3 -o build/tcc.zip     "${{ env.TCC_BASE }}/${{ matrix.tcc_zip }}"
+          mkdir -p tools build/dl
+          download() {
+            local name="$1" url="$2"
+            curl -fsSL --retry 3 -o "build/dl/${name}" "${url}/${name}"
+            local line
+            line=$(awk -v n="${name}" '$2 == n { print }' .github/checksums.sha256)
+            [ -n "$line" ] || { echo "FAIL: ${name} 未在 .github/checksums.sha256 登记"; exit 1; }
+            (cd build/dl && echo "$line" | sha256sum -c -)
+          }
+          download "${{ matrix.php_cli }}" "${{ env.PHP_REL }}"
+          download "${{ matrix.tcc_zip }}" "${{ env.TCC_BASE }}"
 
       - name: 解压 PHP CLI（unix）
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -e
-          unzip -q build/php-cli.zip -d tools/php
+          unzip -q "build/dl/${{ matrix.php_cli }}" -d tools/php
           PHP_BIN=$(find tools/php -type f -name php | head -1)
           test -n "$PHP_BIN"
           chmod +x "$PHP_BIN"
@@ -200,7 +213,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Expand-Archive build/php-cli.zip -DestinationPath tools/php
+          Expand-Archive "build/dl/${{ matrix.php_cli }}" -DestinationPath tools/php
           $php = (Get-ChildItem -Recurse tools/php -Filter php.exe | Select-Object -First 1).FullName
           if (-not $php) { throw 'php.exe 未找到' }
           "PHP_BIN=" + ($php -replace '\\', '/') >> $env:GITHUB_ENV
@@ -210,7 +223,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          unzip -q build/tcc.zip -d .
+          unzip -q "build/dl/${{ matrix.tcc_zip }}" -d .
           chmod +x tcc/* 2>/dev/null || true
           ls tcc
 
@@ -219,7 +232,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Expand-Archive build/tcc.zip -DestinationPath .
+          Expand-Archive "build/dl/${{ matrix.tcc_zip }}" -DestinationPath .
           Get-ChildItem tcc | Select-Object Name
 
       - name: 安装 gcc / clang（仅 windows 的 gcc/clang 测试）
@@ -255,7 +268,7 @@ jobs:
           sudo apt-get install -y ${{ matrix.cc }}
 
       - name: 原生编译 + 运行（tcc / gcc / clang）
-        if: ${{ matrix.cross-os == '' }}
+        if: ${{ matrix.variant != 'cross' }}
         shell: bash
         run: |
           set -e
@@ -278,8 +291,8 @@ jobs:
           echo "$out" | grep -q "TINY_OK" || { echo "FAIL: hello 输出不含 TINY_OK"; exit 1; }
           echo "OK: 原生编译运行通过 (cc=${{ matrix.cc }})"
 
-      - name: 交叉编译（仅编译 + 校验 magic）
-        if: ${{ matrix.cross-os != '' }}
+      - name: 交叉编译（仅编译 + 校验 magic；单作业循环该平台全部交叉目标）
+        if: ${{ matrix.variant == 'cross' }}
         shell: bash
         run: |
           set -e
@@ -291,30 +304,36 @@ jobs:
               println("TINY_OK");
           }
           EOF
-          echo "===== 交叉编译 ${{ matrix.cross-os }}/${{ matrix.cross-arch }}（tcc 交叉编译器）====="
-          "$PHP_BIN" main.php build build/scratch/hello.tp -o build/scratch/hello -os ${{ matrix.cross-os }} -arch ${{ matrix.cross-arch }} --cc tcc
-          PROD="build/scratch/hello"
-          [ -f "$PROD.exe" ] && PROD="$PROD.exe"
-          [ -f "$PROD" ] || { echo "!! 未产出 $PROD"; exit 1; }
-          magic=$(od -An -tx1 -N ${{ matrix.mlen }} "$PROD" | tr -d ' \n')
-          echo "magic=$magic（期望 ${{ matrix.magic }}）"
-          [ "$magic" = "${{ matrix.magic }}" ] || { echo "FAIL: magic 不匹配，交叉编译产物无效"; exit 1; }
-          echo "OK: 交叉编译产物有效 (${{ matrix.cross-os }}/${{ matrix.cross-arch }})"
+          for spec in ${{ matrix.cross_targets }}; do
+            IFS=':' read -r osarch magic mlen <<< "$spec"
+            cross_os="${osarch%/*}"
+            cross_arch="${osarch#*/}"
+            echo "===== 交叉编译 ${cross_os}/${cross_arch}（tcc 交叉编译器）====="
+            rm -f build/scratch/hello build/scratch/hello.exe
+            "$PHP_BIN" main.php build build/scratch/hello.tp -o build/scratch/hello -os "$cross_os" -arch "$cross_arch" --cc tcc
+            PROD="build/scratch/hello"
+            [ -f "$PROD.exe" ] && PROD="$PROD.exe"
+            [ -f "$PROD" ] || { echo "!! 未产出 $PROD"; exit 1; }
+            actual=$(od -An -tx1 -N "$mlen" "$PROD" | tr -d ' \n')
+            echo "magic=$actual（期望 $magic）"
+            [ "$actual" = "$magic" ] || { echo "FAIL: magic 不匹配，交叉编译产物无效"; exit 1; }
+            echo "OK: 交叉编译产物有效 (${cross_os}/${cross_arch})"
+          done
 
-      # 全量回归（原生 tcc 格）：run / dot / cross / pkg 四套件（tests/native.sh）。
+      # 全量回归（原生 tcc 格）：run / dot / cross / pkg / android / toolchain / docs（tests/native.sh）。
       # 此前矩阵每格只跑 hello 冒烟，tests/run.php 全量只在 embedded job
       # （ubuntu-latest）执行——Windows / macOS / linux-arm64 无回归覆盖，Linux 的
       # tcc 默认配置（TLS 开启、无注入）也没有单独跑过。
       #   win-x86_64 / linux-x86_64：已有全绿证据（Windows 本机全量 / embedded 轨道），作门禁；
       #   macos-aarch64 / linux-aarch64：尚无全量证据，先以 canary 运行（失败不阻断，
       #   失败用例见日志）——转绿后删掉 continue-on-error 转正为门禁。
-      - name: 全量回归（run / dot / cross / pkg）
+      - name: 全量回归（run / dot / cross / pkg / android / toolchain / docs）
         if: ${{ matrix.variant == 'tcc' && matrix.target != 'macos-aarch64' && matrix.target != 'linux-aarch64' }}
         shell: bash
         timeout-minutes: 30
         run: sh tests/native.sh
 
-      - name: 全量回归 canary（run / dot / cross / pkg；转绿后去掉 continue-on-error 转为门禁）
+      - name: 全量回归 canary（run / dot / cross / pkg / android / toolchain / docs；转绿后去掉 continue-on-error 转为门禁）
         if: ${{ matrix.variant == 'tcc' && (matrix.target == 'macos-aarch64' || matrix.target == 'linux-aarch64') }}
         shell: bash
         timeout-minutes: 30

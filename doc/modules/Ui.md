@@ -50,6 +50,7 @@ function main(): void
 ```text
 Android 走 NativeActivity（`-os android` 打包 APK），编译与真机验收见
 [doc/ops/android-target.md](../ops/android-target.md)。
+```
 
 ## 输入快照（Input）
 
