@@ -711,6 +711,7 @@ static CGColorSpaceRef gui_cs = NULL;
 typedef id (*gm_id)(id, SEL);
 typedef void (*gm_v)(id, SEL);
 typedef id (*gm_id_id)(id, SEL, id);
+typedef id (*gm_id_cstr)(id, SEL, const char *); /* stringWithUTF8String: */
 typedef void (*gm_v_id)(id, SEL, id);
 typedef void (*gm_v_int)(id, SEL, int);
 typedef void (*gm_v_long)(id, SEL, long);
@@ -835,7 +836,8 @@ static long gui_mac_should_terminate(id self, SEL cmd, id sender)
 static void gui_mac_pump(void)
 {
     id pool, ev, mode, past;
-    gm_id_id nextevt;
+    gm_id_nextevt nextevt;               /* 6 参定型——勿写成 gm_id_id（2 参）：
+                                            860 行调用点会报 too many arguments */
     gui_ns_rect bnds;
     int ch, iter;
 
@@ -971,7 +973,7 @@ static int gui_win_open(int w, int h, const char *title)
     if (!win) return -1;
     ((gm_v_int)objc_msgSend)(win, sel_registerName("setReleasedWhenClosed:"), 0);
     ((gm_v_int)objc_msgSend)(win, sel_registerName("setAcceptsMouseMovedEvents:"), 1);
-    ns = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSString"),
+    ns = ((gm_id_cstr)objc_msgSend)((id)objc_getClass("NSString"),
         sel_registerName("stringWithUTF8String:"), title ? title : "");
     if (ns) ((gm_v_id)objc_msgSend)(win, sel_registerName("setTitle:"), ns);
     ((gm_v)objc_msgSend)(win, sel_registerName("center"));
