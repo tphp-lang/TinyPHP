@@ -101,7 +101,7 @@ final class Lockfile
                     return false;
                 }
             }
-            // source（v2，packages-v2-rfc §6.4）：kind 决定安装路径（git 归档需剥顶层目录）
+            // source（v2，doc/ops/packages.md）：kind 决定安装路径（git 归档需剥顶层目录）
             if (isset($rec['source'])) {
                 $src = $rec['source'];
                 if (!is_array($src) || !is_string($src['kind'] ?? null)

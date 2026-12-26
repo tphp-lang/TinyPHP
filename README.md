@@ -52,12 +52,12 @@ PHP >= 8.4：
 ```bash
 tphp run examples/01_hello.tp            # 编译并立即运行
 tphp build examples/04_class.tp --emit-c # 只生成 C 源码（build/）
-tphp pkg init && tphp pkg add ...        # 项目包管理（file:// / HTTP(S) registry）
+tphp pkg init && tphp pkg add ...        # 项目包管理（git 源 / file:// · HTTP(S) registry）
 php tests/run.php                        # 全量测试（断言 leaks=0）
 php tests/pkg.php                        # 包管理端到端测试
 ```
 
-更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)；项目包管理见
+更多指令见 [doc/ops/compiler.md](doc/ops/compiler.md)；项目包管理（git 源 + registry 双管道）见
 [doc/ops/packages.md](doc/ops/packages.md)。
 
 ## 文档导航
@@ -72,6 +72,7 @@ php tests/pkg.php                        # 包管理端到端测试
 | [doc/modules/](doc/modules/) | 标准库与图形/并发库（Os / Http / Json / Db / Ui / Threads / Crypto / Semver / Testing …） |
 | [doc/ops/android-target.md](doc/ops/android-target.md) | Android 目标（`-os android` → APK）与真机验收 |
 | [doc/ops/compiler.md](doc/ops/compiler.md) / [release.md](doc/ops/release.md) | CLI 指令 / 打包分发 |
+| [doc/ops/packages.md](doc/ops/packages.md) | 项目包管理（git 源 + registry，`tphp pkg`） |
 
 ## 交叉编译
 
@@ -86,8 +87,8 @@ tphp build app.tp -os android -arch arm64  # → 签名 APK（NativeActivity 自
 ## 打包分发
 
 CI 自动打包 `tphp[.exe]` + `runtime/` + `lib/` + `tcc/`（真文件随包、运行期零解压）：
-push `main` / PR / 手动触发上传 Actions Artifacts；推送 `v*` tag 时，等同 commit 的
-`Test` 门禁通过后自动创建/更新 GitHub Release 并附带四平台 `tphp-<target>.zip`。
+push `main` / PR / `v*` tag / 手动触发上传 Actions Artifacts；GitHub Release 需在 Actions →
+`Package` → Run workflow 手动触发（运行 ref 选择对应 `v*` tag），不随 tag push 自动发布。
 本地一键打包见 [doc/ops/release.md](doc/ops/release.md)。
 
 ## 架构

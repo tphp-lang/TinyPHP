@@ -18,16 +18,70 @@ final class Manifest
     /** 包名约束（v1 registry）：vendor/name，全小写字母数字与连字符，段长 1–64。 */
     public const NAME_RE = '/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/';
 
-    /** 包名约束（v2 git 源，packages-v2-rfc §5.2）：PascalCase 唯一形态——包名即命名空间根。 */
-    public const NAME_V2_RE = '/^[A-Z][a-zA-Z0-9]*\/[A-Z][a-zA-Z0-9]*$/';
+    /** 包名约束（v2 git 源，doc/ops/packages.md）：PascalCase 单段 `Name` 或两段 `Vendor/Name`
+     *  （包名即命名空间根；单段名为顶层命名空间）。 */
+    public const NAME_V2_RE = '/^[A-Z][a-zA-Z0-9]*(?:\/[A-Z][a-zA-Z0-9]*)?$/';
 
-    /** 包名合法性：兼容 v1 registry 形态与 v2 git 形态（两条管道各自的规则，§10）。 */
+    /** 包名合法性：兼容 v1 registry 形态与 v2 git 形态（两条管道各自的规则）。 */
     public static function validName(string $name): bool
     {
         return preg_match(self::NAME_RE, $name) === 1 || preg_match(self::NAME_V2_RE, $name) === 1;
     }
 
-    /** 编译输入默认忽略目录（packages-v2-rfc §4）：钩子脚本/测试/构建产物不进编译。 */
+    /** 单段包名是否与安装库 `lib/` 的顶层命名空间同名（大小写不敏感）。
+     *  单段名直接占用顶层命名空间，命中安装库（含未来随包增补的库）一律拒绝。 */
+    public static function collidesWithLibNamespace(string $name): bool
+    {
+        if (str_contains($name, '/')) {
+            return false;
+        }
+        $root = class_exists(\Tphp\Install\Paths::class) ? \Tphp\Install\Paths::root() : dirname(__DIR__, 2);
+        $lib = $root . '/lib';
+        if (!is_dir($lib)) {
+            return false;
+        }
+        foreach (scandir($lib) ?: [] as $e) {
+            if ($e === '.' || $e === '..') {
+                continue;
+            }
+            $cand = is_dir($lib . '/' . $e)
+                ? $e
+                : (str_ends_with($e, '.tp') ? substr($e, 0, -3) : null);
+            if ($cand !== null && strcasecmp($cand, $name) === 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 两个包名是否目录/命名空间前缀冲突（大小写不敏感）：同名或单段 `X` 与 `X/...`。 */
+    public static function namesOverlap(string $a, string $b): bool
+    {
+        $al = strtolower($a);
+        $bl = strtolower($b);
+        return $al === $bl || str_starts_with($al, $bl . '/') || str_starts_with($bl, $al . '/');
+    }
+
+    /**
+     * 在一组包名中找首个前缀冲突对（`X` 与 `X/...` 不能共存——vendor 目录嵌套且命名空间重叠）。
+     *
+     * @param list<string> $names
+     * @return array{0:string,1:string}|null
+     */
+    public static function prefixConflict(array $names): ?array
+    {
+        $n = count($names);
+        for ($i = 0; $i < $n; $i++) {
+            for ($j = $i + 1; $j < $n; $j++) {
+                if (self::namesOverlap($names[$i], $names[$j])) {
+                    return [$names[$i], $names[$j]];
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 编译输入默认忽略目录（doc/ops/packages.md）：钩子脚本/测试/构建产物不进编译。 */
     public const DEFAULT_BUILD_IGNORE = ['scripts/', 'tests/', '.tphp-build/'];
 
     /** 相对路径是否被编译输入忽略（默认集 + 清单 ignore，§4）。 */
@@ -65,7 +119,7 @@ final class Manifest
 
     private function __construct(
         public readonly string $path,      // 清单文件绝对路径（/ 归一）
-        public readonly string $name,      // vendor/name
+        public readonly string $name,      // vendor/name（v1）或 PascalCase Name / Vendor/Name（v2）
         public readonly ?string $version,  // 项目清单可缺省
         public readonly string $raw,       // 原始 JSON 文本
         public readonly array $data,       // 解码后的完整数据
@@ -98,8 +152,13 @@ final class Manifest
         }
         $name = $data['name'] ?? null;
         if (!is_string($name) || !self::validName($name)) {
-            $err = "[manifest] manifest field 'name' must be 'vendor/name' (v1 lowercase form"
-                . " or v2 PascalCase form): {$norm}";
+            $err = "[manifest] manifest field 'name' must be 'vendor/name' (v1 lowercase form)"
+                . " or v2 PascalCase 'Name' / 'Vendor/Name': {$norm}";
+            return false;
+        }
+        if (self::collidesWithLibNamespace($name)) {
+            $err = "[manifest] single-segment package name '{$name}' collides with install library"
+                . " namespace (lib/{$name}); use 'Vendor/{$name}' or another name: {$norm}";
             return false;
         }
         $version = null;
@@ -135,7 +194,7 @@ final class Manifest
                 return false;
             }
             if (array_is_list($data['require'])) {
-                // v2 数组形态（packages-v2-rfc §4）：[{name, version, url?}]——
+                // v2 数组形态（doc/ops/packages.md）：[{name, version, url?}]——
                 // 归一为 require map（name → version 串）+ sources map（name → url）
                 foreach ($data['require'] as $i => $entry) {
                     if (!is_array($entry) || array_is_list($entry)) {
@@ -144,7 +203,8 @@ final class Manifest
                     }
                     $dep = $entry['name'] ?? null;
                     if (!is_string($dep) || !self::validName($dep)) {
-                        $err = "[manifest] require[{$i}].name must be 'Vendor/Name': " . var_export($dep, true);
+                        $err = "[manifest] require[{$i}].name must be 'vendor/name' (v1) or"
+                            . " PascalCase 'Name' / 'Vendor/Name' (v2): " . var_export($dep, true);
                         return false;
                     }
                     if (isset($require[$dep])) {
@@ -169,7 +229,8 @@ final class Manifest
             } else {
                 foreach ($data['require'] as $dep => $con) {
                     if (!is_string($dep) || !self::validName($dep)) {
-                        $err = "[manifest] require key must be 'vendor/name': {$dep}";
+                        $err = "[manifest] require key must be 'vendor/name' (v1) or"
+                            . " PascalCase 'Name' / 'Vendor/Name' (v2): {$dep}";
                         return false;
                     }
                     if (!is_string($con) || !self::validConstraint($con)) {
@@ -179,8 +240,14 @@ final class Manifest
                     $require[$dep] = trim($con);
                 }
             }
+            $badPair = self::prefixConflict(array_keys($require));
+            if ($badPair !== null) {
+                $err = "[manifest] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                    . " (a single-segment package name conflicts with its X/... subpackages): {$norm}";
+                return false;
+            }
         }
-        // type（packages-v2-rfc §5.3）：lib | app——根级 .tp 规则与编译输入过滤
+        // type（doc/ops/packages.md）：lib | app——根级 .tp 规则与编译输入过滤
         $type = null;
         if (isset($data['type'])) {
             if (!is_string($data['type']) || !in_array($data['type'], ['lib', 'app'], true)) {
@@ -189,7 +256,7 @@ final class Manifest
             }
             $type = $data['type'];
         }
-        // ignore（packages-v2-rfc §4）：黑名单相对路径（目录以 / 结尾），不带入编译与打包
+        // ignore（doc/ops/packages.md）：黑名单相对路径（目录以 / 结尾），不带入编译与打包
         $ignore = [];
         if (isset($data['ignore'])) {
             if (!is_array($data['ignore']) || !array_is_list($data['ignore'])) {
@@ -209,7 +276,11 @@ final class Manifest
         }
         $scripts = [];
         if (isset($data['scripts'])) {
-            if (!is_array($data['scripts']) || array_is_list($data['scripts'])) {
+            $rawObj = json_decode($raw, false);
+            if (!is_array($data['scripts'])
+                || !($rawObj instanceof \stdClass)
+                || !property_exists($rawObj, 'scripts')
+                || !($rawObj->scripts instanceof \stdClass)) {
                 $err = "[manifest] manifest field 'scripts' must be an object of event -> .tp script path"
                     . " (RFC 13.2; array form is invalid): {$norm}";
                 return false;
@@ -299,6 +370,9 @@ final class Manifest
                 'cxxflags' => $cxxflags,
                 'archive' => $archive,
             ];
+        }
+        if (isset($data['scripts']) && $data['scripts'] === []) {
+            $data['scripts'] = new \stdClass(); // 保留 JSON 空对象形态（{}），避免重写后变成 []
         }
         $out = new self($norm, $name, $version, $raw, $data, $engines, $require, $scripts, $build, $sources, $type, $ignore);
         return true;

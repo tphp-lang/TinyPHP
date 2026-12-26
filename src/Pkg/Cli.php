@@ -11,7 +11,7 @@ use Tphp\Builder\CxxBuild;
  *   init / add / remove / install / update / list / pack / validate
  *
  * 错误前缀统一 `tphp pkg: error: `，底层错误自带 `[类别]` 稳定词（RFC §14）。
- * registry：file:// / 裸路径 / HTTP(S)（无认证，见 doc/ops/packages.md）。
+ * registry：file:// / 裸路径 / HTTP(S)（可选 Bearer auth，见 doc/ops/packages.md）。
  * 安装期零代码执行是默认行为；生命周期钩子 scripts（install / remove，RFC §13.2）
  * 默认关闭，`--scripts` opt-in 后执行（`--yes` 跳过逐包确认）。
  */
@@ -47,8 +47,8 @@ final class Cli
 Usage: tphp pkg <sub-command> [args]
 
 Sub-commands:
-    init [vendor/name] [--type lib|app] [--version x.y.z]   create a minimal tphp.json in the current directory
-    add <url>[:ref] | <name>[@constraint]... [--offline]    add dependencies, resolve, write lockfile and install
+    init [Name|Vendor/Name] [--type lib|app] [--version x.y.z]   create a minimal tphp.json in the current directory
+    add <url>[:ref] | <name>[:constraint]... [--offline]    add dependencies, resolve, write lockfile and install
     remove <name>|<url>[:ref]...                            remove dependencies and re-resolve
     install [--frozen] [--offline]                          install from lockfile (frozen = lockfile must match manifest, never rewritten)
     update [name...]                                        re-resolve to newest satisfying versions (names: keep others pinned)
@@ -188,6 +188,32 @@ TXT;
         $prev = null;
         $e = null;
         return Lockfile::load($root, $prev, $e) === true ? $prev->packages : [];
+    }
+
+    /**
+     * 重解析后保留旧锁的 scripts/build 镜像：归档内容未变（version + sha256 相同）的
+     * 包沿用旧锁基线。Resolver/GitSource 只产出归档身份信息，而 kept 包不会从 vendor
+     * 重新镜像；不补齐的话，add/remove/update 一次就会把已装包的钩子/构建镜像洗掉。
+     */
+    private static function preserveLockMeta(array $resolved, array $previous): array
+    {
+        foreach ($resolved as $name => &$rec) {
+            $old = $previous[$name] ?? null;
+            if (!is_array($old)) {
+                continue;
+            }
+            if (($old['version'] ?? null) !== ($rec['version'] ?? null)
+                || ($old['sha256'] ?? null) !== ($rec['sha256'] ?? null)) {
+                continue;
+            }
+            foreach (['scripts', 'build'] as $k) {
+                if (isset($old[$k]) && !isset($rec[$k])) {
+                    $rec[$k] = $old[$k];
+                }
+            }
+        }
+        unset($rec);
+        return $resolved;
     }
 
     /**
@@ -555,8 +581,12 @@ TXT;
             $name = 'local/' . $safe;
         }
         if (!Manifest::validName($name)) {
-            return $this->error("[manifest] --name must be 'vendor/name' (v1 lowercase form"
-                . " or v2 PascalCase form): {$name}");
+            return $this->error("[manifest] package name must be 'vendor/name' (v1 lowercase form)"
+                . " or v2 PascalCase 'Name' / 'Vendor/Name': {$name}");
+        }
+        if (Manifest::collidesWithLibNamespace($name)) {
+            return $this->error("[manifest] single-segment package name '{$name}' collides with install"
+                . " library namespace (lib/{$name}); use 'Vendor/{$name}' or another name");
         }
         $version = $this->opt('--version') ?? '0.1.0';
         if (SemVer::parse($version) === null) {
@@ -577,7 +607,7 @@ TXT;
             return $this->error($err ?? 'cannot write manifest');
         }
         echo "Created manifest: {$path}\n";
-        echo "Next: add dependencies with 'tphp pkg add <name>[@constraint]'.\n";
+        echo "Next: add dependencies with 'tphp pkg add <name>[:constraint]'.\n";
         return 0;
     }
 
@@ -589,7 +619,7 @@ TXT;
             return $this->failUsage($e);
         }
         if ($rest === []) {
-            return $this->failUsage('add requires at least one package: add <url>[:ref] or <name>[@constraint]');
+            return $this->failUsage('add requires at least one package: add <url>[:ref] or <name>[:constraint]');
         }
         $err = null;
         $root = $this->findProjectRoot($err);
@@ -604,18 +634,19 @@ TXT;
         $sources = $manifest->sources;
         $urlSpecs = [];
         foreach ($rest as $arg) {
-            if (preg_match('#^(https?://|git@)#', $arg) === 1) {
+            if (preg_match('#^(https?://|git@)#i', $arg) === 1) {
                 $urlSpecs[] = $arg;
                 continue;
             }
-            if (preg_match('/^([^@]+)(?:@(.+))?$/', $arg, $m) !== 1) {
-                return $this->error("[usage] invalid package spec: {$arg} (expected <name>[@constraint] or <url>[:ref])");
+            // v1 registry spec：name[:constraint]（兼容旧写法 name@constraint）
+            if (preg_match('/^([^:@\s]+)(?::(.+)|@(.+))?$/', $arg, $m) !== 1) {
+                return $this->error("[usage] invalid package spec: {$arg} (expected <name>[:constraint] or <url>[:ref]; legacy <name>@constraint still accepted)");
             }
             $name = trim($m[1]);
             if (preg_match(Manifest::NAME_RE, $name) !== 1) {
                 return $this->error("[manifest] package name must be 'vendor/name': {$name}");
             }
-            $con = isset($m[2]) ? trim($m[2]) : '';
+            $con = trim(($m[2] ?? '') !== '' ? $m[2] : ($m[3] ?? ''));
             if (!Manifest::validConstraint($con)) {
                 return $this->error("[manifest] constraint for {$name} is not valid: {$con}");
             }
@@ -683,12 +714,25 @@ TXT;
             }
         }
         // 卸载钩子（被新解析结果移除/替换的已装包）先于改清单/改锁：哈希基线在旧锁里
+        $previous = $this->previousPackages($root);
+        $resolved = self::preserveLockMeta($resolved, $previous);
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $this->previousPackages($root), $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
-        // 写清单（require 更新）+ 锁
+        // 写清单（require 更新）+ 锁：安装失败时回滚两者，避免失败 add 留下半提交状态
+        $oldManifestRaw = $manifest->raw;
+        $lockPath = $root . '/tphp.lock';
+        $oldLockRaw = is_file($lockPath) ? file_get_contents($lockPath) : null;
+        $restoreAddState = static function () use ($manifest, $lockPath, $oldManifestRaw, $oldLockRaw): void {
+            Manifest::atomicPut($manifest->path, $oldManifestRaw);
+            if ($oldLockRaw === null) {
+                @unlink($lockPath);
+            } else {
+                Manifest::atomicPut($lockPath, $oldLockRaw);
+            }
+        };
         $data = $manifest->data;
         $data['require'] = self::encodeRequire($require, $sources);
         $err2 = null;
@@ -696,10 +740,12 @@ TXT;
             return $this->error($err2 ?? 'cannot write manifest');
         }
         if (Lockfile::write($root, $resolved, $err2) === false) {
+            $restoreAddState();
             return $this->error($err2 ?? 'cannot write lockfile');
         }
         $m2 = null;
         if (!Manifest::load($manifest->path, $m2, $err2)) {
+            $restoreAddState();
             return $this->error($err2 ?? 'cannot reload manifest');
         }
         $lock = Lockfile::fromPackages($root, $resolved);
@@ -718,11 +764,15 @@ TXT;
                 fwrite(STDERR, "tphp pkg: warning: {$name}@{$rec['version']} is deprecated: {$depr}\n");
             }
         }
-        return $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        $rc = $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        if ($rc !== 0) {
+            $restoreAddState();
+        }
+        return $rc;
     }
 
     /**
-     * v2 混合解析（packages-v2-rfc §8/§10）：带 url 的条目走 git 归档管道，
+     * v2 混合解析（doc/ops/packages.md）：带 url 的条目走 git 归档管道，
      * 不带 url 的走 v1 registry 管道（含 git 包清单里无 url 的传递依赖）。
      *
      * @param array<string,string> $require name → 版本/约束
@@ -780,6 +830,12 @@ TXT;
                 return null;
             }
         }
+        $badPair = Manifest::prefixConflict(array_merge(array_keys($git), array_keys($registryResolved)));
+        if ($badPair !== null) {
+            $err = "[conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)";
+            return null;
+        }
         return [
             'resolved' => $git + $registryResolved,
             'registry' => $reg ?? Registry::fetcher($verbose),
@@ -788,7 +844,7 @@ TXT;
     }
 
     /**
-     * 清单 require 回写形态（packages-v2-rfc §10）：无 git 源 = v1 map；
+     * 清单 require 回写形态（doc/ops/packages.md）：无 git 源 = v1 map；
      * 有 git 源 = v2 数组 `[{name, version, url?}]`（两者并存一个迁移期）。
      */
     private static function encodeRequire(array $require, array $sources): array|\stdClass
@@ -830,7 +886,7 @@ TXT;
     private function cmdRemove(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--scripts', '--yes'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--scripts', '--yes', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -849,7 +905,7 @@ TXT;
         $sources = $manifest->sources;
         // 按 name 或 url 移除（RFC §3）：url 形态先匹配 sources 条目再删对应 name
         foreach ($rest as $arg) {
-            if (preg_match('#^(https?://|git@)#', $arg) === 1) {
+            if (preg_match('#^(https?://|git@)#i', $arg) === 1) {
                 $want = self::gitCompareKey($arg);
                 $hit = null;
                 foreach ($sources as $dep => $spec) {
@@ -891,8 +947,10 @@ TXT;
         $data['require'] = self::encodeRequire($require, $sources);
         $err2 = null;
         // 卸载钩子先于改清单/改锁：哈希基线在旧锁里；失败 = 磁盘状态不变
+        $previous = $this->previousPackages($root);
+        $resolved = self::preserveLockMeta($resolved, $previous);
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $this->previousPackages($root), $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
@@ -977,6 +1035,7 @@ TXT;
                 if ($resolved === null) {
                     return $this->error($err);
                 }
+                $resolved = self::preserveLockMeta($resolved, $prev);
                 // 卸载钩子（重解析后被移除/替换的包）先于改锁：哈希基线 = 旧锁
                 $cacheErr = null;
                 $hookErr = $this->runRemoveHooks($root, $prev, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
@@ -1039,8 +1098,10 @@ TXT;
     }
 
     /** install/update 的解析入口：有 git 源走混合管道，否则 v1 registry 求解。
-     *  $reg 可为 null（纯 git 清单无需 registry）；解析若用到 registry 会回填。 */
-    private function resolveForInstall(Manifest $manifest, ?Registry &$reg, ?string &$err, array $pins = []): ?array
+     *  $reg 可为 null（纯 git 清单无需 registry）；解析若用到 registry 会回填。
+     *  $refreshGit=true（update）：未 pin 的 git 源切空约束跟随 url/ref 取最新归档；
+     *  false（install/add/remove）：沿用清单里的精确 version，上游版本漂移报冲突。 */
+    private function resolveForInstall(Manifest $manifest, ?Registry &$reg, ?string &$err, array $pins = [], bool $refreshGit = false): ?array
     {
         if ($manifest->sources !== []) {
             $want = $manifest->require;
@@ -1049,10 +1110,12 @@ TXT;
                     $want[$dep] = $con;
                 }
             }
-            foreach ($manifest->sources as $dep => $_) {
-                // git 条目的 version 是精确值（不参与求解）：update 未指定时跟随 url/ref
-                if (!isset($pins[$dep])) {
-                    $want[$dep] = '';
+            if ($refreshGit) {
+                foreach ($manifest->sources as $dep => $_) {
+                    // git 条目的 version 是精确值（不参与求解）：update 未指定时跟随 url/ref
+                    if (!isset($pins[$dep])) {
+                        $want[$dep] = '';
+                    }
                 }
             }
             $mixed = $this->resolveMixed($want, $manifest->sources, $err, $reg);
@@ -1101,6 +1164,7 @@ TXT;
         }
         // 指定 name：其余包以锁内版本精确 pin（保持不动），指定包重选最新满足约束版
         $pins = [];
+        $previous = $this->previousPackages($root);
         if ($rest !== []) {
             $lockRes = Lockfile::load($root, $lock, $err);
             if ($lockRes === false) {
@@ -1120,23 +1184,67 @@ TXT;
                 }
             }
         }
-        $resolved = $this->resolveForInstall($manifest, $reg, $err, $pins);
+        // update：未 pin 的 git 源跟随 url/ref 重取归档；其余锁内包保持版本
+        $resolved = $this->resolveForInstall($manifest, $reg, $err, $pins, true);
         if ($resolved === null) {
             return $this->error($err);
         }
+        $resolved = self::preserveLockMeta($resolved, $previous);
         // 纯 git 路径不需要 registry 元数据；安装器只用它下载绝对 URL
         $reg ??= Registry::fetcher($this->flag('--verbose'));
         // 卸载钩子（升级/降级被替换的包）先于改锁：哈希基线在旧锁里
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $this->previousPackages($root), $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
-        if (Lockfile::write($root, $resolved, $err) === false) {
-            return $this->error($err ?? 'cannot write lockfile');
+        // git 源上游版本变化时同步清单中的精确 version；否则锁与清单不一致，
+        // 后续 install --frozen / 编译会被 Lockfile::checkConsistent 拦下。
+        $newRequire = $manifest->require;
+        foreach ($manifest->sources as $dep => $_) {
+            $ver = $resolved[$dep]['version'] ?? null;
+            if (is_string($ver) && $ver !== '' && ($newRequire[$dep] ?? null) !== $ver) {
+                $newRequire[$dep] = $ver;
+            }
+        }
+        $manifestChanged = $newRequire !== $manifest->require;
+        $oldManifestRaw = $manifest->raw;
+        $lockPath = $root . '/tphp.lock';
+        $oldLockRaw = is_file($lockPath) ? file_get_contents($lockPath) : null;
+        $restoreUpdateState = static function () use ($manifest, $lockPath, $oldManifestRaw, $oldLockRaw): void {
+            Manifest::atomicPut($manifest->path, $oldManifestRaw);
+            if ($oldLockRaw === null) {
+                @unlink($lockPath);
+            } else {
+                Manifest::atomicPut($lockPath, $oldLockRaw);
+            }
+        };
+        $err2 = null;
+        if ($manifestChanged) {
+            $data = $manifest->data;
+            $data['require'] = self::encodeRequire($newRequire, $manifest->sources);
+            if (!Manifest::write($manifest->path, $data, $err2)) {
+                return $this->error($err2 ?? 'cannot write manifest');
+            }
+        }
+        if (Lockfile::write($root, $resolved, $err2) === false) {
+            $restoreUpdateState();
+            return $this->error($err2 ?? 'cannot write lockfile');
+        }
+        $m2 = $manifest;
+        if ($manifestChanged) {
+            $m2 = null;
+            if (!Manifest::load($manifest->path, $m2, $err2)) {
+                $restoreUpdateState();
+                return $this->error($err2 ?? 'cannot reload manifest');
+            }
         }
         $lock = Lockfile::fromPackages($root, $resolved);
-        return $this->installFromLock($manifest, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        $rc = $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        if ($rc !== 0) {
+            $restoreUpdateState(); // 安装失败回滚清单+锁，避免半提交
+        }
+        return $rc;
     }
 
     private function cmdList(array $args): int
@@ -1232,6 +1340,11 @@ TXT;
         if ($m->version === null) {
             return $this->error("[manifest] pack requires a version in tphp.json (set \"version\": \"x.y.z\")");
         }
+        $layoutErr = null;
+        if (!Installer::validateV2Layout($root, $m->name, $m, $layoutErr)) {
+            return $this->error($layoutErr);
+        }
+        $isV2Name = preg_match(Manifest::NAME_V2_RE, $m->name) === 1;
 
         // 收集文件（排除集见 §13.3：构建产物/依赖/隐藏/临时）
         $files = [];
@@ -1264,10 +1377,10 @@ TXT;
             if ($skip || $f->isDir()) {
                 continue;
             }
-            // 包根顶层不放 .tp（lib，v1 §11.2；v2 app 允许全局入口，packages-v2-rfc §5.3）
-            if (count($segs) === 1 && str_ends_with($rel, '.tp') && ($m->type ?? 'lib') === 'lib') {
+            // v1 lib 包根顶层不放 .tp（v1 §11.2；v2 由 validateV2Layout 校验命名空间映射）
+            if (!$isV2Name && count($segs) === 1 && str_ends_with($rel, '.tp') && ($m->type ?? 'lib') === 'lib') {
                 return $this->error("[manifest] lib package root must not contain top-level .tp files"
-                    . " (RFC 11.2 / packages-v2-rfc §5.3): {$rel}");
+                    . " (RFC 11.2 / doc/ops/packages.md): {$rel}");
             }
             if (Installer::isBinaryEntry($rel)) {
                 return $this->error("[integrity] binary artifact entries are not allowed in packages (RFC 12.1): {$rel}");
@@ -1308,7 +1421,7 @@ TXT;
      * 供 CI lint。错误报对应类别；全部一致输出 OK。
      */
     /**
-     * `pkg migrate`（packages-v2-rfc §10）：v1 map 形态 require 机械转换为
+     * `pkg migrate`（doc/ops/packages.md）：v1 map 形态 require 机械转换为
      * v2 数组 `[{name, version}]`（url 缺省 = 走 registry 管道，语义不变）。
      */
     private function cmdMigrate(array $args): int
@@ -1390,6 +1503,11 @@ TXT;
             }
         }
         // vendor/ 一致：包目录存在 + 包根清单 name/version 匹配 + 无孤儿
+        $badPair = Manifest::prefixConflict(array_keys($lock->packages));
+        if ($badPair !== null) {
+            return $this->error("[conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)");
+        }
         $vendor = $root . '/vendor';
         foreach ($lock->packages as $name => $rec) {
             $vPath = $vendor . '/' . $name;
@@ -1408,9 +1526,8 @@ TXT;
                 return $this->error($layoutErr ?? '[layout] invalid package layout');
             }
         }
-        foreach (glob($vendor . '/*/*', GLOB_ONLYDIR) ?: [] as $dir) {
-            $rel = str_replace('\\', '/', substr($dir, strlen($vendor) + 1));
-            if (!isset($lock->packages[$rel]) && is_file($dir . '/tphp.json')) {
+        foreach (Installer::scanInstalledPackageNames($vendor) as $rel) {
+            if (!isset($lock->packages[$rel])) {
                 return $this->error("[fs] stale package directory vendor/{$rel} (not in lockfile; run 'tphp pkg install')");
             }
         }

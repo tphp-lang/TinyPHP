@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Pkg;
 
 /**
- * git 源 URL 解析与平台归档端点生成（packages-v2-rfc.md §6，v2 阶段 1）。
+ * git 源 URL 解析与平台归档端点生成（doc/ops/packages.md，v2 阶段 1）。
  *
  * 零 git 依赖：主路径 = 各平台「按 ref 下载源码归档」的 HTTP 端点
  * （RFC §6.1），宿主无需安装 git。平台 URL 形态以实测 fixture 锁定
@@ -45,6 +45,9 @@ final class GitUrl
             return null;
         }
         [$url, $ref] = self::splitRef($spec);
+        if ($ref !== self::DEFAULT_REF && preg_match('/[\s\x00-\x1f\x7f?#]/', $ref) === 1) {
+            return null; // ref 进入归档 URL/锁前拒绝控制字符与查询/片段符
+        }
 
         // ssh 形态 git@host:owner/repo(.git) → https://host/owner/repo(.git)
         if (preg_match('/^git@([^:\/]+):(.+)$/', $url, $m) === 1) {
@@ -55,18 +58,27 @@ final class GitUrl
             return null;
         }
         $u = parse_url($url);
-        if ($u === false || !isset($u['host'], $u['path'])) {
+        if ($u === false || !isset($u['scheme'], $u['host'], $u['path'])) {
             return null;
         }
+        if (isset($u['user']) || isset($u['pass']) || isset($u['query']) || isset($u['fragment'])) {
+            return null; // 凭据/查询/片段不是仓库 URL 的合法组成，避免静默丢弃
+        }
+        $scheme = strtolower($u['scheme']);
         $host = strtolower($u['host']);
-        if (str_starts_with($url, 'http://')
+        if ($scheme === 'http'
             && !in_array($host, ['127.0.0.1', 'localhost', '[::1]'], true)) {
-            return null; // 明文 http 仅回环
+            return null; // 明文 http 仅回环（scheme 大小写不敏感）
         }
         // 路径段：剥前导/尾随 /，剥 .git 后缀；最后一段 = repo，其余 = owner（GitLab 多段 group）
         $segs = array_values(array_filter(explode('/', trim($u['path'], '/')), static fn ($s) => $s !== ''));
         if (count($segs) < 2) {
             return null;
+        }
+        foreach ($segs as $seg) {
+            if ($seg === '.' || $seg === '..' || preg_match('/^[A-Za-z0-9._-]+$/', $seg) !== 1) {
+                return null; // 拒绝路径穿越段与模板/URL 元字符
+            }
         }
         $repo = array_pop($segs);
         if (str_ends_with($repo, '.git')) {
@@ -82,7 +94,7 @@ final class GitUrl
         $platform = self::HOSTS[$host] ?? null;
         if ($platform === null) {
             // 自建平台：按 host 形态猜 gitlab 系（多数自建 git 用 GitLab 归档形态），
-            // 猜不中 = unknown（RFC §6.3：用户可在 pkg.json platforms 注册，v1 先报错引导）
+            // 猜不中 = unknown（用户可在 pkg.json platforms 注册，或显式 --with-git 兜底）
             $platform = str_contains($host, 'gitlab') ? 'gitlab' : 'unknown';
         }
         return [
@@ -98,7 +110,8 @@ final class GitUrl
      * 归档下载 URL（RFC §6.3）。
      *
      * $platforms：host → 自定义模板（`{owner}`/`{repo}`/`{ref}` 占位），
-     * 来自环境变量 `TPHP_PKG_PLATFORMS`（测试/自建平台覆盖；RFC §6.3 用户可扩展）。
+     * 来自 `~/.tinyphp/pkg.json` 的 `platforms` 或环境变量 `TPHP_PKG_PLATFORMS`
+     * （后者优先，测试/临时覆盖用）。
      * 模板可为 file://（离线 fixture）或 http(s)。
      *
      * @param array{platform:string, host:string, owner:string, repo:string, ref:string} $g
@@ -121,17 +134,41 @@ final class GitUrl
         return sprintf($tpl, $g['owner'], $g['repo'], rawurlencode($g['ref']), $g['host']);
     }
 
-    /** 环境变量平台覆盖表（JSON host→模板；非法 JSON 视为空）。 */
+    /**
+     * 平台覆盖表：`~/.tinyphp/pkg.json` 的 `platforms` 为底，环境变量
+     * `TPHP_PKG_PLATFORMS`（同结构 JSON）按 host 覆盖（非法 JSON 视为未设置）。
+     *
+     * @return array<string,string>
+     */
     public static function platformOverride(): array
     {
+        $out = [];
+        $home = getenv('USERPROFILE') ?: getenv('HOME');
+        $cfgFile = $home === false ? null : rtrim($home, '/\\') . '/.tinyphp/pkg.json';
+        if ($cfgFile !== null && is_file($cfgFile)) {
+            $cfg = json_decode((string) @file_get_contents($cfgFile), true);
+            if (is_array($cfg) && is_array($cfg['platforms'] ?? null)) {
+                $out = self::normalizePlatforms($cfg['platforms']);
+            }
+        }
         $raw = getenv('TPHP_PKG_PLATFORMS');
-        if ($raw === false || $raw === '') {
-            return [];
+        if ($raw !== false && $raw !== '') {
+            $d = json_decode($raw, true);
+            if (is_array($d)) {
+                foreach (self::normalizePlatforms($d) as $host => $tpl) {
+                    $out[$host] = $tpl;
+                }
+            }
         }
-        $d = json_decode($raw, true);
-        if (!is_array($d)) {
-            return [];
-        }
+        return $out;
+    }
+
+    /**
+     * @param array<mixed,mixed> $d
+     * @return array<string,string>
+     */
+    private static function normalizePlatforms(array $d): array
+    {
         $out = [];
         foreach ($d as $host => $tpl) {
             if (is_string($host) && is_string($tpl) && $tpl !== '') {

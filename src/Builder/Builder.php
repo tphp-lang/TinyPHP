@@ -136,7 +136,14 @@ final class Builder
         }
         // 包文件按各自包根校验 namespace 映射（RFC §11.2：包根即命名空间根）
         foreach ($pkgFilesByRoot as $pkgRoot => $pkgFiles) {
-            if (!$this->validateNamespaceMapping($pkgFiles, $pkgRoot)) {
+            $pm = null;
+            $pe = null;
+            $nsPrefix = '';
+            if (Manifest::load($pkgRoot . '/tphp.json', $pm, $pe)
+                && preg_match(Manifest::NAME_V2_RE, $pm->name) === 1) {
+                $nsPrefix = str_replace('/', '\\', $pm->name);
+            }
+            if (!$this->validateNamespaceMapping($pkgFiles, $pkgRoot, $nsPrefix)) {
                 return 1;
             }
         }
@@ -564,6 +571,12 @@ final class Builder
             fwrite(STDERR, "TinyPHP: {$msg}\n");
             return false;
         }
+        $badPair = Manifest::prefixConflict(array_keys($lock->packages));
+        if ($badPair !== null) {
+            fwrite(STDERR, "TinyPHP: [conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)\n");
+            return false;
+        }
         foreach (array_keys($lock->packages) as $name) {
             $pkgRoot = $projectRoot . '/vendor/' . $name;
             if (!is_dir($pkgRoot) || !is_file($pkgRoot . '/tphp.json')) {
@@ -607,16 +620,16 @@ final class Builder
         $libNs = Installer::scanNsDirs($libRoot);
         $userRoot = $this->commonRootDir($files);
         $userNs = Installer::scanNsDirs($userRoot);
-        $checked = []; // 已检查过的包根 → ns 集合
+        $checked = []; // 已检查过的包根 → [包名, ns 集合]
         foreach ($pkgRoots as $pkgRoot) {
-            $pkgName = basename(dirname($pkgRoot)) . '/' . basename($pkgRoot);
             // 包清单的 ignore（含默认 scripts//tests/）不参与命名空间扫描（RFC §4）
             $pm = null;
             $pe = null;
             Manifest::load($pkgRoot . '/tphp.json', $pm, $pe);
+            $pkgName = ($pm !== null && $pm->name !== '') ? $pm->name : basename($pkgRoot);
             $pkgNs = Installer::scanNsDirs($pkgRoot, $pm);
             if ($pkgNs === []) {
-                $checked[$pkgRoot] = $pkgNs;
+                $checked[$pkgRoot] = [$pkgName, $pkgNs];
                 continue;
             }
             $hit = Installer::prefixOverlap(array_keys($pkgNs), array_keys($libNs));
@@ -631,8 +644,7 @@ final class Builder
                     . " which collides with the project files - rename the package or your directory\n");
                 return false;
             }
-            foreach ($checked as $otherRoot => $otherNs) {
-                $otherName = basename(dirname($otherRoot)) . '/' . basename($otherRoot);
+            foreach ($checked as $otherRoot => [$otherName, $otherNs]) {
                 $hit = Installer::prefixOverlap(array_keys($pkgNs), array_keys($otherNs));
                 if ($hit !== null) {
                     fwrite(STDERR, "TinyPHP: namespace conflict: namespace '{$hit}' is provided by both"
@@ -640,7 +652,7 @@ final class Builder
                     return false;
                 }
             }
-            $checked[$pkgRoot] = $pkgNs;
+            $checked[$pkgRoot] = [$pkgName, $pkgNs];
         }
         return true;
     }
@@ -681,9 +693,11 @@ final class Builder
      * 库携带的 C 源/头由库 .tp 的 #flag/#include 显式声明，此处不做隐式收集。
      * 非 lib/ 下的 use（项目内文件）由显式列文件覆盖，此处静默跳过。
      * 查找根：安装库 lib/ 优先，其后各项目包根（RFC §11.2）。
+     * v2 包（PascalCase 名）包根即命名空间根：`name` 对应包根顶层 .tp，
+     * `name\Sub` 对应包根 Sub/；v1 registry 包仍按 lib/ 同款目录路径查找。
      *
      * @param list<\Tphp\Ast\File> $files 就地追加库文件（进入后续校验/检查/生成）
-     * @param list<string> $pkgRoots 项目包根（vendor/<vendor>/<name> 绝对路径，RFC §11.2）
+     * @param list<string> $pkgRoots 项目包根（vendor/<name> 绝对路径，RFC §11.2）
      * @return array{0: list<\Tphp\Ast\File>, 1: array<string, list<\Tphp\Ast\File>>}
      *         [安装库文件, 包根 → 包文件]（各自根校验 ns 映射）
      */
@@ -699,7 +713,7 @@ final class Builder
                 $queue[] = $fq;
             }
         }
-        $loaded = [];      // 已加载的 ns 目录（根路径 + 相对路径，多根不互撞）
+        $loaded = [];      // 已加载的 ns 目录（根路径 + 命名空间路径，多根不互撞）
         $loadedFiles = []; // 已加载的 .tp 文件（目录内顶层文件与根级单文件 lib/<ns>.tp 共用去重）
         $libFiles = [];
         $pkgFiles = [];    // 包根 → 载入文件（各自根校验 ns 映射）
@@ -740,7 +754,7 @@ final class Builder
         // 根级全局标准库（规范 10 章查找顺序 #4）：lib/*.tp 中无 C payload（#flag/#pkgconfig）
         // 的根级文件恒加载——全局函数免 use 直接可用；携带 payload 的根级文件
         // （如 lib/Json.tp）仍由 use 触发（payload 只随激活参与编译链接）。
-        // 包根无恒加载语义（包根顶层不放 .tp，RFC §11.2）。
+        // 包根无恒加载语义（根级 .tp 属于包命名空间，仅由 use 触发）。
         if ($libRootOk) {
             foreach (glob($libRoot . '/*.tp') ?: [] as $rootPath) {
                 $probe = $parser->parseFile(str_replace('\\', '/', $rootPath), (string)file_get_contents($rootPath));
@@ -764,15 +778,21 @@ final class Builder
         // 查找根：安装库 lib/ 优先，其后各项目包根（RFC §11.2）——
         // 预检保证跨根命名空间无重叠，use 前缀在首个命中根解析完成。
         // 项目包根携带清单：ignore（含默认 scripts//tests/）命中的文件不进编译输入（§4）。
+        // 元组：[$baseRoot, $pkgBase, $manifest, $nsBase]；$nsBase = null 表示按目录路径
+        // 查找（lib/ 与 v1 包），数组表示 v2 包的命名空间根段（包根即命名空间根）。
         $roots = [];
         if ($libRootOk) {
-            $roots[] = [$libRoot, null, null];
+            $roots[] = [$libRoot, null, null, null];
         }
         foreach ($pkgRoots as $pr) {
             $pm = null;
             $pe = null;
             Manifest::load($pr . '/tphp.json', $pm, $pe);
-            $roots[] = [$pr, $pr, $pm];
+            $nsBase = null;
+            if ($pm !== null && preg_match(Manifest::NAME_V2_RE, $pm->name) === 1) {
+                $nsBase = explode('\\', str_replace('/', '\\', $pm->name));
+            }
+            $roots[] = [$pr, $pr, $pm, $nsBase];
         }
         while ($queue !== []) {
             $fq = array_shift($queue);
@@ -780,23 +800,47 @@ final class Builder
             $prefix = [];
             foreach (explode('\\', $fq) as $seg) {
                 $prefix[] = $seg;
-                $nsPath = implode('/', $prefix);
-                foreach ($roots as [$baseRoot, $pkgBase, $pkgManifest]) {
-                    $dir = $baseRoot . '/' . $nsPath;
-                    $rootFile = $baseRoot . '/' . $nsPath . '.tp';
+                foreach ($roots as [$baseRoot, $pkgBase, $pkgManifest, $nsBase]) {
+                    if ($nsBase === null) {
+                        $relSegs = $prefix;
+                        $nsPath = implode('/', $prefix);
+                    } else {
+                        $baseCount = count($nsBase);
+                        if (count($prefix) < $baseCount || array_slice($prefix, 0, $baseCount) !== $nsBase) {
+                            continue;
+                        }
+                        $relSegs = array_slice($prefix, $baseCount);
+                        $nsPath = ($pkgManifest !== null ? $pkgManifest->name : '')
+                            . ($relSegs === [] ? '' : '/' . implode('/', $relSegs));
+                    }
+                    $relPath = $nsBase === null ? implode('/', $prefix) : implode('/', $relSegs);
+                    $dir = $relPath === '' ? $baseRoot : $baseRoot . '/' . $relPath;
+                    $rootFile = $relPath === '' ? '' : $baseRoot . '/' . $relPath . '.tp';
                     // 目录命中 = 存在且有顶层 .tp：只有子目录的目录不是提供者
                     //（如 extra 包的 Acme/ 只容纳子段），继续查下一根（RFC §11.2）；
                     // 全被 ignore 的目录同样不算提供者
-                    $dirTp = is_dir($dir) ? $this->tpFilesIn($dir, $pkgManifest, $nsPath) : [];
+                    $dirTp = is_dir($dir) ? $this->tpFilesIn($dir, $pkgManifest, $relPath) : [];
+                    // v2 app 包根命名空间：顶层无 namespace 的 .tp 是全局入口，不随包命名空间载入
+                    if ($dirTp !== [] && $nsBase !== null && $relPath === ''
+                        && $pkgManifest !== null && ($pkgManifest->type ?? 'lib') === 'app') {
+                        $dirTp = array_values(array_filter(
+                            $dirTp,
+                            static function (string $p): bool {
+                                $src = @file_get_contents($p);
+                                return $src !== false && Installer::declaredNamespace($src) !== null;
+                            },
+                        ));
+                    }
                     $dirHit = $dirTp !== [];
-                    $fileHit = is_file($rootFile)
-                        && !($pkgManifest !== null && $pkgManifest->ignoredFromBuild($nsPath . '.tp'));
+                    $fileHit = $rootFile !== '' && is_file($rootFile)
+                        && !($pkgManifest !== null && $pkgManifest->ignoredFromBuild($relPath . '.tp'));
                     if (!$dirHit && !$fileHit) {
                         continue;
                     }
                     $this->loadedLibNs[$nsPath] = true;
-                    if ($dirHit && !isset($loaded[$baseRoot . '/' . $nsPath])) {
-                        $loaded[$baseRoot . '/' . $nsPath] = true;
+                    $loadedKey = $baseRoot . '|' . $nsPath;
+                    if ($dirHit && !isset($loaded[$loadedKey])) {
+                        $loaded[$loadedKey] = true;
                         // C 源/头不再隐式收集：由库 .tp 用 #flag "path.c" / #include 显式声明
                         // （相对路径按声明文件所在目录解析，安装根动态也无需静态写绝对路径）
                         foreach ($dirTp as $libPath) {
@@ -806,7 +850,7 @@ final class Builder
                         }
                     }
                     // 根级单文件库（lib/<ns>.tp，无 namespace 的声明面，如 lib/Json.tp；
-                    // 包根下同名单文件同样命中载入，ns 映射由包根校验）
+                    // v2 包内 <Sub>.tp 同样命中，ns 映射由包根校验）
                     if ($fileHit && !$loadTp($rootFile, $pkgBase)) {
                         return [$libFiles, $pkgFiles];
                     }
@@ -831,7 +875,8 @@ final class Builder
         $out = [];
         foreach (glob($dir . '/*.tp') ?: [] as $p) {
             $p = str_replace('\\', '/', $p);
-            if ($manifest !== null && $manifest->ignoredFromBuild($relPrefix . '/' . basename($p))) {
+            $rel = $relPrefix === '' ? basename($p) : $relPrefix . '/' . basename($p);
+            if ($manifest !== null && $manifest->ignoredFromBuild($rel)) {
                 continue;
             }
             $out[] = $p;
@@ -844,12 +889,14 @@ final class Builder
      * 子目录文件必须声明与路径一致的 namespace（Lib/Calc.tp → namespace Lib;），
      * 根目录文件不声明 namespace；缺失或不一致均为编译错误。
      * 根 = 全部输入文件的公共目录（单文件编译即其所在目录，根内文件相对路径为 basename）。
-     * 给定 $root（安装库校验）时以该目录为基准逐文件校验，不算公共根。
+     * 给定 $root（安装库/包根校验）时以该目录为基准逐文件校验，不算公共根；
+     * $nsPrefix 非空时（v2 包）期望 namespace = $nsPrefix + 相对目录段。
      */
-    private function validateNamespaceMapping(array $files, ?string $root = null): bool
+    private function validateNamespaceMapping(array $files, ?string $root = null, string $nsPrefix = ''): bool
     {
         if ($root !== null) {
-            // 安装库：每个文件相对 lib/ 的目录段即期望 namespace
+            // 安装库：每个文件相对 lib/ 的目录段即期望 namespace；
+            // v2 包：包根即命名空间根（期望 = 包名 + 相对目录段）
             $base = rtrim(str_replace('\\', '/', $root), '/');
             $rootLen = strlen($base) + 1;
             foreach ($files as $file) {
@@ -864,7 +911,8 @@ final class Builder
                     continue;
                 }
                 array_pop($segs); // 去文件名 → 目录段
-                $expected = implode('\\', $segs);
+                $dirNs = implode('\\', $segs);
+                $expected = trim($nsPrefix . '\\' . $dirNs, '\\');
                 if ($file->namespace !== $expected) {
                     $msg = "namespace mapping mismatch: {$file->path} directory requires namespace "
                         . ($expected === '' ? '(root, none)' : $expected)

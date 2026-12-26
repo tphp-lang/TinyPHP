@@ -12,8 +12,8 @@ name: Package
 #
 # 触发与产物：
 #   - push main / PR / 手动：打包并上传 Actions Artifacts（保留 14 天）；
-#   - push v* tag：打包后由 release job 等待**同一 commit 的 Test 门禁**通过，
-#     将四平台产物打成 tphp-<target>.zip 创建/更新 GitHub Release。
+#   - 手动 workflow_dispatch（运行 ref 选择 v* tag）：release job 将四平台产物打成
+#     tphp-<target>.zip 创建/更新 GitHub Release。
 #
 # 下载的 PHP CLI / micro / TCC 均为固定版本 + SHA-256 校验（.github/checksums.sha256）。
 
@@ -146,11 +146,9 @@ jobs:
           path: release/
           retention-days: 14
 
-  # tag 发布门禁：仅 v* tag 触发；等同 commit 的 Test workflow 全部通过后，
+  # 手动发布：Actions → Package → Run workflow，运行 ref 选择 v* tag。
   # 把四平台产物打成 tphp-<target>.zip 创建/更新 GitHub Release。
   release:
-    # 手动发布：Actions → Package → Run workflow，运行 ref 选择 v* tag。
-    # 不再自动跟随 tag push，也没有 Test 门禁轮询——发版时机由人工把控。
     name: release ${{ github.ref_name }}
     if: github.event_name == 'workflow_dispatch'
     needs: package

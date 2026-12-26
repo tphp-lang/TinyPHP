@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Pkg;
 
 /**
- * git 源依赖解析（packages-v2-rfc.md §8）。
+ * git 源依赖解析（doc/ops/packages.md）。
  *
  * 与 v1 Resolver 的差别：
  *   - 无版本求解——每条依赖的 version 是精确值，同名包出现不同版本即冲突报错
@@ -33,6 +33,12 @@ final class GitResolver
         $wanted = $rootRequire;      // name → 期望版本（冲突诊断）
         $resolved = [];              // name → record
         $registry = [];              // name → 约束（无 url）
+        $badPair = Manifest::prefixConflict(array_keys($rootSources));
+        if ($badPair !== null) {
+            $err = "[conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)";
+            return null;
+        }
 
         while ($queue !== []) {
             $name = (string) array_key_first($queue);
@@ -94,6 +100,12 @@ final class GitResolver
                 $queue[$dep] = $spec;
                 $wanted[$dep] = $constraint;
             }
+        }
+        $badPair = Manifest::prefixConflict(array_keys($resolved));
+        if ($badPair !== null) {
+            $err = "[conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)";
+            return null;
         }
         return ['git' => $resolved, 'registry' => $registry];
     }

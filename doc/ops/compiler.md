@@ -112,34 +112,39 @@ lib/
 
 ## 项目包（tphp pkg）
 
-项目级第三方依赖（用户指南见 [packages.md](packages.md)）：
+项目级第三方依赖（完整指南见 [packages.md](packages.md)）：支持 **git 仓库源**（v2 主路径，
+平台归档 HTTP 下载，宿主无需 git）与 **v1 registry 源**，两者可在同一清单共存。
 
 ```sh
-tphp pkg init                          # 创建 tphp.json（当前目录）
-tphp pkg add acme/math@^0.2.0          # 添加依赖（--registry file:///path/to/registry）
-tphp pkg install --frozen              # 按锁重建 vendor/（CI 首选，不改锁）
-tphp pkg list --tree                   # 查看已安装依赖
-tphp pkg pack                          # 打包当前包项目（可复现 zip + sha256）
-tphp pkg validate                      # 清单/锁/vendor 一致性校验（CI lint）
+tphp pkg init Acme/Demo --type app       # 创建 tphp.json（也支持单段名 Greet）
+tphp pkg add https://github.com/acme/util:v1.0.0   # 添加 git 源依赖（url[:ref]）
+tphp pkg add acme/math:^0.2.0 --registry file:///path/to/registry   # 添加 registry 源依赖（旧写法 name@约束 兼容）
+tphp pkg install --frozen                # 按锁重建 vendor/（CI 首选，不改锁）
+tphp pkg list --tree                     # 查看已安装依赖
+tphp pkg pack                            # 打包当前包项目（可复现 zip + sha256）
+tphp pkg validate                        # 清单/锁/vendor 一致性校验（CI lint）
 ```
 
-registry 支持 file:// 本地与 HTTP/HTTPS 静态布局；用户指南见
-[packages.md](packages.md)。
-
-- **清单/锁**：`tphp.json` 声明依赖（`require`）、`tphp.lock` 锁定版本/URL/
-  SHA-256（可复现）；包安装到 `vendor/<vendor>/<name>/`，归档根即包根
-- **加载集成**：`use` 查找顺序 = 安装根 `lib/` 优先 → 各包根（查找规则与
-  `lib/` 一致，包根即命名空间根）；激活包根自动进入 `-I` 头文件搜索路径，
-  包内 `.c` payload 走 `.o` 缓存（库源语义）
-- **编译期校验**：清单有依赖但锁缺失/不一致/vendor 缺目录 → 报错并提示
-  `tphp pkg install`；锁内 `engines` 不满足当前编译器 → `[engines]` 错误
-- **冲突检测**：同命名空间目录跨根双源（包间/包 vs `lib/`/包 vs 项目文件）
-  即编译错误（跨根提供者必须唯一）；跨包的父/子段协作（A 提供 `Acme`、
-  B 提供 `Acme/Extra`）合法
+- **清单/锁**：`tphp.json` 声明依赖（`require`：v1 map 或 v2 数组 `[{name, version, url?}]`），
+  有 `url` → git 归档管道、无 `url` → registry 管道；`tphp.lock` 锁定版本/URL/SHA-256/来源
+  （`source.kind` = `git-archive` / `git-clone` / `registry`）；包安装到 `vendor/<name>/`，
+  归档根（或剥除单一顶层目录后）即包根；`pkg migrate` 可把 v1 map 转为 v2 数组；
+- **v2 布局**：git 源包名为 `Name` 或 `Vendor/Name`（各段 PascalCase）= 命名空间根 = vendor 目录；**包根即命名空间根**，包内文件按相对包根的路径映射命名空间（包名 `Hello`：`Hello.tp` → `namespace Hello;`、`Other/demo.tp` → `namespace Hello\Other;`；包名 `Demo/Hello`：`Other/demo.tp` → `namespace Demo\Hello\Other;`），目录段与 `namespace` 逐段大小写一致；`lib` 根级 `.tp` 必须声明包名命名空间，`type: app` 额外允许根级无 namespace 的全局入口（`main.tp`）；单段名不得与 `lib/` 顶层命名空间同名，且 `X` 与 `X/...` 子包不得共存；
+  `ignore` 控制编译输入与打包排除（`scripts/`、`tests/`、`.tphp-build/` 默认不进编译）；
+  v1 registry 小写包名沿用旧规则并豁免 v2 布局；
+- **加载集成**：`use` 查找顺序 = 安装根 `lib/` 优先 → 各包根（v2 包按包名命名空间根映射：
+  `use Hello\Other\...` 查包根 `Other/`，v1 包与 `lib/` 同目录规则）；激活包根自动进入 `-I` 头文件搜索路径，包内 `.c` payload 走 `.o` 缓存
+  （库源语义）
+- **编译期校验**：清单有依赖但锁缺失/不一致/vendor 缺目录 → 报错并提示 `tphp pkg install`；
+  锁内 `engines` 不满足当前编译器 → `[engines]` 错误
+- **冲突检测**：同命名空间目录跨根双源（包间/包 vs `lib/`/包 vs 项目文件）即编译错误
+  （跨根提供者必须唯一）；跨包的父/子段协作（A 提供 `Acme`、B 提供 `Acme/Extra`）合法
 - **无清单项目零变化**：无 `tphp.json` 时编译行为与旧版完全一致
-- registry：`file://` / 裸路径 / HTTP(S) 静态布局（无认证）；声明式包构建
-  （`build`，C++ payload）与 `.tp` 生命周期钩子（`scripts`，install / remove，
-  默认关闭、`--scripts` opt-in）均已落地——详见 [packages.md](packages.md)
+- **依赖来源**：registry 支持 `file://` / 裸路径 / HTTP(S) 静态布局（可选 Bearer auth）；
+  git 源支持 GitHub / Gitee / GitLab / Bitbucket 归档直下，自建平台配 `platforms`
+  （`~/.tinyphp/pkg.json` 的 `platforms` 或 `TPHP_PKG_PLATFORMS`），未知 host 可显式
+  `--with-git` 兜底；声明式包构建（`build`，C++ payload）与 `.tp` 生命周期钩子（`scripts`，
+  install / remove，默认关闭、`--scripts` opt-in）均已落地——详见 [packages.md](packages.md)
 
 ## Json 基础库
 

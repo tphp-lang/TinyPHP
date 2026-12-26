@@ -71,7 +71,7 @@ final class Registry
 
     /**
      * 纯下载器（v2 git 源用）：只处理绝对 dist URL，不需要任何 registry 配置。
-     * 相对 URL 会以占位根拼接而失败——git 源记录恒为绝对 URL（packages-v2-rfc §6）。
+     * 相对 URL 会以占位根拼接而失败——git 源记录恒为绝对 URL（doc/ops/packages.md）。
      */
     public static function fetcher(bool $verbose = false): self
     {
@@ -143,6 +143,11 @@ final class Registry
         if ($local !== null) {
             if (!is_file($local)) {
                 $err = "[network] dist file not found: {$local}";
+                return null;
+            }
+            $size = @filesize($local);
+            if ($size !== false && $size > Installer::MAX_ARCHIVE_BYTES) {
+                $err = "[integrity] archive exceeds " . Installer::MAX_ARCHIVE_BYTES . " bytes limit: {$local}";
                 return null;
             }
             $raw = file_get_contents($local);

@@ -6,7 +6,7 @@ namespace Tphp\Pkg;
 
 /**
  * 安装器（RFC §10.2）：按锁逐包「缓存/下载 → sha 校验 → 解压 → 安全校验 →
- * 原子落位 vendor/<name>」，幂等（已装且 name/version 匹配即跳过），并清理
+ * 原子落位 vendor/<name>」，幂等（已装且 name/version/归档 sha256 匹配即跳过），并清理
  * vendor/ 中不再被锁引用的孤儿目录。安装期不执行包内任何代码/脚本——
  * scripts 是 v1.1 能力（RFC §13.2），v1 仅校验清单格式。
  *
@@ -18,6 +18,9 @@ final class Installer
     public const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
     public const MAX_ENTRIES = 10000;
     public const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+
+    /** 落位后写入包根的安装标记（记录归档 sha256，供 kept 判定与同版本重打检出）。 */
+    private const INSTALLED_MARKER = '.tphp-installed.json';
 
     /** 拒绝随包分发的可执行/库二进制扩展名（RFC §12.1，大小写不敏感）。 */
     private const BINARY_EXT = [
@@ -47,12 +50,22 @@ final class Installer
      */
     public function installPackages(array $packages, Registry $reg, ?string &$err = null): ?array
     {
+        $badPair = Manifest::prefixConflict(array_keys($packages));
+        if ($badPair !== null) {
+            $err = "[conflict] packages {$badPair[0]} and {$badPair[1]} cannot coexist"
+                . " (a single-segment package name conflicts with its X/... subpackages)";
+            return null;
+        }
+        // 先清理不在新锁内的孤儿包（含单段/两段形态），再落位——避免旧单段包目录
+        // 与新的 X/... 子包目录互相嵌套污染。
+        $this->cleanOrphans(array_keys($packages));
         $status = [];
         foreach ($packages as $name => $rec) {
             $version = $rec['version'];
             $vendorPath = $this->vendorRoot() . '/' . $name;
-            // 幂等：已装且包根清单 name/version 与锁一致 → 跳过
-            if ($this->installedMatches($vendorPath, $name, $version)) {
+            // 幂等：已装且包根清单 name/version、安装标记 sha256 与锁一致 → 跳过。
+            // 标记缺失（旧版安装）或 sha 变化（同版本重打 ref）都重新落位。
+            if ($this->installedMatches($vendorPath, $name, $version, (string)$rec['sha256'])) {
                 $status[$name] = 'kept';
                 continue;
             }
@@ -69,6 +82,14 @@ final class Installer
                 self::rmDirAll($tmpDir);
                 return null;
             }
+            $marker = json_encode([
+                'name' => $name,
+                'version' => $version,
+                'sha256' => $rec['sha256'],
+            ], JSON_UNESCAPED_SLASHES) . "\n";
+            if (!Manifest::atomicPut($vendorPath . '/' . self::INSTALLED_MARKER, $marker, $err)) {
+                return null;
+            }
             $status[$name] = 'installed';
         }
         // 清理孤儿：vendor/<vendor>/<name> 形态含 tphp.json 但不在锁中 → 删除（工具独占）
@@ -76,8 +97,8 @@ final class Installer
         return $status;
     }
 
-    /** 已装包与锁记录一致（包根 tphp.json 的 name/version）。 */
-    private function installedMatches(string $vendorPath, string $name, string $version): bool
+    /** 已装包与锁记录一致（包根 tphp.json 的 name/version + 安装标记 sha256）。 */
+    private function installedMatches(string $vendorPath, string $name, string $version, string $sha256): bool
     {
         $mPath = $vendorPath . '/tphp.json';
         if (!is_file($mPath)) {
@@ -88,7 +109,18 @@ final class Installer
         if (!Manifest::load($mPath, $m, $e)) {
             return false;
         }
-        return $m->name === $name && $m->version === $version;
+        if ($m->name !== $name || $m->version !== $version) {
+            return false;
+        }
+        $markerRaw = @file_get_contents($vendorPath . '/' . self::INSTALLED_MARKER);
+        if (!is_string($markerRaw)) {
+            return false;
+        }
+        $marker = json_decode($markerRaw, true);
+        return is_array($marker)
+            && ($marker['name'] ?? null) === $name
+            && ($marker['version'] ?? null) === $version
+            && ($marker['sha256'] ?? null) === $sha256;
     }
 
     /**
@@ -181,7 +213,7 @@ final class Installer
             $err = "[fs] cannot create temp directory: {$tmpDir}";
             return null;
         }
-        $fail = function (string $msg) use (&$err, $tmpDir, $tmpFile): ?string {
+        $fail = function (string $msg) use (&$err, &$tmpDir, $tmpFile): ?string {
             $err = $msg;
             self::rmDirAll($tmpDir);
             if ($tmpFile !== null) {
@@ -553,14 +585,14 @@ final class Installer
                 return false;
             }
         }
-        // 与已装包对比
+        // 清理孤儿（含单段/两段包根；包内嵌套目录无 tphp.json 不会被误认）
         $vendor = $this->vendorRoot();
         if (is_dir($vendor)) {
-            foreach (glob($vendor . '/*/*', GLOB_ONLYDIR) ?: [] as $otherRoot) {
-                $otherName = str_replace('\\', '/', substr($otherRoot, strlen($vendor) + 1));
-                if ($otherName === $newName || !is_file($otherRoot . '/tphp.json')) {
+            foreach (self::scanInstalledPackageNames($vendor) as $otherName) {
+                if ($otherName === $newName) {
                     continue;
                 }
+                $otherRoot = $vendor . '/' . $otherName;
                 $otherManifest = null;
                 $oe = null;
                 Manifest::load($otherRoot . '/tphp.json', $otherManifest, $oe);
@@ -576,7 +608,46 @@ final class Installer
         return true;
     }
 
-    /** 扫描根下全部「含 .tp 文件的目录」相对路径集合（Acme/Http 形态）。
+    /**
+     * 扫描 vendor/ 下实际落盘的包根（单段 `vendor/Name` 与两段 `vendor/Vendor/Name`）。
+     * 只认含 tphp.json 的目录；单段包根内不再下钻（单段与其 X/... 子包不能共存）。
+     *
+     * @return list<string> 相对 vendor/ 的包名（排序）
+     */
+    public static function scanInstalledPackageNames(string $vendor): array
+    {
+        $out = [];
+        $vendor = rtrim(str_replace('\\', '/', $vendor), '/');
+        if (!is_dir($vendor)) {
+            return $out;
+        }
+        foreach (glob($vendor . '/*', GLOB_ONLYDIR) ?: [] as $d1) {
+            $n1 = basename(str_replace('\\', '/', $d1));
+            if ($n1 === '' || $n1[0] === '.') {
+                continue;
+            }
+            $d1 = str_replace('\\', '/', $d1);
+            if (is_file($d1 . '/tphp.json')) {
+                $out[] = $n1;
+                continue;
+            }
+            foreach (glob($d1 . '/*', GLOB_ONLYDIR) ?: [] as $d2) {
+                $n2 = basename(str_replace('\\', '/', $d2));
+                if ($n2 === '' || $n2[0] === '.') {
+                    continue;
+                }
+                if (is_file(str_replace('\\', '/', $d2) . '/tphp.json')) {
+                    $out[] = $n1 . '/' . $n2;
+                }
+            }
+        }
+        sort($out);
+        return $out;
+    }
+
+    /** 扫描根下全部命名空间提供者（含 .tp 的目录相对路径集合，Acme/Http 形态）。
+     *  v2 包（PascalCase 名）包根即命名空间根：根级 .tp 提供 `name` 命名空间，
+     *  子目录提供 `name/Sub`；v1 包与 lib/ 仍按目录路径扫描。
      *  给定包清单时按 ignore/默认忽略集过滤（§4：被忽略内容不带入编译输入）。 */
     public static function scanNsDirs(string $root, ?Manifest $manifest = null): array
     {
@@ -584,6 +655,9 @@ final class Installer
         if (!is_dir($root)) {
             return $out;
         }
+        $v2Base = ($manifest !== null && preg_match(Manifest::NAME_V2_RE, $manifest->name) === 1)
+            ? $manifest->name
+            : null;
         $it = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST,
@@ -601,9 +675,21 @@ final class Installer
                     continue;
                 }
                 array_pop($segs);
-                if ($segs !== []) {
-                    $out[implode('/', $segs)] = true;
+                if ($segs === []) {
+                    if ($v2Base !== null) {
+                        // app 包根级无 namespace 的 .tp 是全局入口，不提供包命名空间
+                        if (($manifest->type ?? 'lib') === 'app') {
+                            $src = @file_get_contents((string)$f->getPathname());
+                            if ($src === false || self::declaredNamespace($src) === null) {
+                                continue;
+                            }
+                        }
+                        $out[$v2Base] = true;
+                    }
+                    continue;
                 }
+                $relDir = implode('/', $segs);
+                $out[$v2Base !== null ? $v2Base . '/' . $relDir : $relDir] = true;
             }
         }
         return $out;
@@ -628,11 +714,12 @@ final class Installer
     }
 
     /**
-     * v2 包布局校验（packages-v2-rfc §5，阶段 2）：包名即命名空间根、零变换。
+     * v2 包布局校验（doc/ops/packages.md）：包名即命名空间根、零变换。
      * 仅对 PascalCase 包名（git 源）生效——v1 registry 包沿用编译期 v1 规则（§10）。
-     *  - type=lib（缺省）禁止包根级 .tp；type=app 允许（全局命名空间入口，§5.3）
-     *  - 包内目录段必须 PascalCase（`^[A-Z][a-zA-Z0-9]*$`，§5.2）
-     *  - 目录内 .tp 必须声明与相对目录一致的 namespace（大小写敏感，§5.1）
+     *  - 包根级 .tp 声明的 namespace = 包名（如 Hello.tp → namespace Hello;）
+     *  - 包内目录段必须 PascalCase（`^[A-Z][a-zA-Z0-9]*$`）
+     *  - 任意 .tp 的 namespace = 包名（\）+ 相对目录段（大小写敏感）
+     *  - 例外：type=app 的包根级 .tp 可无 namespace（全局入口，如 main.tp）
      * ignore 命中（含默认 scripts//tests/）的文件不参与校验——不带入编译输入（§4）。
      */
     public static function validateV2Layout(string $pkgRoot, string $name, Manifest $manifest, ?string &$err = null): bool
@@ -646,6 +733,7 @@ final class Installer
             return false;
         }
         $type = $manifest->type ?? 'lib';
+        $nameSegs = explode('/', $name);
         $it = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::LEAVES_ONLY,
@@ -661,43 +749,31 @@ final class Installer
             $src = (string)file_get_contents((string)$f->getPathname());
             $segs = explode('/', $rel);
             array_pop($segs); // 去文件名 → 目录段
-            if ($segs === []) {
-                // 包根级 .tp：lib 禁止（防向全局命名空间注入）；app 允许但必须是
-                // 全局入口——不得声明 namespace（规范 10 章 L188）
-                if ($type === 'lib') {
-                    $err = "[layout] lib package {$name} must not contain top-level .tp files"
-                        . " (packages-v2-rfc §5.3): {$rel}";
-                    return false;
-                }
-                $ns = self::declaredNamespace($src);
-                if ($ns !== null) {
-                    $err = "[layout] app package {$name} root-level .tp must not declare a namespace"
-                        . " (global entry, packages-v2-rfc §5.3): {$rel} declares {$ns}";
-                    return false;
-                }
-                continue;
-            }
             foreach ($segs as $seg) {
                 if (preg_match('/^[A-Z][a-zA-Z0-9]*$/', $seg) !== 1) {
                     $err = "[layout] package {$name} directory segment must be PascalCase"
-                        . " (packages-v2-rfc §5.2): {$rel}";
+                        . " (doc/ops/packages.md): {$rel}";
                     return false;
                 }
             }
-            $expected = implode('\\', $segs);
             $ns = self::declaredNamespace($src);
+            // app 包根级无 namespace 的 .tp 是全局入口（如 main.tp）
+            if ($segs === [] && $type === 'app' && $ns === null) {
+                continue;
+            }
+            $expected = implode('\\', array_merge($nameSegs, $segs));
             if ($ns !== $expected) {
                 $err = "[layout] namespace mapping mismatch: {$name}/{$rel} requires namespace {$expected},"
                     . " but declares " . ($ns === null ? '(missing)' : $ns)
-                    . " (packages-v2-rfc §5.1)";
+                    . " (doc/ops/packages.md)";
                 return false;
             }
         }
         return true;
     }
 
-    /** 轻量读 .tp 的 namespace 声明（安装期静态校验用；编译期仍走 AST 校验）。 */
-    private static function declaredNamespace(string $src): ?string
+    /** 轻量读 .tp 的 namespace 声明（安装期静态校验 / 包根全局入口过滤用）。 */
+    public static function declaredNamespace(string $src): ?string
     {
         if (preg_match('/^[ \t]*namespace[ \t]+([A-Za-z_][A-Za-z0-9_\\\\]*)[ \t]*;/m', $src, $m) === 1) {
             return $m[1];
@@ -706,7 +782,7 @@ final class Installer
     }
 
     /**
-     * git 归档剥单一顶层目录（packages-v2-rfc §6.4）：解压结果须恰有一个顶层目录
+     * git 归档剥单一顶层目录（doc/ops/packages.md）：解压结果须恰有一个顶层目录
      * 且其下含 tphp.json；成功返回新临时目录（内容 = 该顶层目录内容）。
      */
     private function stripSingleTopDir(string $tmpDir, string $tmpRoot, ?string &$err): ?string
@@ -762,7 +838,7 @@ final class Installer
         return true;
     }
 
-    /** 清理不再被锁引用的孤儿包目录（vendor/<vendor>/<name> 含 tphp.json）。 */
+    /** 清理不再被锁引用的孤儿包目录（单段/两段含 tphp.json 的包根）。 */
     private function cleanOrphans(array $lockedNames): void
     {
         $vendor = $this->vendorRoot();
@@ -770,11 +846,11 @@ final class Installer
             return;
         }
         $locked = array_flip($lockedNames);
-        foreach (glob($vendor . '/*/*', GLOB_ONLYDIR) ?: [] as $dir) {
-            $rel = str_replace('\\', '/', substr($dir, strlen($vendor) + 1));
-            if (isset($locked[$rel]) || !is_file($dir . '/tphp.json')) {
+        foreach (self::scanInstalledPackageNames($vendor) as $rel) {
+            if (isset($locked[$rel])) {
                 continue;
             }
+            $dir = $vendor . '/' . $rel;
             if (self::rmDirAll($dir)) {
                 fwrite(STDERR, "tphp pkg: warning: removed stale package directory vendor/{$rel}"
                     . " (not in lockfile)\n");

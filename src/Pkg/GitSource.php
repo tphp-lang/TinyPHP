@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tphp\Pkg;
 
 /**
- * git 源取包（packages-v2-rfc.md §6，v2 阶段 1）。
+ * git 源取包（doc/ops/packages.md，v2 阶段 1）。
  *
  * 主路径零 git 依赖：按平台归档端点下载源码 zip（宿主无需安装 git）。
  * 流程 = 解析 url → 归档 URL → 下载（http(s) 或 file:// fixture）→ 读归档内
@@ -13,6 +13,9 @@ namespace Tphp\Pkg;
  */
 final class GitSource
 {
+    /** 包根 tphp.json 体积上限（2 MiB）：读取归档内清单时流式限量，防压缩炸弹 OOM。 */
+    private const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+
     /**
      * 取一个 git 依赖的包元数据与锁记录。
      *
@@ -48,6 +51,11 @@ final class GitSource
             $p = str_replace('\\', '/', $p);
             if (!is_file($p)) {
                 $err = "[git] archive not found: {$p}";
+                return null;
+            }
+            $size = @filesize($p);
+            if ($size !== false && $size > Installer::MAX_ARCHIVE_BYTES) {
+                $err = "[git] archive exceeds size limit: {$p}";
                 return null;
             }
             $raw = file_get_contents($p);
@@ -90,8 +98,8 @@ final class GitSource
             }
             // RFC §5.2：git 源包名必须是 PascalCase（包名即命名空间根，零变换）
             if (preg_match(Manifest::NAME_V2_RE, $m->name) !== 1) {
-                $err = "[git] git-sourced package name must be PascalCase 'Vendor/Name'"
-                    . " (packages-v2-rfc §5.2): {$m->name}";
+                $err = "[git] git-sourced package name must be PascalCase 'Name' or 'Vendor/Name'"
+                    . " (doc/ops/packages.md): {$m->name}";
                 return null;
             }
             if ($m->version === null) {
@@ -113,6 +121,13 @@ final class GitSource
             ];
             if ($m->engines !== []) {
                 $record['engines'] = $m->engines;
+            }
+            // 解析阶段已下载并校验的归档直接入内容寻址缓存：随后的 install 不再重复下载，
+            // 也避免两次请求上游内容变化导致 add 中途 sha256 mismatch。
+            $ce = null;
+            $cache = Cache::open($ce);
+            if ($cache !== null) {
+                $cache->put($tmp, $sha); // 缓存非关键路径，失败忽略
             }
             return [
                 'name' => $m->name,
@@ -174,8 +189,8 @@ final class GitSource
                 return null;
             }
             if (preg_match(Manifest::NAME_V2_RE, $m->name) !== 1) {
-                $err = "[git] git-sourced package name must be PascalCase 'Vendor/Name'"
-                    . " (packages-v2-rfc §5.2): {$m->name}";
+                $err = "[git] git-sourced package name must be PascalCase 'Name' or 'Vendor/Name'"
+                    . " (doc/ops/packages.md): {$m->name}";
                 return null;
             }
             if ($m->version === null) {
@@ -285,6 +300,7 @@ final class GitSource
      * 从归档中读包根 tphp.json 原文。
      * git 平台归档有单一顶层目录（`repo-sha/` 或 `repo-ref/`）——优先深度 2；
      * 兼容无顶层目录的深度 1（自建 zip 便于验证）。两条深度都有时取深度 1。
+     * 读取前校验条目数/声明大小并流式限量，避免伪造 zip 在安装预检前耗爆内存。
      */
     private static function readTopManifest(string $zipPath, ?string &$err): ?string
     {
@@ -298,16 +314,37 @@ final class GitSource
                 return null;
             }
             try {
+                if ($zip->numFiles > Installer::MAX_ENTRIES) {
+                    $err = '[git] archive exceeds ' . Installer::MAX_ENTRIES . ' entry limit';
+                    return null;
+                }
                 for ($i = 0; $i < $zip->numFiles; $i++) {
-                    $n = $zip->getNameIndex($i);
-                    if (!is_string($n)) {
+                    $rawName = $zip->getNameIndex($i);
+                    if (!is_string($rawName)) {
                         continue;
                     }
-                    $n = str_replace('\\', '/', $n);
-                    if ($n === 'tphp.json') {
-                        $depth1 = $zip->getFromIndex($i);
-                    } elseif (preg_match('#^[^/]+/tphp\.json$#', $n) === 1 && $depth2 === null) {
-                        $depth2 = $zip->getFromIndex($i);
+                    $n = str_replace('\\', '/', $rawName);
+                    $isRoot = $n === 'tphp.json';
+                    $isDepth2 = preg_match('#^[^/]+/tphp\.json$#', $n) === 1;
+                    if (!$isRoot && !$isDepth2) {
+                        continue;
+                    }
+                    if ($isRoot || $depth2 === null) {
+                        $stat = $zip->statIndex($i);
+                        $declared = is_array($stat) ? (int)$stat['size'] : -1;
+                        if ($declared < 0 || $declared > self::MAX_MANIFEST_BYTES) {
+                            $err = "[git] package manifest exceeds " . self::MAX_MANIFEST_BYTES . ' bytes limit';
+                            return null;
+                        }
+                        $content = self::readZipEntryLimited($zip, $rawName, self::MAX_MANIFEST_BYTES, $err);
+                        if ($content === null) {
+                            return null;
+                        }
+                        if ($isRoot) {
+                            $depth1 = $content;
+                        } else {
+                            $depth2 = $content;
+                        }
                     }
                 }
             } finally {
@@ -316,12 +353,38 @@ final class GitSource
         } elseif (class_exists('PharData')) {
             try {
                 $phar = new \PharData($zipPath);
-                foreach (new \RecursiveIteratorIterator($phar) as $file) {
-                    $rel = str_replace('\\', '/', substr($file->getPathname(), strlen($zipPath) + 1));
-                    if ($rel === 'tphp.json') {
-                        $depth1 = file_get_contents($file->getPathname());
-                    } elseif (preg_match('#^[^/]+/tphp\.json$#', $rel) === 1 && $depth2 === null) {
-                        $depth2 = file_get_contents($file->getPathname());
+                $it = new \RecursiveIteratorIterator($phar, \RecursiveIteratorIterator::LEAVES_ONLY);
+                $count = 0;
+                foreach ($it as $file) {
+                    if (!$file instanceof \PharFileInfo || $file->isDir()) {
+                        continue;
+                    }
+                    if (++$count > Installer::MAX_ENTRIES) {
+                        $err = '[git] archive exceeds ' . Installer::MAX_ENTRIES . ' entry limit';
+                        return null;
+                    }
+                    $rel = str_replace('\\', '/', $it->getSubPathName());
+                    $isRoot = $rel === 'tphp.json';
+                    $isDepth2 = preg_match('#^[^/]+/tphp\.json$#', $rel) === 1;
+                    if (!$isRoot && !$isDepth2) {
+                        continue;
+                    }
+                    if ($isRoot || $depth2 === null) {
+                        $size = $file->getSize();
+                        if ($size > self::MAX_MANIFEST_BYTES) {
+                            $err = "[git] package manifest exceeds " . self::MAX_MANIFEST_BYTES . ' bytes limit';
+                            return null;
+                        }
+                        $content = $file->getContent();
+                        if (strlen($content) > self::MAX_MANIFEST_BYTES) {
+                            $err = "[git] package manifest exceeds " . self::MAX_MANIFEST_BYTES . ' bytes limit';
+                            return null;
+                        }
+                        if ($isRoot) {
+                            $depth1 = $content;
+                        } else {
+                            $depth2 = $content;
+                        }
                     }
                 }
             } catch (\Throwable $ex) {
@@ -338,5 +401,36 @@ final class GitSource
             return null;
         }
         return $m;
+    }
+
+    /** 流式读取单个 zip 条目并限制总字节（声明大小可伪造，读侧再兜底）。 */
+    private static function readZipEntryLimited(\ZipArchive $zip, string $rawName, int $limit, ?string &$err): ?string
+    {
+        $in = $zip->getStream($rawName);
+        if ($in === false) {
+            $err = "[git] cannot open archive entry: {$rawName}";
+            return null;
+        }
+        $out = '';
+        try {
+            while (!feof($in)) {
+                $chunk = fread($in, 65536);
+                if ($chunk === false) {
+                    $err = "[git] cannot read archive entry: {$rawName}";
+                    return null;
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $out .= $chunk;
+                if (strlen($out) > $limit) {
+                    $err = "[git] package manifest exceeds {$limit} bytes limit";
+                    return null;
+                }
+            }
+        } finally {
+            fclose($in);
+        }
+        return $out;
     }
 }

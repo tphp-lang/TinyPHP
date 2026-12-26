@@ -420,7 +420,32 @@ $project = $workspace . '/project';
 ok($code === 0 && is_file($project . '/tphp.json'), 'pkg init creates tphp.json');
 ok(str_contains($out, 'Created manifest'), 'pkg init prints confirmation');
 
-// ---------------------------------------------------------------- T3 add
+// ---------------------------------------------------------------- T3 colon constraint syntax (+ legacy @ compat)
+$colonProj = $workspace . '/colonproj';
+@mkdir($colonProj, 0777, true);
+runInDir($colonProj, $pkgCmd($colonProj, 'init --name demo/colon'));
+[$out, $code] = runInDir($colonProj, $pkgCmd($colonProj, 'add acme/math:~0.1'));
+$colonLock = json_decode((string)@file_get_contents($colonProj . '/tphp.lock'), true);
+$colonMan = json_decode((string)@file_get_contents($colonProj . '/tphp.json'), true);
+ok($code === 0 && ($colonLock['packages']['acme/math']['version'] ?? '') === '0.1.0'
+    && ($colonMan['require']['acme/math'] ?? '') === '~0.1',
+    'pkg add <name>:<constraint> resolves and writes the v1 constraint');
+
+$legacyProj = $workspace . '/legacyproj';
+@mkdir($legacyProj, 0777, true);
+runInDir($legacyProj, $pkgCmd($legacyProj, 'init --name demo/legacy'));
+[$out, $code] = runInDir($legacyProj, $pkgCmd($legacyProj, 'add acme/math@0.1.0'));
+$legacyLock = json_decode((string)@file_get_contents($legacyProj . '/tphp.lock'), true);
+ok($code === 0 && ($legacyLock['packages']['acme/math']['version'] ?? '') === '0.1.0',
+    'pkg add <name>@<constraint> remains supported as legacy syntax');
+[$out, $code] = runInDir($legacyProj, $pkgCmd($legacyProj, 'add acme/math:'));
+ok($code !== 0 && str_contains($out, 'invalid package spec'),
+    'pkg add rejects an empty colon constraint');
+[$out, $code] = runInDir($legacyProj, $pkgCmd($legacyProj, 'add acme/math:~0.1@x'));
+ok($code !== 0 && str_contains($out, 'not valid'),
+    'pkg add rejects malformed mixed colon/at constraint');
+
+// ---------------------------------------------------------------- T3b add
 [$out, $code] = runInDir($project, $pkgCmd($project, 'add acme/math'));
 ok($code === 0, 'pkg add acme/math exit 0');
 $lock = json_decode((string)file_get_contents($project . '/tphp.lock'), true);
@@ -491,9 +516,13 @@ ok($code === 0, 'install succeeds after lock restored');
 
 // ---------------------------------------------------------------- T10 二进制条目
 [$out, $code] = runInDir($project, $pkgCmd($project, 'add acme/binary'));
+$binMan = json_decode((string)file_get_contents($project . '/tphp.json'), true);
+$binLock = json_decode((string)file_get_contents($project . '/tphp.lock'), true);
 ok($code !== 0 && str_contains($out, '[extract]') && str_contains($out, '.exe'),
     'binary artifact entry rejected at install');
 ok(!is_dir($project . '/vendor/acme/binary'), 'rejected package not placed in vendor');
+ok(!isset($binMan['require']['acme/binary']) && !isset($binLock['packages']['acme/binary']),
+    'failed add rolls back manifest and lockfile');
 
 // ---------------------------------------------------------------- T10b 解压元数据预检（防 zip bomb OOM）与双读取器独立验证
 require_once $root . '/src/Pkg/Installer.php';
@@ -608,9 +637,7 @@ ok(!$okCol && $e !== null && str_contains($e, 'case-colliding') && countFilesIn(
     . ($hasZipExt ? '' : ' (via PharData, no ext-zip on host)'));
 
 // ---------------------------------------------------------------- T11 remove
-// 先移除 binary（T10 在清单留下了装不上的依赖，先恢复干净状态）
-[$out, $code] = runInDir($project, $pkgCmd($project, 'remove acme/binary'));
-ok($code === 0, 'remove binary (unstallable dep) succeeds');
+// T10 的失败 add 已回滚，清单保持干净
 [$out, $code] = runInDir($project, $pkgCmd($project, 'remove acme/extra'));
 ok($code === 0, 'pkg remove exit 0');
 ok(!is_dir($project . '/vendor/acme/extra'), 'removed package directory cleaned');
@@ -860,6 +887,11 @@ ok($code !== 0 && str_contains($out, '[lock]') && str_contains($out, 'drifted'),
 rmDirAll($nativeProj . '/vendor');
 [$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'install'), 120);
 ok($code === 0, 'vendor restored from lock after drift rejection');
+// 再解析新增其他依赖时，kept 包的 build 镜像必须保留在锁里（否则编译期报 lock 无镜像）
+[$out, $code] = runInDirT($nativeProj, $pkgCmd($nativeProj, 'add acme/math'), 120);
+$lock = json_decode((string)file_get_contents($nativeProj . '/tphp.lock'), true);
+ok($code === 0 && ($lock['packages']['demo/native']['build']['archive'] ?? null) === 'libdemo.a',
+    'pkg add re-resolution preserves existing build mirror');
 
 if (!$hasCxx) {
     ok(true, 'package build skipped (no C++ toolchain on host)'); // SKIP
@@ -967,13 +999,18 @@ ok(isset($lockJson['packages']['demo/hook']['scripts']['install']), 'scripts has
 $hooked = is_file($hookProj . '/vendor/demo/hook/build/hooked.txt')
     && str_contains((string)file_get_contents($hookProj . '/vendor/demo/hook/build/hooked.txt'), 'hooked-by-install:from-pkg');
 ok($code === 0 && $hooked && str_contains($out, 'hook-ok'), 'opt-in hook executes (file written, package code usable)');
-file_put_contents($hookProj . '/vendor/demo/hook/scripts/install.tp',
-    (string)file_get_contents($hookProj . '/vendor/demo/hook/scripts/install.tp') . "\n// tampered");
+$hookScriptPath = $hookProj . '/vendor/demo/hook/scripts/install.tp';
+$hookScriptSrc = (string)file_get_contents($hookScriptPath);
+file_put_contents($hookScriptPath, $hookScriptSrc . "\n// tampered");
 [$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 90);
 ok($code !== 0 && str_contains($out, '[integrity]') && str_contains($out, 'hash mismatch'),
     'tampered hook script rejected by lock hash');
+file_put_contents($hookScriptPath, $hookScriptSrc); // 恢复后继续测试钩子失败回滚
 [$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hookfail'), 90);
 ok($code === 0, 'failing hook package installs (default off)');
+$lockJson = json_decode((string)file_get_contents($hookProj . '/tphp.lock'), true);
+ok(isset($lockJson['packages']['demo/hook']['scripts']['install']),
+    'pkg add re-resolution preserves existing scripts hash baseline');
 [$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 120);
 ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'rolled back'),
     'failing hook rolls back package directory');
@@ -1046,7 +1083,7 @@ ok(filemtime($fzLock) === $fzOld && (string)file_get_contents($fzLock) === $fzRa
     'install --frozen never rewrites the lockfile');
 
 // ---------------------------------------------------------------- T24 v2 git 源（零 git 归档下载）
-// URL 解析矩阵（packages-v2-rfc §6.2/§6.3）：四平台 × https/ssh/.git 后缀 × ref 三态
+// URL 解析矩阵（doc/ops/packages.md）：四平台 × https/ssh/.git 后缀 × ref 三态
 $g = Tphp\Pkg\GitUrl::parse('https://github.com/Acme/Util');
 ok($g !== null && $g['platform'] === 'github' && $g['owner'] === 'Acme'
     && $g['repo'] === 'Util' && $g['ref'] === 'HEAD', 'git url: github https parses owner/repo/HEAD');
@@ -1150,20 +1187,20 @@ $appManifest = json_encode([
 ]);
 writeGitArchive($gitFixtures . '/acme/util/v1.0.0.zip', 'util-v1.0.0', [
     'tphp.json' => '{"name":"Acme/Util","version":"1.0.0","type":"lib"}',
-    'Acme/Util/Str.tp' => $utilTp,
+    'Str.tp' => $utilTp,
 ]);
 writeGitArchive($gitFixtures . '/acme/util/v1.1.0.zip', 'util-v1.1.0', [
     'tphp.json' => '{"name":"Acme/Util","version":"1.1.0","type":"lib"}',
-    'Acme/Util/Str.tp' => $utilTp,
+    'Str.tp' => $utilTp,
 ]);
 writeGitArchive($gitFixtures . '/acme/app/HEAD.zip', 'app-HEAD', [
     'tphp.json' => $appManifest,
-    'Acme/App/Hello.tp' => "namespace Acme\\App;\n\nfunction hello(): string\n{\n    return \"hi\";\n}\n",
+    'Hello.tp' => "namespace Acme\\App;\n\nfunction hello(): string\n{\n    return \"hi\";\n}\n",
 ]);
 writeGitArchive($gitFixtures . '/acme/needs/HEAD.zip', 'needs-HEAD', [
     'tphp.json' => '{"name":"Acme/Needs","version":"0.1.0","require":'
         . '[{"name":"Acme/Util","version":"1.1.0","url":"https://example.test/acme/util:v1.1.0"}]}',
-    'Acme/Needs/N.tp' => "namespace Acme\\Needs;\n\nfunction n(): int\n{\n    return 1;\n}\n",
+    'N.tp' => "namespace Acme\\Needs;\n\nfunction n(): int\n{\n    return 1;\n}\n",
 ]);
 writeGitArchive($gitFixtures . '/acme/badname/HEAD.zip', 'badname-HEAD', [
     'tphp.json' => '{"name":"acme/lower","version":"1.0.0"}',
@@ -1171,6 +1208,29 @@ writeGitArchive($gitFixtures . '/acme/badname/HEAD.zip', 'badname-HEAD', [
 writeGitArchive($gitFixtures . '/acme/nover/HEAD.zip', 'nover-HEAD', [
     'tphp.json' => '{"name":"Acme/NoVer"}',
 ]);
+
+// pkg.json platforms + 环境变量覆盖优先级（临时隔离 HOME/USERPROFILE）
+$platHome = $workspace . '/plathome';
+@mkdir($platHome . '/.tinyphp', 0777, true);
+file_put_contents($platHome . '/.tinyphp/pkg.json', json_encode([
+    'platforms' => ['Fake.Test' => 'file:///cfg/{owner}/{repo}/{ref}.zip'],
+]));
+$oldHome = getenv('HOME');
+$oldUserProfile = getenv('USERPROFILE');
+$oldPlatEnv = getenv('TPHP_PKG_PLATFORMS');
+putenv('HOME=' . $platHome);
+putenv('USERPROFILE=' . $platHome);
+putenv('TPHP_PKG_PLATFORMS');
+$ov = Tphp\Pkg\GitUrl::platformOverride();
+ok(($ov['fake.test'] ?? '') === 'file:///cfg/{owner}/{repo}/{ref}.zip',
+    'git platforms: pkg.json platforms loaded (host lowercased)');
+putenv('TPHP_PKG_PLATFORMS=' . json_encode(['fake.test' => 'file:///env/{owner}/{repo}/{ref}.zip']));
+$ov = Tphp\Pkg\GitUrl::platformOverride();
+ok(($ov['fake.test'] ?? '') === 'file:///env/{owner}/{repo}/{ref}.zip',
+    'git platforms: env overrides pkg.json');
+putenv($oldPlatEnv === false ? 'TPHP_PKG_PLATFORMS' : 'TPHP_PKG_PLATFORMS=' . $oldPlatEnv);
+putenv($oldHome === false ? 'HOME' : 'HOME=' . $oldHome);
+putenv($oldUserProfile === false ? 'USERPROFILE' : 'USERPROFILE=' . $oldUserProfile);
 
 // 离线 e2e：file:// 平台模板 + 零 registry 配置（无 --registry、无 TPHP_REGISTRY）
 putenv('TPHP_PKG_PLATFORMS=' . json_encode([
@@ -1191,12 +1251,14 @@ ok($code === 0 && ($gitMan['name'] ?? '') === 'Acme/Demo' && ($gitMan['type'] ??
 [$out, $code] = runInDir($gitProj, $v2Cmd($gitProj, 'add https://example.test/acme/util:v1.0.0'));
 ok($code === 0, 'v2: pkg add <git url>:<ref> works without registry');
 ok(is_file($gitProj . '/vendor/Acme/Util/tphp.json')
-    && is_file($gitProj . '/vendor/Acme/Util/Acme/Util/Str.tp'),
+    && is_file($gitProj . '/vendor/Acme/Util/Str.tp'),
     'v2: archive top-level dir stripped, package placed at vendor/Acme/Util');
 $gitLock = json_decode((string)file_get_contents($gitProj . '/tphp.lock'), true);
 $urec = $gitLock['packages']['Acme/Util'] ?? [];
 ok(($urec['version'] ?? '') === '1.0.0', 'v2: lock records manifest version');
 ok(preg_match('/^[0-9a-f]{64}$/', $urec['sha256'] ?? '') === 1, 'v2: lock records archive sha256');
+ok(is_file($workspace . '/gitcache/archives/' . ($urec['sha256'] ?? '') . '.zip'),
+    'v2: fetch phase caches archive for install reuse');
 ok(($urec['source']['kind'] ?? '') === 'git-archive'
     && ($urec['source']['url'] ?? '') === 'https://example.test/acme/util'
     && ($urec['source']['ref'] ?? '') === 'v1.0.0', 'v2: lock records git source kind/url/ref');
@@ -1220,7 +1282,7 @@ ok($code === 0 && str_contains($out, 'Acme/Util 1.0.0 (git https://example.test/
 
 // 传递依赖：App 清单带 Util 的 url（无中心索引也能解析）
 [$out, $code] = runInDir($gitProj, $v2Cmd($gitProj, 'add https://example.test/acme/app'));
-ok($code === 0 && is_file($gitProj . '/vendor/Acme/App/Acme/App/Hello.tp'), 'v2: add git package with default ref HEAD');
+ok($code === 0 && is_file($gitProj . '/vendor/Acme/App/Hello.tp'), 'v2: add git package with default ref HEAD');
 $gitLock = json_decode((string)file_get_contents($gitProj . '/tphp.lock'), true);
 ok(isset($gitLock['packages']['Acme/App'], $gitLock['packages']['Acme/Util']),
     'v2: transitive git dependency resolved into lock');
@@ -1258,7 +1320,7 @@ ok($code === 0 && !is_dir($gitProj . '/vendor/Acme/Util')
 ok($code === 0, 'v2: re-add util before the retag check');
 writeGitArchive($gitFixtures . '/acme/util/v1.0.0.zip', 'util-v1.0.0', [
     'tphp.json' => '{"name":"Acme/Util","version":"1.0.0","type":"lib"}',
-    'Acme/Util/Str.tp' => $utilTp . "// retagged\n",
+    'Str.tp' => $utilTp . "// retagged\n",
 ]);
 rmDirAll($workspace . '/gitcache');
 rmDirAll($gitProj . '/vendor');
@@ -1273,16 +1335,16 @@ writeGitArchive($gitFixtures . '/acme/layoutlib/HEAD.zip', 'layoutlib-HEAD', [
 ]);
 writeGitArchive($gitFixtures . '/acme/lowerdir/HEAD.zip', 'lowerdir-HEAD', [
     'tphp.json' => '{"name":"Acme/LowerDir","version":"1.0.0"}',
-    'Acme/LowerDir/sub/Foo.tp' => "namespace Acme\\LowerDir\\sub;\n\nfunction foo(): int\n{\n    return 1;\n}\n",
+    'sub/Foo.tp' => "namespace Acme\\LowerDir\\sub;\n\nfunction foo(): int\n{\n    return 1;\n}\n",
 ]);
 writeGitArchive($gitFixtures . '/acme/nsmismatch/HEAD.zip', 'nsmismatch-HEAD', [
     'tphp.json' => '{"name":"Acme/NsMismatch","version":"1.0.0"}',
-    'Acme/NsMismatch/Foo.tp' => "namespace Acme\\Other;\n\nfunction foo(): int\n{\n    return 1;\n}\n",
+    'Foo.tp' => "namespace Acme\\Other;\n\nfunction foo(): int\n{\n    return 1;\n}\n",
 ]);
 writeGitArchive($gitFixtures . '/acme/approot/HEAD.zip', 'approot-HEAD', [
     'tphp.json' => '{"name":"Acme/AppRoot","version":"1.0.0","type":"app"}',
     'main.tp' => "function main(): void\n{\n}\n",
-    'Acme/AppRoot/Lib.tp' => "namespace Acme\\AppRoot;\n\nfunction lib(): int\n{\n    return 7;\n}\n",
+    'Lib.tp' => "namespace Acme\\AppRoot;\n\nfunction lib(): int\n{\n    return 7;\n}\n",
 ]);
 $layoutProj = $workspace . '/layoutproj';
 @mkdir($layoutProj, 0777, true);
@@ -1299,8 +1361,15 @@ $resetLayout = static function () use ($layoutProj): void {
 };
 $resetLayout();
 [$out, $code] = runInDir($layoutProj, $v2Cmd($layoutProj, 'add https://example.test/acme/layoutlib'));
-ok($code !== 0 && str_contains($out, 'top-level .tp') && !is_dir($layoutProj . '/vendor/Acme/LayoutLib'),
-    'v2 layout: lib package with root-level .tp rejected at install');
+$layoutMan = json_decode((string)@file_get_contents($layoutProj . '/tphp.json'), true);
+$layoutTmpLeft = glob($layoutProj . '/vendor/.tphp-tmp-*') ?: [];
+ok($code !== 0 && str_contains($out, 'namespace mapping mismatch')
+    && str_contains($out, 'requires namespace Acme\\LayoutLib')
+    && !is_dir($layoutProj . '/vendor/Acme/LayoutLib')
+    && ($layoutMan['require'] ?? null) === []
+    && !is_file($layoutProj . '/tphp.lock')
+    && $layoutTmpLeft === [],
+    'v2 layout: lib package root-level .tp without namespace rejected at install without dirty manifest/lock/temp');
 $resetLayout();
 [$out, $code] = runInDir($layoutProj, $v2Cmd($layoutProj, 'add https://example.test/acme/lowerdir'));
 ok($code !== 0 && str_contains($out, 'PascalCase'), 'v2 layout: non-PascalCase directory segment rejected');
@@ -1311,8 +1380,8 @@ ok($code !== 0 && str_contains($out, 'namespace mapping mismatch'),
 $resetLayout();
 [$out, $code] = runInDir($layoutProj, $v2Cmd($layoutProj, 'add https://example.test/acme/approot'));
 ok($code === 0 && is_file($layoutProj . '/vendor/Acme/AppRoot/main.tp')
-    && is_file($layoutProj . '/vendor/Acme/AppRoot/Acme/AppRoot/Lib.tp'),
-    'v2 layout: app package allows root-level .tp');
+    && is_file($layoutProj . '/vendor/Acme/AppRoot/Lib.tp'),
+    'v2 layout: app package allows root-level global entry and root namespace .tp');
 file_put_contents($layoutProj . '/main.tp',
     "use function Acme\\AppRoot\\lib;\n\nfunction main(): void\n{\n    println(strval(lib()));\n}\n");
 [$out, $code] = runInDir($layoutProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
@@ -1321,7 +1390,7 @@ ok($code === 0 && str_contains($out, '7'), 'v2 layout: app package library compi
 // ---------------------------------------------------------------- T26 ignore 生效（编译输入 + 打包）
 writeGitArchive($gitFixtures . '/acme/ignorepkg/HEAD.zip', 'ignorepkg-HEAD', [
     'tphp.json' => '{"name":"Acme/IgnorePkg","version":"1.0.0","ignore":["Draft/"]}',
-    'Acme/IgnorePkg/Keep.tp' => "namespace Acme\\IgnorePkg;\n\nfunction keep(): int\n{\n    return 7;\n}\n",
+    'Keep.tp' => "namespace Acme\\IgnorePkg;\n\nfunction keep(): int\n{\n    return 7;\n}\n",
     'Draft/Bad.tp' => "namespace Wrong\\Draft;\n\nfunction bad(): int\n{\n    return 1;\n}\n",
     'tests/Broken.tp' => "namespace this is not valid tp\n",
 ]);
@@ -1349,7 +1418,7 @@ file_put_contents($ignoreProj . '/main.tp',
 [$out, $code] = runInDir($ignoreProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' build main.tp');
 ok($code === 0, 'v2 ignore: ignored invalid test files do not enter compilation');
 // pack 排除：项目自身的 ignore 条目与 tests/ 不进包（scripts/ 保留给钩子）
-$packProj = $workspace . '/packproj';
+$packProj = $workspace . '/packproj-v2';
 @mkdir($packProj . '/Draft', 0777, true);
 @mkdir($packProj . '/tests', 0777, true);
 @mkdir($packProj . '/MyLib', 0777, true);
@@ -1362,7 +1431,7 @@ file_put_contents($packProj . '/tphp.json', json_encode([
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 file_put_contents($packProj . '/Draft/Local.tp', "namespace Wrong\\Draft;\n\nfunction local(): int\n{\n    return 1;\n}\n");
 file_put_contents($packProj . '/tests/Broken.tp', "namespace this is not valid tp\n");
-file_put_contents($packProj . '/MyLib/Keep.tp', "namespace MyLib;\n\nfunction keep(): int\n{\n    return 1;\n}\n");
+file_put_contents($packProj . '/MyLib/Keep.tp', "namespace Local\\PackDemo\\MyLib;\n\nfunction keep(): int\n{\n    return 1;\n}\n");
 [$out, $code] = runInDir($packProj, $v2Cmd($packProj, 'pack --out ' . escapeshellarg($workspace . '/pack.zip')));
 $packNames = [];
 if (class_exists('ZipArchive') && is_file($workspace . '/pack.zip')) {
@@ -1402,6 +1471,15 @@ ok($code === 0 && is_dir($migProj . '/vendor/acme/math'), 'migrate: migrated reg
 // ---------------------------------------------------------------- T28 scripts uninstall 别名
 $uniMan = $workspace . '/uniman/tphp.json';
 @mkdir(dirname($uniMan), 0777, true);
+file_put_contents($uniMan, '{"name":"Acme/HookAlias","scripts":{}}');
+$um = null;
+ok(Tphp\Pkg\Manifest::load($uniMan, $um, $ue) && $um->scripts === []
+    && ($um->data['scripts'] ?? null) instanceof stdClass,
+    'scripts: empty object accepted and preserved as object');
+file_put_contents($uniMan, '{"name":"Acme/HookAlias","scripts":[]}');
+$um = null;
+ok(!Tphp\Pkg\Manifest::load($uniMan, $um, $ue) && str_contains((string)$ue, 'array form is invalid'),
+    'scripts: empty array form still rejected');
 file_put_contents($uniMan, json_encode(['name' => 'Acme/HookAlias', 'scripts' => ['uninstall' => 'scripts/rm.tp']]));
 $um = null;
 $ue = null;
@@ -1426,9 +1504,9 @@ if (!$gitModern) {
     ok(true, '--with-git skipped (git >= 2.31 not available)');
 } else {
     $cloneRepo = $workspace . '/clonerepo';
-    @mkdir($cloneRepo . '/Acme/Cloned', 0777, true);
+    @mkdir($cloneRepo, 0777, true);
     file_put_contents($cloneRepo . '/tphp.json', '{"name":"Acme/Cloned","version":"1.0.0"}');
-    file_put_contents($cloneRepo . '/Acme/Cloned/X.tp',
+    file_put_contents($cloneRepo . '/X.tp',
         "namespace Acme\\Cloned;\n\nfunction x(): int\n{\n    return 42;\n}\n");
     [$out, $code] = runInDir($cloneRepo, 'git init -q && git config user.email t@t && git config user.name t'
         . ' && git add -A && git commit -qm init');
@@ -1458,8 +1536,16 @@ if (!$gitModern) {
             '--with-git: lock records git-clone source with cached archive url');
         rmDirAll($wgProj . '/vendor');
         [$out, $code] = runInDir($wgProj, $v2Cmd($wgProj, 'install --frozen'));
-        ok($code === 0 && is_file($wgProj . '/vendor/Acme/Cloned/Acme/Cloned/X.tp'),
+        ok($code === 0 && is_file($wgProj . '/vendor/Acme/Cloned/X.tp'),
             '--with-git: cached archive reinstalls without git');
+        // remove 也接受 --with-git：保留 git-clone 依赖时移除其他依赖不能卡死
+        [$out, $code] = runInDir($wgProj, $v2Cmd($wgProj, 'add https://example.test/acme/util:v1.0.0 --with-git'));
+        ok($code === 0 && is_file($wgProj . '/vendor/Acme/Util/tphp.json'),
+            '--with-git: add regular git-archive dep alongside git-clone dep');
+        [$out, $code] = runInDir($wgProj, $v2Cmd($wgProj, 'remove Acme/Util --with-git'));
+        ok($code === 0 && !is_dir($wgProj . '/vendor/Acme/Util')
+            && is_file($wgProj . '/vendor/Acme/Cloned/tphp.json'),
+            '--with-git: pkg remove accepts fallback flag and keeps git-clone dep');
         putenv('GIT_CONFIG_COUNT');
         putenv('GIT_CONFIG_KEY_0');
         putenv('GIT_CONFIG_VALUE_0');
@@ -1488,6 +1574,161 @@ $ctxOther = $hc->invoke($regObj, 10, 'https://other.test/acme/util');
 $otherHdr = (string)(stream_context_get_options($ctxOther)['http']['header'] ?? '');
 ok(!str_contains($otherHdr, 'Authorization'), 'auth: token not sent to other hosts');
 putenv('TPHP_PKG_AUTH');
+
+// ---------------------------------------------------------------- T31 单段 PascalCase 包名
+$singleTmp = $workspace . '/singletmp';
+@mkdir($singleTmp, 0777, true);
+$sMan = $singleTmp . '/tphp.json';
+$sm = null;
+$se = null;
+file_put_contents($sMan, '{"name":"Greet","version":"1.0.0"}');
+ok(Tphp\Pkg\Manifest::load($sMan, $sm, $se) && ($sm->name ?? '') === 'Greet',
+    'single: Manifest accepts single-segment PascalCase name');
+$sm = null;
+foreach (['greet' => 'lowercase', 'Json' => 'library namespace', 'Acme/Util/Extra' => 'three segments'] as $bad => $why) {
+    file_put_contents($sMan, json_encode(['name' => $bad, 'version' => '1.0.0']));
+    ok(!Tphp\Pkg\Manifest::load($sMan, $sm, $se),
+        "single: Manifest rejects {$bad} ({$why})");
+}
+ok(Tphp\Pkg\Manifest::prefixConflict(['Greet', 'Greet/Util']) === ['Greet', 'Greet/Util']
+    && Tphp\Pkg\Manifest::prefixConflict(['Greet', 'greet/util']) === ['Greet', 'greet/util']
+    && Tphp\Pkg\Manifest::prefixConflict(['Greet', 'Acme/Util']) === null,
+    'single: prefix conflict catches X vs X/... case-insensitively');
+
+$singleInitDir = $workspace . '/singleinit';
+@mkdir($singleInitDir, 0777, true);
+[$out, $code] = runInDir($singleInitDir, $v2Cmd($singleInitDir, 'init Greet --type lib'));
+ok($code === 0 && (json_decode((string)@file_get_contents($singleInitDir . '/tphp.json'), true)['name'] ?? '') === 'Greet',
+    'single: pkg init accepts single-segment PascalCase name');
+
+$badInitDir = $workspace . '/badinit';
+@mkdir($badInitDir, 0777, true);
+[$out, $code] = runInDir($badInitDir, $v2Cmd($badInitDir, 'init Json'));
+ok($code !== 0 && str_contains($out, 'collides with install library')
+    && !is_file($badInitDir . '/tphp.json'),
+    'single: pkg init rejects a name reserved by lib/');
+
+writeGitArchive($gitFixtures . '/acme/greet/v1.0.0.zip', 'greet-v1.0.0', [
+    'tphp.json' => '{"name":"Greet","version":"1.0.0","type":"lib"}',
+    'Hello.tp' => "namespace Greet;\n\nfunction hi(): string\n{\n    return \"hi-greet\";\n}\n",
+    'Other/Extra.tp' => "namespace Greet\\Other;\n\nfunction extra(): string\n{\n    return \"extra-greet\";\n}\n",
+]);
+writeGitArchive($gitFixtures . '/acme/greetutil/v1.0.0.zip', 'greetutil-v1.0.0', [
+    'tphp.json' => '{"name":"Greet/Util","version":"1.0.0","type":"lib"}',
+    'Str.tp' => "namespace Greet\\Util;\n\nfunction u(): int\n{\n    return 1;\n}\n",
+]);
+
+$singleProj = $workspace . '/singleproj';
+@mkdir($singleProj, 0777, true);
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'init SingleDemo --type app'));
+ok($code === 0 && (json_decode((string)@file_get_contents($singleProj . '/tphp.json'), true)['name'] ?? '') === 'SingleDemo',
+    'single: pkg init still accepts a normal app name');
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'add https://example.test/acme/greet:v1.0.0'));
+ok($code === 0 && is_file($singleProj . '/vendor/Greet/tphp.json')
+    && is_file($singleProj . '/vendor/Greet/Hello.tp')
+    && is_file($singleProj . '/vendor/Greet/Other/Extra.tp')
+    && !is_dir($singleProj . '/vendor/Greet/Greet')
+    && str_contains($out, 'Greet'),
+    'single: git package installs root namespace files at vendor/Greet/');
+$sLock = json_decode((string)file_get_contents($singleProj . '/tphp.lock'), true);
+ok(isset($sLock['packages']['Greet']) && !isset($sLock['packages']['Greet/Util']),
+    'single: lock records the single-segment package key');
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'validate'));
+ok($code === 0, 'single: pkg validate passes for single-segment dependency');
+file_put_contents($singleProj . '/main.tp',
+    "use function Greet\\Other\\extra;\nuse function Greet\\hi;\n\nfunction main(): void\n{\n    println(hi() + \"|\" + extra());\n}\n");
+[$out, $code] = runInDir($singleProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
+ok($code === 0 && str_contains($out, 'hi-greet|extra-greet'),
+    'single: project compiles and runs with root namespace and subdirectory files');
+
+// 单段与 X/... 子包不得共存
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'add https://example.test/acme/greetutil:v1.0.0'));
+$sMan2 = json_decode((string)file_get_contents($singleProj . '/tphp.json'), true);
+ok($code !== 0 && str_contains($out, 'cannot coexist')
+    && count($sMan2['require'] ?? []) === 1 && !is_dir($singleProj . '/vendor/Greet/Util'),
+    'single: adding X/... child package alongside X is rejected without mutating the manifest');
+
+// 孤儿清理识别单段包目录（含残留的旧单段目录），保留正常单段包
+@mkdir($singleProj . '/vendor/Stale', 0777, true);
+file_put_contents($singleProj . '/vendor/Stale/tphp.json', '{"name":"Stale","version":"1.0.0"}');
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'validate'));
+ok($code !== 0 && str_contains($out, 'vendor/Stale'), 'single: validate reports stale single-segment directory');
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'install --frozen'));
+ok($code === 0 && !is_dir($singleProj . '/vendor/Stale')
+    && is_file($singleProj . '/vendor/Greet/Hello.tp'),
+    'single: install prunes stale single-segment directory and keeps the locked package');
+[$out, $code] = runInDir($singleProj, $v2Cmd($singleProj, 'remove Greet'));
+ok($code === 0 && !is_dir($singleProj . '/vendor/Greet'),
+    'single: pkg remove cleans up a single-segment package');
+
+// ---------------------------------------------------------------- T32 解析健壮性（URL / 清单读取上限 / update）
+ok(Tphp\Pkg\GitUrl::parse('HTTP://github.com/acme/util') === null,
+    'git url: uppercase public HTTP rejected');
+ok(Tphp\Pkg\GitUrl::parse('http://localhost:8080/acme/util') !== null,
+    'git url: loopback HTTP stays allowed');
+ok(Tphp\Pkg\GitUrl::parse('https://github.com/acme/../evil') === null
+    && Tphp\Pkg\GitUrl::parse('https://github.com/acme/util?x=1') === null
+    && Tphp\Pkg\GitUrl::parse('https://github.com/acme/util#frag') === null,
+    'git url: path traversal and query/fragment rejected');
+
+@mkdir($gitFixtures . '/acme/bomb', 0777, true);
+writeForgedZip($gitFixtures . '/acme/bomb/HEAD.zip', [
+    ['bomb-HEAD/tphp.json', 4 * 1024 * 1024, '{}'],
+]);
+$bombProj = $workspace . '/bombproj';
+@mkdir($bombProj, 0777, true);
+runInDir($bombProj, $v2Cmd($bombProj, 'init BombDemo --type app'));
+[$out, $code] = runInDir($bombProj, $v2Cmd($bombProj, 'add https://example.test/acme/bomb'));
+ok($code !== 0 && str_contains($out, 'manifest exceeds'),
+    'git archive: oversized package manifest rejected before decompression');
+
+$upArmor = static fn (string $label): string
+    => "namespace Acme\\Updatable;\n\nfunction label(): string\n{\n    return \"{$label}\";\n}\n";
+writeGitArchive($gitFixtures . '/acme/updatable/HEAD.zip', 'updatable-HEAD', [
+    'tphp.json' => '{"name":"Acme/Updatable","version":"1.0.0","type":"lib"}',
+    'Up.tp' => $upArmor('one'),
+]);
+$upProj = $workspace . '/updateproj';
+@mkdir($upProj, 0777, true);
+runInDir($upProj, $v2Cmd($upProj, 'init UpdateDemo --type app'));
+[$out, $code] = runInDir($upProj, $v2Cmd($upProj, 'add https://example.test/acme/updatable'));
+ok($code === 0, 'update: add git HEAD package before upstream bump');
+file_put_contents($upProj . '/main.tp',
+    "use function Acme\\Updatable\\label;\n\nfunction main(): void\n{\n    println(label());\n}\n");
+[$out, $code] = runInDir($upProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
+ok($code === 0 && str_contains($out, 'one'), 'update: initial package runs');
+
+writeGitArchive($gitFixtures . '/acme/updatable/HEAD.zip', 'updatable-HEAD', [
+    'tphp.json' => '{"name":"Acme/Updatable","version":"1.1.0","type":"lib"}',
+    'Up.tp' => $upArmor('two'),
+]);
+[$out, $code] = runInDir($upProj, $v2Cmd($upProj, 'update'));
+$upMan = json_decode((string)file_get_contents($upProj . '/tphp.json'), true);
+$upLock = json_decode((string)file_get_contents($upProj . '/tphp.lock'), true);
+ok($code === 0 && ($upMan['require'][0]['version'] ?? '') === '1.1.0'
+    && ($upLock['packages']['Acme/Updatable']['version'] ?? '') === '1.1.0'
+    && ($upLock['packages']['Acme/Updatable']['source']['ref'] ?? '') === 'HEAD',
+    'update: git ref version bump syncs manifest exact version and lock');
+[$out, $code] = runInDir($upProj, $v2Cmd($upProj, 'validate'));
+ok($code === 0, 'update: validate passes after syncing manifest version');
+[$out, $code] = runInDir($upProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
+ok($code === 0 && str_contains($out, 'two'), 'update: upgraded git package code runs');
+
+$oldSha = $upLock['packages']['Acme/Updatable']['sha256'] ?? '';
+writeGitArchive($gitFixtures . '/acme/updatable/HEAD.zip', 'updatable-HEAD', [
+    'tphp.json' => '{"name":"Acme/Updatable","version":"1.1.0","type":"lib"}',
+    'Up.tp' => $upArmor('three'),
+]);
+[$out, $code] = runInDir($upProj, $v2Cmd($upProj, 'update'));
+$upLock2 = json_decode((string)file_get_contents($upProj . '/tphp.lock'), true);
+$newSha = $upLock2['packages']['Acme/Updatable']['sha256'] ?? '';
+ok($code === 0 && $newSha !== '' && $newSha !== $oldSha,
+    'update: same-version retagged ref refreshes lock sha256');
+[$out, $code] = runInDir($upProj, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
+ok($code === 0 && str_contains($out, 'three'),
+    'update: same-version archive change reinstalls package (installed marker sha)');
+[$out, $code] = runInDir($upProj, $v2Cmd($upProj, 'install --frozen'));
+ok($code === 0 && str_contains($out, 'kept'), 'update: frozen install stays idempotent after refresh');
 
 // ---------------------------------------------------------------- 清理与汇总
 rmDirAll($workspace);
