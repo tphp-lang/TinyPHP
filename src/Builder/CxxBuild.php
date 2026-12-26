@@ -228,6 +228,12 @@ final class CxxBuild
         return self::pickToolchain();
     }
 
+    /**
+     * 工具可用性：`--version` 成功即可用；工具若不支持 `--version`（macOS 系统 ar
+     * 属 cctools，报 unknown option 退出非 0）则退回存在性探测——命令确实存在即
+     * 放行，真正的失败由后续实际调用显式报出。两个探测都不过才判不可用
+     * （显式指定的坏工具不静默回退，与 CXX/AR 规则一致）。
+     */
     private static function toolAvailable(string $tool): bool
     {
         if (isset(self::$toolChecked[$tool])) {
@@ -235,10 +241,30 @@ final class CxxBuild
         }
         [$code] = self::runCmd(escapeshellarg($tool) . ' --version');
         if ($code !== 0) {
-            return false;
+            [$pcode] = self::runCmd(self::existenceProbe($tool));
+            if ($pcode !== 0) {
+                return false;
+            }
         }
         self::$toolChecked[$tool] = true;
         return true;
+    }
+
+    /**
+     * 存在性探测命令：带路径分隔符的用文件系统判断（Windows 的 `where` 不接受
+     * 含盘符的完整路径，报 Invalid pattern），裸名字走 PATH 搜索。
+     */
+    private static function existenceProbe(string $tool): string
+    {
+        $hasPath = strpbrk($tool, '/\\') !== false;
+        if (PHP_OS_FAMILY === 'Windows') {
+            return $hasPath
+                ? 'if exist ' . escapeshellarg($tool) . ' (exit /b 0) else (exit /b 1)'
+                : 'where ' . escapeshellarg($tool);
+        }
+        return $hasPath
+            ? 'test -x ' . escapeshellarg($tool)
+            : 'command -v ' . escapeshellarg($tool);
     }
 
     /** 目标是否与宿主一致（交叉判断：native 目标组合免 CXX）。 */
