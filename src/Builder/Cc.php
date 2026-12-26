@@ -287,7 +287,7 @@ final class Cc
             return true;
         }
         $lower = strtolower($flag);
-        foreach (['.a', '.lib', '.so', '.dylib', '.dll'] as $ext) {
+        foreach (['.a', '.lib', '.so', '.dylib', '.dll', '.tbd'] as $ext) {
             if (str_ends_with($lower, $ext)) {
                 return true;
             }
@@ -295,11 +295,17 @@ final class Cc
         return false;
     }
 
-    /** 从旗标集分离出可参与 -c 编译的部分（剔除 -l/-L/-Wl 链接专用旗标与库归档路径）。 @return list<string> */
+    /** 从旗标集分离出可参与 -c 编译的部分（剔除 -l/-L/-Wl 链接专用旗标、-framework 对与库归档路径）。 @return list<string> */
     private static function compileOnlyFlags(array $allFlags): array
     {
         $out = [];
-        foreach ($allFlags as $flag) {
+        $count = count($allFlags);
+        for ($i = 0; $i < $count; $i++) {
+            $flag = $allFlags[$i];
+            if ($flag === '-framework') {
+                $i++; // 连名字一起跳过（链接专用；TCC -c 会把名字当输入文件）
+                continue;
+            }
             if (str_ends_with($flag, '.c')
                 || str_starts_with($flag, '-l')
                 || str_starts_with($flag, '-L')
@@ -372,7 +378,14 @@ final class Cc
         // `#flag "x.a"` 引号路径同理（g++ 实测 undefined reference，clang/lld
         // 碰巧能吃所以换工具链才暴露）；tcc/lld 对顺序不敏感，后置同样有效。
         $libFlags = [];
-        foreach (array_merge($cflags, $pref->cflags) as $flag) {
+        $flags = array_merge($cflags, $pref->cflags);
+        if (($ccOverride ?? $pref->cc) === 'tcc' && $pref->os === 'darwin') {
+            $flags = self::rewriteDarwinFrameworksForTcc($flags);
+            if ($flags === null) {
+                return null;
+            }
+        }
+        foreach ($flags as $flag) {
             if (str_ends_with($flag, '.c')) {
                 continue;
             }
@@ -395,6 +408,95 @@ final class Cc
             $cmd[] = '-lm';
         }
         return $cmd;
+    }
+
+    /**
+     * TCC 不支持 `-framework Name`：参数解析把 `-framework` 当 `-f` 选项、
+     * 把 Name 当输入文件（报 "file 'Cocoa' not found"）。macOS 下将每个
+     * `-framework Name` 对替换为当前 SDK 内的 `Name.framework/Name.tbd`
+     * 绝对路径——TCC 的 Mach-O 后端可直接读取 `.tbd` stub。
+     *
+     * @param list<string> $flags
+     * @return list<string>|null 无法定位 SDK/框架时打印错误并返回 null
+     */
+    private static function rewriteDarwinFrameworksForTcc(array $flags): ?array
+    {
+        $out = [];
+        $sdk = null;
+        $count = count($flags);
+        for ($i = 0; $i < $count; $i++) {
+            if ($flags[$i] !== '-framework') {
+                $out[] = $flags[$i];
+                continue;
+            }
+            if ($i + 1 >= $count) {
+                fwrite(STDERR, "TinyPHP: -framework requires a framework name\n");
+                return null;
+            }
+            $name = $flags[++$i];
+            $stub = self::darwinFrameworkStub($name, $sdk);
+            if ($stub === null) {
+                fwrite(STDERR, "TinyPHP: macOS framework '{$name}' not found in the active SDK;"
+                    . " use --cc clang/gcc or pass its .tbd/.dylib path directly\n");
+                return null;
+            }
+            $out[] = $stub;
+        }
+        return $out;
+    }
+
+    /** 在当前 macOS SDK 定位 framework 的 .tbd stub（供 TCC 直接加载）。 */
+    private static function darwinFrameworkStub(string $name, ?string &$sdk): ?string
+    {
+        if (preg_match('/^[A-Za-z0-9_.+-]+$/', $name) !== 1) {
+            return null;
+        }
+        $sdk = self::darwinSdkPath($sdk);
+        if ($sdk === null) {
+            return null;
+        }
+        $framework = $name . '.framework';
+        foreach ([
+            $sdk . '/System/Library/Frameworks/' . $framework,
+            $sdk . '/System/Library/PrivateFrameworks/' . $framework,
+        ] as $dir) {
+            foreach ([
+                $dir . '/' . $name . '.tbd',
+                $dir . '/Versions/Current/' . $name . '.tbd',
+                $dir . '/Versions/A/' . $name . '.tbd',
+            ] as $candidate) {
+                if (is_file($candidate)) {
+                    return str_replace('\\', '/', $candidate);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 定位当前 macOS SDK 根（SDKROOT → xcrun → 常见安装位置）。 */
+    private static function darwinSdkPath(?string &$cache): ?string
+    {
+        if ($cache !== null) {
+            return $cache;
+        }
+        $env = getenv('SDKROOT');
+        if (is_string($env) && $env !== '' && is_dir($env)) {
+            return $cache = rtrim(str_replace('\\', '/', $env), '/');
+        }
+        [$code, $stdout] = ProcRunner::run('xcrun --sdk macosx --show-sdk-path', 10.0);
+        $path = trim($stdout);
+        if ($code === 0 && $path !== '' && is_dir($path)) {
+            return $cache = rtrim(str_replace('\\', '/', $path), '/');
+        }
+        foreach ([
+            '/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk',
+            '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk',
+        ] as $dir) {
+            if (is_dir($dir)) {
+                return $cache = $dir;
+            }
+        }
+        return null;
     }
 
     /** 按 host × target 选择随包 TCC 二进制；不可用返回 null（已打印错误）。 */

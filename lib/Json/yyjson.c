@@ -8374,7 +8374,9 @@ static_noinline u8 *write_fp_reformat(u8 *buf, int len,
 
 /** Write a double number (requires 40 bytes buffer). */
 static_noinline u8 *write_f64_raw(u8 *buf, u64 raw, yyjson_write_flag flg) {
-#if defined(DBL_DECIMAL_DIG) && DBL_DECIMAL_DIG < F64_DEC_DIG
+/* macOS TCC 的系统 float.h 把 DBL_DECIMAL_DIG 展开成未定义的编译器内建宏
+   __DBL_DECIMAL_DIG__；TCC 下直接使用 IEEE double 的 17 位有效数字。 */
+#if defined(DBL_DECIMAL_DIG) && !defined(__TINYC__) && DBL_DECIMAL_DIG < F64_DEC_DIG
     int dig = DBL_DECIMAL_DIG;
 #else
     int dig = F64_DEC_DIG;
@@ -8386,7 +8388,7 @@ static_noinline u8 *write_f64_raw(u8 *buf, u64 raw, yyjson_write_flag flg) {
 
 /** Write a double number (requires 40 bytes buffer). */
 static_noinline u8 *write_f32_raw(u8 *buf, u64 raw, yyjson_write_flag flg) {
-#if defined(FLT_DECIMAL_DIG) && FLT_DECIMAL_DIG < F32_DEC_DIG
+#if defined(FLT_DECIMAL_DIG) && !defined(__TINYC__) && FLT_DECIMAL_DIG < F32_DEC_DIG
     int dig = FLT_DECIMAL_DIG;
 #else
     int dig = F32_DEC_DIG;
