@@ -415,6 +415,8 @@ final class Cc
      * 把 Name 当输入文件（报 "file 'Cocoa' not found"）。macOS 下将每个
      * `-framework Name` 对替换为当前 SDK 内的 `Name.framework/Name.tbd`
      * 绝对路径——TCC 的 Mach-O 后端可直接读取 `.tbd` stub。
+     * 另：SDK 的 libobjc 存根名是 `libobjc.A.tbd`，TCC `-lobjc` 只找
+     * `libobjc.tbd`/`libobjc.dylib`/`libobjc.a`，同样改写为绝对路径。
      *
      * @param list<string> $flags
      * @return list<string>|null 无法定位 SDK/框架时打印错误并返回 null
@@ -425,6 +427,16 @@ final class Cc
         $sdk = null;
         $count = count($flags);
         for ($i = 0; $i < $count; $i++) {
+            if ($flags[$i] === '-lobjc') {
+                $stub = self::darwinObjcStub($sdk);
+                if ($stub === null) {
+                    fwrite(STDERR, "TinyPHP: macOS libobjc stub (libobjc.A.tbd) not found in the active SDK;"
+                        . " use --cc clang/gcc\n");
+                    return null;
+                }
+                $out[] = $stub;
+                continue;
+            }
             if ($flags[$i] !== '-framework') {
                 $out[] = $flags[$i];
                 continue;
@@ -468,6 +480,24 @@ final class Cc
                 if (is_file($candidate)) {
                     return str_replace('\\', '/', $candidate);
                 }
+            }
+        }
+        return null;
+    }
+
+    /** 在当前 macOS SDK 定位 libobjc 的 .tbd stub（SDK 实际文件名多为 libobjc.A.tbd）。 */
+    private static function darwinObjcStub(?string &$sdk): ?string
+    {
+        $sdk = self::darwinSdkPath($sdk);
+        if ($sdk === null) {
+            return null;
+        }
+        foreach ([
+            $sdk . '/usr/lib/libobjc.tbd',
+            $sdk . '/usr/lib/libobjc.A.tbd',
+        ] as $candidate) {
+            if (is_file($candidate)) {
+                return str_replace('\\', '/', $candidate);
             }
         }
         return null;

@@ -654,7 +654,33 @@ static int gui_screen_height(void) { return 0; }
 #include <stdlib.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
+#if defined(__TINYC__)
+/* TCC 不支持 -F / framework 头搜索路径，找不到
+ * <CoreGraphics/CoreGraphics.h>（头在 SDK 的 CoreGraphics.framework/Headers 内）。
+ * 这里只直连 5 个 C 函数，按 CoreGraphics 头 ABI 手写最小声明（AppKit 本就
+ * 走 objc_msgSend 运行时查找）。 */
+#include <stdbool.h>
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef struct CGDataProvider *CGDataProviderRef;
+typedef struct CGImage *CGImageRef;
+typedef uint32_t CGBitmapInfo;
+typedef void (*CGDataProviderReleaseDataCallback)(void *info, const void *data, size_t size);
+#define kCGBitmapByteOrder32Little (2u << 12)
+#define kCGImageAlphaNoneSkipFirst 6u
+#define kCGRenderingIntentDefault 0
+extern CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+extern CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size,
+                                                     CGDataProviderReleaseDataCallback releaseData);
+extern CGImageRef CGImageCreate(size_t width, size_t height,
+                                size_t bitsPerComponent, size_t bitsPerPixel, size_t bytesPerRow,
+                                CGColorSpaceRef space, CGBitmapInfo bitmapInfo,
+                                CGDataProviderRef provider, const double *decode,
+                                bool shouldInterpolate, int intent);
+extern void CGDataProviderRelease(CGDataProviderRef provider);
+extern void CGImageRelease(CGImageRef image);
+#else
 #include <CoreGraphics/CoreGraphics.h>
+#endif
 
 /* AppKit 枚举值（头不可入 .c，取值自 Carbon Events.h / AppKit，数十年稳定）：
  * styleMask = Titled|Closable|Miniaturizable|Resizable = 15；backing = Buffered = 2；
@@ -683,6 +709,7 @@ static CGColorSpaceRef gui_cs = NULL;
 /* ---- objc_msgSend 定型（参数按 Apple ABI 走寄存器；BOOL 以 signed char
  *      接返回值，32/64 位都只读低字节） ---- */
 typedef id (*gm_id)(id, SEL);
+typedef void (*gm_v)(id, SEL);
 typedef id (*gm_id_id)(id, SEL, id);
 typedef void (*gm_v_id)(id, SEL, id);
 typedef void (*gm_v_int)(id, SEL, int);
@@ -813,12 +840,12 @@ static void gui_mac_pump(void)
     int ch, iter;
 
     if (!gui_nsapp) return;
-    pool = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSAutoreleasePool"),
+    pool = ((gm_id)objc_msgSend)((id)objc_getClass("NSAutoreleasePool"),
         sel_registerName("alloc"));
-    pool = ((gm_id_id)objc_msgSend)(pool, sel_registerName("init"));
-    mode = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSRunLoop"),
+    pool = ((gm_id)objc_msgSend)(pool, sel_registerName("init"));
+    mode = ((gm_id)objc_msgSend)((id)objc_getClass("NSRunLoop"),
         sel_registerName("defaultRunLoopMode"));
-    past = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSDate"),
+    past = ((gm_id)objc_msgSend)((id)objc_getClass("NSDate"),
         sel_registerName("distantPast"));
     nextevt = (gm_id_nextevt)objc_msgSend;
     bnds = ((gm_rect_id)objc_msgSend)(gui_nsview, sel_registerName("bounds"));
@@ -861,7 +888,7 @@ static void gui_mac_pump(void)
             if (ty == 10) {
                 /* Win32 同步收到 WM_CHAR：KeyDown 后补一个 Char 事件 */
                 GuiEvent ce;
-                id chars = ((gm_id_id)objc_msgSend)(ev, sel_registerName("characters"));
+                id chars = ((gm_id)objc_msgSend)(ev, sel_registerName("characters"));
                 int cp = chars ? gui_mac_first_cp(((gm_cstr_id)objc_msgSend)(chars,
                     sel_registerName("UTF8String"))) : 0;
                 if (cp != 0) {
@@ -901,7 +928,7 @@ static void gui_mac_pump(void)
         gui_closed = 1;
     }
 
-    ((gm_v_id)objc_msgSend)(pool, sel_registerName("drain"));
+    ((gm_v)objc_msgSend)(pool, sel_registerName("drain"));
 }
 
 static int gui_win_open(int w, int h, const char *title)
@@ -925,13 +952,13 @@ static int gui_win_open(int w, int h, const char *title)
                 objc_registerClassPair(cls);
                 gui_delegate = ((gm_id)objc_msgSend)((id)cls,
                     sel_registerName("alloc"));
-                gui_delegate = ((gm_id_id)objc_msgSend)(gui_delegate,
+                gui_delegate = ((gm_id)objc_msgSend)(gui_delegate,
                     sel_registerName("init"));
             }
         }
         if (gui_delegate)
             ((gm_v_id)objc_msgSend)(app, sel_registerName("setDelegate:"), gui_delegate);
-        ((gm_v_id)objc_msgSend)(app, sel_registerName("finishLaunching"));
+        ((gm_v)objc_msgSend)(app, sel_registerName("finishLaunching"));
         gui_nsapp = app;
         gui_cs = CGColorSpaceCreateDeviceRGB();
         gui_mac_ready = 1;
@@ -947,7 +974,7 @@ static int gui_win_open(int w, int h, const char *title)
     ns = ((gm_id_id)objc_msgSend)((id)objc_getClass("NSString"),
         sel_registerName("stringWithUTF8String:"), title ? title : "");
     if (ns) ((gm_v_id)objc_msgSend)(win, sel_registerName("setTitle:"), ns);
-    ((gm_v_id)objc_msgSend)(win, sel_registerName("center"));
+    ((gm_v)objc_msgSend)(win, sel_registerName("center"));
 
     view = ((gm_id)objc_msgSend)((id)objc_getClass("NSView"), sel_registerName("alloc"));
     view = ((gm_id_rect)objc_msgSend)(view, sel_registerName("initWithFrame:"),
@@ -975,7 +1002,7 @@ static int gui_win_open(int w, int h, const char *title)
 static void gui_win_close(void)
 {
     if (gui_nswin) {
-        ((gm_v_id)objc_msgSend)(gui_nswin, sel_registerName("close"));
+        ((gm_v)objc_msgSend)(gui_nswin, sel_registerName("close"));
     }
     gui_closed = 1;
 }
