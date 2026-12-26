@@ -39,15 +39,19 @@ static void *tphp_env_alloc(size_t size, void (*dtor)(void *))
      * GNUC 分支排除 __TINYC__：macOS tcc 定义 __GNUC__ 但无 __atomic 内建
      * （与 prelude.h tphp_atomic_add64 同因）。 */
 #if defined(__TINYC__) && (defined(__x86_64__) || defined(_WIN64))
-    long long old;
+    long long old, expect;
     do {
         old = (long long)tphp_env_blocks;
         b->next = (TphpEnvBlock *)old;
-        __asm__ volatile("lock cmpxchgq %1, (%2)"
-                         :
-                         : "a"(old), "r"((long long)b), "r"(&tphp_env_blocks)
-                         : "memory");
-    } while (tphp_env_blocks != (TphpEnvBlock *)b);
+        expect = old;
+        /* cmpxchg 成功后 rax(=expect) 保持原期望值；失败返回实际头指针。
+         * 不得用 tphp_env_blocks == b 判成功：成功后其它线程抢先头插会改走
+         * 头指针，误判失败重试会把已入链的 b 再次头插并成环（退出清理双重 free）。 */
+        __asm__ volatile("lock cmpxchgq %2, (%1)"
+                         : "+a"(expect)
+                         : "r"(&tphp_env_blocks), "r"((long long)b)
+                         : "memory", "cc");
+    } while (expect != old);
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
     TphpEnvBlock *old;
     do {
