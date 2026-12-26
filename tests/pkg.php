@@ -1434,13 +1434,24 @@ file_put_contents($packProj . '/tests/Broken.tp', "namespace this is not valid t
 file_put_contents($packProj . '/MyLib/Keep.tp', "namespace Local\\PackDemo\\MyLib;\n\nfunction keep(): int\n{\n    return 1;\n}\n");
 [$out, $code] = runInDir($packProj, $v2Cmd($packProj, 'pack --out ' . escapeshellarg($workspace . '/pack.zip')));
 $packNames = [];
-if (class_exists('ZipArchive') && is_file($workspace . '/pack.zip')) {
-    $pz = new ZipArchive();
-    if ($pz->open($workspace . '/pack.zip') === true) {
-        for ($i = 0; $i < $pz->numFiles; $i++) {
-            $packNames[] = $pz->getNameIndex($i);
+if (is_file($workspace . '/pack.zip')) {
+    if (class_exists('ZipArchive')) {
+        $pz = new ZipArchive();
+        if ($pz->open($workspace . '/pack.zip') === true) {
+            for ($i = 0; $i < $pz->numFiles; $i++) {
+                $packNames[] = $pz->getNameIndex($i);
+            }
+            $pz->close();
         }
-        $pz->close();
+    } elseif (class_exists('PharData')) {
+        // 精简 PHP（CI）无 ext-zip：用 PharData 读取 ZipWriter 产物条目
+        $pz = new PharData($workspace . '/pack.zip');
+        $pit = new RecursiveIteratorIterator($pz, RecursiveIteratorIterator::LEAVES_ONLY);
+        foreach ($pit as $pf) {
+            if ($pf instanceof PharFileInfo && !$pf->isDir()) {
+                $packNames[] = str_replace('\\', '/', $pit->getSubPathName());
+            }
+        }
     }
 }
 ok($code === 0 && !in_array('Draft/Local.tp', $packNames, true)
