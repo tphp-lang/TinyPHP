@@ -84,7 +84,7 @@ final class GitUrl
         if (str_ends_with($repo, '.git')) {
             $repo = substr($repo, 0, -4);
         }
-        if ($repo === '' || $segs === []) {
+        if ($repo === '') {
             return null;
         }
         $owner = implode('/', $segs);
