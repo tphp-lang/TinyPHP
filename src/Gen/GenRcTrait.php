@@ -147,7 +147,10 @@ trait GenRcTrait
         if ($this->table->isClass($t)) {
             $cls = $this->table->classByCode($t);
             if ($cls?->isStruct) {
-                return $this->structRcHelper($cls, false) . '(&(' . $c . '))';
+                // 无堆字段的 struct 不生成 rc 函数（GenDeclTrait 按 structNeedsRc 生成）
+                return $this->structNeedsRc($cls)
+                    ? $this->structRcHelper($cls, false) . '(&(' . $c . '))'
+                    : '(void)0';
             }
         }
         return 'tphp_object_unref(' . $this->rcHeapPath($c, $t) . ')';
@@ -390,8 +393,11 @@ trait GenRcTrait
         if ($this->table->isClass($t)) {
             $cls = $this->table->classByCode($t);
             if ($cls?->isStruct) {
-                // struct 值拷贝：字段级 incref（&c 必须是左值：变量/字段/元素）
-                return $this->structRcHelper($cls, true) . '(&(' . $c . '))';
+                // struct 值拷贝：字段级 incref（&c 必须是左值：变量/字段/元素）；
+                // 无堆字段的 struct 不生成 rc 函数——零操作
+                return $this->structNeedsRc($cls)
+                    ? $this->structRcHelper($cls, true) . '(&(' . $c . '))'
+                    : '(void)0';
             }
         }
         return 'tphp_object_ref(' . $this->rcHeapPath($c, $t) . ')';

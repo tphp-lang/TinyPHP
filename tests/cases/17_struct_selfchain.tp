@@ -1,0 +1,38 @@
+// 规范 17 章：struct 方法 : self 链式返回——self 参数是指针、返回类型是 struct 值，
+// Gen 需解引用（class 的 return $this 走指针路径，此用例锁 struct 路径不回退）
+// expect:
+// 9
+// 2
+// 100
+
+struct Vec2
+{
+    public int $x;
+    public int $y;
+
+    public function withX(int $x): !self
+    {
+        $this->x = $x;
+        return $this;
+    }
+
+    public function withY(int $y): !self
+    {
+        $this->y = $y;
+        return $this;
+    }
+
+    public function sum(): int
+    {
+        return $this->x + $this->y;
+    }
+}
+
+function main(): void
+{
+    $v = Vec2{x: 1, y: 2};
+    $w = $v->withX(9)->withY(2);   // 链式：两次 return $this
+    println($w->x);
+    println($w->y);
+    println($v->withX(40)->withY(60)->sum());  // 链式后接普通调用
+}

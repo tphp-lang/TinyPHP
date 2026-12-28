@@ -269,6 +269,14 @@ trait GenStmtTrait
             return;
         }
         $text = $this->genExpr($s->expr);
+        // struct 方法 return $this（: self 链式）：self 参数是指针（GenDeclTrait
+        // 方法签名 struct self = X*），而返回类型是 struct 值——解引用后各返回
+        // 分支（接口装箱 / 可空 tag 包装 / __rv 赋值）统一按值消费。
+        // class 不受影响：返回类型同为指针（heap 分支走 rcRefStmt）。
+        if ($s->expr instanceof \Tphp\Ast\expr\ThisExpr
+            && ($this->table->classByCode($s->expr->type)->isStruct ?? false)) {
+            $text = '*' . $text;
+        }
         // 返回接口（含 ?Iface）：类实例包 itab 胖指针；null → (TphpIface){0}
         // 接口在 C 是值结构（null = obj 为 NULL），不能以指针形态返回 NULL/{0}
         $curElem = $this->table->isNullable($this->curRet)
