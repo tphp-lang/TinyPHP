@@ -63,6 +63,14 @@ final class Table
     /** @var array<string, ConstSymbol> 顶层常量名 → 符号（FQ 名） */
     public array $consts = [];
 
+    /** 应用根（tphp.json 所在目录；无清单 = 入口目录，/ 归一）。
+     *  TPHP_VENDOR 基准常量的编译期回退值（Builder 项目包解析后填入）。 */
+    public string $projectRoot = '';
+
+    /** @var array<string, string> 文件路径（File.path 原样）→ 包相对根（'vendor/<name>'）；
+     *  应用/标准库文件不在表中（引用点按应用根解析，规范 07 章 TPHP_VENDOR）。 */
+    public array $vendorRelByFile = [];
+
     /** @var array<string, string> 已占用的 C 符号名 → PHP 名（跨命名空间查重） */
     public array $cNames = [];
 

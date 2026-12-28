@@ -1,0 +1,15 @@
+// 规范 07 章：TPHP_VENDOR（应用根引用点）——运行期锚定 exe 所在目录（与 TPHP_USE 同锚），
+// 编译期回退应用根；值随编译/运行环境变化，做平台无关断言
+// expect:
+// true
+// true
+// true
+
+use function Os\isFile;
+
+function main(): void
+{
+    println(TPHP_VENDOR->length() > 0);                                  // 应用根常量可取
+    println(TPHP_VENDOR == TPHP_USE);                                    // 应用根运行期 = exe 所在目录（同锚）
+    println(isFile(TPHP_VENDOR + PATH_SEP + "07_vendor_const.exe"));     // 值确实指向产物所在目录
+}

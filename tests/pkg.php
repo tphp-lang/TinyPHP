@@ -317,9 +317,24 @@ TPEOF,
         'tphp.json' => '{"name":"demo/hookescape","version":"0.1.0","scripts":{"install":"scripts/../evil.tp"}}',
         'scripts/evil.tp' => "function main(): void\n{\n}\n",
     ],
+    // TPHP_VENDOR（规范 07 章）：包内引用点应指向自身 vendor 包根
+    'demo/vc' => [
+        'tphp.json' => '{"name":"demo/vc","version":"0.1.0"}',
+        'Demo/Vc/Vc.tp' => <<<'TPEOF'
+namespace Demo\Vc;
+
+#flag -I{TPHP_VENDOR}
+use function Os\isFile;
+
+function vendorFile(): bool
+{
+    return isFile(TPHP_VENDOR + PATH_SEP + "Demo/Vc/Vc.tp");
+}
+TPEOF,
+    ],
 ];
 
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape', 'demo/vc'] as $pkg) {
     $versions = ($pkg === 'acme/math' || $pkg === 'demo/hookrm') ? PKG_TEST_REGISTRY_VERSIONS : ['0.1.0'];
     $versionsMeta = [];
     foreach ($versions as $ver) {
@@ -377,7 +392,7 @@ foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binar
 }
 // 修正 acme/math 等包的包名文件名（name 内 '/' 不能进文件名）：统一用 '-' 上面已处理；
 // Registry 按 <name>.json（原样含 /）查找 → 需要建子目录形态文件
-foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape'] as $pkg) {
+foreach (['acme/math', 'acme/extra', 'acme/conflict', 'acme/badeng', 'acme/binary', 'demo/http', 'demo/native', 'demo/badflags', 'demo/hook', 'demo/hookfail', 'demo/hookrm', 'demo/hookrmfail', 'demo/hookescape', 'demo/vc'] as $pkg) {
     $dash = $registryDir . '/packages/' . str_replace('/', '-', $pkg) . '.json';
     $real = $registryDir . '/packages/' . $pkg . '.json';
     @mkdir(dirname($real), 0777, true);
@@ -482,6 +497,25 @@ TP);
 [$out, $code] = runInDir($project, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run main.tp');
 ok($code === 0, 'build+run with vendor package exit 0');
 ok(str_contains($out, 'add=5') && str_contains($out, 'boost=15'), 'package functions execute correctly');
+
+// ---------------------------------------------------------------- T6b TPHP_VENDOR（规范 07 章：引用点包根）
+[$out, $code] = runInDir($project, $pkgCmd($project, 'add demo/vc'));
+ok($code === 0 && is_dir($project . '/vendor/demo/vc'), 'pkg add demo/vc exit 0');
+file_put_contents($project . '/vendorcheck.tp', <<<'TP'
+use function Demo\Vc\vendorFile;
+use function Os\isFile;
+
+function main(): void
+{
+    println("app=" + (TPHP_VENDOR == TPHP_USE ? "true" : "false"));
+    println("appfile=" + (isFile(TPHP_VENDOR + PATH_SEP + "tphp.json") ? "true" : "false"));
+    println("pkg=" + (vendorFile() ? "true" : "false"));
+}
+TP);
+[$out, $code] = runInDir($project, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run vendorcheck.tp');
+ok($code === 0 && str_contains($out, 'app=true') && str_contains($out, 'appfile=true'),
+    'TPHP_VENDOR (app) anchored at exe dir holding the manifest');
+ok(str_contains($out, 'pkg=true'), 'TPHP_VENDOR (package) points at its own vendor root');
 
 // ---------------------------------------------------------------- T7 冲突报告
 [$out, $code] = runInDir($project, $pkgCmd($project, 'add acme/conflict'));
@@ -727,7 +761,7 @@ ok($code === 0 && str_contains($out, 'pk=7'), 'packed package code compiles and 
 
 // ---------------------------------------------------------------- T18 validate
 [$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
-ok($code === 0 && str_contains($out, 'OK: 1 package'), 'validate passes consistent project');
+ok($code === 0 && str_contains($out, 'OK: 2 package'), 'validate passes consistent project');
 rmDirAll($project . '/vendor/acme/math');
 [$out, $code] = runInDir($project, $pkgCmd($project, 'validate'));
 ok($code !== 0 && str_contains($out, '[fs]'), 'validate detects missing vendor package');

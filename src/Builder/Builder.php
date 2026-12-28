@@ -6,6 +6,7 @@ namespace Tphp\Builder;
 
 use Tphp\Ast\decl\FunctionDecl;
 use Tphp\Ast\dir\CondNode;
+use Tphp\Ast\expr\StrLit;
 use Tphp\Ast\File;
 use Tphp\Checker\Checker;
 use Tphp\Errors\Errors;
@@ -17,7 +18,9 @@ use Tphp\Pkg\Installer;
 use Tphp\Pkg\Lockfile;
 use Tphp\Pkg\Manifest;
 use Tphp\Pref\Pref;
+use Tphp\Table\ConstSymbol;
 use Tphp\Table\Table;
+use Tphp\Type\Type;
 
 /**
  * 编译流水线：
@@ -99,9 +102,21 @@ final class Builder
         // 项目包解析（RFC §11.1）：入口目录向上找 tphp.json；有清单则校验锁一致性
         // 与 engines，缺失/不满足给出修复命令。无清单项目零变化。
         $pkgRoots = [];
-        if (!$this->loadProjectPackages(dirname($entryReal), $pkgRoots)) {
+        $projectRoot = '';
+        if (!$this->loadProjectPackages(dirname($entryReal), $pkgRoots, $projectRoot)) {
             return 1;
         }
+        // TPHP_VENDOR（规范 07 章）：应用/标准库引用点 = 应用根（tphp.json 所在层，
+        // 无清单回退入口目录）；编译期字面量作运行期回退（exe 所在目录优先，与 TPHP_USE 同锚）
+        $table->projectRoot = $projectRoot !== ''
+            ? str_replace('\\', '/', $projectRoot)
+            : str_replace('\\', '/', dirname($entryReal));
+        $table->consts['TPHP_VENDOR'] = new ConstSymbol(
+            'TPHP_VENDOR',
+            Type::I_STRING,
+            new StrLit(str_replace('/', DIRECTORY_SEPARATOR, $table->projectRoot)),
+            vendorRel: '',
+        );
 
         $libRoot = Paths::root() . '/lib';
 
@@ -148,6 +163,22 @@ final class Builder
             }
         }
 
+        // TPHP_VENDOR 引用点归属（规范 07 章）：文件路径 → 包相对根（'vendor/<name>'）。
+        // 包文件路径以包根为前缀命中；用户输入与安装库文件不命中 → 引用点按应用根解析。
+        $pkgPrefixes = [];
+        foreach ($pkgRoots as $pr) {
+            $pkgPrefixes[] = rtrim(str_replace('\\', '/', $pr), '/');
+        }
+        foreach ($files as $f) {
+            $p = str_replace('\\', '/', $f->path);
+            foreach ($pkgPrefixes as $pr) {
+                if (str_starts_with($p, $pr . '/') && str_starts_with($pr, $table->projectRoot . '/')) {
+                    $table->vendorRelByFile[$f->path] = substr($pr, strlen($table->projectRoot) + 1);
+                    break;
+                }
+            }
+        }
+
         // 声明式包构建（RFC §11.5，v1.1）：激活包声明了 build → 编译期按需
         // 构建 C++ payload 为 .o/.a（缓存命中即跳过），产物由包内 .tp 的
         // #flag "x.a" 引号透传链接（规范 18 章）——此处只负责把产物准备好。
@@ -177,7 +208,7 @@ final class Builder
         }
 
         // C 互操作指令（规范 18 章）：按目标平台/架构/C 编译器求值 #if/#flag 条件，执行 #pkgconfig
-        $dirs = $this->collectDirectives($files, str_replace('\\', '/', dirname($entryReal)));
+        $dirs = $this->collectDirectives($files, str_replace('\\', '/', dirname($entryReal)), $table);
         if ($dirs === null) {
             return 1;
         }
@@ -330,13 +361,14 @@ final class Builder
      * C 互操作指令收集（规范 18 章 §4）：
      * 按目标平台/架构/C 编译器（--cc）求值 #if 条件、#flag 平台与编译器限定首词，执行 #pkgconfig；
      * 带引号的 #flag 路径词与 `.c` 词按声明文件所在目录解析为绝对附加编译源；
-     * flag 词支持 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE} 路径占位符（安装根编译期动态，静态文本写不了）。
+     * flag 词支持 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE}/{TPHP_VENDOR} 路径占位符（安装根编译期动态，静态文本写不了）。
      * @param list<\Tphp\Ast\File> $files
+     * @param Table $table TPHP_VENDOR 占位符取文件所属包根（规范 07 章）
      * @return array{list<string>, list<string>, list<string>, array<string, list<string>>}|null
      *   [includes 原文, flags 参数, 附加 .c 源, 每源「声明文件旗标」映射（.o 缓存按源归属，
      *   与程序的库组合无关——随包预编译对象才能对任意组合命中）]；失败返回 null
      */
-    private function collectDirectives(array $files, string $useDir): ?array
+    private function collectDirectives(array $files, string $useDir, Table $table): ?array
     {
         $os = $this->pref->os;
         $arch = $this->pref->arch;
@@ -357,6 +389,11 @@ final class Builder
         foreach ($files as $file) {
             // #flag 路径词以声明文件所在目录为基准（安装根动态，静态文本写不了绝对路径）
             $fileDir = dirname(str_replace('\\', '/', $file->path));
+            // {TPHP_VENDOR}：本文件所属包根绝对路径（规范 07 章同语义；应用/标准库 = 应用根）
+            $vendorRel = $table->vendorRelByFile[$file->path] ?? '';
+            $filePaths = $paths;
+            $filePaths['{TPHP_VENDOR}'] = $table->projectRoot
+                . ($vendorRel !== '' ? '/' . $vendorRel : '');
             $fileFlags = []; // 本文件引出的旗标（归属到本文件声明的源）
             $fileSources = [];
             foreach ($file->directives as $d) {
@@ -389,7 +426,7 @@ final class Builder
                         continue;
                     }
                     foreach ($words as $w) {
-                        if (!$this->pushFlagWord($w, $fileDir, $paths, $fileFlags, $fileSources)) {
+                        if (!$this->pushFlagWord($w, $fileDir, $filePaths, $fileFlags, $fileSources)) {
                             return null;
                         }
                     }
@@ -428,7 +465,7 @@ final class Builder
     }
 
     /**
-     * #flag 单词归置（规范 18 章）：先做 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE} 路径占位符替换
+     * #flag 单词归置（规范 18 章）：先做 {TPHP_ROOT}/{TPHP_LIB}/{TPHP_USE}/{TPHP_VENDOR} 路径占位符替换
      * （未知 {TPHP_*} 占位符显式报错，不静默透传）；带引号的词按路径处理，
      * `.c` 词一律视为附加编译源；相对路径以**声明文件所在目录**解析为绝对路径、
      * 分隔符归一为 `/`，其余词原样透传给 C 编译器。
@@ -442,7 +479,7 @@ final class Builder
         $w = strtr($w, $paths);
         if (preg_match('/\{TPHP_[A-Z0-9_]*\}/', $w, $m) === 1) {
             fwrite(STDERR, "TinyPHP: unknown path placeholder {$m[0]} in #flag"
-                . " (supported: {TPHP_ROOT} {TPHP_LIB} {TPHP_USE})\n");
+                . " (supported: {TPHP_ROOT} {TPHP_LIB} {TPHP_USE} {TPHP_VENDOR})\n");
             return false;
         }
         $quoted = false;
@@ -524,10 +561,14 @@ final class Builder
      * 锁缺失/不一致/vendor 缺目录 → 编译错误 + 修复命令；engines 校验（§7
      * 三处落地之编译期）。无清单项目零变化。返回激活包根列表
      * （vendor/<vendor>/<name> 绝对路径，按锁序）。
+     *
+     * @param string &$projectRoot 应用根输出（/ 归一）：清单所在目录；
+     *                             无清单回退起始目录（TPHP_VENDOR 基准值）
      */
-    private function loadProjectPackages(string $startDir, array &$pkgRoots): bool
+    private function loadProjectPackages(string $startDir, array &$pkgRoots, string &$projectRoot): bool
     {
         $dir = rtrim(str_replace('\\', '/', $startDir), '/');
+        $startNorm = $dir;
         $manifestPath = null;
         while (true) {
             if (is_file($dir . '/tphp.json')) {
@@ -540,6 +581,7 @@ final class Builder
             }
             $dir = $parent;
         }
+        $projectRoot = $manifestPath !== null ? $dir : $startNorm;
         if ($manifestPath === null) {
             return true; // 无清单：零变化（RFC §11.6 兼容）
         }

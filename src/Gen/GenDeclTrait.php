@@ -168,6 +168,17 @@ trait GenDeclTrait
             if ($collectArray(Names::constMacro($const->name), Names::mangle($const->name), $const)) {
                 continue;
             }
+            // TPHP_VENDOR 家族（规范 07 章）：按引用点包根的运行期包装——编译期
+            // 字面量作回退参数，引用点经 tphp_vendor_dir 求值（exe 所在目录 + 包
+            // 相对段；应用/标准库 rel 为空 = 应用根）。同 TPHP_USE 惰性缓存模式
+            if ($const->vendorRel !== null && $const->value instanceof \Tphp\Ast\expr\StrLit) {
+                $m = Names::constMacro($const->name);
+                $this->w('#define ' . $m . '_COMPILED ' . $this->genExpr($const->value));
+                $this->w('#define ' . $m . ' tphp_vendor_dir('
+                    . $this->genExpr(new \Tphp\Ast\expr\StrLit($const->vendorRel)) . ', '
+                    . $m . '_COMPILED)');
+                continue;
+            }
             // 运行期语义的预定义路径常量（规范 07 章）：编译期字面量作回退参数，
             // 引用点经运行时函数求值（详见 runtime tphp_use_dir / tphp_root_dir / tphp_lib_dir）
             if (in_array($const->name, ['TPHP_USE', 'TPHP_ROOT', 'TPHP_LIB'], true)
@@ -1372,6 +1383,12 @@ trait GenDeclTrait
         foreach (['TPHP_USE', 'TPHP_ROOT', 'TPHP_LIB'] as $pathConst) {
             if (isset($this->table->consts[$pathConst])) {
                 $this->w('    (void)' . Names::constMacro($pathConst) . ';');
+            }
+        }
+        // TPHP_VENDOR 家族同预热（每包一值，按需注册——遍历而非名单）
+        foreach ($this->table->consts as $vName => $vConst) {
+            if ($vConst->vendorRel !== null) {
+                $this->w('    (void)' . Names::constMacro($vName) . ';');
             }
         }
         if ($this->targetOs === 'freestanding') {

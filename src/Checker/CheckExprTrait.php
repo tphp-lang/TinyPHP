@@ -271,10 +271,39 @@ trait CheckExprTrait
         }
         if ($global !== null) {
             $e->isLocal = false;
+            // TPHP_VENDOR（规范 07 章）：按引用点所在文件归属解析——vendor 包内
+            // 改写到该包的合成常量（每包一值），应用/标准库引用基准常量（= 应用根）
+            if ($e->name === 'TPHP_VENDOR') {
+                $e->name = $this->vendorConstKey($e->pos);
+            }
             return $global->type;
         }
         $this->error("undefined name '{$e->name}'", $e->pos);
         return Type::NONE;
+    }
+
+    /**
+     * TPHP_VENDOR 引用点 → 包根常量键（规范 07 章）：包内首次引用时按需注册
+     * 合成常量（键 = 包相对段哈希，Gen 据 vendorRel 生成 tphp_vendor_dir 包装）；
+     * 应用/标准库引用返回基准常量键（Builder 已按应用根注册）。
+     */
+    private function vendorConstKey(?Pos $pos): string
+    {
+        $rel = $pos !== null ? ($this->table->vendorRelByFile[$pos->file] ?? '') : '';
+        if ($rel === '') {
+            return 'TPHP_VENDOR';
+        }
+        $key = 'TPHP_VENDOR_' . substr(sha1($rel), 0, 10);
+        if (!isset($this->table->consts[$key])) {
+            $root = rtrim(str_replace('\\', '/', $this->table->projectRoot), '/');
+            $this->table->consts[$key] = new ConstSymbol(
+                $key,
+                Type::I_STRING,
+                new StrLit(str_replace('/', DIRECTORY_SEPARATOR, $root . '/' . $rel)),
+                vendorRel: $rel,
+            );
+        }
+        return $key;
     }
 
     /**

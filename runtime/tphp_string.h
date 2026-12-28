@@ -639,12 +639,38 @@ static bool tphp_str_contains(String hay, String needle){
 #include <unistd.h>
 #endif
 
-static String tphp_path_cache(String compiled, int32_t n, char *buf)
+/** exe 路径写入 buf（返回长度；取不到返回 0）。 */
+static int32_t tphp_exe_path(char *buf, int32_t cap)
+{
+#if defined(_WIN32)
+    DWORD len = GetModuleFileNameA(NULL, buf, (DWORD)cap);
+    if (len > 0 && len < (DWORD)cap) {
+        return (int32_t)len;
+    }
+    return 0;
+#elif defined(__APPLE__)
+    uint32_t size = (uint32_t)cap;
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        return (int32_t)strlen(buf);
+    }
+    return 0;
+#else
+    ssize_t len = readlink("/proc/self/exe", buf, (size_t)cap - 1);
+    if (len > 0) {
+        buf[len] = '\0';
+        return (int32_t)len;
+    }
+    return 0;
+#endif
+}
+
+/** 截去最后一段文件名 → 目录长度（就地写结尾 NUL；兼容 / 与 \ 分隔符；
+ *  无分隔符返回 -1；根目录保留分隔符）。 */
+static int32_t tphp_dir_of(char *buf, int32_t n)
 {
     if (n <= 0) {
-        return compiled;
+        return -1;
     }
-    /* 截去最后一段文件名 → 所在目录（兼容 / 与 \ 分隔符；根目录保留分隔符） */
     char *last = NULL;
     for (char *p = buf; *p != '\0'; p++) {
         if (*p == '/' || *p == '\\') {
@@ -652,14 +678,23 @@ static String tphp_path_cache(String compiled, int32_t n, char *buf)
         }
     }
     if (last == NULL) {
-        return compiled;
+        return -1;
     }
     if (last == buf) {
         last[1] = '\0';
-    } else {
-        *last = '\0';
+        return 1;
     }
-    return tphp_str_lit(buf, (int32_t)strlen(buf));
+    *last = '\0';
+    return (int32_t)(last - buf);
+}
+
+static String tphp_path_cache(String compiled, int32_t n, char *buf)
+{
+    int32_t d = tphp_dir_of(buf, n);
+    if (d < 0) {
+        return compiled;
+    }
+    return tphp_str_lit(buf, d);
 }
 
 /** TPHP_USE：exe 所在目录优先，失败回退编译期入口目录。 */
@@ -671,31 +706,7 @@ static String tphp_use_dir(String compiled)
     if (ready) {
         return cached;
     }
-    int32_t n = 0;
-#if defined(_WIN32)
-    {
-        DWORD len = GetModuleFileNameA(NULL, buf, (DWORD)sizeof(buf));
-        if (len > 0 && len < (DWORD)sizeof(buf)) {
-            n = (int32_t)len;
-        }
-    }
-#elif defined(__APPLE__)
-    {
-        uint32_t size = (uint32_t)sizeof(buf);
-        if (_NSGetExecutablePath(buf, &size) == 0) {
-            n = (int32_t)strlen(buf);
-        }
-    }
-#else
-    {
-        ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-        if (len > 0) {
-            buf[len] = '\0';
-            n = (int32_t)len;
-        }
-    }
-#endif
-    cached = tphp_path_cache(compiled, n, buf);
+    cached = tphp_path_cache(compiled, tphp_exe_path(buf, (int32_t)sizeof(buf)), buf);
     ready = 1;
     return cached;
 }
@@ -765,6 +776,63 @@ static String tphp_lib_dir(String compiled)
     }
     ready = 1;
     return cached;
+}
+
+/* ------------------------------------------------------------------ TPHP_VENDOR
+ * 引用点包根（规范 07 章）：exe 所在目录 + 分隔符 + 包相对段（rel 为空 = 应用根），
+ * 取不到 exe 目录回退编译期绝对路径。按 rel 惰性缓存（静态槽；tphp_str_lit 为
+ * 字面量语义不计泄漏）；首次调用由 main 主线程预热，工作线程只读缓存。
+ * ------------------------------------------------------------------ */
+enum { TPHP_VENDOR_SLOTS = 8 };
+
+static String tphp_vendor_dir(String rel, String compiled)
+{
+    static char bufs[TPHP_VENDOR_SLOTS][1024];
+    static String vals[TPHP_VENDOR_SLOTS];
+    static const char *rels[TPHP_VENDOR_SLOTS];
+    static int32_t nslots = 0;
+
+    for (int32_t i = 0; i < nslots; i++) {
+        if ((int32_t)strlen(rels[i]) == rel.length
+            && memcmp(rels[i], rel.u.data, (size_t)rel.length) == 0) {
+            return vals[i];
+        }
+    }
+    if (nslots >= TPHP_VENDOR_SLOTS) {
+        return compiled; /* 槽满（包数远小于槽，防御）回退编译期值 */
+    }
+    char exebuf[1024];
+    int32_t d = tphp_dir_of(exebuf, tphp_exe_path(exebuf, (int32_t)sizeof(exebuf)));
+    if (d < 0) {
+        return compiled;
+    }
+    int32_t slot = nslots;
+    char *dst = bufs[slot];
+    int32_t len;
+    if (rel.length == 0) {
+        if (d >= (int32_t)sizeof(bufs[0]) - 1) {
+            return compiled;
+        }
+        memcpy(dst, exebuf, (size_t)d);
+        len = d;
+    } else {
+        if (d + 1 + rel.length >= (int32_t)sizeof(bufs[0])) {
+            return compiled;
+        }
+        memcpy(dst, exebuf, (size_t)d);
+#if defined(_WIN32)
+        dst[d] = '\\';
+#else
+        dst[d] = '/';
+#endif
+        memcpy(dst + d + 1, rel.u.data, (size_t)rel.length);
+        len = d + 1 + rel.length;
+    }
+    dst[len] = '\0';
+    rels[slot] = rel.u.data; /* 引用点 C 字面量，进程期存活 */
+    vals[slot] = tphp_str_lit(dst, len);
+    nslots++;
+    return vals[slot];
 }
 
 #endif /* TPHP_STRING_H */

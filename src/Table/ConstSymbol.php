@@ -21,5 +21,9 @@ final class ConstSymbol
         public string $vis = 'public',
         public ?ClassSymbol $owner = null,
         public readonly ?Pos $pos = null,
+        /** TPHP_VENDOR 家族标记（规范 07 章）：非 null = 引用点包根常量——
+         *  '' = 应用根（基准常量），'vendor/<name>' = 包相对段。Gen 据此生成
+         *  tphp_vendor_dir 运行期包装（每包一值，与全程序单值常量不同）。 */
+        public readonly ?string $vendorRel = null,
     ) {}
 }
