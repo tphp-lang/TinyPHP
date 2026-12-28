@@ -59,6 +59,7 @@ function main(): void {
 | 函数 | 签名 | 语义 |
 | --- | --- | --- |
 | `spawn(fn (): void $work)` | `!Thread` | 起线程跑 `$work`（可带捕获）；系统失败 → error |
+| `spawnDetached(fn (): void $work)` | `void` | 起线程跑 `$work` 并**即忘**（detach 守护）：无需 join、main 返回不检查收尾——fire-and-forget 一行起线程；创建失败 → panic（断言语义，15 章） |
 | `scope(fn (): void $body)` | `void` | 跑 `$body`；其内 `spawn` 的线程**在返回前全部 join**（含 body 内 error 路径） |
 | `currentId()` | `i64` | 诊断用线程 id |
 

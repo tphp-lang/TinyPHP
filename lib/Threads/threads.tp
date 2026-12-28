@@ -15,6 +15,17 @@ function spawn(fn (): void $work): !Thread {
     return $t;
 }
 
+/**
+ * 起线程跑 $work 并即忘（detach 守护）：无需 join，main 返回不检查线程收尾——
+ * fire-and-forget 场景一行起线程（C 回调桥、后台任务）。线程内失败与 spawn
+ * 同规则（panic 进程）；创建/detach 失败 = 系统资源耗尽，panic（断言语义，
+ * 15 章——不可恢复，调用方无从兜底）。
+ */
+function spawnDetached(fn (): void $work): void {
+    $t = spawn($work) or { panic("Threads\\spawnDetached: cannot create thread"); };
+    $t->detach() or { panic("Threads\\spawnDetached: detach failed"); };
+}
+
 /** 诊断用线程 id（非 OS tid；Windows = GetCurrentThreadId，POSIX = pthread_self 转整）。 */
 function currentId(): i64 {
     return C_threads_current_id();

@@ -1,0 +1,20 @@
+// Threads：spawnDetached 一行起线程即忘——无需 join，main 返回不触发
+// 「join or detach first」退出检查（本用例正常退出即验证）；
+// 用 IntChan 收敛保证输出顺序确定
+// expect:
+// worker-done
+// main-done
+
+use function Threads\spawnDetached;
+use Threads\IntChan;
+
+function main(): void
+{
+    $ch = new IntChan(1);
+    spawnDetached(function () use ($ch): void {
+        println("worker-done");
+        $ch->send(1) or { panic(ERR); };
+    });
+    $v = $ch->recv(); // 阻塞至 worker 完成 → 顺序确定
+    println($v != null ? "main-done" : "chan-closed");
+}
