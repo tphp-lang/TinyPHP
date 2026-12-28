@@ -1020,11 +1020,14 @@ trait CheckExprTrait
      * cfun 形参的闭包实参校验（规范 18 章 §3）：
      * 零捕获（C 单字函数指针没有 env 位置，带捕获走 user_data 模式）+ 签名逐一同型。
      */
-    private function checkCfunClosure(ClosureExpr $e, int $cfunType): void
+    private function checkCfunClosure(ClosureExpr $e, int $cfunType, bool $hasCtx = false): void
     {
-        if ($e->resolvedCaptures !== []) {
+        // 捕获闭包需要 cfun+ctx 自动配对（spec 18 §3 方向 A'）：extern 末位 voidptr
+        // ctx 形参的实参被省略（hasCtx）时放行——ctx 由调用点装箱自动补；
+        // 无 ctx 通道（qsort 形态）或显式传了 ctx 实参则维持禁令（user_data 提示）。
+        if ($e->resolvedCaptures !== [] && !$hasCtx) {
             $this->error(
-                'a capturing closure cannot be a C callback (C function pointers carry no environment; use the user_data pattern: a cfun parameter plus a voidptr ctx, spec 18)',
+                'a capturing closure cannot be a C callback (C function pointers carry no environment; use the user_data pattern: a cfun parameter plus a voidptr ctx with the ctx argument omitted, spec 18)',
                 $e->pos,
             );
             return;
@@ -1035,18 +1038,22 @@ trait CheckExprTrait
         }
         $params = $this->table->fnParamsOf($cfunType);
         $ret = $this->table->fnRetOf($cfunType);
-        if (count($sig['params']) !== count($params)) {
+        $m = count($params);
+        $n = count($sig['params']);
+        // 全参（含末位 ctx，闭包自行处置）或少末位（ctx 由语言接管）两种形态
+        if ($n !== $m && $n !== $m - 1) {
             $this->error(
-                'closure parameter count (' . count($sig['params']) . ') does not match cfun type (' . count($params) . ')',
+                'closure parameter count (' . $n . ') does not match cfun type (' . $m . ')'
+                . ' — omit the trailing voidptr ctx parameter or match all ' . $m,
                 $e->pos,
             );
             return;
         }
-        foreach ($params as $i => $pt) {
-            if (!$this->assignable($sig['params'][$i], $pt)) {
+        for ($i = 0; $i < $n; $i++) {
+            if (!$this->assignable($sig['params'][$i], $params[$i])) {
                 $this->error(
                     'closure parameter ' . ($i + 1) . ' type does not match cfun: cfun requires '
-                    . $this->table->displayName($pt) . ', closure declares '
+                    . $this->table->displayName($params[$i]) . ', closure declares '
                     . $this->table->displayName($sig['params'][$i]),
                     $e->pos,
                 );
@@ -2182,7 +2189,17 @@ trait CheckExprTrait
             $fixed[] = $p;
         }
         $m = count($fixed);
-        if ($n < $m || (!$variadic && $n > $m)) {
+        // cfun+ctx 自动配对（spec 18 §3 方向 A'）：cfun 在倒数第二位、末位是
+        // voidptr ctx 形参、ctx 实参被省略且闭包实参就位 → 放行少一个实参，
+        // Gen 在调用点把闭包装箱（零捕获填 NULL）自动补上
+        $autoCtx = !$variadic && $n === $m - 1 && $m >= 2
+            && $this->table->isCfunType($fixed[$m - 2]->type)
+            && $this->table->isBorrowedPtr($fixed[$m - 1]->type)
+            && ($e->args[$m - 2] ?? null) instanceof ClosureExpr;
+        if ($autoCtx) {
+            $e->autoCtxArg = true;
+        }
+        if ($n < $m - ($autoCtx ? 1 : 0) || (!$variadic && $n > $m)) {
             $this->error(
                 "'{$fn->cName}()' expects {$m} argument(s)" . ($variadic ? ' or more (variadic)' : '') . ", got {$n}",
                 $e->pos,
@@ -2199,8 +2216,10 @@ trait CheckExprTrait
                 $at = $this->checkExpr($e->args[$i]);
                 if ($this->table->isCfunType($p->type)) {
                     if ($e->args[$i] instanceof ClosureExpr) {
-                        // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk
-                        $this->checkCfunClosure($e->args[$i], $p->type);
+                        // 闭包先 check（回填捕获/签名）再校验；零捕获闭包由 Gen 发零 env 转发 thunk；
+                        // 捕获闭包放行条件 = 紧邻 voidptr ctx 形参且其 ctx 实参被省略（自动配对）
+                        $hasCtx = $i + 1 < $m && $this->table->isBorrowedPtr($fixed[$i + 1]->type) && $i + 1 >= $n;
+                        $this->checkCfunClosure($e->args[$i], $p->type, $hasCtx);
                     } elseif (!($e->args[$i] instanceof NameExpr) && !$this->assignable($p->type, $at)) {
                         $this->error(
                             "'{$fn->cName}()' argument " . ($i + 1) . ' type mismatch: expected '

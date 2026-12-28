@@ -75,7 +75,7 @@ trait GenClosureTrait
 
     // ------------------------------------------------------------------ 创建点
 
-    private function genClosureExpr(ClosureExpr $e, bool $cfunArg = false): string
+    private function genClosureExpr(ClosureExpr $e, bool $cfunArg = false, ?int $cfunType = null): string
     {
         $id = $e->closureId ??= $this->closureSeq++;
         $envName = '_env_' . $id;
@@ -196,18 +196,61 @@ trait GenClosureTrait
         $this->curDepthGuard = $savedDepthGuard;
 
         if ($cfunArg) {
-            // cfun 实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 直接取址。
-            // Checker 已保证零捕获（thunk 体不读 __env，转发传 NULL）；不生成 env 创建表达式。
-            $fwd = $thunk . '_cfun';
-            $this->sections['protos'] .= 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ");\n";
-            $this->pendingClosures[] = 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ")\n{\n    return "
-                . $thunk . '(' . ($argNames !== '' ? $argNames . ', ' : '') . "NULL);\n}\n\n";
+            if ($e->resolvedCaptures === [] || $cfunType === null) {
+                // cfun 实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 直接取址。
+                // Checker 已保证零捕获（thunk 体不读 __env，转发传 NULL）；不生成 env 创建表达式。
+                $fwd = $thunk . '_cfun';
+                $this->sections['protos'] .= 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ");\n";
+                $this->pendingClosures[] = 'static ' . $retC . ' ' . $fwd . '(' . $argPlist . ")\n{\n    return "
+                    . $thunk . '(' . ($argNames !== '' ? $argNames . ', ' : '') . "NULL);\n}\n\n";
+                return '&' . $fwd;
+            }
+            // 捕获闭包 + cfun+ctx 自动配对（spec 18 章 §3 方向 A'）：ctx 转发 thunk——
+            // C 回调末参 = ctx（调用点装箱的 Callable*），解出 fn/env 转调闭包 thunk。
+            // 形参 = cfun 签名原样（末位 voidptr 即 ctx 位）；闭包两种形态：
+            // 少末位（K=N-1，ctx 由语言接管）或全参（K=N，闭包自收 ctx）。
+            // 创建点表达式生成一次缓存（ctx 实参位复用——env typedef/thunk 只发一次）。
+            $e->boxedCtxExpr ??= $this->genClosureCreate($e);
+            $fwd = $thunk . '_cfunctx';
+            $cparams = $this->table->fnParamsOf($cfunType);
+            $cn = count($cparams);
+            $ck = count($e->sig['params']);
+            $cdecls = '';
+            for ($i = 0; $i < $cn; $i++) {
+                $cdecls .= ($i > 0 ? ', ' : '') . $this->cType($cparams[$i]) . ' __ca' . $i;
+            }
+            $cargs = '';
+            for ($i = 0; $i < $ck; $i++) {
+                $cargs .= ($i > 0 ? ', ' : '') . '__ca' . $i;
+            }
+            $fwdBody = 'return ' . $thunk . '('
+                . ($cargs !== '' ? $cargs . ', ' : '')
+                . '((Callable *)__ca' . ($cn - 1) . ')->env);';
+            $this->sections['protos'] .= 'static ' . $retC . ' ' . $fwd . '(' . $cdecls . ");\n";
+            $this->pendingClosures[] = 'static ' . $retC . ' ' . $fwd . '(' . $cdecls . ")\n{\n    "
+                . $fwdBody . "\n}\n\n";
             return '&' . $fwd;
         }
 
         // 5) 创建表达式
-        // 创建点在**父作用域**生成：捕获源先查捕获链（本闭包在外层 thunk 体内
-        // 创建时，源是外层的捕获——裸局部名会 undeclared），未命中才用局部名。
+        return $this->genClosureCreate($e);
+    }
+
+    /**
+     * 创建点表达式（在**父作用域**求值）：tphp_env_alloc + 捕获填充 + (Callable){fn, env}。
+     * 可多次生成——cfun+ctx 自动配对的 fn/ctx 两实参各需一份（boxedCtxExpr 缓存
+     * 首次结果复用，env typedef/thunk 只在主流程发一次，避免重复定义）。
+     */
+    private function genClosureCreate(ClosureExpr $e): string
+    {
+        $id = $e->closureId;
+        $envName = '_env_' . $id;
+        $thunk = 'tphp_closure_' . $id;
+        $dtor = '_env_dtor_' . $id;
+        $heapCaps = array_filter($e->resolvedCaptures, fn (array $c) => !$c['byRef'] && $this->isHeapType($c['type']));
+        $dtorName = $heapCaps === [] ? 'NULL' : $dtor;
+        // 捕获源先查捕获链（本闭包在外层 thunk 体内创建时，源是外层的捕获——
+        // 裸局部名会 undeclared），未命中才用局部名。
         // 局部变量名用 _envc<id>：与外层 thunk 的 __env 参数同名会遮蔽，
         // 使链上返回的 (__env->cN) 误解析到本创建点刚声明的 env。
         $envVar = '_envc' . $id;
@@ -266,6 +309,23 @@ trait GenClosureTrait
     }
 
     // ------------------------------------------------------------------ 盒子
+
+    /**
+     * cfun+ctx 自动配对的 ctx 实参（spec 18 §3 方向 A'）：带捕获闭包装箱
+     * {fn,env} 进 tphp_env_alloc 块（与闭包环境同链、atexit 统一回收，不计
+     * 泄漏门禁）——fwd_ctx 回调时从 ctx 解出转调；零捕获无环境可带 → NULL。
+     */
+    private function genCfunCtxArg(\Tphp\Ast\expr\ClosureExpr $cl): string
+    {
+        if ($cl->resolvedCaptures === []) {
+            return '(void *)0';
+        }
+        // 创建点表达式由 fn 位（genClosureExpr cfunArg 分支）生成缓存；兜底现场生成
+        $create = $cl->boxedCtxExpr ??= $this->genClosureCreate($cl);
+        return '({ Callable __cv = ' . $create
+            . '; Callable *__cb = (Callable *)tphp_env_alloc(sizeof(Callable), NULL);'
+            . ' *__cb = __cv; __cb; })';
+    }
 
     /** 函数入口：被引用捕获的参数落地为堆盒子（读写经解引用，所有权不归本作用域）。 */
     private function genBoxedParams(\Tphp\Table\FnSymbol $fn): void

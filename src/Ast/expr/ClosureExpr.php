@@ -44,4 +44,8 @@ final class ClosureExpr extends Expr
 
     /** 具名函数适配 fn 类型实参（规范 04 章 apply(1, 2, sub)）：Checker 生成，签名直接给定 */
     public ?array $sigOverride = null;
+
+    /** Gen 回填：创建点表达式缓存（cfun+ctx 自动配对的 fn/ctx 两实参各需一份——
+     *  首次生成后复用，避免 env typedef/thunk 重复定义） */
+    public ?string $boxedCtxExpr = null;
 }

@@ -1671,6 +1671,14 @@ trait GenExprTrait
             // 形参类型照传（cfun 形参的闭包实参需按签名发零 env 转发 thunk）
             $externTypes = array_map(fn ($p) => $p->type, $fn->params);
             $args = $this->genArgs($e->args, $externTypes);
+            if ($e->autoCtxArg) {
+                // cfun+ctx 自动配对（spec 18 §3 方向 A'）：末位 voidptr ctx 实参被省略——
+                // 带捕获闭包 → 装箱 {fn,env} 作 ctx（fwd_ctx 回调时解箱转调）；零捕获 → NULL
+                $lastCl = $e->args[count($e->args) - 1];
+                $args .= ', ' . ($lastCl instanceof \Tphp\Ast\expr\ClosureExpr
+                    ? $this->genCfunCtxArg($lastCl)
+                    : '(void *)0'); // Checker 已保证为闭包；兜底空 ctx
+            }
             return $fn->cName . '(' . $args . ')';
         }
         $paramTypes = $fn !== null && !$fn->isBuiltin
@@ -1703,11 +1711,12 @@ trait GenExprTrait
                 $texts[] = $this->refArgText($arg);
                 continue;
             }
-            // cfun 形参 + 闭包实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 取址
+            // cfun 形参 + 闭包实参（规范 18 章 §3）：零捕获闭包 → 零 env 转发 thunk 取址；
+            // 捕获闭包 → ctx 转发 thunk（cfunType 供生成 cfun 签名形参，末位 ctx 解箱）
             if ($paramTypes !== null && isset($paramTypes[$i])
                 && $this->table->isCfunType($paramTypes[$i])
                 && $arg instanceof \Tphp\Ast\expr\ClosureExpr) {
-                $texts[] = $this->genClosureExpr($arg, cfunArg: true);
+                $texts[] = $this->genClosureExpr($arg, cfunArg: true, cfunType: $paramTypes[$i]);
                 continue;
             }
             // 新鲜堆值实参：先入临时（形参由被调方持有，语句尾释放临时）；
