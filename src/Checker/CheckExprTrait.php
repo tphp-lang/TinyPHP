@@ -766,9 +766,8 @@ trait CheckExprTrait
             return;
         }
         $sym = $owner->vars[$name];
-        // 借用禁捕获（规范 18 章 §6）：指针进闭包 env = 存入堆
-        if ($this->table->isBarePtr($sym->type)
-            || ($this->table->isNullable($sym->type) && $this->table->isBarePtr($this->table->nullableElemOf($sym->type)))) {
+        // 借用禁捕获（规范 18 章 §6）：借用指针进闭包 env = 存入堆（C_ 句柄豁免）
+        if ($this->table->isBorrowedPtr($sym->type)) {
             $this->error("a borrowed pointer \${$name} cannot be captured by a closure (spec 18)", $pos);
         }
         $ctx['node']->resolvedCaptures[] = ['name' => $name, 'byRef' => false, 'type' => $sym->type, 'boxed' => $sym->boxed];
@@ -826,9 +825,8 @@ trait CheckExprTrait
                 $this->error("captured variable \${$c['name']} does not exist", $e->pos);
                 continue;
             }
-            // 借用禁捕获（规范 18 章 §6）：指针进闭包 env = 存入堆
-            if ($this->table->isBarePtr($sym->type)
-                || ($this->table->isNullable($sym->type) && $this->table->isBarePtr($this->table->nullableElemOf($sym->type)))) {
+            // 借用禁捕获（规范 18 章 §6）：借用指针进闭包 env = 存入堆（C_ 句柄豁免）
+            if ($this->table->isBorrowedPtr($sym->type)) {
                 $this->error("a borrowed pointer \${$c['name']} cannot be captured by a closure (spec 18)", $e->pos);
             }
             if ($c['byRef']) {
@@ -1760,8 +1758,9 @@ trait CheckExprTrait
                 $this->jsonExpected = $prevExpected;
                 $this->warnSelfCycle($target, $e->value);
                 $this->warnCycle($target, $e->value, $vt, $targetType);
-                // 借用生命周期（规范 18 章 §6）：指针/句柄不得存入对象属性、struct 字段、数组元素
-                if ($this->table->isBarePtr($vt) || ($this->table->isNullable($vt) && $this->table->isBarePtr($this->table->nullableElemOf($vt)))) {
+                // 借用生命周期（规范 18 章 §6）：借用指针不得存入对象属性、struct 字段、
+                // 数组元素（C_ 句柄归 C 侧管生命周期，不在禁令内——isBorrowedPtr）
+                if ($this->table->isBorrowedPtr($vt)) {
                     if ($target instanceof PropFetch || $target instanceof IndexExpr) {
                         $this->error(
                             'a borrowed pointer cannot be stored here (pointers live only as local variables, spec 18)',
@@ -2118,6 +2117,21 @@ trait CheckExprTrait
                     $e->pos,
                 );
             }
+            return Type::NONE;
+        }
+        // panic(msg)（规范 15 章）：断言语义——永不返回（NONE），但**无上下文限制**
+        //（构造函数、void、防御分支皆可），硬终止不可被 or 捕获；与 error 的
+        // 分工：可恢复失败走 error/!T，不变量破坏走 panic。
+        if ($e->name === 'panic') {
+            if (count($e->args) !== 1) {
+                $this->error('panic() takes exactly 1 string parameter', $e->pos);
+                return Type::NONE;
+            }
+            $t = $this->checkExpr($e->args[0]);
+            if ($t !== Type::I_STRING) {
+                $this->error('panic() message must be a string (got ' . $this->table->displayName($t) . ')', $e->args[0]->pos);
+            }
+            $e->never = true;
             return Type::NONE;
         }
         $fn = $this->table->fns[$e->name] ?? null;

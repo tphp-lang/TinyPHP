@@ -1071,10 +1071,8 @@ trait CheckDeclTrait
     /** 返回类型是否为裸指针（&T / voidptr / C_ 句柄，含可空形态）。 */
     private function returnsBarePtr(int $t): bool
     {
-        if ($this->table->isNullable($t)) {
-            $t = $this->table->nullableElemOf($t);
-        }
-        return $this->table->isBarePtr($t);
+        // C_ 句柄（I_CHANDLE）归 C 侧管生命周期，可作返回值（isBorrowedPtr 解包可空）
+        return $this->table->isBorrowedPtr($t);
     }
 
     /**

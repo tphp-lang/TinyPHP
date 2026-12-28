@@ -1,0 +1,37 @@
+// 规范 15 章：panic 内建——断言语义，任何上下文可用（含构造函数与 void 函数），
+// 硬终止不可被 or 捕获；与 error 的分工见 15 章 §panic 内建。
+// 构造器里的 panic 分支不触发——编译通过即验证上下文放开
+// expect-panic: guard: negative -1
+
+class Buffer
+{
+    private int $size = 0;
+
+    public function __construct(int $n)
+    {
+        if ($n <= 0) {
+            panic("Buffer: size must be positive");
+        }
+        $this->size = $n;
+    }
+
+    public function size(): int
+    {
+        return $this->size;
+    }
+}
+
+function guard(int $n): void
+{
+    if ($n < 0) {
+        panic("guard: negative {$n}");
+    }
+}
+
+function main(): void
+{
+    $b = Buffer(3);        // 构造器含 panic 分支：编译通过 = 任何上下文可用
+    guard(1);
+    println("ok size=" + strval($b->size()));
+    guard(-1);             // 触发断言 → panic 终止（exit 1，stderr 含消息）
+}

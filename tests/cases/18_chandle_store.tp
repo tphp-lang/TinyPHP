@@ -1,0 +1,63 @@
+// 规范 18 章 §6：C_ 不透明句柄（I_CHANDLE）不受借用逃逸禁令——其内存归 C 侧
+// 管理（fopen/fclose 生命周期），允许存属性、作返回值、被闭包捕获；
+// 真借用（voidptr/&T）仍禁止，见 18_err_borrow_prop/capture/return
+// expect:
+// written
+// captured
+// closed
+
+#include <stdio.h>
+
+extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
+extern fn C_fclose(?C_FILE $f): int;
+extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
+
+class FileHolder
+{
+    private ?C_FILE $f = null; // 属性存句柄 ✓（豁免）
+
+    public function open(voidptr $path, voidptr $mode): void
+    {
+        $this->f = C_fopen($path, $mode); // 值存入属性 ✓（豁免）
+    }
+
+    public function peek(): ?C_FILE // 函数返回句柄 ✓（豁免）
+    {
+        return $this->f;
+    }
+
+    public function write(voidptr $s): int
+    {
+        $f = $this->f; // 局部读出
+        if ($f == null) {
+            return -1;
+        }
+        return C_fputs($s, $f);
+    }
+
+    public function close(): int
+    {
+        $f = $this->f;
+        if ($f == null) {
+            return -1;
+        }
+        $r = C_fclose($f);
+        $this->f = null;
+        return $r;
+    }
+}
+
+function main(): void
+{
+    $h = new FileHolder();
+    $h->open(cStr("build/chandle_test.tmp"), cStr("w"));
+    println($h->write(cStr("hello")) >= 0 ? "written" : "write-fail");
+
+    $f = $h->peek();                   // 句柄读出到局部 ✓
+    $cb = function () use ($f): void { // 闭包捕获句柄 ✓（豁免）
+        println($f == null ? "captured-null" : "captured");
+    };
+    $cb();
+
+    println($h->close() == 0 ? "closed" : "close-fail");
+}

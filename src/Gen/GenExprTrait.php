@@ -1586,6 +1586,12 @@ trait GenExprTrait
             $task = $e->args[0];
             $task->taskEnv = true;
         }
+        // panic(msg)（规范 15 章）：断言——任何上下文都硬终止，**不走 error 的
+        // 软 raise 路径**（!T 函数体内 error 可被 or 捕获，panic 永不）
+        if ($e->never && $e->name === 'panic') {
+            $pmsg = $this->genExpr($e->args[0]);
+            return '({ String __pm = ' . $pmsg . '; tphp_panic_str(__pm); })';
+        }
         // error(msg)（规范 15 章）：!T 函数体内 = 软 raise（err_set + 返回零值，可被
         // 调用点 or{} 捕获或就地 panic）；其余上下文 = 硬 panic 终止程序。
         if ($e->never) {

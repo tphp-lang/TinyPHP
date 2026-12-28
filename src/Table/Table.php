@@ -122,10 +122,10 @@ final class Table
         $this->cnames[Type::I_NULL] = 'void*'; // null 类型 = C 空指针
 
         // 内置极小函数集（名单唯一来源 Builtins::FUNCTIONS，规范 04 章 + 18 章：
-        // 不可重定义、不可作值传递、无需导入；error 由 checkCall 单独处理为永不返回）
+        // 不可重定义、不可作值传递、无需导入；error/panic 由 checkCall 单独处理为永不返回）
         foreach (Builtins::FUNCTIONS as $b) {
-            if ($b === 'error') {
-                continue;
+            if (in_array($b, ['error', 'panic'], true)) {
+                continue; // 由 checkCall 按名特判为永不返回（无符号）
             }
             $this->fns[$b] = new FnSymbol($b, isBuiltin: true);
         }
@@ -290,6 +290,21 @@ final class Table
     public function isBarePtr(int $code): bool
     {
         return $code === Type::I_VOIDPTR || $code === Type::I_CHANDLE || $this->isPtr($code);
+    }
+
+    /**
+     * 逃逸禁令（规范 18 §6）范围的「借用型」裸指针——与 isBarePtr 的区别：
+     * C_ 不透明句柄（I_CHANDLE）的内存归 C 侧管理（create/destroy），不随 TP
+     * 作用域失效，允许存储进属性/字段、作为返回值与闭包捕获；真借用
+     * （&T、voidptr、cStr 结果）仍禁止逃出局部作用域。可空形态按内层判定。
+     */
+    public function isBorrowedPtr(int $code): bool
+    {
+        if ($this->isNullable($code)) {
+            $code = $this->nullableElemOf($code);
+        }
+        return $code !== Type::I_CHANDLE
+            && ($code === Type::I_VOIDPTR || $this->isPtr($code));
     }
 
     /**

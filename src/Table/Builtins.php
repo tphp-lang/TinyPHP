@@ -19,7 +19,7 @@ final class Builtins
 {
     /** @var list<string> 规范 04 章 + 18 章定义的全部内置函数名 */
     public const FUNCTIONS = [
-        'println', 'print', 'printf', 'error',
+        'println', 'print', 'printf', 'error', 'panic',
         'strval', 'intval', 'floatval', 'boolval',
         'cStr', 'strFromC',
         'cAlloc', 'cFree',
