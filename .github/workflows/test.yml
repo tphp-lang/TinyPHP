@@ -186,9 +186,16 @@ jobs:
         run: |
           set -e
           mkdir -p tools build/dl
+          # Windows 的 curl 走 schannel：证书吊销服务器离线会以 exit 35 中断下载。
+          # 下载已按仓库 checksums.sha256 固定校验，跳过吊销检查不影响完整性；
+          # 非 schannel 构建无此选项，按能力探测后透传（探测在 if 内，不触发 set -e）
+          REVOKE_OPT=""
+          if curl --help all 2>/dev/null | grep -q -- '--ssl-no-revoke'; then
+            REVOKE_OPT="--ssl-no-revoke"
+          fi
           download() {
             local name="$1" url="$2"
-            curl -fsSL --retry 3 -o "build/dl/${name}" "${url}/${name}"
+            curl -fsSL --retry 3 $REVOKE_OPT -o "build/dl/${name}" "${url}/${name}"
             local line
             line=$(awk -v n="${name}" '$2 == n { print }' .github/checksums.sha256)
             [ -n "$line" ] || { echo "FAIL: ${name} 未在 .github/checksums.sha256 登记"; exit 1; }
