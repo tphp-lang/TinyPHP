@@ -979,9 +979,11 @@ trait ParserDeclTrait
                 // 旧式 var 前缀（类型可后接）
             } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
                 $typeRef = $this->parseTypeRef();
-                if ($this->match(TokenKind::KwConst)) {
+                if ($this->match(TokenKind::KwVar)) {
+                    // 旧式 type var $name（属性尾部按有类型属性解析）
+                } elseif ($this->match(TokenKind::KwConst)) {
                     $isConst = true;
-                } elseif ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
+                } elseif ($this->is(TokenKind::Var)) {
                     // 属性（类型已解析，落到下方属性尾部）
                 } elseif ($this->is(TokenKind::Ident)) {
                     $isConst = true; // public string TYPE = "dog"
