@@ -43,7 +43,7 @@ env:
   TCC_TAG: v0.0.5
   TCC_BASE: https://github.com/tphp-lang/tccbin/releases/download/v0.0.5
   # PHP 构建/运行时（cli 供运行编译器前端；测试不需 micro）
-  PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
+  PHP_REL: https://github.com/tphp-lang/TinyPHP/releases/download/PHP
 
 jobs:
   # 静态分析（HANDOFF §5.3）：PHPStan level 5 以 phpstan.neon.dist 为准
@@ -154,7 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 平台基础信息：php_cli 与 tcc_zip 按各平台可用包（见 KingBes/TinyPHP release "PHP" / tphp-lang/tccbin）
+        # 平台基础信息：php_cli 与 tcc_zip 按各平台可用包（见 tphp-lang/TinyPHP release "PHP" / tphp-lang/tccbin）
         # 每个条目都带全平台字段，避免矩阵合并歧义
         include:
           # ===== win-x86_64 =====

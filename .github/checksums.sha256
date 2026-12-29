@@ -4,12 +4,13 @@ d00a3a59db06d479ef7057ae0d09f1160147cf9a7581b71f43680b005ec2a585  tcc-linux-aarc
 a701c73b20b3510eeddc721b8056e999801ce108e4e164114c1901e2c7d83135  tcc-linux-x86_64.zip
 6c30abd5fa83073d12ca8b75b454ad04d2d225610ec75a91df1a8ab96307320a  tcc-macos-aarch64.zip
 06c8a7d46407c52ab17ed8c1bf6945cd3eeed40e6ec810fc6a57d80877280023  tcc-win-x86_64.zip
-# PHP CLI / micro：KingBes/TinyPHP release tag "PHP"（资产名含版本号）
+# PHP CLI / micro：tphp-lang/TinyPHP release tag "PHP"（资产名含版本号；
+# micro 为含 openssl 的新构建，见 package.yml）
 8b4c7ba06b486834cbdb91cc82fded5a19455beaa995ff84cb3e15132fbf3b05  php-8.5.7-cli-win.zip
-43d7473490b763e752d300c9ce8737db022cdadd82042c564ed4f480d180fb86  php-8.5.7-micro-win.zip
+8dfae24040eb6add88ef72d344fa8c6d2c1975745c90aef5e29cf44ec13d928e  php-8.4-micro-win.zip
 842350712935f30dce95871f8c81276aae8352a073eef92b8c54f5d3ed50512d  php-cli-8.4-linux-aarch64-glibc.zip
 e5934fdc8ccb80ccafae35c01d57ae3f26a9794136f8cb93305f42effdfbe9f9  php-cli-8.4-linux-x86_64-glibc.zip
 dd9e85ff5af5f1795470987e5988b673d714eb963c5c42f99e4d9cb7132cffe9  php-cli-8.4-macos-aarch64.zip
-af4bb3d9a3e75bd87b50e24df085661f36acdf7ebc9cb671ce9f7067e879014d  php-micro-8.4-linux-aarch64-glibc.zip
-470e5595e4ca5791e1afd0a0a625099fddf127741b3f907e411eda07dbe507e0  php-micro-8.4-linux-x86_64-glibc.zip
-4f2e895cf872384c92864e4b59719e246a9015887d4aba9ed21a68d4649cc75b  php-micro-8.4-macos-aarch64.zip
+d806f5572f692bcd12afb1d03a8615033329d9f125233489e7cbd183940716ec  php-micro-8.5.14-linux-aarch64.zip
+f87bbb9cd636e93420d75f631f1ac80c617b590dfaaf35396b2528ce7c701ac3  php-micro-8.5.14-linux-x86_64.zip
+be5dedb37975e5c214d51dd311bd8543645dc0882ea50ffc9705416414839e94  php-micro-8.5.14-macos-aarch64.zip

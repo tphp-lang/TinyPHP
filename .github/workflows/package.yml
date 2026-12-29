@@ -37,8 +37,8 @@ env:
   # 资产 SHA-256 固定登记在 .github/checksums.sha256，升级时两处同步。
   TCC_TAG: v0.0.5
   TCC_BASE: https://github.com/tphp-lang/tccbin/releases/download/v0.0.5
-  # PHP 构建/运行时（cli 供构建 phar，micro 供拼接单文件）
-  PHP_REL: https://github.com/KingBes/TinyPHP/releases/download/PHP
+  # PHP 构建/运行时（cli 供构建 phar，micro 供拼接单文件；micro 已换含 openssl 的新构建）
+  PHP_REL: https://github.com/tphp-lang/TinyPHP/releases/download/PHP
 
 jobs:
   package:
@@ -48,29 +48,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # PHP 版本以各平台实际可用的 micro 包为准（见 KingBes/TinyPHP release "PHP"）
+          # PHP 版本以各平台实际可用的 micro 包为准（见 tphp-lang/TinyPHP release "PHP"）
           - target: win-x86_64
             runs-on: windows-latest
             php_cli: php-8.5.7-cli-win.zip
-            php_micro: php-8.5.7-micro-win.zip
+            php_micro: php-8.4-micro-win.zip
             tcc_zip: tcc-win-x86_64.zip
             bin: tphp.exe
           - target: linux-x86_64
             runs-on: ubuntu-latest
             php_cli: php-cli-8.4-linux-x86_64-glibc.zip
-            php_micro: php-micro-8.4-linux-x86_64-glibc.zip
+            php_micro: php-micro-8.5.14-linux-x86_64.zip
             tcc_zip: tcc-linux-x86_64.zip
             bin: tphp
           - target: linux-aarch64
             runs-on: ubuntu-24.04-arm
             php_cli: php-cli-8.4-linux-aarch64-glibc.zip
-            php_micro: php-micro-8.4-linux-aarch64-glibc.zip
+            php_micro: php-micro-8.5.14-linux-aarch64.zip
             tcc_zip: tcc-linux-aarch64.zip
             bin: tphp
           - target: macos-aarch64
             runs-on: macos-latest
             php_cli: php-cli-8.4-macos-aarch64.zip
-            php_micro: php-micro-8.4-macos-aarch64.zip
+            php_micro: php-micro-8.5.14-macos-aarch64.zip
             tcc_zip: tcc-macos-aarch64.zip
             bin: tphp
 
