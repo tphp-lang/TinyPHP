@@ -8,7 +8,7 @@ use Tphp\Ast\Node;
 
 /**
  * 接口（规范 13 章）：方法签名 + 可选常量（`public NAME = 值`，实现类可覆盖）
- * + 可选属性契约（`public type $prop [= 默认]`，不占存储，实现类提供）。
+ * + 可选属性契约（`$prop: type [= 默认]`（var 可省），不占存储，实现类提供）。
  */
 final class InterfaceDecl extends Node
 {

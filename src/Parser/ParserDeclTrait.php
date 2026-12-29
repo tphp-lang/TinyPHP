@@ -1084,7 +1084,7 @@ trait ParserDeclTrait
     }
 
     /**
-     * 类/枚举常量尾部：NAME [= 值] ';'（规范 12 章槽位，类型与 const 已解析或省略）。
+     * 兼容期旧形式类/枚举常量尾部：NAME [= 值] ';'（规范 12 章槽位，类型与 const 已解析或省略）。
      * 类型与值不能同时省略（规范 12 章）。
      */
     private function parseClassConstRest(string $vis, ?TypeRef $typeRef): ClassConstDecl

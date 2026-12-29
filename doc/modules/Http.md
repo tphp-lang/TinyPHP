@@ -12,13 +12,13 @@ Web 服务器 / 路由 / Request / Response / 出站客户端基础库（纯 HTT
 
 | 参数 | 默认 | 说明 |
 | ---- | ---- | ---- |
-| `int $port` | `8080` | 监听端口 |
-| `string $root` | `"."` | 静态文件根目录 |
-| `int $thread` | `50` | 工作线程数 |
-| `int $timeout` | `30` | 请求超时（秒） |
-| `int $request_max_size` | `65536` | 请求体大小上界 |
-| `?string $error_log_file` | `null` | 错误日志文件（不设则默认） |
-| `?string $access_log_file` | `null` | 访问日志文件 |
+| `$port: int` | `8080` | 监听端口 |
+| `$root: string` | `"."` | 静态文件根目录 |
+| `$thread: int` | `50` | 工作线程数 |
+| `$timeout: int` | `30` | 请求超时（秒） |
+| `$request_max_size: int` | `65536` | 请求体大小上界 |
+| `$error_log_file: ?string` | `null` | 错误日志文件（不设则默认） |
+| `$access_log_file: ?string` | `null` | 访问日志文件 |
 
 ### route
 
