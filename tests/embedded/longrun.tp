@@ -6,8 +6,8 @@
 // longrun done
 
 class LNode {
-    public ?LNode $next = null;
-    public int $v = 0;
+    public $next: ?LNode = null;
+    public $v: int = 0;
 }
 
 function main(): void

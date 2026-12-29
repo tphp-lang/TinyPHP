@@ -33,24 +33,24 @@ namespace Db\Sqlite;
 }
 
 // ---- 槽表与助手（sqlite_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
-extern fn C_tphp_db_sqlite_slot_set(i64 $id, ?C_sqlite3 $handle): int;
-extern fn C_tphp_db_sqlite_slot_get(i64 $id): ?C_sqlite3;
-extern fn C_tphp_db_sqlite_slot_take(i64 $id): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_slot_set($id: i64, $handle: ?C_sqlite3): int;
+extern fn C_tphp_db_sqlite_slot_get($id: i64): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_slot_take($id: i64): ?C_sqlite3;
 extern fn C_tphp_db_sqlite_last_error(): ?voidptr;
-extern fn C_tphp_db_sqlite_open(voidptr $path, int $busy_timeout_ms): ?C_sqlite3;
-extern fn C_tphp_db_sqlite_prepare(?C_sqlite3 $db, voidptr $sql, int $len): ?C_sqlite3_stmt;
-extern fn C_tphp_db_sqlite_bind_text(?C_sqlite3_stmt $stmt, int $idx, voidptr $text, int $len): int;
-extern fn C_tphp_db_sqlite_bind_null(?C_sqlite3_stmt $stmt, int $idx): int;
+extern fn C_tphp_db_sqlite_open($path: voidptr, $busy_timeout_ms: int): ?C_sqlite3;
+extern fn C_tphp_db_sqlite_prepare($db: ?C_sqlite3, $sql: voidptr, $len: int): ?C_sqlite3_stmt;
+extern fn C_tphp_db_sqlite_bind_text($stmt: ?C_sqlite3_stmt, $idx: int, $text: voidptr, $len: int): int;
+extern fn C_tphp_db_sqlite_bind_null($stmt: ?C_sqlite3_stmt, $idx: int): int;
 
 // ---- sqlite3 原生接口（签名按 sqlite3.h；句柄只活局部变量，规范 18 章 §6） ----
-extern fn C_sqlite3_step(?C_sqlite3_stmt $stmt): int;
-extern fn C_sqlite3_finalize(?C_sqlite3_stmt $stmt): int;
-extern fn C_sqlite3_column_count(?C_sqlite3_stmt $stmt): int;
-extern fn C_sqlite3_column_name(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
-extern fn C_sqlite3_column_text(?C_sqlite3_stmt $stmt, int $i): ?voidptr;
-extern fn C_sqlite3_column_bytes(?C_sqlite3_stmt $stmt, int $i): int;
-extern fn C_sqlite3_column_type(?C_sqlite3_stmt $stmt, int $i): int;
-extern fn C_sqlite3_errmsg(?C_sqlite3 $db): ?voidptr;
-extern fn C_sqlite3_last_insert_rowid(?C_sqlite3 $db): i64;
-extern fn C_sqlite3_changes(?C_sqlite3 $db): int;
-extern fn C_sqlite3_close_v2(?C_sqlite3 $db): int;
+extern fn C_sqlite3_step($stmt: ?C_sqlite3_stmt): int;
+extern fn C_sqlite3_finalize($stmt: ?C_sqlite3_stmt): int;
+extern fn C_sqlite3_column_count($stmt: ?C_sqlite3_stmt): int;
+extern fn C_sqlite3_column_name($stmt: ?C_sqlite3_stmt, $i: int): ?voidptr;
+extern fn C_sqlite3_column_text($stmt: ?C_sqlite3_stmt, $i: int): ?voidptr;
+extern fn C_sqlite3_column_bytes($stmt: ?C_sqlite3_stmt, $i: int): int;
+extern fn C_sqlite3_column_type($stmt: ?C_sqlite3_stmt, $i: int): int;
+extern fn C_sqlite3_errmsg($db: ?C_sqlite3): ?voidptr;
+extern fn C_sqlite3_last_insert_rowid($db: ?C_sqlite3): i64;
+extern fn C_sqlite3_changes($db: ?C_sqlite3): int;
+extern fn C_sqlite3_close_v2($db: ?C_sqlite3): int;

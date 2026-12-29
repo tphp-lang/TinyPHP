@@ -10,19 +10,19 @@
 
 interface Named
 {
-    public string $name = "unnamed"; // 属性契约，带默认值
-    public int $id;                  // 属性契约，无默认值
+    public $name: string = "unnamed"; // 属性契约，带默认值
+    public $id: int;                  // 属性契约，无默认值
 }
 
 class User implements Named
 {
-    public string $name = "guest"; // 覆盖接口默认值
-    public int $id = 7;
+    public $name: string = "guest"; // 覆盖接口默认值
+    public $id: int = 7;
 }
 
 class Robot implements Named
 {
-    public int $id = 0;
+    public $id: int = 0;
     // $name 不声明 → 编译器按契约合成，沿用接口默认值 "unnamed"
 }
 
@@ -34,7 +34,7 @@ interface Shape
 
 class Circle implements Shape
 {
-    public f64 $r = 1.0;
+    public $r: f64 = 1.0;
 
     public function area(): f64
     {
@@ -45,19 +45,19 @@ class Circle implements Shape
 interface Config
 {
     public TIMEOUT = 30;           // 常量默认值
-    public string $mode = "std";   // 属性默认值
+    public $mode: string = "std";   // 属性默认值
 }
 
 class FastConfig implements Config
 {
     public TIMEOUT = 5;            // 覆盖常量（类型不变）
-    public string $mode = "turbo";
+    public $mode: string = "turbo";
 }
 
 class StdConfig implements Config
 {
     // 全部省略 → 沿用接口默认值
-    public int $pad = 0;
+    public $pad: int = 0;
 }
 
 function main(): void

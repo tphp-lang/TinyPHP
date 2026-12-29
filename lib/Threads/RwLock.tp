@@ -7,12 +7,12 @@ namespace Threads;
 // 条件等待一律 `for (谓词) { $this->m->waitFor($this->cv); }`——假性唤醒由谓词循环复核。
 class RwLock {
 
-    private Mutex $m;
-    private CondVar $cv;
-    private int $readers = 0;
-    private bool $writer = false;
-    private bool $wWaiting = false; // 写者等待中——新读者让路（写优先）
-    private bool $released = false;
+    private $m: Mutex;
+    private $cv: CondVar;
+    private $readers: int = 0;
+    private $writer: bool = false;
+    private $wWaiting: bool = false; // 写者等待中——新读者让路（写优先）
+    private $released: bool = false;
 
     public function __construct() {
         $this->m = new Mutex();
@@ -20,14 +20,14 @@ class RwLock {
     }
 
     /** 主路径：持读锁跑 body，出口放读锁。 */
-    public function withRead(fn (): void $body): void {
+    public function withRead($body: fn(): void): void {
         $this->readLock();
         $body();
         $this->readUnlock();
     }
 
     /** 主路径：持写锁跑 body（独占），出口放写锁。 */
-    public function withWrite(fn (): void $body): void {
+    public function withWrite($body: fn(): void): void {
         $this->writeLock();
         $body();
         $this->writeUnlock();

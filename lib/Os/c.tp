@@ -20,43 +20,43 @@ namespace Os;
 // ---- extern 声明（C 原型由 #include 提供；签名白名单见规范 18 章 §1） ----
 // fseek/ftell 的 offset/返回按 C long 语义：ftell 声明 i64 避免 LP64 下截断
 // （Windows 的 long 为 32 位 → >2GB 文件 ftell 返回 -1，由调用侧拦截）
-extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
-extern fn C_fclose(?C_FILE $f): int;
-extern fn C_fread(voidptr $buf, int $size, int $nmemb, ?C_FILE $f): int;
-extern fn C_fwrite(voidptr $buf, int $size, int $nmemb, ?C_FILE $f): int;
+extern fn C_fopen($path: voidptr, $mode: voidptr): ?C_FILE;
+extern fn C_fclose($f: ?C_FILE): int;
+extern fn C_fread($buf: voidptr, $size: int, $nmemb: int, $f: ?C_FILE): int;
+extern fn C_fwrite($buf: voidptr, $size: int, $nmemb: int, $f: ?C_FILE): int;
 // fgets 返回读入的缓冲区指针（即 $buf），EOF/错误返回 NULL → ?voidptr 判空
-extern fn C_fgets(voidptr $buf, int $size, ?C_FILE $f): ?voidptr;
-extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
-extern fn C_fseek(?C_FILE $f, int $off, int $whence): int;
-extern fn C_ftell(?C_FILE $f): i64;
-extern fn C_ferror(?C_FILE $f): int;
-extern fn C_remove(voidptr $path): int;
-extern fn C_rename(voidptr $old, voidptr $new): int;
-extern fn C_rmdir(voidptr $path): int;
-extern fn C_access(voidptr $path, int $mode): int;
+extern fn C_fgets($buf: voidptr, $size: int, $f: ?C_FILE): ?voidptr;
+extern fn C_fputs($s: voidptr, $f: ?C_FILE): int;
+extern fn C_fseek($f: ?C_FILE, $off: int, $whence: int): int;
+extern fn C_ftell($f: ?C_FILE): i64;
+extern fn C_ferror($f: ?C_FILE): int;
+extern fn C_remove($path: voidptr): int;
+extern fn C_rename($old: voidptr, $new: voidptr): int;
+extern fn C_rmdir($path: voidptr): int;
+extern fn C_access($path: voidptr, $mode: int): int;
 // chmod 两平台同名同签名（mode 语义不同：POSIX 权限位 / Windows _S_IREAD|_S_IWRITE）
-extern fn C_chmod(voidptr $path, int $mode): int;
+extern fn C_chmod($path: voidptr, $mode: int): int;
 // getcwd/chdir 两平台同名（Windows 在 direct.h，POSIX 在 unistd.h）
-extern fn C_getcwd(voidptr $buf, int $sz): ?voidptr;
-extern fn C_chdir(voidptr $path): int;
+extern fn C_getcwd($buf: voidptr, $sz: int): ?voidptr;
+extern fn C_chdir($path: voidptr): int;
 // popen/pclose 两平台同名（stdio.h）——shell 便捷层 execute 的底座
-extern fn C_popen(voidptr $cmd, voidptr $mode): ?C_FILE;
-extern fn C_pclose(?C_FILE $f): int;
+extern fn C_popen($cmd: voidptr, $mode: voidptr): ?C_FILE;
+extern fn C_pclose($f: ?C_FILE): int;
 
 // ---- 进程参数 / 环境 / 退出（stdlib.h：getenv/exit 两平台同名） ----
 // args 由 prelude.h 的 tphp_set_args 在生成 main 开头暂存（argv CRT 持有）
 extern fn C_tphp_args_count(): int;
-extern fn C_tphp_args_get(int $i): ?voidptr;
-extern fn C_getenv(voidptr $name): ?voidptr;
-extern fn C_exit(int $code): void;
+extern fn C_tphp_args_get($i: int): ?voidptr;
+extern fn C_getenv($name: voidptr): ?voidptr;
+extern fn C_exit($code: int): void;
 
 // ---- os_impl.h 原语（原型由上方 #include 提供） ----
 // 目录遍历句柄：不透明指针，只活局部变量（18 章 §6 指针不入属性）
-extern fn C_os_dir_open(voidptr $path): ?voidptr;
+extern fn C_os_dir_open($path: voidptr): ?voidptr;
 // 1 = 取到名字（NUL 结尾拷入 buf）；0 = 枚举结束；-1 = 名字超出 cap-1 字节
-extern fn C_os_dir_next(voidptr $h, voidptr $buf, int $cap): int;
-extern fn C_os_dir_close(voidptr $h): void;
+extern fn C_os_dir_next($h: voidptr, $buf: voidptr, $cap: int): int;
+extern fn C_os_dir_close($h: voidptr): void;
 // 单级建目录（已存在/父目录不存在/无权限 → -1）
-extern fn C_os_mkdir_one(voidptr $path): int;
+extern fn C_os_mkdir_one($path: voidptr): int;
 // 1 = 符号链接 / 目录联接（不跟随）；0 = 普通路径或不存在
-extern fn C_os_path_is_link(voidptr $path): int;
+extern fn C_os_path_is_link($path: voidptr): int;

@@ -8,7 +8,7 @@ use Threads\WaitGroup;
 use function Threads\spawn;
 
 class Acc {
-    public static AtomicInt $n;
+    public static $n: AtomicInt;
 }
 
 function main(): void {

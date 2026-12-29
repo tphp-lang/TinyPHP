@@ -1,0 +1,91 @@
+// expect-no-warning:
+// expect:
+// timeout=30 timeout2=31
+// box=hi 3 1
+// area-ok
+// prop ok 2
+// enum fast
+// var 2 10 7
+// const 99 7
+
+// 文件级常量：小写名合法（大写为风格建议），const 可省
+const timeout = 30;
+
+interface ShapeContract
+{
+    $label: string = "unnamed";
+    const kind: int = 7;
+    function area($factor: f64): f64;
+}
+
+enum Mood
+{
+    case Happy;
+    case Fast;
+    const defaultMood = Mood::Fast;
+}
+
+class Box implements ShapeContract
+{
+    $title = "default";
+    var $size: int = 1;
+    static $count: int = 0;
+    public const KIND: int = 2;
+    LEGACY_MAX = 99;
+
+    public function __construct(private $label: string, $init: int = 5, ...$extra: int)
+    {
+        $this->title = $label;
+        $this->size = $init + $extra->length();
+        Box::$count = Box::$count + 1;
+    }
+
+    public function area($factor: f64 = 1.0): f64
+    {
+        return $factor * 2.0;
+    }
+}
+
+function bumpRef(&$v: int): void
+{
+    $v = $v + 1;
+}
+
+function sumAll(...$nums: int): int
+{
+    $s = 0;
+    for ($i = 0; $i < $nums->length(); $i++) {
+        $s = $s + $nums[$i];
+    }
+    return $s;
+}
+
+function moodText($m: Mood): string
+{
+    return $m == Mood::Fast ? "fast" : "slow";
+}
+
+function shapeOk($s: ShapeContract): bool
+{
+    return $s->area(2.0) == 4.0;
+}
+
+function main(): void
+{
+    const timeout2: int = 31;
+    println("timeout=" + strval(timeout) + " timeout2=" + strval(timeout2));
+
+    $b = new Box("hi", 3);
+    $b2 = new Box("there");
+    println("box=" + $b->title + " " + strval($b->size) + " " + strval(Box::$count - 1));
+    println($b->area(1.0) == 2.0 ? "area-ok" : "area-bad");
+    println("prop " + (shapeOk($b) ? "ok" : "bad") + " " + strval(Box::KIND));
+    println("enum " + moodText(Mood::defaultMood));
+
+    $n = 1;
+    bumpRef($n);
+    $s = sumAll(1, 2, 3, 4);
+    $f = fn($a: int, $b: int): int => $a + $b;
+    println("var " + strval($n) + " " + strval($s) + " " + strval($f(3, 4)));
+    println("const " + strval(Box::LEGACY_MAX) + " " + strval(ShapeContract::kind));
+}

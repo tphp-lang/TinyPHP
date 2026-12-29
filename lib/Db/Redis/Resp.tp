@@ -19,21 +19,21 @@ KIND_ARRAY:int = 5;    // *数组（元素仅标量，见 readReply 边界）
  * kind 见 KIND_*；str 装 status/error/bulk；num 装 int；items 装 array 元素。
  */
 class Reply {
-    public int $kind = 0;
-    public string $str = "";
-    public i64 $num = 0;
-    public string[] $items = [];
+    public $kind: int = 0;
+    public $str: string = "";
+    public $num: i64 = 0;
+    public $items: string[] = [];
 }
 
 /** 内部：字符串字节追加进 u8[]（length() 即字节长，UTF-8 安全） */
-function pushBytes(u8[] $out, string $s): void {
+function pushBytes($out: u8[], $s: string): void {
     for ($i = 0; $i < $s->length(); $i++) {
         $out->push((u8)$s->byteAt($i));
     }
 }
 
 /** 内部：命令编码——`*N\r\n$len\r\narg\r\n...`（len 按字节计） */
-function encodeCmd(string[] $args): u8[] {
+function encodeCmd($args: string[]): u8[] {
     $out: u8[] = [];
     pushBytes($out, "*" + strval($args->length()) + "\r\n");
     for ($i = 0; $i < $args->length(); $i++) {
@@ -49,7 +49,7 @@ function encodeCmd(string[] $args): u8[] {
  * 内部：按字节切片构造字符串（strFromC(ptr, len) 二进制安全——bulk 载荷
  * 可含 NUL 与 \r\n）。$len == 0 时不取址（避免越界索引）。
  */
-function bytesToStr(u8[] $b, int $start, int $len): !string {
+function bytesToStr($b: u8[], $start: int, $len: int): !string {
     if ($len <= 0) {
         return "";
     }
@@ -61,17 +61,17 @@ function bytesToStr(u8[] $b, int $start, int $len): !string {
  * 回复一并带进缓冲）。行读取（协议头）与定长读取（bulk 载荷）两种原语。
  */
 class Reader {
-    private TcpStream $s;
-    private u8[] $buf = [];
-    private u8[] $chunk = [];
-    private int $pos = 0;
+    private $s: TcpStream;
+    private $buf: u8[] = [];
+    private $chunk: u8[] = [];
+    private $pos: int = 0;
 
-    public function __construct(TcpStream $s) {
+    public function __construct($s: TcpStream) {
         $this->s = $s;
     }
 
     /** 确保缓冲至少还有 $n 个未消费字节（不足则压缩前缀 + 继续读） */
-    private function need(int $n): !void {
+    private function need($n: int): !void {
         for (true) {
             if ($this->buf->length() - $this->pos >= $n) {
                 return;
@@ -123,7 +123,7 @@ class Reader {
     }
 
     /** 读 n 字节载荷 + 尾随 CRLF，返回载荷字符串 */
-    public function readBlock(int $n): !string {
+    public function readBlock($n: int): !string {
         $this->need($n + 2) or { error(ERR); };
         $start = $this->pos;
         if ($this->buf[$start + $n] != 13 || $this->buf[$start + $n + 1] != 10) {
@@ -136,7 +136,7 @@ class Reader {
 }
 
 /** 内部：严格解析协议整数（可选 '-' + 数字；越界 → error，负域累积防 panic） */
-function parseRespInt(string $s): !i64 {
+function parseRespInt($s: string): !i64 {
     $n = $s->length();
     if ($n == 0) {
         error("Db\\Redis: protocol error (bad integer)");
@@ -182,7 +182,7 @@ function parseRespInt(string $s): !i64 {
  * 读取一个完整回复。v1 边界：数组元素仅标量——嵌套数组（如 EXEC）与
  * 数组内 null（如 MGET 部分缺失）显式 error，不静默降级。
  */
-function readReply(Reader $rd): !Reply {
+function readReply($rd: Reader): !Reply {
     $line = $rd->readLine() or { error(ERR); };
     $n = $line->charLength();
     if ($n == 0) {

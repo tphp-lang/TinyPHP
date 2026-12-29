@@ -22,7 +22,7 @@ Web 服务器 / 路由 / Request / Response / 出站客户端基础库（纯 HTT
 
 ### route
 
-- 方法: `route(string $path, fn(Request):Response $handler): !self`
+- 方法: `route($path: string, $handler: fn(Request): Response): !self`
 - 路径模式 `$path`：
   - 精确路径（如 `/hello`）
   - 段参数：`/user/:id` —— `:id` 捕获一个非空段，`Request::param("id")` 取值
@@ -65,9 +65,9 @@ use Http\Response;
 
 function main(): void {
     $w = new Web(18925);
-    $w->route("/", function (Request $req): Response {
+    $w->route("/", function ($req: Request): Response {
         return new Response(200, "home " + $req->uri());
-    })->route("/user/:id", function (Request $req): Response {
+    })->route("/user/:id", function ($req: Request): Response {
         return Response::json("{\"id\":\"" + $req->param("id") + "\"}");
     });
     println("listening on http://127.0.0.1:18925");
@@ -85,9 +85,9 @@ function main(): void {
 | `uri()` | `string` | 请求路径（URL-decoded） |
 | `query()` | `string` | `?` 之后的原始查询串（无则空串） |
 | `body()` | `string` | 完整请求体（按 Content-Length 循环读满；无体为空串） |
-| `header(string $name)` | `?string` | 请求头值（HTTP 语义不分大小写；未出现为 null） |
-| `param(string $name)` | `?string` | 路由 `:id` 段捕获值（未出现为 null） |
-| `queryParam(string $name)` | `?string` | 查询参数值：`+` 还原空格、`%XX` 解码可打印 ASCII；裸 key（`?flag`）为空串；未出现为 null |
+| `header($name: string)` | `?string` | 请求头值（HTTP 语义不分大小写；未出现为 null） |
+| `param($name: string)` | `?string` | 路由 `:id` 段捕获值（未出现为 null） |
+| `queryParam($name: string)` | `?string` | 查询参数值：`+` 还原空格、`%XX` 解码可打印 ASCII；裸 key（`?flag`）为空串；未出现为 null |
 
 ## Response 类
 
@@ -95,19 +95,19 @@ function main(): void {
   `string $content_type = "text/plain; charset=utf-8"`、`string[] $headers`（额外响应头，
   `"Name: value"` 原样行；无则传 `[]`）
 - 静态便捷方法：
-  - `static json(string $body): Response` —— `Content-Type: application/json`
-  - `static redirect(string $location): Response` —— 302 + `Location` 头，体为空
+  - `static json($body: string): Response` —— `Content-Type: application/json`
+  - `static redirect($location: string): Response` —— 302 + `Location` 头，体为空
 
 ## Client 类
 
 出站 HTTP 客户端（单次往返，仅 `http://`）：
 
-- `static request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response`
+- `static request($method: string, $url: string, $body: string = "", $contentType: ?string = null, $headers: ?string[] = null): !Response`
   - `$url` 形如 `http://host[:port]/path`（缺省端口 80）
   - 返回 `Response`（状态码 + 响应体；响应头不解析，体假定文本）
   - 连接失败 → `error(...)`（`!T` 语义：可被调用方 `or {}` 捕获，否则 panic）
-- `static get(string $url): !Response` —— GET 便捷方法
-- `static post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): !Response` —— POST 便捷方法
+- `static get($url: string): !Response` —— GET 便捷方法
+- `static post($url: string, $body: string, $contentType: string = "application/x-www-form-urlencoded"): !Response` —— POST 便捷方法
 
 ```php
 use Http\Client;

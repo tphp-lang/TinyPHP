@@ -12,9 +12,9 @@
 // true
 class Leaf
 {
-    public string $name;
+    public $name: string;
 
-    public function __construct(string $name)
+    public function __construct($name: string)
     {
         $this->name = $name;
     }
@@ -22,22 +22,22 @@ class Leaf
 
 class Owner
 {
-    public ?Leaf $leaf;
-    public string $label;
+    public $leaf: ?Leaf;
+    public $label: string;
 
-    public function __construct(?Leaf $leaf, string $label)
+    public function __construct($leaf: ?Leaf, $label: string)
     {
         $this->leaf = $leaf;
         $this->label = $label;
     }
 }
 
-function pickLeaf(?Owner $o): ?Leaf
+function pickLeaf($o: ?Owner): ?Leaf
 {
     return $o?->leaf;
 }
 
-function pickLabel(?Owner $o): ?string
+function pickLabel($o: ?Owner): ?string
 {
     return $o?->label;
 }

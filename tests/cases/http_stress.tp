@@ -12,9 +12,9 @@ use Http\Client;
 function main(): void
 {
     $w = new Web(18928, ".", 4, 30, 131072);
-    $w->route("/t", function (Request $req): Response {
+    $w->route("/t", function ($req: Request): Response {
         return new Response(200, "ok", "text/plain; charset=utf-8", []);
-    })->route("/echo", function (Request $req): Response {
+    })->route("/echo", function ($req: Request): Response {
         return new Response(200, $req->body(), "text/plain; charset=utf-8", []);
     });
     $w->start();   // 非阻塞启动：主线程随后回环压测

@@ -111,7 +111,7 @@ println("Hello, $name");        // Hello, Bob
 $arr = ["Bob", "Kingbes"];
 println("Hello, {$arr[0]}");   // Hello, Bob
 
-class Dog { public string $name = "旺财"; }
+class Dog { public $name: string = "旺财"; }
 $d = new Dog();
 println("hello {$d->name}");    // hello 旺财
 ```

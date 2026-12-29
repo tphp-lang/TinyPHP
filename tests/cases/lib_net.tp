@@ -15,7 +15,7 @@ use function Net\portOf;
 use function Encoding\hexEncode;
 
 /** 定长读取：循环累计至 $n 字节（TCP 无消息边界） */
-function readN(TcpStream $s, int $n): !u8[] {
+function readN($s: TcpStream, $n: int): !u8[] {
     $out: u8[] = [];
     for ($out->length() < $n) {
         $rem = $n - $out->length();

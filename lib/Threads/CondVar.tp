@@ -5,8 +5,8 @@ namespace Threads;
 // 假性唤醒真实存在：`for (谓词) { $m->waitFor($cv); }` 由调用方负责（TPHP 条件循环写 for(expr)）。
 class CondVar {
 
-    private i64 $slot;
-    private bool $released = false;
+    private $slot: i64;
+    private $released: bool = false;
 
     public function __construct() {
         $this->slot = C_threads_cond_new();
@@ -26,7 +26,7 @@ class CondVar {
      * 唤醒后重新持锁），附超时；返回 false = 超时（调用方须复查谓词——
      * 假性唤醒与「超时瞬间恰好置位」都可能 false 但谓词已真）。
      * 谓词循环由调用方负责；超时按单次等待计（假性唤醒重入会重新计时）。 */
-    public function timedWait(Mutex $m, int $ms): !bool {
+    public function timedWait($m: Mutex, $ms: int): !bool {
         return C_threads_cond_timedwait($this->slot, $m->slotId(), $ms) == 0;
     }
 

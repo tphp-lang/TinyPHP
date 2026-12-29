@@ -8,9 +8,9 @@
 #include <stdio.h>
 #include <math.h>
 
-extern fn C_puts(voidptr $s): int;
-extern fn C_printf(voidptr $fmt, ...): int;
-extern fn C_sqrt(f64 $x): f64;
+extern fn C_puts($s: voidptr): int;
+extern fn C_printf($fmt: voidptr, ...): int;
+extern fn C_sqrt($x: f64): f64;
 
 function main(): void
 {

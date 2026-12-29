@@ -50,8 +50,8 @@
    （`makeDirLink`/`execute` 一带，损坏检测点）；
 4. **page heap + cdb 抓现行**（决定性一步）：
    ```
-   gflags /p /full /enable lib_os_dir.exe
-   cdb -o -G -logo out.txt -c ".childdbg 0; g; ? @ip; kv 40; q" lib_os_dir.exe
+            gflags /p /full /enable lib_os_dir.exe
+            cdb -o -G -logo out.txt -c ".childdbg 0; g; ? @ip; kv 40; q" lib_os_dir.exe
    ```
    guard page 让**越界写当场 AV**（而非退出期才炸），栈即真凶；
    `.childdbg 0` 必须加——`Os\execute` 的 `popen` 会拉起 cmd 子进程，

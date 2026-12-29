@@ -5,16 +5,16 @@
 // ok
 
 class A {
-    public ?B $b = null;
+    public $b: ?B = null;
 }
 class B {
-    public ?string $note = null;
+    public $note: ?string = null;
 }
 class W1 {
-    public weak<W2> $w;
+    public $w: weak<W2>;
 }
 class W2 {
-    public ?W1 $owner = null;
+    public $owner: ?W1 = null;
 }
 
 function main(): void

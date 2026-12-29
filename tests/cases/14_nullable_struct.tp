@@ -12,12 +12,12 @@
 // cleared
 struct S
 {
-    public string $name = "s";
-    public int $n = 3;
-    public int[] $ids = [1, 2];
+    public $name: string = "s";
+    public $n: int = 3;
+    public $ids: int[] = [1, 2];
 }
 
-function maybe(bool $ok): ?S
+function maybe($ok: bool): ?S
 {
     if ($ok) {
         return S{name: "a", n: 7, ids: [5, 6]};
@@ -25,7 +25,7 @@ function maybe(bool $ok): ?S
     return null;
 }
 
-function take(?S $v): void
+function take($v: ?S): void
 {
     if ($v != null) {
         println("take " + $v->name + " " + strval($v->ids->length()));
@@ -36,8 +36,8 @@ function take(?S $v): void
 
 struct Holder
 {
-    public ?S $inner = null;
-    public string $tag = "h";
+    public $inner: ?S = null;
+    public $tag: string = "h";
 }
 
 function main(): void

@@ -11,13 +11,13 @@
 // 三条路径临时 upgrade 强引用均须恰好释放一次（测试架断言 leaks=0，且无重复释放崩溃）。
 
 class Holder {
-    public string $label;
+    public $label: string;
 
     public function __construct() {
         $this->label = "holder-heap-payload-longer-than-sso";
     }
 
-    public function tag(int $n): string {
+    public function tag($n: int): string {
         return "tag:" + strval($n);
     }
 }
@@ -26,7 +26,7 @@ function failInt(): !int {
     error("fail-int");
 }
 
-function runWeak(weak<Holder> $w, int $mode): string {
+function runWeak($w: weak<Holder>, $mode: int): string {
     if ($mode == 1) {
         $r = $w?->tag((failInt() or { return "early-return"; }));
         return $r != null ? $r : "null-ret";

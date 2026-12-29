@@ -14,7 +14,7 @@ use Io\Writer;
 
 // 逐行消费（回调形态，行不含换行符，\r\n 自动去 \r）
 $r = Reader::open("big.log") or { error("open"); };
-$r->eachLine(fn (string $line): bool => {
+$r->eachLine(fn ($line: string): bool => {
     process($line);
     return true;              // false = 提前停止
 }) or { error("read"); };

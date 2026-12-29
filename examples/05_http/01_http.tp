@@ -12,13 +12,13 @@ function main(): void
     $w = new Web();
 
     // 链式注册路由（route 返回 self）；处理器收 Request 回 Response
-    $w->route("/", function (Request $req): Response {
+    $w->route("/", function ($req: Request): Response {
         return new Response(200, "home " + $req->uri(), "text/plain; charset=utf-8", []); // uri() = 路径
-    })->route("/hello", function (Request $req): Response {
+    })->route("/hello", function ($req: Request): Response {
         return new Response(200, "hi " + $req->query(), "text/plain; charset=utf-8", []); // query() = ? 后查询串
-    })->route("/echo", function (Request $req): Response {
+    })->route("/echo", function ($req: Request): Response {
         return new Response(200, $req->method() + " " + $req->body(), "text/plain; charset=utf-8", []); // method()/body()
-    })->route("/fail", function (Request $req): Response {
+    })->route("/fail", function ($req: Request): Response {
         return new Response(500, "{\"err\":1}", "application/json", []); // 自定义状态/类型
     });
 

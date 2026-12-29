@@ -12,38 +12,38 @@
 #flag "Json\yyjson.c"
 
 // ---- 读侧：parse / 文档访问 ----
-extern fn C_yyjson_read_opts(voidptr $dat, int $len, int $flg, voidptr $alc, voidptr $err): voidptr;
-extern fn C_yyjson_doc_get_root(voidptr $doc): voidptr;
-extern fn C_yyjson_doc_free(voidptr $doc): void;
-extern fn C_yyjson_obj_get(voidptr $obj, voidptr $key): voidptr;
-extern fn C_yyjson_arr_size(voidptr $arr): u64;
-extern fn C_yyjson_arr_get(voidptr $arr, u64 $idx): voidptr;
+extern fn C_yyjson_read_opts($dat: voidptr, $len: int, $flg: int, $alc: voidptr, $err: voidptr): voidptr;
+extern fn C_yyjson_doc_get_root($doc: voidptr): voidptr;
+extern fn C_yyjson_doc_free($doc: voidptr): void;
+extern fn C_yyjson_obj_get($obj: voidptr, $key: voidptr): voidptr;
+extern fn C_yyjson_arr_size($arr: voidptr): u64;
+extern fn C_yyjson_arr_get($arr: voidptr, $idx: u64): voidptr;
 
 // ---- 读侧：类型判定 / 取值 ----
-extern fn C_yyjson_is_obj(voidptr $v): bool;
-extern fn C_yyjson_is_arr(voidptr $v): bool;
-extern fn C_yyjson_is_str(voidptr $v): bool;
-extern fn C_yyjson_is_bool(voidptr $v): bool;
-extern fn C_yyjson_is_null(voidptr $v): bool;
-extern fn C_yyjson_is_int(voidptr $v): bool;
-extern fn C_yyjson_is_num(voidptr $v): bool;
-extern fn C_yyjson_get_str(voidptr $v): voidptr;
-extern fn C_yyjson_get_len(voidptr $v): u64;
-extern fn C_yyjson_get_sint(voidptr $v): i64;
-extern fn C_yyjson_get_bool(voidptr $v): bool;
-extern fn C_yyjson_get_num(voidptr $v): f64;
+extern fn C_yyjson_is_obj($v: voidptr): bool;
+extern fn C_yyjson_is_arr($v: voidptr): bool;
+extern fn C_yyjson_is_str($v: voidptr): bool;
+extern fn C_yyjson_is_bool($v: voidptr): bool;
+extern fn C_yyjson_is_null($v: voidptr): bool;
+extern fn C_yyjson_is_int($v: voidptr): bool;
+extern fn C_yyjson_is_num($v: voidptr): bool;
+extern fn C_yyjson_get_str($v: voidptr): voidptr;
+extern fn C_yyjson_get_len($v: voidptr): u64;
+extern fn C_yyjson_get_sint($v: voidptr): i64;
+extern fn C_yyjson_get_bool($v: voidptr): bool;
+extern fn C_yyjson_get_num($v: voidptr): f64;
 
 // ---- 写侧：mut 文档构建 / 输出 ----
-extern fn C_yyjson_mut_doc_new(voidptr $alc): voidptr;
-extern fn C_yyjson_mut_doc_free(voidptr $doc): void;
-extern fn C_yyjson_mut_doc_set_root(voidptr $doc, voidptr $val): void;
-extern fn C_yyjson_mut_obj(voidptr $doc): voidptr;
-extern fn C_yyjson_mut_arr(voidptr $doc): voidptr;
-extern fn C_yyjson_mut_obj_add_val(voidptr $doc, voidptr $obj, voidptr $key, voidptr $val): bool;
-extern fn C_yyjson_mut_arr_add_val(voidptr $arr, voidptr $val): bool;
-extern fn C_yyjson_mut_null(voidptr $doc): voidptr;
-extern fn C_yyjson_mut_bool(voidptr $doc, bool $val): voidptr;
-extern fn C_yyjson_mut_int(voidptr $doc, i64 $val): voidptr;
-extern fn C_yyjson_mut_real(voidptr $doc, f64 $val): voidptr;
-extern fn C_yyjson_mut_strncpy(voidptr $doc, voidptr $str, u64 $len): voidptr;
-extern fn C_yyjson_mut_write(voidptr $doc, int $flg, voidptr $len): voidptr;
+extern fn C_yyjson_mut_doc_new($alc: voidptr): voidptr;
+extern fn C_yyjson_mut_doc_free($doc: voidptr): void;
+extern fn C_yyjson_mut_doc_set_root($doc: voidptr, $val: voidptr): void;
+extern fn C_yyjson_mut_obj($doc: voidptr): voidptr;
+extern fn C_yyjson_mut_arr($doc: voidptr): voidptr;
+extern fn C_yyjson_mut_obj_add_val($doc: voidptr, $obj: voidptr, $key: voidptr, $val: voidptr): bool;
+extern fn C_yyjson_mut_arr_add_val($arr: voidptr, $val: voidptr): bool;
+extern fn C_yyjson_mut_null($doc: voidptr): voidptr;
+extern fn C_yyjson_mut_bool($doc: voidptr, $val: bool): voidptr;
+extern fn C_yyjson_mut_int($doc: voidptr, $val: i64): voidptr;
+extern fn C_yyjson_mut_real($doc: voidptr, $val: f64): voidptr;
+extern fn C_yyjson_mut_strncpy($doc: voidptr, $str: voidptr, $len: u64): voidptr;
+extern fn C_yyjson_mut_write($doc: voidptr, $flg: int, $len: voidptr): voidptr;

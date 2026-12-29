@@ -16,30 +16,30 @@ use function Os\args;
 
 /** 解析结果容器（静态；单次 parse，与 Go flag 全局态同款） */
 class P {
-    public static string[] $names = [];
-    public static string[] $kinds = [];
-    public static string[] $helps = [];
-    public static int[] $intVals = [];
-    public static string[] $strVals = [];
-    public static int[] $boolVals = [];
-    public static string[] $positionals = [];
-    public static bool $parsed = false;
+    public static $names: string[] = [];
+    public static $kinds: string[] = [];
+    public static $helps: string[] = [];
+    public static $intVals: int[] = [];
+    public static $strVals: string[] = [];
+    public static $boolVals: int[] = [];
+    public static $positionals: string[] = [];
+    public static $parsed: bool = false;
 }
 
 // ---- 注册（parse 前调用；重复注册 / parse 后注册 → null） ----
 
 /** 注册 int flag：`--port 8080` */
-function intFlag(string $name, int $default, string $help = ""): ?bool {
+function intFlag($name: string, $default: int, $help: string = ""): ?bool {
     return register($name, "int", strval($default), $help);
 }
 
 /** 注册 string flag：`--name tphp` */
-function stringFlag(string $name, string $default, string $help = ""): ?bool {
+function stringFlag($name: string, $default: string, $help: string = ""): ?bool {
     return register($name, "string", $default, $help);
 }
 
 /** 注册 bool flag：`--verbose` / `--verbose=false` */
-function boolFlag(string $name, bool $default = false, string $help = ""): ?bool {
+function boolFlag($name: string, $default: bool = false, $help: string = ""): ?bool {
     return register($name, "bool", $default ? "true" : "false", $help);
 }
 
@@ -88,7 +88,7 @@ function positionals(): string[] {
 }
 
 /** 取 int flag 值；未注册/未 parse → null */
-function getInt(string $name): ?int {
+function getInt($name: string): ?int {
     $idx = findFlag($name);
     if ($idx == null) {
         return null;
@@ -97,7 +97,7 @@ function getInt(string $name): ?int {
 }
 
 /** 取 string flag 值 */
-function getString(string $name): ?string {
+function getString($name: string): ?string {
     $idx = findFlag($name);
     if ($idx == null) {
         return null;
@@ -106,7 +106,7 @@ function getString(string $name): ?string {
 }
 
 /** 取 bool flag 值 */
-function getBool(string $name): ?bool {
+function getBool($name: string): ?bool {
     $idx = findFlag($name);
     if ($idx == null) {
         return null;
@@ -130,7 +130,7 @@ function ensure(): void {
     // 静态属性默认空数组字面量，无需判 null
 }
 
-function register(string $name, string $kind, string $default, string $help): ?bool {
+function register($name: string, $kind: string, $default: string, $help: string): ?bool {
     if (P::$parsed) {
         return null;
     }
@@ -160,7 +160,7 @@ function register(string $name, string $kind, string $default, string $help): ?b
     return true;
 }
 
-function findFlag(string $name): ?int {
+function findFlag($name: string): ?int {
     $n = P::$names->length();
     for (0..$n - 1 as $i) {
         if (P::$names[$i] == $name) {
@@ -171,7 +171,7 @@ function findFlag(string $name): ?int {
 }
 
 /** 消费一个 flag 参数；返回下一个下标，失败 → null */
-function consumeFlag(string[] $argv, int $i, string $body): ?int {
+function consumeFlag($argv: string[], $i: int, $body: string): ?int {
     $eqOpt = $body->indexOf("=");
     $hasEq = false;
     $eq = -1;
@@ -210,7 +210,7 @@ function consumeFlag(string[] $argv, int $i, string $body): ?int {
 }
 
 /** ASCII 数字串 → int（可负号；空串/非法 → 0） */
-function strToInt(string $s): int {
+function strToInt($s: string): int {
     $n = $s->length();
     if ($n == 0) {
         return 0;
@@ -232,7 +232,7 @@ function strToInt(string $s): int {
     }
     return $neg ? -$v : $v;
 }
-function setVal(int $idx, string $kind, string $raw): void {
+function setVal($idx: int, $kind: string, $raw: string): void {
     if ($kind == "int") {
         P::$intVals[$idx] = strToInt($raw);
     } else {

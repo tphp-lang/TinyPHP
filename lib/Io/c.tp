@@ -5,10 +5,10 @@ namespace Io;
 // 实现在 io_impl.h 单头。
 #include "Io/io_impl.h"
 
-extern fn C_io_fopen(voidptr $path, voidptr $mode): i64;   // 0 = 失败
-extern fn C_io_fclose(i64 $h): int;
-extern fn C_io_fread(voidptr $buf, int $len, i64 $h): int;
-extern fn C_io_fwrite(voidptr $buf, int $len, i64 $h): int;
-extern fn C_io_ferror(i64 $h): int;
-extern fn C_io_fflush(i64 $h): int;
-extern fn C_io_fill(voidptr $dst, voidptr $src, int $n): void;
+extern fn C_io_fopen($path: voidptr, $mode: voidptr): i64;   // 0 = 失败
+extern fn C_io_fclose($h: i64): int;
+extern fn C_io_fread($buf: voidptr, $len: int, $h: i64): int;
+extern fn C_io_fwrite($buf: voidptr, $len: int, $h: i64): int;
+extern fn C_io_ferror($h: i64): int;
+extern fn C_io_fflush($h: i64): int;
+extern fn C_io_fill($dst: voidptr, $src: voidptr, $n: int): void;

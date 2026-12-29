@@ -66,7 +66,7 @@ use Ui\Window;
 
 | 方法 | 说明 |
 | --- | --- |
-| `Window::init(int $w, int $h, string $title): !void` | 创建窗口和帧缓冲。`$w`/`$h` 传 `0` 时自动取平台尺寸（Android 取实际全屏，桌面回退 `800×600`）；窗口创建失败会通过 `!void` 显式报错。标题按 UTF-8 传入，Windows 下中文标题正常显示。 |
+| `Window::init($w: int, $h: int, $title: string): !void` | 创建窗口和帧缓冲。`$w`/`$h` 传 `0` 时自动取平台尺寸（Android 取实际全屏，桌面回退 `800×600`）；窗口创建失败会通过 `!void` 显式报错。标题按 UTF-8 传入，Windows 下中文标题正常显示。 |
 | `Window::shutdown(): void` | 关闭窗口并释放帧缓冲。退出帧循环后调用一次。 |
 | `Window::shouldClose(): bool` | 是否收到关闭请求（标题栏关闭、系统 Quit 等）。用作 `for` 循环条件。 |
 | `Window::beginFrame(): void` | 开始一帧：清空一次性输入标记、泵事件到 `Input`、更新尺寸、清空背景。 |
@@ -168,36 +168,36 @@ drawLabel(36, 32, "Save", Theme::$accentForeground);
 
 | 函数 | 说明 |
 | --- | --- |
-| `drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void` | 填充矩形，左上角 `(x, y)`，尺寸 `w×h`。 |
-| `drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void` | 矩形描边（1 像素）。 |
-| `drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $color): void` | 真圆角矩形。半径自动钳位到 `min(radius, w/2, h/2)`；`radius <= 0` 等价于普通矩形。 |
-| `drawCircle(int $cx, int $cy, int $radius, u32 $color): void` | 实心圆，圆心 `(cx, cy)`，半径 `radius`。 |
-| `drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void` | 圆描边（逐像素轮廓）。 |
-| `drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void` | 实心椭圆；`rh` 为水平半径，`rv` 为垂直半径。 |
-| `drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void` | 椭圆描边。 |
-| `drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void` | 任意方向直线（Bresenham 算法）。 |
-| `drawLineH(int $x1, int $x2, int $y, u32 $color): void` | 水平线，`x` 从 `x1` 到 `x2`（含端点）。 |
-| `drawLineV(int $x, int $y1, int $y2, u32 $color): void` | 垂直线，`y` 从 `y1` 到 `y2`（含端点）。 |
-| `drawTriangle(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void` | 实心三角形（扫描线填充）。 |
-| `drawTriangleLines(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void` | 三角形描边。 |
-| `drawPixel(int $x, int $y, u32 $color): void` | 画单个像素。 |
+| `drawRectangle($x: int, $y: int, $w: int, $h: int, $color: u32): void` | 填充矩形，左上角 `(x, y)`，尺寸 `w×h`。 |
+| `drawRectangleLines($x: int, $y: int, $w: int, $h: int, $color: u32): void` | 矩形描边（1 像素）。 |
+| `drawRectangleRounded($x: int, $y: int, $w: int, $h: int, $radius: int, $color: u32): void` | 真圆角矩形。半径自动钳位到 `min(radius, w/2, h/2)`；`radius <= 0` 等价于普通矩形。 |
+| `drawCircle($cx: int, $cy: int, $radius: int, $color: u32): void` | 实心圆，圆心 `(cx, cy)`，半径 `radius`。 |
+| `drawCircleLines($cx: int, $cy: int, $radius: int, $color: u32): void` | 圆描边（逐像素轮廓）。 |
+| `drawEllipse($cx: int, $cy: int, $rh: int, $rv: int, $color: u32): void` | 实心椭圆；`rh` 为水平半径，`rv` 为垂直半径。 |
+| `drawEllipseLines($cx: int, $cy: int, $rh: int, $rv: int, $color: u32): void` | 椭圆描边。 |
+| `drawLine($x1: int, $y1: int, $x2: int, $y2: int, $color: u32): void` | 任意方向直线（Bresenham 算法）。 |
+| `drawLineH($x1: int, $x2: int, $y: int, $color: u32): void` | 水平线，`x` 从 `x1` 到 `x2`（含端点）。 |
+| `drawLineV($x: int, $y1: int, $y2: int, $color: u32): void` | 垂直线，`y` 从 `y1` 到 `y2`（含端点）。 |
+| `drawTriangle($x1: int, $y1: int, $x2: int, $y2: int, $x3: int, $y3: int, $color: u32): void` | 实心三角形（扫描线填充）。 |
+| `drawTriangleLines($x1: int, $y1: int, $x2: int, $y2: int, $x3: int, $y3: int, $color: u32): void` | 三角形描边。 |
+| `drawPixel($x: int, $y: int, $color: u32): void` | 画单个像素。 |
 
 ### 文本、裁剪、背景与调试
 
 | 函数 | 说明 |
 | --- | --- |
-| `drawLabel(int $x, int $y, string $text, u32 $color): void` | 用内置 8×8 点阵字体画文本；只支持 ASCII，支持 `\n` 换行。 |
-| `labelWidth(string $text): int` | 测量点阵文本宽度（像素），等于 `textWidth($text)`。 |
-| `measureText(string $text): int` | `textWidth()` 的别名。 |
-| `drawText(int $x, int $y, string $text, u32 $color): void` | 底层点阵文本绘制（等价于 `drawLabel`）。 |
-| `textWidth(string $text): int` | 按字节长度计算点阵文本宽度：`length(text) * 8`。 |
+| `drawLabel($x: int, $y: int, $text: string, $color: u32): void` | 用内置 8×8 点阵字体画文本；只支持 ASCII，支持 `\n` 换行。 |
+| `labelWidth($text: string): int` | 测量点阵文本宽度（像素），等于 `textWidth($text)`。 |
+| `measureText($text: string): int` | `textWidth()` 的别名。 |
+| `drawText($x: int, $y: int, $text: string, $color: u32): void` | 底层点阵文本绘制（等价于 `drawLabel`）。 |
+| `textWidth($text: string): int` | 按字节长度计算点阵文本宽度：`length(text) * 8`。 |
 | `textHeight(): int` | 内置点阵字体高度，固定返回 `8`。 |
-| `drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $color): void` | 用自定义 `Font` 按 `scale` 放大绘制点阵文本；支持 `\n`。 |
-| `measureTextEx(Font $font, string $text, int $scale): int` | 测量自定义点阵字体单行宽度：`length(text) * glyphW * scale`（不按 UTF-8 解码）。 |
-| `setClipRect(int $x, int $y, int $w, int $h): void` | 设置裁剪矩形；之后的绘制只保留落在矩形内的部分。 |
+| `drawTextEx($font: Font, $text: string, $x: int, $y: int, $scale: int, $color: u32): void` | 用自定义 `Font` 按 `scale` 放大绘制点阵文本；支持 `\n`。 |
+| `measureTextEx($font: Font, $text: string, $scale: int): int` | 测量自定义点阵字体单行宽度：`length(text) * glyphW * scale`（不按 UTF-8 解码）。 |
+| `setClipRect($x: int, $y: int, $w: int, $h: int): void` | 设置裁剪矩形；之后的绘制只保留落在矩形内的部分。 |
 | `clearClipRect(): void` | 取消裁剪，恢复整帧范围。 |
-| `clearBackground(u32 $color): void` | 用指定颜色清空整个帧缓冲（忽略当前裁剪）。 |
-| `drawFPS(int $x, int $y): void` | 在 `(x, y)` 处用点阵字体显示 `FPS: <n>`；每满 1 秒结算一次，第一秒内显示 `FPS: 0`。 |
+| `clearBackground($color: u32): void` | 用指定颜色清空整个帧缓冲（忽略当前裁剪）。 |
+| `drawFPS($x: int, $y: int): void` | 在 `(x, y)` 处用点阵字体显示 `FPS: <n>`；每满 1 秒结算一次，第一秒内显示 `FPS: 0`。 |
 
 ```php
 use function Ui\setClipRect;
@@ -216,14 +216,14 @@ clearClipRect();
 
 | 函数 | 说明 |
 | --- | --- |
-| `rgb(int $r, int $g, int $b): u32` | 由 0..255 的 `r/g/b` 构造不透明颜色（alpha=255）。 |
-| `rgba(int $r, int $g, int $b, int $a): u32` | 由 `r/g/b/a`（0..255）构造颜色；`a=0` 全透明，`a=255` 不透明。 |
-| `colorFromHex(int $hex): u32` | 把 `0xAARRGGBB` 格式的整数原样转成颜色值；不会自动补 alpha，不透明颜色请用 `rgb()` 或传入 `0xFF......`。 |
-| `fade(u32 $color, int $alpha): u32` | 替换颜色的 alpha 分量；`alpha` 自动钳位到 0..255。 |
-| `colorR(u32 $c): int` | 取红色分量（0..255）。 |
-| `colorG(u32 $c): int` | 取绿色分量（0..255）。 |
-| `colorB(u32 $c): int` | 取蓝色分量（0..255）。 |
-| `colorA(u32 $c): int` | 取 alpha 分量（0..255）。 |
+| `rgb($r: int, $g: int, $b: int): u32` | 由 0..255 的 `r/g/b` 构造不透明颜色（alpha=255）。 |
+| `rgba($r: int, $g: int, $b: int, $a: int): u32` | 由 `r/g/b/a`（0..255）构造颜色；`a=0` 全透明，`a=255` 不透明。 |
+| `colorFromHex($hex: int): u32` | 把 `0xAARRGGBB` 格式的整数原样转成颜色值；不会自动补 alpha，不透明颜色请用 `rgb()` 或传入 `0xFF......`。 |
+| `fade($color: u32, $alpha: int): u32` | 替换颜色的 alpha 分量；`alpha` 自动钳位到 0..255。 |
+| `colorR($c: u32): int` | 取红色分量（0..255）。 |
+| `colorG($c: u32): int` | 取绿色分量（0..255）。 |
+| `colorB($c: u32): int` | 取蓝色分量（0..255）。 |
+| `colorA($c: u32): int` | 取 alpha 分量（0..255）。 |
 
 预定义颜色（raylib 风格，全部是函数，返回 `u32`）：
 
@@ -283,17 +283,17 @@ if ($fb != null) {
 
 | 方法 | 说明 |
 | --- | --- |
-| `Framebuffer::__construct(int $w, int $h)` | 创建 `w×h` 帧缓冲；像素初始化为 0，裁剪区为整帧。一般由 `Window::init()` 代劳。 |
-| `Framebuffer::clear(u32 $color): void` | 把整帧清成 `$color`，并登记全帧脏区。 |
-| `Framebuffer::fill(int $rx, int $ry, int $rw, int $rh, u32 $color): void` | 填充矩形；自动裁剪到「帧缓冲 ∩ 当前 clipRect」，可直接传越界坐标。 |
-| `Framebuffer::stroke(int $rx, int $ry, int $rw, int $rh, u32 $color): void` | 画 1 像素矩形边框。 |
-| `Framebuffer::fillRound(int $rx, int $ry, int $rw, int $rh, u32 $color): void` | 圆角矩形填充，固定半径 4（受宽高限制自动缩小）。 |
-| `Framebuffer::setPixel(int $x, int $y, u32 $color): void` | 写一个像素，带裁剪检查；越界或裁剪外忽略。 |
-| `Framebuffer::getPixel(int $x, int $y): u32` | 读一个像素，无裁剪检查；越界返回 0。 |
-| `Framebuffer::blendPixel(int $x, int $y, u32 $color, int $alpha): void` | 按 `alpha`（0..255）把 `$color` 与目标像素混合；`alpha >= 255` 等同于直接写像素。 |
-| `Framebuffer::drawHLine(int $x1, int $x2, int $y, u32 $color): void` | 画水平线（含两端点）。 |
-| `Framebuffer::drawVLine(int $x, int $y1, int $y2, u32 $color): void` | 画垂直线（含两端点）。 |
-| `Framebuffer::clipRect(int $x, int $y, int $w, int $h): void` | 设置裁剪矩形。 |
+| `Framebuffer::__construct($w: int, $h: int)` | 创建 `w×h` 帧缓冲；像素初始化为 0，裁剪区为整帧。一般由 `Window::init()` 代劳。 |
+| `Framebuffer::clear($color: u32): void` | 把整帧清成 `$color`，并登记全帧脏区。 |
+| `Framebuffer::fill($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void` | 填充矩形；自动裁剪到「帧缓冲 ∩ 当前 clipRect」，可直接传越界坐标。 |
+| `Framebuffer::stroke($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void` | 画 1 像素矩形边框。 |
+| `Framebuffer::fillRound($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void` | 圆角矩形填充，固定半径 4（受宽高限制自动缩小）。 |
+| `Framebuffer::setPixel($x: int, $y: int, $color: u32): void` | 写一个像素，带裁剪检查；越界或裁剪外忽略。 |
+| `Framebuffer::getPixel($x: int, $y: int): u32` | 读一个像素，无裁剪检查；越界返回 0。 |
+| `Framebuffer::blendPixel($x: int, $y: int, $color: u32, $alpha: int): void` | 按 `alpha`（0..255）把 `$color` 与目标像素混合；`alpha >= 255` 等同于直接写像素。 |
+| `Framebuffer::drawHLine($x1: int, $x2: int, $y: int, $color: u32): void` | 画水平线（含两端点）。 |
+| `Framebuffer::drawVLine($x: int, $y1: int, $y2: int, $color: u32): void` | 画垂直线（含两端点）。 |
+| `Framebuffer::clipRect($x: int, $y: int, $w: int, $h: int): void` | 设置裁剪矩形。 |
 | `Framebuffer::clearClip(): void` | 清除裁剪，恢复整帧。 |
 
 **脏区机制**：`beginFrame()` 有脏区时只清脏矩形、否则清全帧；`endFrame()` 只把脏区裁剪后
@@ -309,13 +309,13 @@ if ($fb != null) {
 | 函数 | 说明 |
 | --- | --- |
 | `defaultFont(): Font` | 返回内置 8×8 点阵字体（95 个 ASCII 字形）。 |
-| `drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $color): void` | 用指定点阵字体绘制文本；每个字形按 `scale` 放大，`\n` 换行。 |
-| `measureTextEx(Font $font, string $text, int $scale): int` | 按字节长度测量单行宽度（不解析 UTF-8，也不按 `\n` 分行）。 |
+| `drawTextEx($font: Font, $text: string, $x: int, $y: int, $scale: int, $color: u32): void` | 用指定点阵字体绘制文本；每个字形按 `scale` 放大，`\n` 换行。 |
+| `measureTextEx($font: Font, $text: string, $scale: int): int` | 按字节长度测量单行宽度（不解析 UTF-8，也不按 `\n` 分行）。 |
 
 | 方法 | 说明 |
 | --- | --- |
-| `Font::make(string $name, int $glyphW, int $glyphH, u8[] $glyphs, int $firstChar, int $lastChar): Font` | 创建自定义点阵字体。`glyphs` 按字符码点顺序拼接，每个字形占 `glyphH` 个字节，每字节为一行位图（高位在左）。 |
-| `Font::glyph(int $ch): u8[]` | 取指定字符的字形行数据；超出 `firstChar..lastChar` 或字体为空时返回兜底字形。 |
+| `Font::make($name: string, $glyphW: int, $glyphH: int, $glyphs: u8[], $firstChar: int, $lastChar: int): Font` | 创建自定义点阵字体。`glyphs` 按字符码点顺序拼接，每个字形占 `glyphH` 个字节，每字节为一行位图（高位在左）。 |
+| `Font::glyph($ch: int): u8[]` | 取指定字符的字形行数据；超出 `firstChar..lastChar` 或字体为空时返回兜底字形。 |
 
 | 字段 | 说明 |
 | --- | --- |
@@ -331,10 +331,10 @@ if ($fb != null) {
 
 | 函数 | 说明 |
 | --- | --- |
-| `loadTtf(string $path, int $pixelHeight, int $firstChar, int $numChars): bool` | 加载 TTF/TTC 字体文件；成功返回 `true`，失败返回 `false`。`pixelHeight` 为字号像素高度；后两个参数为兼容接口保留（当前按需光栅化，不使用预生成范围）。单个字体文件上限 50MB。 |
+| `loadTtf($path: string, $pixelHeight: int, $firstChar: int, $numChars: int): bool` | 加载 TTF/TTC 字体文件；成功返回 `true`，失败返回 `false`。`pixelHeight` 为字号像素高度；后两个参数为兼容接口保留（当前按需光栅化，不使用预生成范围）。单个字体文件上限 50MB。 |
 | `freeTtf(): void` | 释放当前 TTF 句柄并清空字形灰度缓冲。 |
-| `drawTextTtf(string $text, int $x, int $y, u32 $color): int` | 绘制 UTF-8 文本。`(x, y)` 是**首行基线左端**；支持 `\n` 换行（回到 `x`，下移 `ttfLineHeight()`）；返回最后一行宽度；未加载字体或没有帧缓冲时返回 0。 |
-| `measureTtf(string $text): int` | 测量文本宽度（像素）；多行时返回最宽一行的宽度。 |
+| `drawTextTtf($text: string, $x: int, $y: int, $color: u32): int` | 绘制 UTF-8 文本。`(x, y)` 是**首行基线左端**；支持 `\n` 换行（回到 `x`，下移 `ttfLineHeight()`）；返回最后一行宽度；未加载字体或没有帧缓冲时返回 0。 |
+| `measureTtf($text: string): int` | 测量文本宽度（像素）；多行时返回最宽一行的宽度。 |
 | `ttfLineHeight(): int` | 当前已加载 TTF 的行高（像素）；未加载时返回 0。 |
 
 TTF 文本绘制示例：
@@ -379,7 +379,7 @@ freeTtf();
 最常用的模式是「命中测试 → 悬停/按下配色 → 点击沿更新状态」：
 
 ```php
-function hit(int $mx, int $my, int $x, int $y, int $w, int $h): bool
+function hit($mx: int, $my: int, $x: int, $y: int, $w: int, $h: int): bool
 {
     return $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
 }

@@ -5,7 +5,7 @@
 // ok
 
 class Base {
-    public ?Base $chief = null;
+    public $chief: ?Base = null;
 }
 class Sub extends Base {
 }

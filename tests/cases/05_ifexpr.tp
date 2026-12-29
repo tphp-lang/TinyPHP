@@ -7,7 +7,7 @@
 // big
 // 30
 
-function double(int $v): int
+function double($v: int): int
 {
     return $v * 2;
 }

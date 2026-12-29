@@ -35,13 +35,13 @@ namespace Testing;
 // ------------------------------------------------------- 基础
 
 /** 无条件失败（前置条件不满足 / 标记不可达分支）。 */
-function fail(string $label): !void
+function fail($label: string): !void
 {
     error("test failed: " + $label);
 }
 
 /** 条件为真（通过静默）；为假 panic，消息含 label。 */
-function assertTrue(bool $cond, string $label): !void
+function assertTrue($cond: bool, $label: string): !void
 {
     if (!$cond) {
         error("assert failed: " + $label + " (expected true)");
@@ -49,7 +49,7 @@ function assertTrue(bool $cond, string $label): !void
 }
 
 /** 条件为假；为真 panic。 */
-function assertFalse(bool $cond, string $label): !void
+function assertFalse($cond: bool, $label: string): !void
 {
     if ($cond) {
         error("assert failed: " + $label + " (expected false)");
@@ -59,7 +59,7 @@ function assertFalse(bool $cond, string $label): !void
 // ------------------------------------------------------- 相等
 
 /** int（i32）相等。 */
-function assertEqInt(int $got, int $want, string $label): !void
+function assertEqInt($got: int, $want: int, $label: string): !void
 {
     if ($got != $want) {
         error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
@@ -67,7 +67,7 @@ function assertEqInt(int $got, int $want, string $label): !void
 }
 
 /** i64 相等。 */
-function assertEqI64(i64 $got, i64 $want, string $label): !void
+function assertEqI64($got: i64, $want: i64, $label: string): !void
 {
     if ($got != $want) {
         error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
@@ -75,7 +75,7 @@ function assertEqI64(i64 $got, i64 $want, string $label): !void
 }
 
 /** f64 位级相等（NaN == NaN 视为相等；算术结果建议用 assertNear）。 */
-function assertEqF64(f64 $got, f64 $want, string $label): !void
+function assertEqF64($got: f64, $want: f64, $label: string): !void
 {
     $gotNan = $got != $got;
     $wantNan = $want != $want;
@@ -88,7 +88,7 @@ function assertEqF64(f64 $got, f64 $want, string $label): !void
 }
 
 /** f64 近似相等（|got - want| <= eps；NaN 两侧都 NaN 视为相等）。 */
-function assertNear(f64 $got, f64 $want, f64 $eps, string $label): !void
+function assertNear($got: f64, $want: f64, $eps: f64, $label: string): !void
 {
     $gotNan = $got != $got;
     $wantNan = $want != $want;
@@ -107,7 +107,7 @@ function assertNear(f64 $got, f64 $want, f64 $eps, string $label): !void
 }
 
 /** 字符串相等。 */
-function assertEqStr(string $got, string $want, string $label): !void
+function assertEqStr($got: string, $want: string, $label: string): !void
 {
     if ($got != $want) {
         error("assert failed: " + $label + " expected [" + $want + "], got [" + $got + "]");
@@ -115,7 +115,7 @@ function assertEqStr(string $got, string $want, string $label): !void
 }
 
 /** bool 相等。 */
-function assertEqBool(bool $got, bool $want, string $label): !void
+function assertEqBool($got: bool, $want: bool, $label: string): !void
 {
     if ($got != $want) {
         error("assert failed: " + $label + " expected " + strval($want) + ", got " + strval($got));
@@ -123,7 +123,7 @@ function assertEqBool(bool $got, bool $want, string $label): !void
 }
 
 /** int 数组相等（长度与逐元素）。 */
-function assertEqIntArr(int[] $got, int[] $want, string $label): !void
+function assertEqIntArr($got: int[], $want: int[], $label: string): !void
 {
     if ($got->length() != $want->length()) {
         error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
@@ -136,7 +136,7 @@ function assertEqIntArr(int[] $got, int[] $want, string $label): !void
 }
 
 /** 字符串数组相等（长度与逐元素）。 */
-function assertEqStrArr(string[] $got, string[] $want, string $label): !void
+function assertEqStrArr($got: string[], $want: string[], $label: string): !void
 {
     if ($got->length() != $want->length()) {
         error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
@@ -149,7 +149,7 @@ function assertEqStrArr(string[] $got, string[] $want, string $label): !void
 }
 
 /** 字节数组相等（Hash/Crypto 摘要比对的常见形态）。 */
-function assertEqBytes(u8[] $got, u8[] $want, string $label): !void
+function assertEqBytes($got: u8[], $want: u8[], $label: string): !void
 {
     if ($got->length() != $want->length()) {
         error("assert failed: " + $label + " length " + strval($got->length()) + " != " + strval($want->length()));
@@ -164,7 +164,7 @@ function assertEqBytes(u8[] $got, u8[] $want, string $label): !void
 // ------------------------------------------------------- 可空
 
 /** ?string 为 null。 */
-function assertNullStr(?string $v, string $label): !void
+function assertNullStr($v: ?string, $label: string): !void
 {
     if ($v != null) {
         error("assert failed: " + $label + " expected null, got [" + $v + "]");
@@ -172,7 +172,7 @@ function assertNullStr(?string $v, string $label): !void
 }
 
 /** ?int 为 null。 */
-function assertNullInt(?int $v, string $label): !void
+function assertNullInt($v: ?int, $label: string): !void
 {
     if ($v != null) {
         error("assert failed: " + $label + " expected null, got " + strval($v));
@@ -182,7 +182,7 @@ function assertNullInt(?int $v, string $label): !void
 // ------------------------------------------------------- 字符串包含 / 数值序
 
 /** haystack 包含 needle。 */
-function assertContains(string $haystack, string $needle, string $label): !void
+function assertContains($haystack: string, $needle: string, $label: string): !void
 {
     if (!$haystack->contains($needle)) {
         error("assert failed: " + $label + " [" + $haystack + "] does not contain [" + $needle + "]");
@@ -190,7 +190,7 @@ function assertContains(string $haystack, string $needle, string $label): !void
 }
 
 /** int 严格大于下界。 */
-function assertGtInt(int $got, int $min, string $label): !void
+function assertGtInt($got: int, $min: int, $label: string): !void
 {
     if ($got <= $min) {
         error("assert failed: " + $label + " expected > " + strval($min) + ", got " + strval($got));
@@ -198,7 +198,7 @@ function assertGtInt(int $got, int $min, string $label): !void
 }
 
 /** int 严格小于上界。 */
-function assertLtInt(int $got, int $max, string $label): !void
+function assertLtInt($got: int, $max: int, $label: string): !void
 {
     if ($got >= $max) {
         error("assert failed: " + $label + " expected < " + strval($max) + ", got " + strval($got));
@@ -208,7 +208,7 @@ function assertLtInt(int $got, int $max, string $label): !void
 // ------------------------------------------------------- 组织输出
 
 /** 打印分组标题（CI 日志定位；纯排版，无状态）。 */
-function section(string $name): void
+function section($name: string): void
 {
     println("== " + $name + " ==");
 }

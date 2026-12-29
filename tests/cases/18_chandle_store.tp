@@ -8,15 +8,15 @@
 
 #include <stdio.h>
 
-extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
-extern fn C_fclose(?C_FILE $f): int;
-extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
+extern fn C_fopen($path: voidptr, $mode: voidptr): ?C_FILE;
+extern fn C_fclose($f: ?C_FILE): int;
+extern fn C_fputs($s: voidptr, $f: ?C_FILE): int;
 
 class FileHolder
 {
-    private ?C_FILE $f = null; // 属性存句柄 ✓（豁免）
+    private $f: ?C_FILE = null; // 属性存句柄 ✓（豁免）
 
-    public function open(voidptr $path, voidptr $mode): void
+    public function open($path: voidptr, $mode: voidptr): void
     {
         $this->f = C_fopen($path, $mode); // 值存入属性 ✓（豁免）
     }
@@ -26,7 +26,7 @@ class FileHolder
         return $this->f;
     }
 
-    public function write(voidptr $s): int
+    public function write($s: voidptr): int
     {
         $f = $this->f; // 局部读出
         if ($f == null) {

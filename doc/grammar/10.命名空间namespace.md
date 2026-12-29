@@ -11,7 +11,7 @@ namespace math;
 
 const PI = 3.1415926;    // 作用域在 math 命名空间
 
-function add(int $a, int $b): int {
+function add($a: int, $b: int): int {
     return $a + $b;
 }
 
@@ -22,8 +22,8 @@ class Calculator {}
 enum Color: int {}
 
 struct Point {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 }
 ```
 
@@ -103,7 +103,7 @@ use const math\{PI, E};
 namespace math;
 
 class Calculator {
-    public function add(int $a, int $b): int {
+    public function add($a: int, $b: int): int {
         return $a + $b;
     }
 }
@@ -149,11 +149,11 @@ TPHP 按以下顺序解析一个名字：
 ```php
 namespace math;
 
-function add(int $a, int $b): int {
+function add($a: int, $b: int): int {
     return $a + $b;
 }
 
-function addAll(int ...$nums): int {
+function addAll(...$nums: int): int {
     $total = 0;
     for ($nums as $n) {
         $total = add($total, $n);   // 直接调用同命名空间的 add

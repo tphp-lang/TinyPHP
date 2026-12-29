@@ -29,30 +29,30 @@ namespace Db\Mysql;
 }
 
 // ---- 槽表与助手（mysql_opt.c；18 章 §6：句柄活在 C 侧槽表，TPHP 侧只持 i64 id） ----
-extern fn C_tphp_db_mysql_slot_set(i64 $id, ?C_MYSQL $handle): int;
-extern fn C_tphp_db_mysql_slot_get(i64 $id): ?C_MYSQL;
-extern fn C_tphp_db_mysql_slot_take(i64 $id): ?C_MYSQL;
+extern fn C_tphp_db_mysql_slot_set($id: i64, $handle: ?C_MYSQL): int;
+extern fn C_tphp_db_mysql_slot_get($id: i64): ?C_MYSQL;
+extern fn C_tphp_db_mysql_slot_take($id: i64): ?C_MYSQL;
 extern fn C_tphp_db_mysql_last_error(): ?voidptr;
-extern fn C_tphp_db_mysql_open(voidptr $host, int $port, voidptr $user, voidptr $pass, voidptr $db, voidptr $charset): ?C_MYSQL;
-extern fn C_tphp_db_mysql_close(?C_MYSQL $db): void;
-extern fn C_tphp_db_mysql_insert_id(?C_MYSQL $db): i64;
-extern fn C_tphp_db_mysql_escape(?C_MYSQL $db, voidptr $src, int $srclen, voidptr $dst, int $dstcap): int;
+extern fn C_tphp_db_mysql_open($host: voidptr, $port: int, $user: voidptr, $pass: voidptr, $db: voidptr, $charset: voidptr): ?C_MYSQL;
+extern fn C_tphp_db_mysql_close($db: ?C_MYSQL): void;
+extern fn C_tphp_db_mysql_insert_id($db: ?C_MYSQL): i64;
+extern fn C_tphp_db_mysql_escape($db: ?C_MYSQL, $src: voidptr, $srclen: int, $dst: voidptr, $dstcap: int): int;
 
 // ---- prepared statement（句柄 = 桥接层包装体，绑定/取行缓冲在 C 侧） ----
 // 无参语句走文本协议通道（MySQL 的 PS 协议不支持 START TRANSACTION 等命令）；
 // 带参恒走 prepared（防注入底线）
-extern fn C_tphp_db_mysql_query_text(?C_MYSQL $db, voidptr $sql, int $len): ?C_MYSQL_STMT;
-extern fn C_tphp_db_mysql_stmt_prepare(?C_MYSQL $db, voidptr $sql, int $len): ?C_MYSQL_STMT;
-extern fn C_tphp_db_mysql_stmt_bind_text(?C_MYSQL_STMT $s, int $idx, voidptr $text, int $len): int;
-extern fn C_tphp_db_mysql_stmt_bind_null(?C_MYSQL_STMT $s, int $idx): int;
-extern fn C_tphp_db_mysql_stmt_execute(?C_MYSQL_STMT $s): int;
-extern fn C_tphp_db_mysql_stmt_num_cols(?C_MYSQL_STMT $s): int;
-extern fn C_tphp_db_mysql_stmt_col_name(?C_MYSQL_STMT $s, int $i): ?voidptr;
-extern fn C_tphp_db_mysql_stmt_fetch_row(?C_MYSQL_STMT $s): int;
-extern fn C_tphp_db_mysql_stmt_col_text(?C_MYSQL_STMT $s, int $i): ?voidptr;
-extern fn C_tphp_db_mysql_stmt_col_len(?C_MYSQL_STMT $s, int $i): int;
-extern fn C_tphp_db_mysql_stmt_affected_rows(?C_MYSQL_STMT $s): i64;
-extern fn C_tphp_db_mysql_stmt_close(?C_MYSQL_STMT $s): void;
+extern fn C_tphp_db_mysql_query_text($db: ?C_MYSQL, $sql: voidptr, $len: int): ?C_MYSQL_STMT;
+extern fn C_tphp_db_mysql_stmt_prepare($db: ?C_MYSQL, $sql: voidptr, $len: int): ?C_MYSQL_STMT;
+extern fn C_tphp_db_mysql_stmt_bind_text($s: ?C_MYSQL_STMT, $idx: int, $text: voidptr, $len: int): int;
+extern fn C_tphp_db_mysql_stmt_bind_null($s: ?C_MYSQL_STMT, $idx: int): int;
+extern fn C_tphp_db_mysql_stmt_execute($s: ?C_MYSQL_STMT): int;
+extern fn C_tphp_db_mysql_stmt_num_cols($s: ?C_MYSQL_STMT): int;
+extern fn C_tphp_db_mysql_stmt_col_name($s: ?C_MYSQL_STMT, $i: int): ?voidptr;
+extern fn C_tphp_db_mysql_stmt_fetch_row($s: ?C_MYSQL_STMT): int;
+extern fn C_tphp_db_mysql_stmt_col_text($s: ?C_MYSQL_STMT, $i: int): ?voidptr;
+extern fn C_tphp_db_mysql_stmt_col_len($s: ?C_MYSQL_STMT, $i: int): int;
+extern fn C_tphp_db_mysql_stmt_affected_rows($s: ?C_MYSQL_STMT): i64;
+extern fn C_tphp_db_mysql_stmt_close($s: ?C_MYSQL_STMT): void;
 
 // ---- mysql 客户端原生接口（服务信息） ----
-extern fn C_mysql_get_server_info(?C_MYSQL $db): ?voidptr;
+extern fn C_mysql_get_server_info($db: ?C_MYSQL): ?voidptr;

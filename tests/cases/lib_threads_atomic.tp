@@ -11,10 +11,10 @@ use Threads\AtomicBool;
 use function Threads\spawn;
 
 class Box {
-    public static AtomicInt $x;
-    public static AtomicInt $sum;
-    public static AtomicBool $done;
-    public static AtomicInt $spins;
+    public static $x: AtomicInt;
+    public static $sum: AtomicInt;
+    public static $done: AtomicBool;
+    public static $spins: AtomicInt;
 }
 
 function cancellableWorker(): void {

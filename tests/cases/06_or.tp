@@ -10,7 +10,7 @@
 // -7
 
 // 形式一：可空值兜底（?T → 折回 T）
-function maybe(int $v): ?int
+function maybe($v: int): ?int
 {
     if ($v > 0) {
         return $v;
@@ -43,7 +43,7 @@ function failingHeap(): !int
     error($msg + "...");
 }
 
-function withReturn(int $id): string
+function withReturn($id: int): string
 {
     // 块内 return：失败直接终止流程，不产生兜底值（规范 15 章）
     $v = maybe($id) or {

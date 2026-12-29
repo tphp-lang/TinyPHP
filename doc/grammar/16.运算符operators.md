@@ -70,7 +70,7 @@ $x = $a ? $b : $c     // x = (a ? b : c)    三元高于赋值
 `&` 用于**按引用传递**：函数拿到的是实参本身，而不是副本。修改参数即修改调用方的变量。
 
 ```php
-function demo(int &$num): int {
+function demo(&$num: int): int {
     $num++;
     return $num;
 }
@@ -87,8 +87,8 @@ function main(): void {
 `&` 写在**参数声明**的类型与变量名之间：
 
 ```php
-function f(int &$x): void { }   // 按引用
-function g(int $x): void { }    // 按值（默认）
+function f(&$x: int): void { }   // 按引用
+function g($x: int): void { }    // 按值（默认）
 ```
 
 不新增调用语法，调用方无需写 `&`：
@@ -132,11 +132,11 @@ f($obj->prop);  // 正确（属性是存储位置）
 数组和对象已经是**引用语义**，函数内修改会自动反映到调用方，不需要也不应该加 `&`：
 
 ```php
-function addOne(int[] $arr): void {
+function addOne($arr: int[]): void {
     $arr[] = 1;        // 已经能修改调用方的数组
 }
 
-function addOneRef(int[] &$arr): void { }   // 冗余，虽然不报错
+function addOneRef(&$arr: int[]): void { }   // 冗余，虽然不报错
 ```
 
 > `&` 只在需要「**修改一个值类型变量**」或「**避免复制大 struct**」时才有意义。对引用类型加 `&` 只是多一层间接，没有收益。
@@ -148,12 +148,12 @@ function addOneRef(int[] &$arr): void { }   // 冗余，虽然不报错
 | 不能返回引用 | `function f(): int &` 语法错误 |
 | 不能存进变量 | `$r = &$a;` 不支持"引用变量" |
 | 不能引用常量 | `f(MY_CONST)` 编译错误 |
-| 不能引用可空类型 | 参数类型写 `?int &$x` 编译错误，含 `?struct`、`?Point &$p` |
-| 不能带默认值 | `function f(int &$x = 0)` 编译错误 |
-| 不能与可变参数组合 | `int &...$nums` 与 `...int &$nums` 均编译错误 |
+| 不能引用可空类型 | 参数类型写 `&$x: ?int` 编译错误，含 `?struct`、`&$p: ?Point` |
+| 不能带默认值 | `function f(&$x: int = 0)` 编译错误 |
+| 不能与可变参数组合 | 引用与可变参数组合（无论旧式还是新式写法）均编译错误 |
 | `for` 循环变量不能取引用 | `for ($arr as &$v)` 编译错误 |
 
-**为什么不能引用可空类型**：引用必须指向一个确定的、可写的存储位置，而 `?T` 允许该位置处于「没有值」的状态。若允许 `?int &$x`，函数内 `$x++` 就必须先决定「null 自增是什么」，这与引用「拿到实参本身」的定位冲突。需要处理「可能没有」时，请让函数返回 `?T` 由调用方判空，或传非空参数并在调用前自行判空。注意这与**参数类型可以是 `?T`** 不矛盾：`function greet(?string $name)` 完全合法，被禁止的只是 `&` 与 `?` 的组合。
+**为什么不能引用可空类型**：引用必须指向一个确定的、可写的存储位置，而 `?T` 允许该位置处于「没有值」的状态。若允许 `&$x: ?int`，函数内 `$x++` 就必须先决定「null 自增是什么」，这与引用「拿到实参本身」的定位冲突。需要处理「可能没有」时，请让函数返回 `?T` 由调用方判空，或传非空参数并在调用前自行判空。注意这与**参数类型可以是 `?T`** 不矛盾：`function greet($name: ?string)` 完全合法，被禁止的只是 `&` 与 `?` 的组合。
 
 **为什么不能带默认值**：默认值让实参「可以省略」，而引用要求「必须绑定一个调用方的变量」。若省略，引用就没有可绑定的目标，只能退化成副本，那与按引用传递的语义冲突。需要「可选地修改调用方变量」时，改用返回 `?T` 或返回 `struct`。
 
@@ -163,13 +163,13 @@ function addOneRef(int[] &$arr): void { }   // 冗余，虽然不报错
 
 ```php
 // 三个错误写法
-function bad1(?int &$x): void { }        // Error: 引用不能是可空类型
-function bad2(int &$x = 0): void { }     // Error: 引用不能带默认值
-function bad3(int &...$xs): void { }     // Error: 引用与可变参数不能组合
+function bad1(&$x: ?int): void { }        // Error: 引用不能是可空类型
+function bad2(&$x: int = 0): void { }     // Error: 引用不能带默认值
+function bad3(...&$xs: int): void { }     // Error: 引用与可变参数不能组合
 
 // 对应的正确做法
-function opt1(int $x): ?int { return null; }   // 用返回值表达「可能没有」
-function opt2(int[] $xs): void { }             // 批量修改传数组，无需 &
+function opt1($x: int): ?int { return null; }   // 用返回值表达「可能没有」
+function opt2($xs: int[]): void { }             // 批量修改传数组，无需 &
 ```
 
 ### 什么时候该用 `&`
@@ -184,7 +184,7 @@ function opt2(int[] $xs): void { }             // 批量修改传数组，无需
 
 ```php
 // 经典用法：交换
-function swap(int &$a, int &$b): void {
+function swap(&$a: int, &$b: int): void {
     $t = $a;
     $a = $b;
     $b = $t;
@@ -412,8 +412,8 @@ $a %= $b;
 `x |> f(a, b)` 是 `f(x, a, b)` 的语法糖——解析期把左操作数插入右侧调用的第一个参数，无运行时开销，类型检查与直接调用完全一致。
 
 ```php
-function double(int $x): int { return $x * 2; }
-function add(int $a, int $b): int { return $a + $b; }
+function double($x: int): int { return $x * 2; }
+function add($a: int, $b: int): int { return $a + $b; }
 
 8 |> double();          // double(8)        → 16
 8 |> double() |> add(1);   // add(double(8), 1)  左结合链式

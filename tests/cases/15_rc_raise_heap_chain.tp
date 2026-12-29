@@ -5,14 +5,14 @@
 
 // 规范 15 章：or { error() } 转译再抛 + 两级帧的堆局部清理——调用方 or 块
 // 读自身堆数组元素（soft raise 内联 return 路径的 rcCleanupScopeText 覆盖）
-function leaf(bool $fail): !string
+function leaf($fail: bool): !string
 {
     if ($fail) {
         error("leaf-fail");
     }
     return "leaf-ok";
 }
-function mid(bool $fail): !string
+function mid($fail: bool): !string
 {
     $pad = "deep";
     $r = leaf($fail) or { error("mid-raise") };

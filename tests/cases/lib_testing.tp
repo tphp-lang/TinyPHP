@@ -12,7 +12,7 @@ use function Testing\{section, assertTrue, assertFalse, assertEqInt, assertEqI64
     assertEqStrArr, assertEqBytes, assertNullStr, assertNullInt,
     assertContains, assertGtInt, assertLtInt, done};
 
-function add(int $a, int $b): int
+function add($a: int, $b: int): int
 {
     return $a + $b;
 }

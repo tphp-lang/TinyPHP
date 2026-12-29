@@ -22,7 +22,7 @@ use function Os\execute;
 use TPHP_OS;
 
 // 建目录链接：Windows 目录联接（mklink /J，无需特权）/ POSIX 符号链接（ln -s）
-function makeDirLink(string $link, string $target): bool {
+function makeDirLink($link: string, $target: string): bool {
     $r = TPHP_OS == "windows"
         ? execute("cmd /c mklink /J \"" + $link->replace("/", "\\") + "\" \"" + $target->replace("/", "\\") + "\"")
         : execute("ln -s \"" + $target + "\" \"" + $link + "\"");
@@ -30,7 +30,7 @@ function makeDirLink(string $link, string $target): bool {
 }
 
 // mkdir 是否失败（or 兜底块执行 → true）：!void 的兜底块尾不能是赋值表达式，用 return
-function mkdirFails(string $path): bool {
+function mkdirFails($path: string): bool {
     mkdir($path) or { return true; };
     return false;
 }

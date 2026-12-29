@@ -222,14 +222,7 @@ trait CheckStmtTrait
         }
 
         if ($s instanceof LocalConstStmt) {
-            // 规范 07 章：常量名首字母必须大写（文件级/函数级通用）
-            // 标识符在 Scanner 层即 ASCII（字母/数字/下划线），首字符取单字节即可，
-            // 不引入 mbstring 依赖（保持发行包 PHP 零扩展要求）
-            $first = $s->name[0];
-            if (ctype_lower($first)) {
-                $this->error("constant '{$s->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $s->pos);
-                return;
-            }
+            // 常量名大小写为风格建议（规范 07 章；不作编译错误）
             $type = $s->typeRef !== null ? $this->resolveTypeRef($s->typeRef) : Type::NONE;
             if ($type !== Type::NONE && !$this->table->isScalar($type) && !$this->table->isArray($type)) {
                 $this->error('constant type must be a scalar or array (objects are not valid constant types, use an enum for named object collections)', $s->pos);

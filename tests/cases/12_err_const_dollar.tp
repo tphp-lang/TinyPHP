@@ -1,0 +1,6 @@
+// expect-error: constant name cannot start with '$'
+class A
+{
+    const $name = 1;
+}
+function main(): void {}

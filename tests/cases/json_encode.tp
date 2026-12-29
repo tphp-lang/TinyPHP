@@ -16,15 +16,15 @@ use Json;
 
 struct User
 {
-    public string $name;
-    public int[] $ver;
-    public bool $ok;
+    public $name: string;
+    public $ver: int[];
+    public $ok: bool;
 }
 
 class Person
 {
-    public string $name = "";
-    public int $age = 0;
+    public $name: string = "";
+    public $age: int = 0;
 }
 
 function main(): void

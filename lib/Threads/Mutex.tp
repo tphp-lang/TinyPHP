@@ -8,15 +8,15 @@ namespace Threads;
 // 生命周期：离开作用域/引用归零时 __destruct 自动调用 release() 释放原生锁与槽；显式 release() 仍可提前释放。
 class Mutex {
 
-    private i64 $slot;
-    private bool $released = false;
+    private $slot: i64;
+    private $released: bool = false;
 
     public function __construct() {
         $this->slot = C_threads_mutex_new();
     }
 
     /** 主路径：持锁调 body，出口放锁。 */
-    public function with(fn (): void $body): void {
+    public function with($body: fn(): void): void {
         $this->lock();
         $body();
         $this->unlock();
@@ -38,7 +38,7 @@ class Mutex {
     }
 
     /** 原子放锁等待，唤醒后重新持锁。须已持有本锁；谓词循环由调用方负责。 */
-    public function waitFor(CondVar $cv): void {
+    public function waitFor($cv: CondVar): void {
         C_threads_cond_wait($cv->slotId(), $this->slot);
     }
 

@@ -6,17 +6,17 @@
 
 class Complex
 {
-    public i32 $re;
-    public i32 $im;
+    public $re: i32;
+    public $im: i32;
 
-    public function __construct(i32 $re, i32 $im)
+    public function __construct($re: i32, $im: i32)
     {
         $this->re = $re;
         $this->im = $im;
     }
 
     // : self 链式：返回 $this 继续操作
-    public function add(i32 $re, i32 $im): self
+    public function add($re: i32, $im: i32): self
     {
         $this->re = $this->re + $re;
         $this->im = $this->im + $im;

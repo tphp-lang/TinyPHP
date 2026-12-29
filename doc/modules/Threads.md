@@ -43,7 +43,7 @@
 use function Threads\spawn;
 use Threads\Thread;
 
-function worker(int $id): void {
+function worker($id: int): void {
     println("job " + strval($id));
 }
 
@@ -58,9 +58,9 @@ function main(): void {
 
 | 函数 | 签名 | 语义 |
 | --- | --- | --- |
-| `spawn(fn (): void $work)` | `!Thread` | 起线程跑 `$work`（可带捕获）；系统失败 → error |
-| `spawnDetached(fn (): void $work)` | `void` | 起线程跑 `$work` 并**即忘**（detach 守护）：无需 join、main 返回不检查收尾——fire-and-forget 一行起线程；创建失败 → panic（断言语义，15 章） |
-| `scope(fn (): void $body)` | `void` | 跑 `$body`；其内 `spawn` 的线程**在返回前全部 join**（含 body 内 error 路径） |
+| `spawn($work: fn(): void)` | `!Thread` | 起线程跑 `$work`（可带捕获）；系统失败 → error |
+| `spawnDetached($work: fn(): void)` | `void` | 起线程跑 `$work` 并**即忘**（detach 守护）：无需 join、main 返回不检查收尾——fire-and-forget 一行起线程；创建失败 → panic（断言语义，15 章） |
+| `scope($body: fn(): void)` | `void` | 跑 `$body`；其内 `spawn` 的线程**在返回前全部 join**（含 body 内 error 路径） |
 | `currentId()` | `i64` | 诊断用线程 id |
 
 `scope` 是防「忘 join」的安全主路径：
@@ -105,7 +105,7 @@ $t->join() or { println("cannot join: " + ERR); };
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `__construct()` | — | 创建 |
-| **`with(fn (): void $body)`** | `!void` | **主路径**：持锁跑 `$body`，任何出口（含 `error()`）都放锁 |
+| **`with($body: fn(): void)`** | `!void` | **主路径**：持锁跑 `$body`，任何出口（含 `error()`）都放锁 |
 | `lock()` / `unlock()` | `!void` | 底层出口（跨多语句/跨函数的高级场景） |
 | `tryLock()` | `!bool` | 非阻塞 |
 | `release()` | `void` | 提前毁锁清槽（幂等）；析构自动调用 |
@@ -114,8 +114,8 @@ $t->join() or { println("cannot join: " + ERR); };
 use Threads\Mutex;
 
 class Counter {
-    public static Mutex $m;
-    public static int $n = 0;
+    public static $m: Mutex;
+    public static $n: int = 0;
 }
 
 Counter::$m->with(function (): void {
@@ -144,7 +144,7 @@ $wg->wait() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `add(int $n)` | `!void` | 计数 `+= n`（下穿/负数 = 未定义） |
+| `add($n: int)` | `!void` | 计数 `+= n`（下穿/负数 = 未定义） |
 | `done()` | `!void` | `add(-1)` |
 | `wait()` | `!void` | 阻塞至计数归零 |
 
@@ -156,29 +156,29 @@ $wg->wait() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(i64 $init = 0)` | — | 创建 |
+| `__construct($init: i64 = 0)` | — | 创建 |
 | `load()` / `store(i64)` | `i64` / `void` | 原子读写 |
-| `add(i64 $d)` | `i64` | 原子 `+=`，返回**新值** |
+| `add($d: i64)` | `i64` | 原子 `+=`，返回**新值** |
 | `inc()` / `dec()` | `i64` | `add(±1)` |
-| `swap(i64 $v)` | `i64` | 原子交换，返回**旧值** |
-| `cas(i64 $expect, i64 $v)` | `bool` | 真比较交换（仅当前值 `== expect` 才写） |
+| `swap($v: i64)` | `i64` | 原子交换，返回**旧值** |
+| `cas($expect: i64, $v: i64)` | `bool` | 真比较交换（仅当前值 `== expect` 才写） |
 | `release()` | `void` | 提前清槽（幂等）；析构自动调用 |
 
 **AtomicBool**（协作取消标配）：
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(bool $init = false)` | — | 创建 |
+| `__construct($init: bool = false)` | — | 创建 |
 | `load()` / `store(bool)` | `bool` / `void` | 原子读写 |
-| `swap(bool $v)` | `bool` | 原子交换，返回旧值 |
-| `cas(bool $expect, bool $v)` | `bool` | 比较交换 |
+| `swap($v: bool)` | `bool` | 原子交换，返回旧值 |
+| `cas($expect: bool, $v: bool)` | `bool` | 比较交换 |
 | `release()` | `void` | 提前清槽（幂等）；析构自动调用 |
 
 取消配方：
 
 ```php
 class Job {
-    public static Threads\AtomicBool $done;
+    public static $done: Threads\AtomicBool;
 }
 
 // 工作线程：循环内查标志，协作退出
@@ -200,8 +200,8 @@ $t->join() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `wait(Mutex $m)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m` |
-| **`timedWait(Mutex $m, int $ms)`** | `!bool` | 同上 + 超时；`false` = 超时 |
+| `wait($m: Mutex)` | `!void` | 原子放锁等待，唤醒后重新持锁；须已持有 `$m` |
+| **`timedWait($m: Mutex, $ms: int)`** | `!bool` | 同上 + 超时；`false` = 超时 |
 | `signal()` / `broadcast()` | `void` | 唤醒 ≥1 / 全部 |
 | `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
@@ -215,7 +215,7 @@ $t->join() or { error(ERR); };
 | --- | --- | --- |
 | `set()` | `void` | 置位并唤醒全部等待者 |
 | `wait()` | `!void` | 阻塞至置位 |
-| `timedWait(int $ms)` | `!bool` | 超时返回 `false` |
+| `timedWait($ms: int)` | `!bool` | 超时返回 `false` |
 | `reset()` | `void` | 复位 |
 | `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
@@ -225,8 +225,8 @@ $t->join() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `withRead(fn (): void $body)` | `void` | **主路径**：持读锁跑 body，出口放锁 |
-| `withWrite(fn (): void $body)` | `void` | **主路径**：持写锁（独占）跑 body，出口放锁 |
+| `withRead($body: fn(): void)` | `void` | **主路径**：持读锁跑 body，出口放锁 |
+| `withWrite($body: fn(): void)` | `void` | **主路径**：持写锁（独占）跑 body，出口放锁 |
 | `readLock()` / `readUnlock()` | `void` | 低层：阻塞取读锁 / 放 |
 | `writeLock()` / `writeUnlock()` | `void` | 低层：阻塞取写锁（独占）/ 放 |
 | `release()` | `void` | 提前毁清（幂等，要求无竞争方）；析构自动调用 |
@@ -238,7 +238,7 @@ $t->join() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `run(fn (): void $body)` | `void` | 首调执行；并发调用等待完成；后续调用直接返回 |
+| `run($body: fn(): void)` | `void` | 首调执行；并发调用等待完成；后续调用直接返回 |
 | `isDone()` | `bool` | 是否已执行（诊断级） |
 | `release()` | `void` | 提前毁清（幂等）；析构自动调用 |
 
@@ -248,10 +248,10 @@ $t->join() or { error(ERR); };
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(int $permits)` | | 初始许可数（≤0 = 初始即阻塞，靠 release 放行） |
+| `__construct($permits: int)` | | 初始许可数（≤0 = 初始即阻塞，靠 release 放行） |
 | `acquire()` | `void` | 阻塞取许可（拿到即减一） |
 | `tryAcquire()` | `bool` | 非阻塞尝试；true = 拿到 |
-| `release(int $n = 1)` | `void` | **归还 n 个许可**并唤醒等待者（`sem_post` 同款） |
+| `release($n: int = 1)` | `void` | **归还 n 个许可**并唤醒等待者（`sem_post` 同款） |
 | `close()` | `void` | 幂等毁清（要求无等待者） |
 
 **命名警示**：`release($n)` 是归还许可，**不是**毁清——本类毁清叫 `close()`
@@ -276,7 +276,7 @@ $ch->close();
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(int $cap)` | — | 有界队列（cap ≥ 1） |
+| `__construct($cap: int)` | — | 有界队列（cap ≥ 1） |
 | `send(v)` | `!void` | 阻塞入队；**closed → error** |
 | `trySend(v)` | `!bool` | 满 → `false` |
 | `recv()` | `?int` / `?string` | 阻塞出队；**closed 且空 → `null`** |
@@ -297,8 +297,8 @@ $total = $t->join();               // ?int（无值 → null）
 
 | 函数 | 签名 | 语义 |
 | --- | --- | --- |
-| `spawnInt(fn (): int $task)` | `!IntTask` | 起线程；`$t->join()` 返回 `?int` |
-| `spawnStr(fn (): string $task)` | `!StrTask` | 起线程；`$t->join()` 返回 `?string` |
+| `spawnInt($task: fn(): int)` | `!IntTask` | 起线程；`$t->join()` 返回 `?int` |
+| `spawnStr($task: fn(): string)` | `!StrTask` | 起线程；`$t->join()` 返回 `?string` |
 
 ## ThreadPool
 
@@ -318,8 +318,8 @@ $pool->release();                      // 销毁（幂等）
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
-| `__construct(int $workers, int $queueCap = 0)` | | 起 N 个工作线程（≥1）；`queueCap <= 0` = 无界，`> 0` = 队列容量（满时 submit 阻塞，背压） |
-| `submit(fn (): void $task)` | `!void` | 提交任务：无界立即返回；有界且满 → 阻塞至出队（停收唤醒 → 拒收 error）。已 shutdown → error |
+| `__construct($workers: int, $queueCap: int = 0)` | | 起 N 个工作线程（≥1）；`queueCap <= 0` = 无界，`> 0` = 队列容量（满时 submit 阻塞，背压） |
+| `submit($task: fn(): void)` | `!void` | 提交任务：无界立即返回；有界且满 → 阻塞至出队（停收唤醒 → 拒收 error）。已 shutdown → error |
 | `shutdown()` | `!void` | 停止接收 + 等已提交任务全部完成 + 工人退出；幂等、阻塞至完成 |
 | `waitIdle()` | `void` | 阻塞至队列与运行中任务全清（不停止接收） |
 | `activeCount()` | `i64` | 诊断：队列中 + 运行中任务数 |

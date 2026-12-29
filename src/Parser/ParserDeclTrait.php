@@ -168,31 +168,33 @@ trait ParserDeclTrait
             }
             $isStatic = $this->match(TokenKind::KwStatic);
 
-            // 枚举常量（规范 11 章：public Color DEFAULT = Color::Red;——槽位同 12 章，const 可省）
-            $typeRef = null;
+            // 枚举常量（规范 11 章：与类常量同为 [const] NAME[:type] [= value];）
             if ($this->is(TokenKind::KwConst)) {
-                $this->next();
-                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
-                    // 类型省略：public const NAME = 1
-                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
-                    $typeRef = $this->parseTypeRef();
+                $cc = $this->parseConstKeywordEntry($vis);
+                if ($cc !== null) {
+                    $consts[] = $cc;
                 }
-                $consts[] = $this->parseClassConstRest($vis, $typeRef);
                 continue;
             }
-            if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
-                $consts[] = $this->parseClassConstRest($vis, null); // 类型与 const 都省略
+            if ($this->is(TokenKind::Ident)
+                && in_array($this->peekKindAt(1), [TokenKind::Colon, TokenKind::Eq, TokenKind::Semicolon], true)) {
+                $consts[] = $this->parseNewClassConst($vis);
                 continue;
             }
             if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+                $this->warnLegacySyntax('member');
                 $typeRef = $this->parseTypeRef();
-                $this->match(TokenKind::KwConst); // 后置可省
+                $this->match(TokenKind::KwConst);
                 if ($this->is(TokenKind::Ident)) {
                     $consts[] = $this->parseClassConstRest($vis, $typeRef);
                     continue;
                 }
                 $this->errHere('expected constant name');
+                $this->recoverMember();
+                continue;
+            }
+            if ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
+                $this->errHere('enum cannot have properties (spec 11)');
                 $this->recoverMember();
                 continue;
             }
@@ -313,30 +315,37 @@ trait ParserDeclTrait
                 continue;
             }
 
-            // 常量（规范 13 章）：public NAME = 值;（槽位同 12 章，类型/const 可省）
-            $typeRef = null;
-            if ($this->is(TokenKind::KwConst)) {
+            // 新形式：var/$ 开头属性契约、const 或非 $ 标识符常量（规范 13 章同 12 章）
+            if ($this->is(TokenKind::KwVar) && $this->peekKindAt(1) === TokenKind::Var) {
                 $this->next();
-                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
-                    // 类型省略
-                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
-                    $typeRef = $this->parseTypeRef();
+                $props[] = $this->parseNewClassProp('public', false);
+                continue;
+            }
+            if ($this->is(TokenKind::Var)) {
+                $props[] = $this->parseNewClassProp('public', false);
+                continue;
+            }
+            if ($this->is(TokenKind::KwConst)) {
+                $cc = $this->parseConstKeywordEntry('public');
+                if ($cc !== null) {
+                    $consts[] = $cc;
                 }
-                $consts[] = $this->parseClassConstRest('public', $typeRef);
                 continue;
             }
-            if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
-                $consts[] = $this->parseClassConstRest('public', null);
+            if ($this->is(TokenKind::Ident)
+                && in_array($this->peekKindAt(1), [TokenKind::Colon, TokenKind::Eq, TokenKind::Semicolon], true)) {
+                $consts[] = $this->parseNewClassConst('public');
                 continue;
             }
+
+            // 兼容期旧形式（type-first）
+            $typeRef = null;
             if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                // 先解析类型（可为数组等复合类型），再按下一个 token 分派：
-                //   $name → 属性契约（type $name [= 默认值];）
-                //   NAME  → 常量（[const] type NAME [= 值];）
+                $this->warnLegacySyntax('member');
                 $typeRef = $this->parseTypeRef();
                 $this->match(TokenKind::KwConst);
                 if ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
+                    $this->match(TokenKind::KwVar);
                     $pnameTok = $this->expect(TokenKind::Var, 'property name');
                     $hasDefault = false;
                     $default = null;
@@ -729,65 +738,107 @@ trait ParserDeclTrait
                     break;
                 }
                 // 构造器属性提升（规范 12 章）：参数带可见性修饰符 → 提升为属性
-                // （是否合法由调用方按「__construct 参数」判定，这里只捕获）
                 $vis = null;
                 if ($this->is(TokenKind::KwPublic) || $this->is(TokenKind::KwPrivate) || $this->is(TokenKind::KwProtected)) {
                     $visTok = $this->next();
                     $vis = $visTok->kind === TokenKind::KwPublic ? 'public'
                         : ($visTok->kind === TokenKind::KwPrivate ? 'private' : 'protected');
                 }
-                // 可变参数两种写法（规范 04 章）：...type $rest / type ...$rest
+
+                // 新形式（规范 04 章 name-first）：`$name: type`、`&$name: type`、`...$name: type`
+                $isNewForm = $this->is(TokenKind::Var)
+                    || ($this->is(TokenKind::Amp) && $this->peekKindAt(1) === TokenKind::Var)
+                    || ($this->is(TokenKind::Ellipsis) && $this->peekKindAt(1) === TokenKind::Var);
+
                 $isVariadic = false;
-                if ($this->match(TokenKind::Ellipsis)) {
-                    $isVariadic = true;
-                }
-                $typeRef = $this->parseTypeRef();
-                // 引用参数（规范 16 章）：& 写在类型与变量名之间
                 $byRef = false;
-                if ($this->is(TokenKind::Amp)) {
-                    $this->next();
-                    $byRef = true;
-                    if ($typeRef->nullable) {
-                        $this->errHere('a reference cannot be a nullable type (spec 16)');
+                if ($isNewForm) {
+                    if ($this->match(TokenKind::Amp)) {
+                        $byRef = true;
                     }
-                    if ($typeRef->name === 'string') {
-                        $this->errHere('string cannot be taken by reference; it is immutable (spec 16)');
+                    if ($this->match(TokenKind::Ellipsis)) {
+                        $isVariadic = true;
                     }
-                    if ($typeRef->name === '&' || $typeRef->name === 'voidptr') {
-                        $this->errHere('a pointer cannot be taken by reference; pointers are passed by value (spec 18)');
+                    if ($byRef && $isVariadic) {
+                        $this->errHere('reference and variadic cannot be combined (spec 16)');
                     }
-                }
-                if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
-                    $isVariadic = true;
-                }
-                if ($byRef && $isVariadic) {
-                    $this->errHere('reference and variadic cannot be combined (spec 16)');
-                }
-                if ($isVariadic && $seenVariadic) {
-                    $this->errHere('a variadic parameter must be the last parameter (only one allowed)');
-                }
-                $seenVariadic = $seenVariadic || $isVariadic;
-                $name = substr($this->expect(TokenKind::Var, 'parameter name')->lit, 1);
-                $hasDefault = false;
-                $default = null;
-                if ($this->match(TokenKind::Eq)) {
-                    if ($byRef) {
-                        $this->errHere('a reference parameter cannot have a default value (spec 16)');
+                    if ($isVariadic && $seenVariadic) {
+                        $this->errHere('a variadic parameter must be the last parameter (only one allowed)');
                     }
-                    if ($isVariadic) {
-                        $this->errHere('a variadic parameter cannot have a default value (its argument count is already zero to many)');
-                        $this->parseExpr();
+                    $seenVariadic = $seenVariadic || $isVariadic;
+                    $nameTok = $this->expect(TokenKind::Var, 'parameter name ($name)');
+                    $name = substr($nameTok->lit, 1);
+                    $typeRef = null;
+                    if ($this->match(TokenKind::Colon)) {
+                        $typeRef = $this->parseTypeRef();
                     } else {
-                        $hasDefault = true;
-                        $default = $this->parseExpr();
+                        $this->errHere("parameter '{$nameTok->lit}' must have a type after ':' (spec 04: \$name: type)");
+                        $typeRef = new TypeRef('int'); // 错误恢复占位
                     }
+                    if ($byRef) {
+                        $this->checkByRefType($typeRef);
+                    }
+                    $hasDefault = false;
+                    $default = null;
+                    if ($this->match(TokenKind::Eq)) {
+                        if ($byRef) {
+                            $this->errHere('a reference parameter cannot have a default value (spec 16)');
+                        }
+                        if ($isVariadic) {
+                            $this->errHere('a variadic parameter cannot have a default value (its argument count is already zero to many)');
+                            $this->parseExpr();
+                        } else {
+                            $hasDefault = true;
+                            $default = $this->parseExpr();
+                        }
+                    }
+                    $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis, $byRef);
+                } else {
+                    // —— 兼容期旧形式（规范 04 章 type-first：`type $name` / `type &$name` / `type ...$name`）——
+                    $this->warnLegacySyntax('parameter');
+                    if ($this->match(TokenKind::Ellipsis)) {
+                        $isVariadic = true;
+                    }
+                    $typeRef = $this->parseTypeRef();
+                    // 引用参数（规范 16 章）：& 写在类型与变量名之间
+                    if ($this->is(TokenKind::Amp)) {
+                        $this->next();
+                        $byRef = true;
+                        $this->checkByRefType($typeRef);
+                    }
+                    if (!$isVariadic && $this->match(TokenKind::Ellipsis)) {
+                        $isVariadic = true;
+                    }
+                    if ($byRef && $isVariadic) {
+                        $this->errHere('reference and variadic cannot be combined (spec 16)');
+                    }
+                    if ($isVariadic && $seenVariadic) {
+                        $this->errHere('a variadic parameter must be the last parameter (only one allowed)');
+                    }
+                    $seenVariadic = $seenVariadic || $isVariadic;
+                    $name = substr($this->expect(TokenKind::Var, 'parameter name')->lit, 1);
+                    $hasDefault = false;
+                    $default = null;
+                    if ($this->match(TokenKind::Eq)) {
+                        if ($byRef) {
+                            $this->errHere('a reference parameter cannot have a default value (spec 16)');
+                        }
+                        if ($isVariadic) {
+                            $this->errHere('a variadic parameter cannot have a default value (its argument count is already zero to many)');
+                            $this->parseExpr();
+                        } else {
+                            $hasDefault = true;
+                            $default = $this->parseExpr();
+                        }
+                    }
+                    $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis, $byRef);
                 }
-                $params[] = new Param($typeRef, $name, $hasDefault, $default, $isVariadic, $vis, $byRef);
+
                 if (!$this->match(TokenKind::Comma)) {
                     break;
                 }
                 if ($this->is(TokenKind::Rparen)) {
-                    break; // 尾逗号（多行参数声明的标准写法，规范 12 章提升示例）
+                    break; // 尾逗号（多行参数声明的标准写法）
                 }
                 if ($seenVariadic) {
                     $this->errHere('a variadic parameter must be the last parameter');
@@ -797,6 +848,20 @@ trait ParserDeclTrait
         }
         $this->expect(TokenKind::Rparen, "')'");
         return $params;
+    }
+
+    /** 引用参数类型限制（规范 16 章，新旧两种参数书写顺序共用）。 */
+    private function checkByRefType(TypeRef $typeRef): void
+    {
+        if ($typeRef->nullable) {
+            $this->errHere('a reference cannot be a nullable type (spec 16)');
+        }
+        if ($typeRef->name === 'string') {
+            $this->errHere('string cannot be taken by reference; it is immutable (spec 16)');
+        }
+        if ($typeRef->name === '&' || $typeRef->name === 'voidptr') {
+            $this->errHere('a pointer cannot be taken by reference; pointers are passed by value (spec 18)');
+        }
     }
 
     /** 参数表内不允许出现可见性修饰符（全局函数/接口方法的提升参数直接报错）。 */
@@ -848,10 +913,6 @@ trait ParserDeclTrait
         $methods = [];
         $classConsts = [];
         while (!$this->is(TokenKind::Rbrace) && !$this->is(TokenKind::Eof)) {
-            // 规范 12 章：类常量不能以 const 开头（普通常量的 [const] 前置形式不适用于类体）
-            if ($this->is(TokenKind::KwConst)) {
-                $this->errHere('class constants cannot start with const (spec 12: [visibility] [type] [const] NAME = value); write public NAME = 1 or public string const NAME = 1');
-            }
             $vis = 'public';
             $isStatic = false;
             // 成员修饰符（任意顺序：vis / static；规范 12 章无 final/abstract）
@@ -886,22 +947,36 @@ trait ParserDeclTrait
                 continue;
             }
 
-            // —— 类常量 vs 属性 分派（规范 12 章槽位 [可见性] [类型] [const] NAME = 值）——
+            // —— 成员属性 / 常量分派（规范 12/17 章：`$` 开头恒为属性，非 `$` 标识符开头为常量；
+            // var / const 均为可选自文档关键词）——
+            if ($this->is(TokenKind::KwVar) && $this->peekKindAt(1) === TokenKind::Var) {
+                $this->next(); // var
+                $props[] = $this->parseNewClassProp($vis, $isStatic);
+                continue;
+            }
+            if ($this->is(TokenKind::Var)) {
+                $props[] = $this->parseNewClassProp($vis, $isStatic);
+                continue;
+            }
+            if ($this->is(TokenKind::KwConst)) {
+                $cc = $this->parseConstKeywordEntry($vis);
+                if ($cc !== null) {
+                    $classConsts[] = $cc;
+                }
+                continue;
+            }
+            if ($this->is(TokenKind::Ident)
+                && in_array($this->peekKindAt(1), [TokenKind::Colon, TokenKind::Eq, TokenKind::Semicolon], true)) {
+                $classConsts[] = $this->parseNewClassConst($vis);
+                continue;
+            }
+
+            // —— 兼容期旧形式（type-first：`type [var] $name` / `[type] [const] NAME`）——
+            $this->warnLegacySyntax('member');
             $typeRef = null;
             $isConst = false;
-            if ($this->is(TokenKind::KwConst)) {
-                $this->next();
-                if ($this->is(TokenKind::Ident) && $this->peekKindAt(1) === TokenKind::Eq) {
-                    // 类型省略：public const NAME = 1
-                } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
-                    // 旧顺序 const TYPE NAME——规范要求 const 位于类型之后
-                    $this->errHere('const for a class constant must come after the type (spec 12: [visibility] [type] [const] NAME = value)');
-                    $typeRef = $this->parseTypeRef();
-                }
-                $isConst = true;
-            } elseif ($this->is(TokenKind::Ident)
-                && in_array($this->peekKindAt(1), [TokenKind::Eq, TokenKind::Semicolon], true)) {
-                $isConst = true; // 类型与 const 都省略：LEGS = 4；两者皆省（X;）由 parseClassConstRest 报错
+            if ($this->is(TokenKind::KwVar)) {
+                // 旧式 var 前缀（类型可后接）
             } elseif ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
                 $typeRef = $this->parseTypeRef();
                 if ($this->match(TokenKind::KwConst)) {
@@ -909,14 +984,12 @@ trait ParserDeclTrait
                 } elseif ($this->is(TokenKind::Var) || $this->is(TokenKind::KwVar)) {
                     // 属性（类型已解析，落到下方属性尾部）
                 } elseif ($this->is(TokenKind::Ident)) {
-                    $isConst = true; // public string TYPE = "dog"（const 省略）
+                    $isConst = true; // public string TYPE = "dog"
                 } else {
                     $this->errHere('expected property name ($name) or constant name');
                     $this->recoverMember();
                     continue;
                 }
-            } elseif ($this->is(TokenKind::KwVar) || $this->is(TokenKind::Var)) {
-                // 属性（类型省略，按值推导）
             } else {
                 $this->errHere('expected property, method, or constant declaration');
                 $this->next(); // 防死循环
@@ -928,12 +1001,12 @@ trait ParserDeclTrait
                 continue;
             }
 
-            // —— 属性尾部 ——
+            // —— 旧式属性尾部 ——
             if ($typeRef === null) {
-                $this->match(TokenKind::KwVar); // 规范 12 章：属性 var 可省略
+                $this->match(TokenKind::KwVar);
                 $typeRef = ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question))
                     ? $this->parseTypeRef()
-                    : null; // 类型可省略（按值推导）
+                    : null;
             }
             $pnameTok = $this->expect(TokenKind::Var, 'property name');
             $pname = substr($pnameTok->lit, 1);
@@ -949,6 +1022,65 @@ trait ParserDeclTrait
             $props[] = $prop;
         }
         return [$props, $methods, $classConsts];
+    }
+
+    /** 新形式属性尾部：`$name [: type] [= value];`（类型与值不能同时省略）。 */
+    private function parseNewClassProp(string $vis, bool $isStatic): ClassProp
+    {
+        $pnameTok = $this->expect(TokenKind::Var, 'property name');
+        $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $hasDefault = false;
+        $default = null;
+        if ($this->match(TokenKind::Eq)) {
+            $hasDefault = true;
+            $default = $this->parseExpr();
+        } elseif ($typeRef === null) {
+            $this->errHere("property '{$pnameTok->lit}' must have a type or a value");
+        }
+        $this->expect(TokenKind::Semicolon, "';'");
+        $prop = new ClassProp($vis, $isStatic, $typeRef, substr($pnameTok->lit, 1), $hasDefault, $default);
+        $prop->pos = $typeRef->pos ?? $pnameTok->pos;
+        return $prop;
+    }
+
+    /** 新形式常量尾部：`NAME [: type] [= value];`（类型与值不能同时省略）。 */
+    private function parseNewClassConst(string $vis): ClassConstDecl
+    {
+        $nameTok = $this->expect(TokenKind::Ident, 'constant name');
+        $typeRef = $this->match(TokenKind::Colon) ? $this->parseTypeRef() : null;
+        $value = null;
+        if ($this->match(TokenKind::Eq)) {
+            $value = $this->parseExpr();
+        } elseif ($typeRef === null) {
+            $this->errHere("a constant's type and value cannot both be omitted (spec 12)");
+        }
+        $this->expect(TokenKind::Semicolon, "';'");
+        $cc = new ClassConstDecl($vis, $typeRef, $nameTok->lit, $value);
+        $cc->pos = $typeRef->pos ?? $nameTok->pos;
+        return $cc;
+    }
+
+    /** `const` 关键词消费与常量分派；返回 null 表示已报错恢复。 */
+    private function parseConstKeywordEntry(string $vis): ?ClassConstDecl
+    {
+        $this->expect(TokenKind::KwConst, "'const'");
+        if ($this->is(TokenKind::Var)) {
+            $this->errHere("constant name cannot start with '$' (drop const for a property)");
+            $this->recoverMember();
+            return null;
+        }
+        if ($this->is(TokenKind::Ident)
+            && in_array($this->peekKindAt(1), [TokenKind::Colon, TokenKind::Eq, TokenKind::Semicolon], true)) {
+            return $this->parseNewClassConst($vis);
+        }
+        if ($this->peekKind()->isTypeStart() || $this->is(TokenKind::Question)) {
+            $this->errHere('expected constant name after const (write const NAME: type; const cannot precede the type)');
+            $this->recoverMember();
+            return null;
+        }
+        $this->errHere('expected constant name after const');
+        $this->recoverMember();
+        return null;
     }
 
     /**

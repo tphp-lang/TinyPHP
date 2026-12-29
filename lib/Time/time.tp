@@ -23,13 +23,13 @@ DAY_MS:i64 = 86400000;
 
 /** 日历时刻（UTC）。月 1-12、日 1-31、时 0-23、分/秒 0-59、毫秒 0-999 */
 struct Time {
-    public int $year;
-    public int $month;
-    public int $day;
-    public int $hour;
-    public int $minute;
-    public int $second;
-    public int $ms;
+    public $year: int;
+    public $month: int;
+    public $day: int;
+    public $hour: int;
+    public $minute: int;
+    public $second: int;
+    public $ms: int;
 
     /** 自 Unix 纪元（1970-01-01T00:00:00Z）起的毫秒 */
     public function unixMs(): i64 {
@@ -39,7 +39,7 @@ struct Time {
     }
 
     /** Unix 毫秒 → 日历字段（UTC） */
-    public static function fromUnixMs(i64 $ms): Time {
+    public static function fromUnixMs($ms: i64): Time {
         $days = floorDiv($ms, DAY_MS);
         $msOfDay = $ms - $days * DAY_MS;
         $secOfDay = floorDiv($msOfDay, 1000);
@@ -65,14 +65,14 @@ struct Time {
 
 /** 持续时长（毫秒值；负值合法，表示反向间隔） */
 struct Duration {
-    public i64 $ms;
+    public $ms: i64;
 
-    public static function fromMs(i64 $ms): Duration {
+    public static function fromMs($ms: i64): Duration {
         return Duration{ms: $ms};
     }
 
     /** 整秒数 → 毫秒时长；负值保留符号 */
-    public static function fromSeconds(i64 $s): Duration {
+    public static function fromSeconds($s: i64): Duration {
         return Duration{ms: $s * 1000};
     }
 
@@ -85,12 +85,12 @@ struct Duration {
         return $this->ms / 1000;
     }
 
-    public function add(Duration $o): Duration {
+    public function add($o: Duration): Duration {
         return Duration{ms: $this->ms + $o->ms};
     }
 
     /** $this - $o */
-    public function sub(Duration $o): Duration {
+    public function sub($o: Duration): Duration {
         return Duration{ms: $this->ms - $o->ms};
     }
 }
@@ -108,7 +108,7 @@ function nowMs(): i64 {
 /**
  * ISO-8601（UTC）：`2026-12-21T13:45:30.123Z`（恒带毫秒段，方便互操作）。
  */
-function formatIso(Time $t): string {
+function formatIso($t: Time): string {
     return padNum($t->year, 4) + "-" + padNum($t->month, 2) + "-" + padNum($t->day, 2)
         + "T" + padNum($t->hour, 2) + ":" + padNum($t->minute, 2) + ":" + padNum($t->second, 2)
         + "." + padNum($t->ms, 3) + "Z";
@@ -119,7 +119,7 @@ function formatIso(Time $t): string {
  *   2026-12-21T13:45:30Z  |  2026-12-21T13:45:30.123Z
  * 带时区偏移（+08:00 等）P1；非法/超范围 → null。
  */
-function parseIso(string $s): ?Time {
+function parseIso($s: string): ?Time {
     $n = $s->length();
     // 最短 20 字符：YYYY-MM-DDTHH:MM:SSZ
     if ($n != 20 && $n != 24) {
@@ -170,7 +170,7 @@ function parseIso(string $s): ?Time {
 }
 
 /** 本月天数（含闰年 2 月） */
-function daysInMonth(int $year, int $month): int {
+function daysInMonth($year: int, $month: int): int {
     if ($month == 2) {
         return isLeap($year) ? 29 : 28;
     }
@@ -180,7 +180,7 @@ function daysInMonth(int $year, int $month): int {
     return 31;
 }
 
-function isLeap(int $year): bool {
+function isLeap($year: int): bool {
     return ($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0;
 }
 
@@ -190,7 +190,7 @@ function isLeap(int $year): bool {
  * 向 -∞ 取整除法（C 除法向零截断，日期算法要的是 floor）。
  * 仅内部使用：算法输入范围远小于 i64 溢出边界。
  */
-function floorDiv(i64 $a, i64 $b): i64 {
+function floorDiv($a: i64, $b: i64): i64 {
     $q = $a / $b;
     if (($a % $b != 0) && (($a < 0) != ($b < 0))) {
         $q = $q - 1;
@@ -199,7 +199,7 @@ function floorDiv(i64 $a, i64 $b): i64 {
 }
 
 /** 日期 → 1970-01-01 起的天数（可为负） */
-function daysFromCivil(int $y, int $m, int $d): i64 {
+function daysFromCivil($y: int, $m: int, $d: int): i64 {
     $yy = $y - (($m <= 2) ? 1 : 0);
     $era = floorDiv((i64)$yy - (($yy >= 0) ? 0 : 399), 400);
     $yoe = (i64)$yy - $era * 400;
@@ -213,7 +213,7 @@ function daysFromCivil(int $y, int $m, int $d): i64 {
  * 1970-01-01 起的天数 → 日期，返回 [year, month, day]（int 三元）。
  * 返回数组长度 3（i64 会经 cast 回 int；日历范围远在 int 内）。
  */
-function civilFromDays(i64 $z): int[] {
+function civilFromDays($z: i64): int[] {
     $zz = $z + 719468;
     $era = floorDiv(($zz >= 0) ? $zz : $zz - 146096, 146097);
     $doe = $zz - $era * 146097;
@@ -232,7 +232,7 @@ function civilFromDays(i64 $z): int[] {
 }
 
 /** 数字定宽补零（$n 为负时补符号后按 |n| 补） */
-function padNum(int $n, int $width): string {
+function padNum($n: int, $width: int): string {
     $neg = $n < 0;
     $v = $neg ? -$n : $n;
     $s = strval($v);
@@ -243,7 +243,7 @@ function padNum(int $n, int $width): string {
 }
 
 /** ASCII 数字串 → 非负 int；失败返回 -1（内部：解析器把 -1 当无效） */
-function intOrNeg(string $s): int {
+function intOrNeg($s: string): int {
     if ($s->length() == 0) {
         return -1;
     }

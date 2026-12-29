@@ -18,9 +18,9 @@ use Http\Client;
 function main(): void
 {
     $w = new Web(18927);
-    $w->route("/", fn (Request $req): Response => Response::json("{\"ok\":true}"))
-      ->route("/echo", fn (Request $req): Response => new Response(200, $req->body(), "text/plain; charset=utf-8", []))
-      ->route("/user/:id", function (Request $req): Response {
+    $w->route("/", fn ($req: Request): Response => Response::json("{\"ok\":true}"))
+      ->route("/echo", fn ($req: Request): Response => new Response(200, $req->body(), "text/plain; charset=utf-8", []))
+      ->route("/user/:id", function ($req: Request): Response {
           $id = $req->param("id");
           $idv = "none";
           if ($id != null) {
@@ -33,8 +33,8 @@ function main(): void
           }
           return new Response(200, "id=" + $idv + ";name=" + $nmv, "text/plain; charset=utf-8", []);
       })
-      ->route("/files/*", fn (Request $req): Response => new Response(200, "file " + $req->uri(), "text/plain; charset=utf-8", []))
-      ->route("/search", function (Request $req): Response {
+      ->route("/files/*", fn ($req: Request): Response => new Response(200, "file " + $req->uri(), "text/plain; charset=utf-8", []))
+      ->route("/search", function ($req: Request): Response {
           $q = $req->queryParam("q");
           $qv = "null";
           if ($q != null) {
@@ -47,7 +47,7 @@ function main(): void
           }
           return new Response(200, "q=" + $qv + ";flag=" + $fv, "text/plain; charset=utf-8", []);
       })
-      ->route("/tag", function (Request $req): Response {
+      ->route("/tag", function ($req: Request): Response {
           $t = $req->header("x-tag");
           $tv = "null";
           if ($t != null) {
@@ -55,7 +55,7 @@ function main(): void
           }
           return new Response(200, "tag=" + $tv, "text/plain; charset=utf-8", []);
       })
-      ->route("/go", fn (Request $req): Response => Response::redirect("/moved"));
+      ->route("/go", fn ($req: Request): Response => Response::redirect("/moved"));
     $w->start();   // 非阻塞启动：主线程随后回环自测（阻塞版是 run()）
 
     // Response::json 回环

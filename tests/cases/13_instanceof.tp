@@ -38,7 +38,7 @@ class Cat extends Animal
 
 class Circle implements Shape
 {
-    public f64 $r = 1.0;
+    public $r: f64 = 1.0;
 }
 
 enum Suit: string

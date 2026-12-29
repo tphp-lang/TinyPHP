@@ -12,22 +12,22 @@ namespace Os;
 // 句柄不回存 TPHP（18 章 §6 指针不入属性）——一切以 pid（i64）为键。
 #include "Os/process_impl.h"
 extern fn C_osproc_seq(): i64;
-extern fn C_osproc_exit_code(int $rc): int;
+extern fn C_osproc_exit_code($rc: int): int;
 extern fn C_osproc_args_reset(): void;
-extern fn C_osproc_args_push(voidptr $s): void;
-extern fn C_osproc_start(voidptr $file, voidptr $outF, voidptr $errF, voidptr $workdir): i64;
-extern fn C_osproc_wait(i64 $pid, int $timeoutMs, voidptr $exitOut): int;
-extern fn C_osproc_kill(i64 $pid): int;
-extern fn C_osproc_running(i64 $pid): int;
+extern fn C_osproc_args_push($s: voidptr): void;
+extern fn C_osproc_start($file: voidptr, $outF: voidptr, $errF: voidptr, $workdir: voidptr): i64;
+extern fn C_osproc_wait($pid: i64, $timeoutMs: int, $exitOut: voidptr): int;
+extern fn C_osproc_kill($pid: i64): int;
+extern fn C_osproc_running($pid: i64): int;
 
 /**
  * 一次命令执行的结果（execute 与 Process::wait/run 共用）
  */
 struct ProcessResult
 {
-    public int $exitCode;
-    public string $out;
-    public string $err;
+    public $exitCode: int;
+    public $out: string;
+    public $err: string;
 }
 
 /**
@@ -45,7 +45,7 @@ struct ProcessResult
  *  - 无超时——需要超时用 Process 的 timeoutMs；
  *  - 输出全量载入内存；信号终止按 shell 惯例截断为低 8 位。
  */
-function execute(string $cmd): !ProcessResult {
+function execute($cmd: string): !ProcessResult {
     $tag = strval(C_osproc_seq());
     $outF = ".osproc-" + $tag + ".out";
     $errF = ".osproc-" + $tag + ".err";
@@ -89,15 +89,15 @@ function execute(string $cmd): !ProcessResult {
  */
 class Process
 {
-    private string $file;
-    private string[] $args;
-    private string $workDir;
-    private int $timeoutMs;
-    private i64 $tag = 0;
-    private i64 $pid = 0;
-    private bool $started = false;
-    private bool $done = false;
-    private ProcessResult $result;
+    private $file: string;
+    private $args: string[];
+    private $workDir: string;
+    private $timeoutMs: int;
+    private $tag: i64 = 0;
+    private $pid: i64 = 0;
+    private $started: bool = false;
+    private $done: bool = false;
+    private $result: ProcessResult;
 
     /**
      * @param string $file 可执行文件（PATH 查找；不经 shell）
@@ -105,7 +105,7 @@ class Process
      * @param string $workDir 工作目录（"" = 继承父进程）
      * @param int $timeoutMs wait() 超时毫秒（0 = 不超时）
      */
-    public function __construct(string $file, string[] $args = [], string $workDir = "", int $timeoutMs = 0)
+    public function __construct($file: string, $args: string[] = [], $workDir: string = "", $timeoutMs: int = 0)
     {
         $this->file = $file;
         $this->args = $args;

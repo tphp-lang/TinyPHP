@@ -4,22 +4,22 @@ namespace Threads;
 // spawnStr 的返回值通道；join(): ?string——无值 → null。
 class StrTask {
 
-    private Mutex $m;
-    private bool $has = false;
-    private string $v = "";
-    private ?Thread $t = null;
+    private $m: Mutex;
+    private $has: bool = false;
+    private $v: string = "";
+    private $t: ?Thread = null;
 
     public function __construct() {
         $this->m = new Mutex();
     }
 
     /** 库内部：spawn 后绑定线程（spawnStr 用）。 */
-    public function bind(Thread $t): void {
+    public function bind($t: Thread): void {
         $this->t = $t;
     }
 
     /** 库内部：线程体写入结果（先值后标志，锁内）。 */
-    public function store(string $v): void {
+    public function store($v: string): void {
         $this->m->lock();
         $this->v = $v;
         $this->has = true;

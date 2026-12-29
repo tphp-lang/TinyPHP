@@ -5,7 +5,7 @@
 // ok
 
 class Node {
-    public ?Node $peer = null;
+    public $peer: ?Node = null;
 }
 
 function main(): void

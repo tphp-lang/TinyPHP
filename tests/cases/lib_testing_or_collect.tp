@@ -8,7 +8,7 @@
 // 套件需要收集全部失败再统一报告时，在断言后接 or 块（!void 兜底语义）
 use function Testing\{section, assertTrue, assertEqInt, done};
 
-function checkAll(string[] $fails): void
+function checkAll($fails: string[]): void
 {
     assertTrue(1 > 2, "case-a") or {
         $fails->push("case-a");

@@ -11,7 +11,7 @@ interface Factory
 
 class UserFactory implements Factory
 {
-    public string $label = "?";
+    public $label: string = "?";
 
     public static function create(): self
     {
@@ -23,14 +23,14 @@ class UserFactory implements Factory
 
 interface Collection
 {
-    public function map(fn(int): int $f): self; // self = 实现类，链式返回
+    public function map($f: fn(int): int): self; // self = 实现类，链式返回
 }
 
 class IntList implements Collection
 {
-    public int[] $items;
+    public $items: int[];
 
-    public function map(fn(int): int $f): self
+    public function map($f: fn(int): int): self
     {
         $r = new IntList();
         $r->items = [];
@@ -52,13 +52,13 @@ function main(): void
     $c:Collection = $l;
 
     // 经接口类型调用，self 链式（静态类型 Collection，实际执行 IntList::map）
-    $doubled = $c->map(fn(int $x): int => $x * 2);
+    $doubled = $c->map(fn($x: int): int => $x * 2);
     if ($doubled instanceof IntList) {
         println($doubled->items->join(", ")); // 2, 4, 6
     }
 
     // 链式：map 返回 self，继续 map
-    $chained = $c->map(fn(int $x): int => $x + 2)->map(fn(int $x): int => $x - 1);
+    $chained = $c->map(fn($x: int): int => $x + 2)->map(fn($x: int): int => $x - 1);
     if ($chained instanceof IntList) {
         println($chained->items->join(", ")); // 2, 3, 4
     }

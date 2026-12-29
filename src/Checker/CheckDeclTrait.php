@@ -214,13 +214,7 @@ trait CheckDeclTrait
                     $this->error("constant '{$fq}' is defined more than once", $decl->pos);
                     continue;
                 }
-                // 规范 07 章：常量名首字母必须大写（首字母小写的标识符按变量处理）
-                // 标识符在 Scanner 层即 ASCII，首字符取单字节即可（不引入 mbstring 依赖）
-                $first = $decl->name[0];
-                if (ctype_lower($first)) {
-                    $this->error("constant name '{$decl->name}' must start with an uppercase letter (identifiers starting with a lowercase letter are treated as variables)", $decl->pos);
-                    continue;
-                }
+                // 常量名大小写不作语法硬限制（$ 已区分变量/常量；建议全大写，规范 07 章风格建议）
                 if ($decl->typeRef === null && $decl->value === null) {
                     // 规范 07 章：无类型无值 → 编译错误
                     $this->error("constant '{$decl->name}' must have a value or declare a type with :", $decl->pos);
@@ -548,13 +542,6 @@ trait CheckDeclTrait
     private function registerClassConst(ClassSymbol $sym, object $cc): void
     {
         $pos = $cc->typeRef->pos ?? $cc->pos;
-        // 规范 12 章：类常量名首字母必须大写
-        // 标识符在 Scanner 层即 ASCII，首字符取单字节即可（不引入 mbstring 依赖）
-        $first = $cc->name[0];
-        if (ctype_lower($first)) {
-            $this->error("class constant '{$cc->name}' must start with an uppercase letter", $pos);
-            return;
-        }
         if (isset($sym->consts[$cc->name])) {
             $this->error("class constant '{$cc->name}' is defined more than once in class {$this->clsLabel($sym)}", $pos);
             return;

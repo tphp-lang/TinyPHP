@@ -34,7 +34,7 @@ function v4(): string {
  * `$ns` 接受规范串（允许省略短横线、大小写混排）；非法 → error。
  * 输出规范 8-4-4-4-12 小写形式。
  */
-function v5(string $ns, string $name): !string {
+function v5($ns: string, $name: string): !string {
     $nb = nsBytes($ns) or { error(ERR); };
     $data: u8[] = [];
     for (0..15 as $i) {
@@ -56,7 +56,7 @@ function v5(string $ns, string $name): !string {
 // ---- 内部 ----
 
 /** 内部：命名空间 UUID 字符串 → 16 字节；非法 → error */
-function nsBytes(string $ns): !u8[] {
+function nsBytes($ns: string): !u8[] {
     $hex = "";
     for (0..$ns->charLength() - 1 as $i) {
         $c = $ns[$i];
@@ -83,7 +83,7 @@ function nsBytes(string $ns): !u8[] {
 }
 
 /** 内部：单个十六进制字符 → 值（大小写均可）；非法 → -1 */
-function hexNibble(string $ch): int {
+function hexNibble($ch: string): int {
     $b = $ch->byteAt(0);
     if ($b >= 48 && $b <= 57) {
         return $b - 48;
@@ -98,7 +98,7 @@ function hexNibble(string $ch): int {
 }
 
 /** 内部：16 字节 → 规范 8-4-4-4-12 小写串 */
-function fmt(u8[] $b): string {
+function fmt($b: u8[]): string {
     $hex = "0123456789abcdef";
     $out = "";
     for (0..15 as $i) {

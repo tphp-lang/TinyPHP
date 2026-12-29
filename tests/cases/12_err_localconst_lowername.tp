@@ -1,7 +1,0 @@
-// expect-error: constant 'count' must start
-// 规范 07 章：函数级常量与文件级常量同规则
-function main(): void
-{
-    const count = 1;
-    println(count);
-}

@@ -17,7 +17,7 @@
 // 429496729
 // 3
 // 9
-function id(int $v): int
+function id($v: int): int
 {
     return $v;
 }

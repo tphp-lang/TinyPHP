@@ -11,19 +11,19 @@
 #include <stdio.h>
 #include "../../tests/cases/18_cfun_ctx.h"
 
-extern fn C_ctx_set(cfun(int, voidptr): void $fn, ?voidptr $ctx): void;
-extern fn C_ctx_fire(int $v): void;
+extern fn C_ctx_set($fn: cfun(int, voidptr): void, $ctx: ?voidptr): void;
+extern fn C_ctx_fire($v: int): void;
 
 class Counter
 {
-    public static int $sum = 0;
+    public static $sum: int = 0;
 }
 
 function main(): void
 {
     $base = 10;
     // 少末位参数（ctx 由语言接管）+ 捕获 $base：ctx 实参省略 → 自动配对装箱
-    C_ctx_set(function (int $v) use ($base): void {
+    C_ctx_set(function ($v: int) use ($base): void {
         Counter::$sum = Counter::$sum + $v + $base;
     });
     C_ctx_fire(5); // 10 + 5 = 15
@@ -31,14 +31,14 @@ function main(): void
     println("sum=" + strval(Counter::$sum));
 
     // 全参数（闭包自收 ctx 位）+ 捕获：同样省略 ctx 实参
-    C_ctx_set(function (int $v, voidptr $ctx) use ($base): void {
+    C_ctx_set(function ($v: int, $ctx: voidptr) use ($base): void {
         Counter::$sum = Counter::$sum + $v + $base;
     });
     C_ctx_fire(1); // 30 + 1 + 10 = 41
     println("full=" + strval(Counter::$sum));
 
     // 零捕获 + ctx 实参省略：ctx 自动填 NULL，转发走零 env 路径
-    C_ctx_set(function (int $v, voidptr $ctx): void {
+    C_ctx_set(function ($v: int, $ctx: voidptr): void {
         Counter::$sum = Counter::$sum + $v;
     });
     C_ctx_fire(2); // 43

@@ -4,8 +4,8 @@ use Json;
 
 struct User
 {
-    public string $name;
-    public int[] $ver;
+    public $name: string;
+    public $ver: int[];
 }
 
 function main(): void

@@ -9,26 +9,26 @@
 // tag x 1
 // 42
 // 7
-function query(string $sql, (?string)[] $params = []): void
+function query($sql: string, $params: (?string)[] = []): void
 {
     println($sql + " n=" + strval($params->length()));
 }
 
 class Repo {
-    public string[] $tags = [];
+    public $tags: string[] = [];
 
-    public function find(string $sql, (?string)[] $params = []): void
+    public function find($sql: string, $params: (?string)[] = []): void
     {
         println($sql + " n=" + strval($params->length()));
     }
 }
 
 struct Tag {
-    public string $name = "x";
-    public int[] $ids = [];
+    public $name: string = "x";
+    public $ids: int[] = [];
 }
 
-function withScalarDefault(int $n = 42): void
+function withScalarDefault($n: int = 42): void
 {
     println(strval($n));
 }

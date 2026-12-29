@@ -11,12 +11,12 @@
 // tag 1 9
 // rows 3
 // grid 2 9
-function show((?string)[] $xs = ["a", null]): void
+function show($xs: (?string)[] = ["a", null]): void
 {
     println("show " + strval($xs->length()));
 }
 
-function sum(int[] $xs = [1, 2, 3]): int
+function sum($xs: int[] = [1, 2, 3]): int
 {
     $t = 0;
     for ($xs as $x) {
@@ -25,7 +25,7 @@ function sum(int[] $xs = [1, 2, 3]): int
     return $t;
 }
 
-function rows(int[][] $m = [[1], [2, 3]]): int
+function rows($m: int[][] = [[1], [2, 3]]): int
 {
     $t = 0;
     for ($m as $r) {
@@ -36,19 +36,19 @@ function rows(int[][] $m = [[1], [2, 3]]): int
 
 class Cfg
 {
-    public string $name = "x";
-    public int[] $ports = [80, 443];
+    public $name: string = "x";
+    public $ports: int[] = [80, 443];
 }
 
 struct Tag
 {
-    public string $name = "t";
-    public int[] $ids = [1, 2];
+    public $name: string = "t";
+    public $ids: int[] = [1, 2];
 }
 
 struct Grid
 {
-    public int[][] $g = [[7], [8, 9]];
+    public $g: int[][] = [[7], [8, 9]];
 }
 
 function main(): void

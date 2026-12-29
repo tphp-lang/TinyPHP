@@ -14,7 +14,7 @@ class Client {
      *   二进制 body 经 strFromC 按 NUL 截断不可靠，已默认发
      *   Accept-Encoding: identity 拒绝压缩编码）
      */
-    public static function request(string $method, string $url, string $body = "", ?string $contentType = null, ?string[] $headers = null): !Response {
+    public static function request($method: string, $url: string, $body: string = "", $contentType: ?string = null, $headers: ?string[] = null): !Response {
         $u = $url->replace("http://", "");
         $slash = $u->indexOf("/");
         $hostPort = $u;
@@ -100,7 +100,7 @@ class Client {
     /**
      * GET 便捷方法
      */
-    public static function get(string $url): !Response {
+    public static function get($url: string): !Response {
         return Client::request("GET", $url);
     }
 
@@ -114,7 +114,7 @@ class Client {
      * 检查置于累加之后即覆盖全部输入；无上限的 `*10` 累加会被超长数字串
      * 环绕成任意端口（二元 * / + 无溢出检查，与 ++ 的 panic 语义不一致）。
      */
-    private static function parsePort(string $ps, string $url): !int {
+    private static function parsePort($ps: string, $url: string): !int {
         $port = 0;
         for ($i = 0; $i < $ps->length(); $i = $i + 1) {
             $b = $ps->byteAt($i);
@@ -132,7 +132,7 @@ class Client {
     /**
      * POST 便捷方法（表单编码）
      */
-    public static function post(string $url, string $body, string $contentType = "application/x-www-form-urlencoded"): !Response {
+    public static function post($url: string, $body: string, $contentType: string = "application/x-www-form-urlencoded"): !Response {
         return Client::request("POST", $url, $body, $contentType);
     }
 }

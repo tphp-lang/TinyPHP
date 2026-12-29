@@ -5,13 +5,13 @@ namespace Threads;
 // Mutex.release / CondVar.release（毁清槽）语义不同；本类毁清叫 close()。
 class Semaphore {
 
-    private Mutex $m;
-    private CondVar $cv;
-    private int $permits;
-    private bool $released = false;
+    private $m: Mutex;
+    private $cv: CondVar;
+    private $permits: int;
+    private $released: bool = false;
 
     /** @param int $permits 初始许可数（>0；0 或负 = 初始即阻塞，靠 release 放行） */
-    public function __construct(int $permits) {
+    public function __construct($permits: int) {
         $this->m = new Mutex();
         $this->cv = new CondVar();
         $this->permits = $permits;
@@ -40,7 +40,7 @@ class Semaphore {
     }
 
     /** 归还 $n 个许可并唤醒等待者。 */
-    public function release(int $n = 1): void {
+    public function release($n: int = 1): void {
         $this->m->lock();
         $this->permits = $this->permits + $n;
         $this->cv->broadcast();

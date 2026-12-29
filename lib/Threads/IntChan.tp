@@ -5,18 +5,18 @@ namespace Threads;
 // recv() 返回 null = closed 且已排空（V <-ch or{} 对齐）；send 对 closed → error。
 class IntChan {
 
-    private Mutex $m;
-    private CondVar $notFull;
-    private CondVar $notEmpty;
-    private int[] $buf;
-    private int $cap;
-    private int $head = 0;
-    private int $tail = 0;
-    private int $count = 0;
-    private bool $closed = false;
+    private $m: Mutex;
+    private $notFull: CondVar;
+    private $notEmpty: CondVar;
+    private $buf: int[];
+    private $cap: int;
+    private $head: int = 0;
+    private $tail: int = 0;
+    private $count: int = 0;
+    private $closed: bool = false;
 
     /** @param int $cap 有界容量（≥ 1） */
-    public function __construct(int $cap) {
+    public function __construct($cap: int) {
         $this->m = new Mutex();
         $this->notFull = new CondVar();
         $this->notEmpty = new CondVar();
@@ -30,7 +30,7 @@ class IntChan {
     }
 
     /** 阻塞入队（满则等）；closed → error。 */
-    public function send(int $v): !void {
+    public function send($v: int): !void {
         $this->m->lock();
         for ($this->count == $this->cap && !$this->closed) {
             $this->m->waitFor($this->notFull);
@@ -47,7 +47,7 @@ class IntChan {
     }
 
     /** 非阻塞入队；满 → false；closed → error。 */
-    public function trySend(int $v): !bool {
+    public function trySend($v: int): !bool {
         $this->m->lock();
         if ($this->closed) {
             $this->m->unlock();

@@ -13,7 +13,7 @@ B64_URL:string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
  * Base64 编码（标准字母表，含 `=` 填充）。
  * `urlSafe` = true 时用 `-_` 字母表且**不**填充（URL/文件名友好）。
  */
-function base64Encode(u8[] $data, bool $urlSafe = false): string {
+function base64Encode($data: u8[], $urlSafe: bool = false): string {
     $alpha = $urlSafe ? B64_URL : B64_STD;
     $n = $data->length();
     $out = "";
@@ -51,7 +51,7 @@ function base64Encode(u8[] $data, bool $urlSafe = false): string {
  * Base64 解码；标准与 URL-safe 字母表均可，`=` 填充可选。
  * 非法字符/长度形态 → null（预期内的坏输入，不走 error 通道）。
  */
-function base64Decode(string $s): ?u8[] {
+function base64Decode($s: string): ?u8[] {
     // 剥掉尾部填充，再按 4 字符一组处理
     $n = $s->length();
     for ($n > 0 && $s[$n - 1] == "=") {
@@ -106,7 +106,7 @@ function base64Decode(string $s): ?u8[] {
 // ---- Hex ----
 
 /** 小写十六进制编码 */
-function hexEncode(u8[] $data): string {
+function hexEncode($data: u8[]): string {
     $hex = "0123456789abcdef";
     $out = "";
     for (0..$data->length() - 1 as $i) {
@@ -118,7 +118,7 @@ function hexEncode(u8[] $data): string {
 }
 
 /** 十六进制解码（大小写均可）；非法字符/奇数长度 → null */
-function hexDecode(string $s): ?u8[] {
+function hexDecode($s: string): ?u8[] {
     $n = $s->length();
     if ($n % 2 != 0) {
         return null;
@@ -140,7 +140,7 @@ function hexDecode(string $s): ?u8[] {
 // ---- 内部 ----
 
 /** Base64 字母表字符 → 6 位值；`+`/`-` 同 62、`/`/`_` 同 63；非法 → -1 */
-function b64Val(string $ch): int {
+function b64Val($ch: string): int {
     $b = $ch->byteAt(0);
     if ($b >= 65 && $b <= 90) {
         return $b - 65;
@@ -161,7 +161,7 @@ function b64Val(string $ch): int {
 }
 
 /** 16 进制字符 → 值（大小写）；非法 → -1 */
-function hexVal(string $ch): int {
+function hexVal($ch: string): int {
     $b = $ch->byteAt(0);
     if ($b >= 48 && $b <= 57) {
         return $b - 48;

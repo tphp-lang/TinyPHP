@@ -6,7 +6,7 @@ use Threads\AtomicBool;
 use function Threads\spawn;
 
 class Guard {
-    public static AtomicBool $quit;
+    public static $quit: AtomicBool;
 }
 
 function main(): void {

@@ -45,6 +45,9 @@ final class Parser
     /** @var array<string, string> use const 导入表 */
     private array $constImports = [];
 
+    /** 旧式 type-first 声明迁移警告每文件最多报一次（防刷屏） */
+    private bool $legacySyntaxWarned = false;
+
     public function __construct(private readonly Errors $errors) {}
 
     public function parseFile(string $path, string $src): File
@@ -56,6 +59,7 @@ final class Parser
         $this->classImports = [];
         $this->functionImports = [];
         $this->constImports = [];
+        $this->legacySyntaxWarned = false;
         $this->dirs = [];
         $this->dirStack = [];
 
@@ -198,6 +202,20 @@ final class Parser
     public function errHere(string $msg): void
     {
         $this->errors->add($msg, $this->peek()->pos);
+    }
+
+    /** 旧式 type-first 声明兼容期警告（每文件一条，提示迁移到 name-first 形式）。 */
+    private function warnLegacySyntax(string $what): void
+    {
+        if ($this->legacySyntaxWarned) {
+            return;
+        }
+        $this->legacySyntaxWarned = true;
+        $this->errors->warn(
+            "deprecated type-first {$what} syntax (write name-first: param/property '\$name: type', "
+                . "constant '[const] NAME: type'); run the syntax migration before removing legacy syntax",
+            $this->peek()->pos,
+        );
     }
 
     /**

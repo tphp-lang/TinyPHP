@@ -1,4 +1,5 @@
-// expect-error: const for a class constant must
+// expect-error: expected constant name after const
+// 统一声明后 const 后只能跟常量名（类型写在冒号后：const SECRET: int = 7）
 class B
 {
     public const int SECRET = 7;

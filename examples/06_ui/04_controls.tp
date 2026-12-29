@@ -19,13 +19,13 @@ use function Time\nowMs;
 
 // 事件日志：环形移位保留最近 6 条（e0 最新）
 class Log {
-    public static string $e0 = "";
-    public static string $e1 = "";
-    public static string $e2 = "";
-    public static string $e3 = "";
-    public static string $e4 = "";
-    public static string $e5 = "";
-    public static function add(string $s): void {
+    public static $e0: string = "";
+    public static $e1: string = "";
+    public static $e2: string = "";
+    public static $e3: string = "";
+    public static $e4: string = "";
+    public static $e5: string = "";
+    public static function add($s: string): void {
         self::$e5 = self::$e4;
         self::$e4 = self::$e3;
         self::$e3 = self::$e2;
@@ -35,7 +35,7 @@ class Log {
     }
 }
 
-function hit(int $mx, int $my, int $x, int $y, int $w, int $h): bool {
+function hit($mx: int, $my: int, $x: int, $y: int, $w: int, $h: int): bool {
     return $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
 }
 

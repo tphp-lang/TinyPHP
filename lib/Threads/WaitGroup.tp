@@ -5,9 +5,9 @@ namespace Threads;
 // 计数归零后可复用（新一轮 add）。
 class WaitGroup {
 
-    private Mutex $m;
-    private CondVar $cv;
-    private i64 $count = 0;
+    private $m: Mutex;
+    private $cv: CondVar;
+    private $count: i64 = 0;
 
     public function __construct() {
         $this->m = new Mutex();
@@ -15,7 +15,7 @@ class WaitGroup {
     }
 
     /** 计数 += n（通常在 spawn 前主线程调用）。 */
-    public function add(i64 $n): void {
+    public function add($n: i64): void {
         $this->m->lock();
         $this->count = $this->count + $n;
         if ($this->count == 0) {

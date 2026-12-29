@@ -21,7 +21,7 @@ function main(): void
 {
     // 1) 超限 body（2048 > max_request_size 1024）→ 框架层 413，不经处理器
     $w = new Web(18932, ".", 4, 30, 1024);
-    $w->route("/echo", function (Request $req): Response {
+    $w->route("/echo", function ($req: Request): Response {
         return new Response(200, $req->body(), "text/plain; charset=utf-8", []);
     });
     $w->start();
@@ -41,11 +41,11 @@ function main(): void
     // 2) 响应头 CRLF 注入防御 + 3) chunked/缺 Content-Length → 411
     //    两者都经原始客户端读响应（Client 不暴露响应头）
     $w2 = new Web(18933, ".", 4, 30, 65536);
-    $w2->route("/h", function (Request $req): Response {
+    $w2->route("/h", function ($req: Request): Response {
         return new Response(200, "body", "text/plain; charset=utf-8",
             ["X-Tag: hello\r\nX-Injected: evil"]);
     });
-    $w2->route("/x", function (Request $req): Response {
+    $w2->route("/x", function ($req: Request): Response {
         return new Response(200, "nope", "text/plain; charset=utf-8", []);
     });
     $w2->start();

@@ -4,7 +4,7 @@ namespace Threads;
 // Os 的 os.tp 同位；实体类分文件（Thread.tp 等）。
 
 /** 起线程跑 $work（可带捕获，Callable 双字过桥）。系统失败 → error。 */
-function spawn(fn (): void $work): !Thread {
+function spawn($work: fn(): void): !Thread {
     // &$work → Callable*（栈上借用）→ C 侧立即 memcpy 双字进任务（§7 已验证通路）
     $slot = C_threads_thread_spawn(&$work);
     if ($slot == 0) {
@@ -21,7 +21,7 @@ function spawn(fn (): void $work): !Thread {
  * 同规则（panic 进程）；创建/detach 失败 = 系统资源耗尽，panic（断言语义，
  * 15 章——不可恢复，调用方无从兜底）。
  */
-function spawnDetached(fn (): void $work): void {
+function spawnDetached($work: fn(): void): void {
     $t = spawn($work) or { panic("Threads\\spawnDetached: cannot create thread"); };
     $t->detach() or { panic("Threads\\spawnDetached: detach failed"); };
 }
@@ -36,7 +36,7 @@ function currentId(): i64 {
  * 外层字面量 $f 被标 taskOwned（不入全局链）：由内层包装闭包在结果入库后显式释放其 env；
  * 若 $f 来自外部变量（全局链 env，taskOwned=0），C 侧释放函数自动 no-op，不误放共享闭包。
  */
-function spawnInt(fn (): int $f): !IntTask {
+function spawnInt($f: fn(): int): !IntTask {
     $task = new IntTask();
     $t = spawn(function () use ($f, $task): void {
         $call = $f; // 局部 Callable 副本（同一 env 指针），局部取地址符合第 18 章借用规则
@@ -53,7 +53,7 @@ function spawnInt(fn (): int $f): !IntTask {
 }
 
 /** 起线程跑 $f 并回传 string 结果（生命周期配对规则同 spawnInt）。 */
-function spawnStr(fn (): string $f): !StrTask {
+function spawnStr($f: fn(): string): !StrTask {
     $task = new StrTask();
     $t = spawn(function () use ($f, $task): void {
         $call = $f;
@@ -78,7 +78,7 @@ function pendingCount(): i64 {
  * 线程在返回前全部 join（已 join 的幂等、已 detach 的忽略）。
  * 嵌套 scope：spawn 登记最内层。body 为 fn (): void——错误与主线程同规则。
  */
-function scope(fn (): void $body): void {
+function scope($body: fn(): void): void {
     ScopeRegistry::enter();
     $body();
     ScopeRegistry::drain();
@@ -92,9 +92,9 @@ function scope(fn (): void $body): void {
  */
 class ScopeRegistry {
 
-    private static ?Mutex $m = null;
-    private static Thread[] $all = [];
-    private static i64[] $marks = [];
+    private static $m: ?Mutex = null;
+    private static $all: Thread[] = [];
+    private static $marks: i64[] = [];
 
     private static function mutex(): Mutex {
         $m0 = self::$m;
@@ -115,7 +115,7 @@ class ScopeRegistry {
         $m->unlock();
     }
 
-    public static function register(Thread $t): void {
+    public static function register($t: Thread): void {
         if (self::$marks->length() == 0) {
             return; // 不在 scope 内：直接返回
         }

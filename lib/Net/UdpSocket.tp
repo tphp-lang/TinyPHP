@@ -5,19 +5,19 @@ namespace Net;
 /** 一个收到的数据报（recvFrom 返回值） */
 struct UdpPacket
 {
-    public int $len;
-    public string $ip;
-    public int $port;
+    public $len: int;
+    public $ip: string;
+    public $port: int;
 }
 
 class UdpSocket {
-    private i64 $h = -1;
+    private $h: i64 = -1;
 
     /**
      * 绑定 UDP 端口。`$host` 支持 IPv4 点分/主机名，空串 = 通配；
      * `$port` 0 = 系统分配（用 `addr()` + `portOf()` 取回）。失败 → error。
      */
-    public static function bind(string $host, int $port): !UdpSocket {
+    public static function bind($host: string, $port: int): !UdpSocket {
         if ($port < 0 || $port > 65535) {
             error("Net\\UdpSocket::bind: port out of range: " + strval($port));
         }
@@ -37,7 +37,7 @@ class UdpSocket {
      * 发一个数据报（一次原子发出）；返回发送字节数。
      * `$ip` 支持数字与主机名（每次经解析）；空数据报不支持（v1）→ error。
      */
-    public function sendTo(string $ip, int $port, u8[] $data): !int {
+    public function sendTo($ip: string, $port: int, $data: u8[]): !int {
         if ($port < 1 || $port > 65535) {
             error("Net\\UdpSocket::sendTo: port out of range: " + strval($port));
         }
@@ -55,7 +55,7 @@ class UdpSocket {
      * 收一个数据报（阻塞）；写入 `$buf` 前 `$buf->length()` 字节，
      * 返回 `UdpPacket{len, ip, port}`（发送方地址）。
      */
-    public function recvFrom(u8[] $buf): !UdpPacket {
+    public function recvFrom($buf: u8[]): !UdpPacket {
         if ($buf->length() == 0) {
             error("Net\\UdpSocket::recvFrom: empty buffer");
         }
@@ -76,7 +76,7 @@ class UdpSocket {
      * 设接收超时（SO_RCVTIMEO）：此后的 recvFrom 在 `$ms` 内无数据报 → error（消息 "read timeout"）。
      * `$ms <= 0` = 清除（恢复永久阻塞）。
      */
-    public function setReadTimeoutMs(int $ms): !void {
+    public function setReadTimeoutMs($ms: int): !void {
         if (C_net_set_timeout($this->h, 1, $ms) < 0) {
             error("Net\\UdpSocket::setReadTimeoutMs: " + strFromC(C_net_errmsg()));
         }

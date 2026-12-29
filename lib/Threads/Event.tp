@@ -7,10 +7,10 @@ namespace Threads;
 // 超时按单次等待计（假性唤醒重入会重新计时）；假性唤醒由谓词循环复核。
 class Event {
 
-    private Mutex $m;
-    private CondVar $cv;
-    private AtomicInt $state;
-    private bool $released = false;
+    private $m: Mutex;
+    private $cv: CondVar;
+    private $state: AtomicInt;
+    private $released: bool = false;
 
     public function __construct() {
         $this->m = new Mutex();
@@ -46,7 +46,7 @@ class Event {
     }
 
     /** 限时等待；false = 超时（超时前复查一次置位，避免「恰在返回瞬间 set」的假超时）。 */
-    public function timedWait(int $ms): !bool {
+    public function timedWait($ms: int): !bool {
         if ($this->state->load() == 1) {
             return true;
         }

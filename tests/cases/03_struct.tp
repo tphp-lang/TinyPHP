@@ -8,10 +8,10 @@
 
 struct Point
 {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 
-    public function __construct(f64 $x, f64 $y)
+    public function __construct($x: f64, $y: f64)
     {
         $this->x = $x;
         $this->y = $y;
@@ -26,8 +26,8 @@ struct Point
 
 struct Box
 {
-    public int[] $items;
-    public string $name;
+    public $items: int[];
+    public $name: string;
 
     public function total(): int
     {

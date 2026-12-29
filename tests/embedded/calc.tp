@@ -1,5 +1,5 @@
 // M2 freestanding 纯计算冒烟：递归/数组（realloc 路径）/循环/strval 多值
-function fib(int $n): int
+function fib($n: int): int
 {
     if ($n < 2) {
         return $n;

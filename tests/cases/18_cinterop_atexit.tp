@@ -5,7 +5,7 @@
 
 #include <stdlib.h>
 
-extern fn C_atexit(cfun(): void $handler): int;
+extern fn C_atexit($handler: cfun(): void): int;
 
 function main(): void
 {

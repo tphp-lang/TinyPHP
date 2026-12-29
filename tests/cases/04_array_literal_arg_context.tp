@@ -6,7 +6,7 @@
 // fill 123456
 // n=1
 // n=2
-function sum(int[] $xs): int
+function sum($xs: int[]): int
 {
     $t = 0;
     for ($xs as $x) {
@@ -15,13 +15,13 @@ function sum(int[] $xs): int
     return $t;
 }
 
-function fill(int[] $xs): int
+function fill($xs: int[]): int
 {
     $xs->push(123456);
     return $xs[0];
 }
 
-function show((?string)[] $ps): void
+function show($ps: (?string)[]): void
 {
     println("n=" + strval($ps->length()));
 }

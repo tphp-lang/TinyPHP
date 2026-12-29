@@ -6,10 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-extern fn C_getenv(voidptr $name): ?voidptr;
-extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
-extern fn C_fclose(?C_FILE $f): int;
-extern fn C_remove(voidptr $path): int;
+extern fn C_getenv($name: voidptr): ?voidptr;
+extern fn C_fopen($path: voidptr, $mode: voidptr): ?C_FILE;
+extern fn C_fclose($f: ?C_FILE): int;
+extern fn C_remove($path: voidptr): int;
 
 function main(): void
 {

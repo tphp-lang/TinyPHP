@@ -8,10 +8,10 @@ namespace Threads;
 // 循环 spawn + join 不会累积 C 槽位。isAlive() 为诊断快照（未 join/detach 且线程体仍在运行）。
 class Thread {
 
-    private i64 $slot;
-    private bool $released = false;
+    private $slot: i64;
+    private $released: bool = false;
 
-    public function __construct(i64 $slot) {
+    public function __construct($slot: i64) {
         $this->slot = $slot;
     }
 

@@ -7,7 +7,7 @@
 
 struct Calc
 {
-    public int $n;
+    public $n: int;
 
     public function inc(): !self
     {

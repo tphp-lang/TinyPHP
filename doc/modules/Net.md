@@ -33,7 +33,7 @@ $ln->close();                                       // close 均幂等
 
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
-| `bind` | `static (string $host, int $port, int $backlog = 512): !TcpListener` | 绑定并监听；`$host` 空串 = 通配，`$port` 0 = 系统分配 |
+| `bind` | `static ($host: string, $port: int, $backlog: int = 512): !TcpListener` | 绑定并监听；`$host` 空串 = 通配，`$port` 0 = 系统分配 |
 | `accept` | `(): !TcpStream` | 等待并接受连接（阻塞） |
 | `addr` | `(): !string` | 本地地址 `"ip:port"` |
 | `close` | `(): void` | 关闭监听（幂等） |
@@ -42,12 +42,12 @@ $ln->close();                                       // close 均幂等
 
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
-| `connect` | `static (string $host, int $port): !TcpStream` | 连接服务端（阻塞）；`$host` 支持点分/主机名 |
-| `connectTimeout` | `static (string $host, int $port, int $timeoutMs): !TcpStream` | 带连接超时；`$timeoutMs <= 0` = 无限阻塞 |
-| `setReadTimeoutMs` | `(int $ms): !void` | 读超时（SO_RCVTIMEO）；`$ms <= 0` = 清除（无限） |
-| `setWriteTimeoutMs` | `(int $ms): !void` | 写超时（SO_SNDTIMEO）；`$ms <= 0` = 清除（无限） |
-| `read` | `(u8[] $buf): !int` | 读至多 `$buf` 容量；返回实际字节数，**0 = EOF** |
-| `write` | `(u8[] $data): !int` | 循环写完全部字节；空输入返回 0 |
+| `connect` | `static ($host: string, $port: int): !TcpStream` | 连接服务端（阻塞）；`$host` 支持点分/主机名 |
+| `connectTimeout` | `static ($host: string, $port: int, $timeoutMs: int): !TcpStream` | 带连接超时；`$timeoutMs <= 0` = 无限阻塞 |
+| `setReadTimeoutMs` | `($ms: int): !void` | 读超时（SO_RCVTIMEO）；`$ms <= 0` = 清除（无限） |
+| `setWriteTimeoutMs` | `($ms: int): !void` | 写超时（SO_SNDTIMEO）；`$ms <= 0` = 清除（无限） |
+| `read` | `($buf: u8[]): !int` | 读至多 `$buf` 容量；返回实际字节数，**0 = EOF** |
+| `write` | `($data: u8[]): !int` | 循环写完全部字节；空输入返回 0 |
 | `addr` | `(): !string` | 本地地址 `"ip:port"` |
 | `peerAddr` | `(): !string` | 对端地址 `"ip:port"` |
 | `close` | `(): void` | 关闭连接（幂等） |
@@ -56,10 +56,10 @@ $ln->close();                                       // close 均幂等
 
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
-| `bind` | `static (string $host, int $port): !UdpSocket` | 绑定 UDP 端口（`$port` 0 = 系统分配） |
-| `setReadTimeoutMs` | `(int $ms): !void` | 接收超时；`$ms <= 0` = 清除（无限） |
-| `sendTo` | `(string $ip, int $port, u8[] $data): !int` | 发一个数据报（原子）；返回字节数 |
-| `recvFrom` | `(u8[] $buf): !UdpPacket` | 收一个数据报（阻塞）；见返回值 |
+| `bind` | `static ($host: string, $port: int): !UdpSocket` | 绑定 UDP 端口（`$port` 0 = 系统分配） |
+| `setReadTimeoutMs` | `($ms: int): !void` | 接收超时；`$ms <= 0` = 清除（无限） |
+| `sendTo` | `($ip: string, $port: int, $data: u8[]): !int` | 发一个数据报（原子）；返回字节数 |
+| `recvFrom` | `($buf: u8[]): !UdpPacket` | 收一个数据报（阻塞）；见返回值 |
 | `addr` | `(): !string` | 本地地址 `"ip:port"` |
 | `close` | `(): void` | 关闭套接字（幂等） |
 

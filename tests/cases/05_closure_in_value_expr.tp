@@ -23,8 +23,8 @@ function main(): void
 
     // 2) match 块分支
     $add = match ($k) {
-        1 => { function (int $v) use (&$n): void { $n = $n + $v; } },
-        else => { function (int $v): void { println("other"); } },
+        1 => { function ($v: int) use (&$n): void { $n = $n + $v; } },
+        else => { function ($v: int): void { println("other"); } },
     };
     $add(3);
     println("match block: n = " + strval($n));

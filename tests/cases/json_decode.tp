@@ -11,11 +11,11 @@ use Json;
 
 struct User
 {
-    public string $name;
-    public int[] $ver;
-    public bool $ok;
-    public string[] $tags;
-    public ?string $note;
+    public $name: string;
+    public $ver: int[];
+    public $ok: bool;
+    public $tags: string[];
+    public $note: ?string;
 }
 
 function main(): void

@@ -6,8 +6,8 @@
 ## 1. 语法
 
 ```php
-function (int $v) use ($base, &$acc): int { return $v + $base; }   // 块体 + use
-fn (int $v): int => $v + $base;                                    // 箭头糖，自动按值捕获
+function ($v: int) use ($base, &$acc): int { return $v + $base; }   // 块体 + use
+fn ($v: int): int => $v + $base;                                    // 箭头糖，自动按值捕获
 ```
 
 - `use` 子句位置：参数列表之后、返回类型之前；捕获列表是裸变量

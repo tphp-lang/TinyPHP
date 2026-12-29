@@ -1,7 +1,7 @@
 // expect-panic: 硬 panic
 // error() 只允许出现在 !T 函数体内（软 raise，规范 15 章）：!void 函数 raise 后
 // 调用方未写 or{} → 失败未捕获传播到顶层 → panic 退出（exit 1）
-function check(int $v): !void
+function check($v: int): !void
 {
     if ($v < 0) {
         error("硬 panic");

@@ -25,15 +25,15 @@ use function Semver\normalize;
 use function Semver\compare;
 use Semver\Ver;
 
-function norm(string $s): string {
+function norm($s: string): string {
     return normalize($s) or { "!" };
 }
 
-function cmps(string $a, string $b): string {
+function cmps($a: string, $b: string): string {
     return strval(compare($a, $b) or { 9 });
 }
 
-function isNull(?Ver $v): bool {
+function isNull($v: ?Ver): bool {
     return $v == null;
 }
 

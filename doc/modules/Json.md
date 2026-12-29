@@ -25,9 +25,9 @@ JSON 编解码基础库。使用前 `use Json;` 激活安装库。
 use Json;
 
 struct User { 
-  public string $name; 
-  public int[] $ver; 
-  public bool $ok; 
+  public $name: string; 
+  public $ver: int[]; 
+  public $ok: bool; 
 }
 
 function main(): void {
@@ -51,7 +51,7 @@ function main(): void {
 ```php
 use Json;
 
-struct User { public string $name; public int[] $ver; public bool $ok; }
+struct User { public $name: string; public $ver: int[]; public $ok: bool; }
 
 function main(): void {
     $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";

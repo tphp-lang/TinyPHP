@@ -13,39 +13,39 @@ use function Ui\textWidth;
 // ---- 输入状态 ----
 
 class Input {
-    public static float $mouseX = 0.0;
-    public static float $mouseY = 0.0;
-    public static bool $mouseDown = false;          // 左键按下中
-    public static bool $mouseClicked = false;       // 本帧左键按下沿
-    public static bool $mouseReleased = false;      // 本帧左键抬起沿
-    public static bool $mouseRightDown = false;     // 右键按下中
-    public static bool $mouseRightClicked = false;  // 本帧右键按下沿
-    public static bool $mouseMiddleDown = false;    // 中键按下中
-    public static bool $mouseDoubleClicked = false; // 本帧左键双击
-    public static int $wheel = 0;                   // 本帧滚轮增量（一格 ±120，多格累加）
-    public static int $keyPressed = 0;              // 本帧按下沿（虚拟键码，多个取最后一个）
-    public static int $keyReleased = 0;             // 本帧抬起沿（虚拟键码）
-    public static bool $shiftDown = false;
-    public static bool $ctrlDown = false;
-    public static bool $altDown = false;
-    public static string $textInput = "";           // 本帧累积文本（可打印 ASCII）
+    public static $mouseX: float = 0.0;
+    public static $mouseY: float = 0.0;
+    public static $mouseDown: bool = false;          // 左键按下中
+    public static $mouseClicked: bool = false;       // 本帧左键按下沿
+    public static $mouseReleased: bool = false;      // 本帧左键抬起沿
+    public static $mouseRightDown: bool = false;     // 右键按下中
+    public static $mouseRightClicked: bool = false;  // 本帧右键按下沿
+    public static $mouseMiddleDown: bool = false;    // 中键按下中
+    public static $mouseDoubleClicked: bool = false; // 本帧左键双击
+    public static $wheel: int = 0;                   // 本帧滚轮增量（一格 ±120，多格累加）
+    public static $keyPressed: int = 0;              // 本帧按下沿（虚拟键码，多个取最后一个）
+    public static $keyReleased: int = 0;             // 本帧抬起沿（虚拟键码）
+    public static $shiftDown: bool = false;
+    public static $ctrlDown: bool = false;
+    public static $altDown: bool = false;
+    public static $textInput: string = "";           // 本帧累积文本（可打印 ASCII）
 }
 
 // ---- 主题（设计令牌） ----
 
 class Theme {
-    public static u32 $background = 0;
-    public static u32 $foreground = 0;
-    public static u32 $surface = 0;
-    public static u32 $muted = 0;
-    public static u32 $mutedForeground = 0;
-    public static u32 $border = 0;
-    public static u32 $borderStrong = 0;
-    public static u32 $accent = 0;
-    public static u32 $accentHover = 0;
-    public static u32 $accentForeground = 0;
-    public static u32 $danger = 0;
-    public static u32 $ring = 0;
+    public static $background: u32 = 0;
+    public static $foreground: u32 = 0;
+    public static $surface: u32 = 0;
+    public static $muted: u32 = 0;
+    public static $mutedForeground: u32 = 0;
+    public static $border: u32 = 0;
+    public static $borderStrong: u32 = 0;
+    public static $accent: u32 = 0;
+    public static $accentHover: u32 = 0;
+    public static $accentForeground: u32 = 0;
+    public static $danger: u32 = 0;
+    public static $ring: u32 = 0;
 
     public static function dark(): void {
         // 对比度按 WCAG 2.x 校准：正文 ≥4.5:1，非文本边界 ≥3:1（见 doc/modules/Ui.md）
@@ -82,12 +82,12 @@ class Theme {
 // ---- Gui 核心 ----
 
 class Window {
-    public static ?Framebuffer $fb = null;
-    public static int $windowW = 800;
-    public static int $windowH = 600;
-    public static bool $shouldClose = false;
+    public static $fb: ?Framebuffer = null;
+    public static $windowW: int = 800;
+    public static $windowH: int = 600;
+    public static $shouldClose: bool = false;
 
-    public static function init(int $w, int $h, string $title): !void {
+    public static function init($w: int, $h: int, $title: string): !void {
         // 0 = 按平台屏幕实际尺寸建帧缓冲（Android 全屏适配，取 ANativeWindow 尺寸；
         //     桌面无实际值可用，回退默认 800×600）
         if ($w == 0 || $h == 0) {
@@ -243,7 +243,7 @@ class Window {
 }
 
 /** ASCII 字节 → 单字符串：放行全部 95 个可打印字符（32..126），其余返回 "" */
-function asciiChar(int $b): string {
+function asciiChar($b: int): string {
     if ($b < 32 || $b > 126) { return ""; }
     $table = ' !"' + '#$%&' + '\'' + '()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[' + '\\' + ']^_`abcdefghijklmnopqrstuvwxyz{|}~';
     return $table->substr($b - 32, 1);
@@ -252,7 +252,7 @@ function asciiChar(int $b): string {
 // ---- 绘画原语（raylib 风格，全局函数） ----
 
 /** 画矩形填充 */
-function drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void {
+function drawRectangle($x: int, $y: int, $w: int, $h: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->fill($x, $y, $w, $h, $color);
@@ -260,7 +260,7 @@ function drawRectangle(int $x, int $y, int $w, int $h, u32 $color): void {
 }
 
 /** 画矩形描边 */
-function drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void {
+function drawRectangleLines($x: int, $y: int, $w: int, $h: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->stroke($x, $y, $w, $h, $color);
@@ -268,7 +268,7 @@ function drawRectangleLines(int $x, int $y, int $w, int $h, u32 $color): void {
 }
 
 /** 画实心圆（近似：用 fill 逐行） */
-function drawCircle(int $cx, int $cy, int $radius, u32 $color): void {
+function drawCircle($cx: int, $cy: int, $radius: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     $r2 = $radius * $radius;
@@ -279,7 +279,7 @@ function drawCircle(int $cx, int $cy, int $radius, u32 $color): void {
 }
 
 /** 画圆描边 */
-function drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void {
+function drawCircleLines($cx: int, $cy: int, $radius: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     $r2 = $radius * $radius;
@@ -291,7 +291,7 @@ function drawCircleLines(int $cx, int $cy, int $radius, u32 $color): void {
 }
 
 /** 画水平线 */
-function drawLineH(int $x1, int $x2, int $y, u32 $color): void {
+function drawLineH($x1: int, $x2: int, $y: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->drawHLine($x1, $x2, $y, $color);
@@ -299,7 +299,7 @@ function drawLineH(int $x1, int $x2, int $y, u32 $color): void {
 }
 
 /** 画垂直线 */
-function drawLineV(int $x, int $y1, int $y2, u32 $color): void {
+function drawLineV($x: int, $y1: int, $y2: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->drawVLine($x, $y1, $y2, $color);
@@ -307,7 +307,7 @@ function drawLineV(int $x, int $y1, int $y2, u32 $color): void {
 }
 
 /** 画线（Bresenham） */
-function drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void {
+function drawLine($x1: int, $y1: int, $x2: int, $y2: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     $dx = $x2 > $x1 ? $x2 - $x1 : $x1 - $x2;
@@ -327,7 +327,7 @@ function drawLine(int $x1, int $y1, int $x2, int $y2, u32 $color): void {
 }
 
 /** 画像素 */
-function drawPixel(int $x, int $y, u32 $color): void {
+function drawPixel($x: int, $y: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->setPixel($x, $y, $color);
@@ -335,7 +335,7 @@ function drawPixel(int $x, int $y, u32 $color): void {
 }
 
 /** 画文本（8×8 点阵） */
-function drawLabel(int $x, int $y, string $text, u32 $color): void {
+function drawLabel($x: int, $y: int, $text: string, $color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         drawText( $x, $y, $text, $color);
@@ -343,12 +343,12 @@ function drawLabel(int $x, int $y, string $text, u32 $color): void {
 }
 
 /** 文本像素宽度 */
-function labelWidth(string $text): int {
+function labelWidth($text: string): int {
     return textWidth($text);
 }
 
 /** 设置裁剪矩形 */
-function setClipRect(int $x, int $y, int $w, int $h): void {
+function setClipRect($x: int, $y: int, $w: int, $h: int): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->clipRect($x, $y, $w, $h);
@@ -366,7 +366,7 @@ function clearClipRect(): void {
 // ---- raylib 风格扩展 ----
 
 /** 清背景 */
-function clearBackground(u32 $color): void {
+function clearBackground($color: u32): void {
     $fb = Window::$fb;
     if ($fb != null) {
         $fb->clear($color);
@@ -374,7 +374,7 @@ function clearBackground(u32 $color): void {
 }
 
 /** 圆角矩形填充（真圆角：四角按半径逐行内缩，半径钳位到 min(radius, w/2, h/2)；radius<=0 即普通矩形） */
-function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $color): void {
+function drawRectangleRounded($x: int, $y: int, $w: int, $h: int, $radius: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     if ($w <= 0 || $h <= 0) { return; }
@@ -398,7 +398,7 @@ function drawRectangleRounded(int $x, int $y, int $w, int $h, int $radius, u32 $
 }
 
 /** 椭圆填充 */
-function drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
+function drawEllipse($cx: int, $cy: int, $rh: int, $rv: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
@@ -409,7 +409,7 @@ function drawEllipse(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
 }
 
 /** 椭圆描边 */
-function drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void {
+function drawEllipseLines($cx: int, $cy: int, $rh: int, $rv: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     for ($dy = -$rv; $dy <= $rv; $dy = $dy + 1) {
@@ -421,7 +421,7 @@ function drawEllipseLines(int $cx, int $cy, int $rh, int $rv, u32 $color): void 
 }
 
 /** 三角形填充（扫描线） */
-function drawTriangle(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void {
+function drawTriangle($x1: int, $y1: int, $x2: int, $y2: int, $x3: int, $y3: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     // 找 y 范围
@@ -456,26 +456,26 @@ function drawTriangle(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 
 }
 
 /** 三角形描边 */
-function drawTriangleLines(int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, u32 $color): void {
+function drawTriangleLines($x1: int, $y1: int, $x2: int, $y2: int, $x3: int, $y3: int, $color: u32): void {
     drawLine($x1, $y1, $x2, $y2, $color);
     drawLine($x2, $y2, $x3, $y3, $color);
     drawLine($x3, $y3, $x1, $y1, $color);
 }
 
 /** 测量文本宽度 */
-function measureText(string $text): int {
+function measureText($text: string): int {
     return textWidth($text);
 }
 
 /** 帧率计（drawFPS 内部使用）：每满 1 秒结算一次 fps = 窗口内帧数 * 1000 / 实际毫秒数 */
 class FpsMeter {
-    public static int $frames = 0;
-    public static i64 $lastMs = 0;
-    public static int $fps = 0;
+    public static $frames: int = 0;
+    public static $lastMs: i64 = 0;
+    public static $fps: int = 0;
 }
 
 /** 显示实时 FPS：输出 "FPS: <n>"，每秒刷新一次（第一秒内显示 FPS: 0） */
-function drawFPS(int $x, int $y): void {
+function drawFPS($x: int, $y: int): void {
     $now = nowMs();
     if (FpsMeter::$lastMs == 0) {
         FpsMeter::$lastMs = $now;
@@ -491,7 +491,7 @@ function drawFPS(int $x, int $y): void {
 }
 
 /** 颜色透明度（0-255 alpha） */
-function fade(u32 $color, int $alpha): u32 {
+function fade($color: u32, $alpha: int): u32 {
     if ($alpha < 0) { $alpha = 0; }
     if ($alpha > 255) { $alpha = 255; }
     $r = (int)(($color / 65536) % 256);
@@ -501,7 +501,7 @@ function fade(u32 $color, int $alpha): u32 {
 }
 
 /** 从十六进制值获取颜色 */
-function colorFromHex(int $hex): u32 {
+function colorFromHex($hex: int): u32 {
     return (u32)(i64)$hex;
 }
 

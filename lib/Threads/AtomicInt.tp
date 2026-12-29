@@ -4,10 +4,10 @@ namespace Threads;
 // Http 计数器场景：Hits::$count->inc()。
 class AtomicInt {
 
-    private i64 $slot;
-    private bool $released = false;
+    private $slot: i64;
+    private $released: bool = false;
 
-    public function __construct(i64 $init = 0) {
+    public function __construct($init: i64 = 0) {
         $this->slot = C_threads_atomic_new($init);
     }
 
@@ -17,12 +17,12 @@ class AtomicInt {
     }
 
     /** 原子写。 */
-    public function store(i64 $v): void {
+    public function store($v: i64): void {
         C_threads_atomic_store($this->slot, $v);
     }
 
     /** 原子 += d，返回新值。 */
-    public function add(i64 $d): i64 {
+    public function add($d: i64): i64 {
         return C_threads_atomic_add($this->slot, $d);
     }
 
@@ -35,12 +35,12 @@ class AtomicInt {
     }
 
     /** 原子交换，返回旧值。 */
-    public function swap(i64 $v): i64 {
+    public function swap($v: i64): i64 {
         return C_threads_atomic_swap($this->slot, $v);
     }
 
     /** 比较交换：仅当当前值 == expect 才写 v；返回是否成功（真 CAS，CAS 循环安全）。 */
-    public function cas(i64 $expect, i64 $v): bool {
+    public function cas($expect: i64, $v: i64): bool {
         return C_threads_atomic_cas($this->slot, $expect, $v) == $expect;
     }
 

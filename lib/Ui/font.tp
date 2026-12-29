@@ -4,15 +4,21 @@ namespace Ui;
 // P0：8×8 点阵字体（内置 + 自定义）。
 
 class Font {
-    public string $name;
-    public int $glyphW;
-    public int $glyphH;
-    public u8[] $glyphs = [];
-    public int $firstChar;
-    public int $lastChar;
+    public $name: string;
+    public $glyphW: int;
+    public $glyphH: int;
+    public $glyphs: u8[] = [];
+    public $firstChar: int;
+    public $lastChar: int;
 
-    public static function make(string $name, int $glyphW, int $glyphH,
-        u8[] $glyphs, int $firstChar, int $lastChar): Font {
+    public static function make(
+        $name: string,
+        $glyphW: int,
+        $glyphH: int,
+        $glyphs: u8[],
+        $firstChar: int,
+        $lastChar: int
+): Font {
         $f = new Font();
         $f->name = $name;
         $f->glyphW = $glyphW;
@@ -23,7 +29,7 @@ class Font {
         return $f;
     }
 
-    public function glyph(int $ch): u8[] {
+    public function glyph($ch: int): u8[] {
         $out: u8[] = [];
         $g = $this->glyphs;
         if ($g->length() == 0 || $ch < $this->firstChar || $ch > $this->lastChar) {
@@ -143,7 +149,7 @@ function defaultFont(): Font {
     return Font::make("default", 8, 8, $g, 32, 126);
 }
 
-function drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $color): void {
+function drawTextEx($font: Font, $text: string, $x: int, $y: int, $scale: int, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     $cx = $x;
@@ -174,17 +180,17 @@ function drawTextEx(Font $font, string $text, int $x, int $y, int $scale, u32 $c
     }
 }
 
-function measureTextEx(Font $font, string $text, int $scale): int {
+function measureTextEx($font: Font, $text: string, $scale: int): int {
     return $text->length() * $font->glyphW * $scale;
 }
 
-function drawText(int $x, int $y, string $text, u32 $color): void {
+function drawText($x: int, $y: int, $text: string, $color: u32): void {
     $fb = Window::$fb;
     if ($fb == null) { return; }
     drawTextEx(defaultFont(), $text, $x, $y, 1, $color);
 }
 
-function textWidth(string $text): int {
+function textWidth($text: string): int {
     return $text->length() * 8;
 }
 

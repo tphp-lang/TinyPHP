@@ -8,12 +8,12 @@ namespace Db;
 // 简化实现（不支持 inf/nan 字面），强类型绑定通道留 P2。
 class Row {
 
-    private string[] $cols = [];
-    private string[] $vals = [];
-    private bool[] $nulls = [];
+    private $cols: string[] = [];
+    private $vals: string[] = [];
+    private $nulls: bool[] = [];
 
     /** 后端填充行数据（按列序追加；$val 在 $isNull 时忽略） */
-    public function add(string $name, string $val, bool $isNull): void {
+    public function add($name: string, $val: string, $isNull: bool): void {
         $this->cols->push($name);
         $this->vals->push($val);
         $this->nulls->push($isNull);
@@ -27,7 +27,7 @@ class Row {
     }
 
     /** 列名（越界 → error） */
-    public function name(int $i): !string {
+    public function name($i: int): !string {
         if ($i < 0 || $i >= $this->cols->length()) {
             error("Db\\Row: column index out of range: " + strval($i));
         }
@@ -46,7 +46,7 @@ class Row {
     // ---- 取值（NULL 显式化：边界显式报错不静默） ----
 
     /** 文本值（越界 → error；NULL → ""，配 isNull 用） */
-    public function val(int $i): !string {
+    public function val($i: int): !string {
         if ($i < 0 || $i >= $this->cols->length()) {
             error("Db\\Row: column index out of range: " + strval($i));
         }
@@ -57,7 +57,7 @@ class Row {
     }
 
     /** 显式判 NULL（越界 → error） */
-    public function isNull(int $i): !bool {
+    public function isNull($i: int): !bool {
         if ($i < 0 || $i >= $this->cols->length()) {
             error("Db\\Row: column index out of range: " + strval($i));
         }
@@ -65,7 +65,7 @@ class Row {
     }
 
     /** 列是否存在（永不失败） */
-    public function has(string $col): bool {
+    public function has($col: string): bool {
         for ($i = 0; $i < $this->cols->length(); $i++) {
             if ($this->cols[$i] == $col) {
                 return true;
@@ -75,7 +75,7 @@ class Row {
     }
 
     /** 按列名取文本值（缺列 → error；NULL → ""，判 NULL 用 getNull/has） */
-    public function get(string $col): !string {
+    public function get($col: string): !string {
         for ($i = 0; $i < $this->cols->length(); $i++) {
             if ($this->cols[$i] == $col) {
                 return $this->val($i) or { error(ERR); };
@@ -90,7 +90,7 @@ class Row {
      * 「缺列软 raise + NULL 值 null」无法共存于一个签名；区分缺席与 NULL 用 has()
      * 或改用 get()（缺列 error）。
      */
-    public function getNull(string $col): ?string {
+    public function getNull($col: string): ?string {
         for ($i = 0; $i < $this->cols->length(); $i++) {
             if ($this->cols[$i] == $col) {
                 if ($this->nulls[$i]) {
@@ -103,7 +103,7 @@ class Row {
     }
 
     /** 文本转 i64（越界/NULL/非法整串 → error） */
-    public function getInt(int $i): !i64 {
+    public function getInt($i: int): !i64 {
         if ($i < 0 || $i >= $this->cols->length()) {
             error("Db\\Row: column index out of range: " + strval($i));
         }
@@ -117,7 +117,7 @@ class Row {
     }
 
     /** 文本转 f64（越界/NULL/非法数值串 → error） */
-    public function getF64(int $i): !f64 {
+    public function getF64($i: int): !f64 {
         if ($i < 0 || $i >= $this->cols->length()) {
             error("Db\\Row: column index out of range: " + strval($i));
         }
@@ -131,7 +131,7 @@ class Row {
     // ---- 内部：严格数值解析（整串匹配；负域累积防 i64 溢出） ----
 
     /** 严格解析 i64：可选 '-' + 1..n 位数字，全程无溢出（负域累积） */
-    private static function parseI64(string $s): !i64 {
+    private static function parseI64($s: string): !i64 {
         $n = $s->length();
         if ($n == 0) {
             error("Db\\Row: not an integer: " + $s);
@@ -182,7 +182,7 @@ class Row {
      * 简化实现：有效数字按 f64 逐位累积 + 十进制指数调整，常规值够用；
      * 不支持 inf/nan 字面与十六进浮点（P2 强类型绑定通道补齐精度语义）。
      */
-    private static function parseF64(string $s): !f64 {
+    private static function parseF64($s: string): !f64 {
         $n = $s->length();
         if ($n == 0) {
             error("Db\\Row: not a number: " + $s);

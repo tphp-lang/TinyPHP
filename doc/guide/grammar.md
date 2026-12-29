@@ -30,7 +30,7 @@ directive   = ("#include" , ("<" , IDENT , ">" | '"' , ... , '"'))
             | "#if" , cond , "{" , { directive } , "}" , [ "#elseif" ... | "#else" ... ]
             | "#pkgconfig" , { arg } ;                      (* 仅文件顶层 *)
 attribute   = "#[export" , [ "(" , STRING , ")" ] , "]" , funcdecl ;
-constdecl   = [ "const" ] , UIDENT , [ ":" type ] , "=" , literal , ";" ;  (* const 关键字可省 *)
+constdecl   = [ "const" ] , IDENT , [ ":" type ] , "=" , literal , ";" ;  (* const 关键字可省 *)
 ```
 
 ## 函数（04 章）
@@ -38,8 +38,7 @@ constdecl   = [ "const" ] , UIDENT , [ ":" type ] , "=" , literal , ";" ;  (* co
 ```ebnf
 funcdecl    = "function" , IDENT , "(" , [ params ] , ")" , [ ":" , rettype ] , ( block | ";" ) ;
 rettype     = type | "!" , [ type ] ;                     (* !T / ": !" = !void *)
-param       = type , [ "&" ] , "$" , IDENT , [ "=" , literal ]   (* 默认值须字面量 *)
-            | type , "..." , "$" , IDENT ;                (* 可变参数，须最后 *)
+param       = [ "..." | "&" ] , "$" , IDENT , ":" , type , [ "=" , literal ] ; (* name-first，默认值须字面量；& 与 ... 互斥 *)
 ```
 
 - `!T` 函数体内 `error()` 为软 raise；`: !` 简写 = `!void`
@@ -113,9 +112,9 @@ orblock     = expr , "or" , "{" , { stmt } , [ expr ] , "}" ;
 classdecl   = "class" , IDENT , [ "extends" , IDENT ] , [ "implements" , ident , { "," , ident } ] , "{" , { member } , "}" ;
 member      = { vis | "static" } , ( method | prop | classconst ) ;
 method      = "function" , IDENT , "(" , [ params ] , ")" , [ ":" , rettype ] , block ;
-prop        = type , "$" , IDENT , [ "=" , literal ] , ";" ;
-classconst  = [ type ] , [ "const" ] , UIDENT , "=" , literal , ";" ;   (* 槽位: [vis] [type] [const] NAME = v *)
-ctor        = vis , "function" , "__construct" , "(" , [ promoted | params ] , ")" , block ;   (* 提升参数 public int $x *)
+prop        = [ "var" ] , "$" , IDENT , [ ":" type ] , [ "=" , literal ] , ";" ;   (* $ 开头为属性，var 可省 *)
+classconst  = [ "const" ] , IDENT , [ ":" type ] , [ "=" , literal ] , ";" ;   (* 非 $ 开头为常量，const 可省 *)
+ctor        = vis , "function" , "__construct" , "(" , [ promoted | params ] , ")" , block ;   (* 提升参数 private $x: int *)
 ```
 
 - 单继承 + 多接口实现；`parent::` / `self::` / `static::`（延迟静态绑定，规范 12 章）
@@ -127,8 +126,8 @@ ctor        = vis , "function" , "__construct" , "(" , [ promoted | params ] , "
 ```ebnf
 interdecl   = "interface" , IDENT , [ "extends" , ident , { "," , ident } ] , "{" , { imember } , "}" ;
 imember     = [ "public" ] , [ "static" ] , "function" , IDENT , "(" , [ params ] , ")" , [ ":" , type ] , ";"   (* 无方法体 *)
-            | [ "public" ] , type , "$" , IDENT , [ "=" , literal ] , ";"   (* 属性契约：不占存储 *)
-            | [ type ] , [ "const" ] , UIDENT , "=" , literal , ";" ;       (* 常量默认值 *)
+            | [ "public" ] , [ "var" ] , "$" , IDENT , [ ":" type ] , [ "=" , literal ] , ";"   (* 属性契约：不占存储 *)
+            | [ "const" ] , IDENT , [ ":" type ] , [ "=" , literal ] , ";" ;       (* 常量默认值 *)
 ```
 
 - 成员必须 public；`new I()` 编译错；无默认值（接口类型必须初始化，`?I` 合法）

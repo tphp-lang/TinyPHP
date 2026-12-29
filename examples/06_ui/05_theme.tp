@@ -17,12 +17,12 @@ use function Ui\drawLabel;
 use function Ui\labelWidth;
 use function Ui\drawFPS;
 
-function hit(int $mx, int $my, int $x, int $y, int $w, int $h): bool {
+function hit($mx: int, $my: int, $x: int, $y: int, $w: int, $h: int): bool {
     return $mx >= $x && $mx < $x + $w && $my >= $y && $my < $y + $h;
 }
 
 // 画一个色块 + 点阵标签（标签是 ASCII，避免依赖字体）
-function swatch(int $x, int $y, u32 $color, string $name): void
+function swatch($x: int, $y: int, $color: u32, $name: string): void
 {
     drawRectangleRounded($x, $y, 56, 26, 6, $color);
     drawRectangleLines($x, $y, 56, 26, Theme::$border);

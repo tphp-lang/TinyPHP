@@ -8,9 +8,9 @@ use Threads\AtomicInt;
 use function Threads\spawn;
 
 class Hits {
-    public static Mutex $m;
-    public static int $locked = 0;
-    public static AtomicInt $atomic;
+    public static $m: Mutex;
+    public static $locked: int = 0;
+    public static $atomic: AtomicInt;
 }
 
 function lockedWorker(): void {

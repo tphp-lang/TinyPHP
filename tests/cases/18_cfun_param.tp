@@ -9,32 +9,32 @@
 // tick
 // tick
 // count 3
-function run(cfun(int): void $cb, int $v): void
+function run($cb: cfun(int): void, $v: int): void
 {
     $cb($v);
 }
 
-function apply(cfun(int, int): int $f, int $a, int $b): int
+function apply($f: cfun(int, int): int, $a: int, $b: int): int
 {
     return $f($a, $b);
 }
 
 function main(): void
 {
-    run(function (int $x): void { println("cb(" + strval($x) + ")"); }, 9);
+    run(function ($x: int): void { println("cb(" + strval($x) + ")"); }, 9);
 
     // 多参签名；被调方通过形参调用
-    $sum = apply(function (int $a, int $b): int { return $a + $b; }, 2, 5);
+    $sum = apply(function ($a: int, $b: int): int { return $a + $b; }, 2, 5);
     println("add(2, 5) = " + strval($sum));
 
     // 箭头闭包（零捕获）
-    $diff = apply(fn(int $a, int $b): int => $a - $b, 10, 4);
+    $diff = apply(fn($a: int, $b: int): int => $a - $b, 10, 4);
     println("arrow(10, 4) = " + strval($diff));
 
     // 模拟 C 回调：按次数回调
     $n = 3;
     for ($i = 0; $i < $n; $i++) {
-        run(function (int $x): void { println("tick"); }, $i);
+        run(function ($x: int): void { println("tick"); }, $i);
     }
     println("count " + strval($n));
 }

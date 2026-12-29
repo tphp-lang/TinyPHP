@@ -4,9 +4,9 @@ namespace Ui;
 // 需要系统字体文件（如 Windows 微软雅黑、Linux Noto Sans CJK）。
 
 class TtfFontHandle {
-    public static ?voidptr $handle = null;
+    public static $handle: ?voidptr = null;
     // 字形灰度缓冲（256*256），跨调用复用，避免每次 drawTextTtf 重建 64KB 数组
-    public static ?u8[] $buf = null;
+    public static $buf: ?u8[] = null;
 }
 
 /** 确保字形缓冲存在并返回（非空） */
@@ -27,7 +27,7 @@ function ttfBuffer(): u8[] {
 }
 
 /** UTF-8 解码一个字符：返回 [codepoint, 字节数]（1–4 字节） */
-function utf8Decode(string $s, int $i): int[] {
+function utf8Decode($s: string, $i: int): int[] {
     $out: int[] = [];
     $ch = $s->byteAt($i);
     if ($ch >= 192 && $ch < 224) {
@@ -49,7 +49,7 @@ function utf8Decode(string $s, int $i): int[] {
     return $out;
 }
 
-function loadTtf(string $path, int $pixelHeight, int $firstChar, int $numChars): bool {
+function loadTtf($path: string, $pixelHeight: int, $firstChar: int, $numChars: int): bool {
     $h = C_ttf_load(cStr($path), $pixelHeight, $firstChar, $numChars);
     if ($h == null) {
         return false;
@@ -68,7 +68,7 @@ function freeTtf(): void {
 
 /** 绘制 TTF 文本：坐标 (x, y) 为首行基线（baseline）左端；支持 '\n' 换行（跳到下一行基线）。
  *  返回最后一行的绘制宽度（像素）。 */
-function drawTextTtf(string $text, int $x, int $y, u32 $color): int {
+function drawTextTtf($text: string, $x: int, $y: int, $color: u32): int {
     $fbOpt = Window::$fb;
     $hOpt = TtfFontHandle::$handle;
     if ($fbOpt != null && $hOpt != null) {
@@ -110,7 +110,7 @@ function drawTextTtf(string $text, int $x, int $y, u32 $color): int {
 }
 
 /** 测量 TTF 文本宽度：多行时取最宽一行的宽度 */
-function measureTtf(string $text): int {
+function measureTtf($text: string): int {
     $hOpt = TtfFontHandle::$handle;
     if ($hOpt != null) {
         $lineW = 0;

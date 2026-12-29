@@ -20,10 +20,10 @@ namespace Ui;
 #include "Ui/window_impl.h"
 
 // ---- 窗口 ----
-extern fn C_gui_win_open(int $w, int $h, voidptr $title): int;
+extern fn C_gui_win_open($w: int, $h: int, $title: voidptr): int;
 extern fn C_gui_win_close(): void;
-extern fn C_gui_win_present(voidptr $pixels, int $w, int $h): void;
-extern fn C_gui_win_present_rect(voidptr $pixels, int $x, int $y, int $w, int $h): void;
+extern fn C_gui_win_present($pixels: voidptr, $w: int, $h: int): void;
+extern fn C_gui_win_present_rect($pixels: voidptr, $x: int, $y: int, $w: int, $h: int): void;
 extern fn C_gui_win_should_close(): int;
 
 // ---- 屏幕尺寸（Android：ANativeWindow 实际尺寸，INIT_WINDOW 后有效；桌面返回 0 = 未知）----
@@ -41,11 +41,11 @@ extern fn C_gui_poll_height(): int;
 
 // ---- TTF 字体（stb_truetype） ----
 #include "Ui/ttf_impl.h"
-extern fn C_ttf_load(voidptr $path, int $pixelHeight, int $firstChar, int $numChars): ?voidptr;
-extern fn C_ttf_free(voidptr $font): void;
-extern fn C_ttf_render_char(voidptr $font, int $codepoint, voidptr $outBuf, int $bufW, int $bufH, voidptr $outX, voidptr $outY, voidptr $outW, voidptr $outH): int;
-extern fn C_ttf_char_advance(voidptr $font, int $codepoint): int;
-extern fn C_ttf_line_height(voidptr $font): int;
+extern fn C_ttf_load($path: voidptr, $pixelHeight: int, $firstChar: int, $numChars: int): ?voidptr;
+extern fn C_ttf_free($font: voidptr): void;
+extern fn C_ttf_render_char($font: voidptr, $codepoint: int, $outBuf: voidptr, $bufW: int, $bufH: int, $outX: voidptr, $outY: voidptr, $outW: voidptr, $outH: voidptr): int;
+extern fn C_ttf_char_advance($font: voidptr, $codepoint: int): int;
+extern fn C_ttf_line_height($font: voidptr): int;
 
 // 事件类型（与 window_impl.h GuiEventType 对齐）
 enum EventType {

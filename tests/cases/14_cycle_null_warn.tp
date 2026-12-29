@@ -5,10 +5,10 @@
 // ok
 
 class N1 {
-    public ?N2 $x = null;
+    public $x: ?N2 = null;
 }
 class N2 {
-    public ?N1 $y = null;
+    public $y: ?N1 = null;
 }
 
 function main(): void

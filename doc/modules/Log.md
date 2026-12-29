@@ -41,9 +41,9 @@ err("db failed");               // 级别 ERROR，不是 error()
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
 | `debug/info/warn/err(string)` | `void` | 打一行；低于阈值静默跳过 |
-| `log(int $level, string $msg)` | `void` | 按值分发到对应级别 |
-| `setLevel(int $minLevel)` | `void` | 最低输出级别（含） |
-| `setTimestamp(bool $on)` | `void` | 行首 ISO 时间戳（UTC 秒精度）；默认开 |
+| `log($level: int, $msg: string)` | `void` | 按值分发到对应级别 |
+| `setLevel($minLevel: int)` | `void` | 最低输出级别（含） |
+| `setTimestamp($on: bool)` | `void` | 行首 ISO 时间戳（UTC 秒精度）；默认开 |
 
 ## 限制
 

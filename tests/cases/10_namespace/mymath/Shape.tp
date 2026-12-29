@@ -9,6 +9,6 @@ enum Color: int
 
 struct Point
 {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 }

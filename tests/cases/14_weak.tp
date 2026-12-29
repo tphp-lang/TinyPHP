@@ -10,7 +10,7 @@
 // weak<T> 弱引用：不持有强引用的观察者，打破引用循环（规范 14 章补节）。
 class Node
 {
-    public function __construct(public int $val, public weak<Node> $other = null)
+    public function __construct(public $val: int, public $other: weak<Node> = null)
     {
     }
 }

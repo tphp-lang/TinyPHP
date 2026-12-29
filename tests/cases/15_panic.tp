@@ -5,9 +5,9 @@
 
 class Buffer
 {
-    private int $size = 0;
+    private $size: int = 0;
 
-    public function __construct(int $n)
+    public function __construct($n: int)
     {
         if ($n <= 0) {
             panic("Buffer: size must be positive");
@@ -21,7 +21,7 @@ class Buffer
     }
 }
 
-function guard(int $n): void
+function guard($n: int): void
 {
     if ($n < 0) {
         panic("guard: negative {$n}");

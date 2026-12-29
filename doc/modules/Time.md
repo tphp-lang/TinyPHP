@@ -31,7 +31,7 @@ UTC 日历字段。月 1–12、日 1–31、时 0–23、分/秒 0–59、毫�
 | 成员 | 签名 | 说明 |
 | --- | --- | --- |
 | 字段 | `year month day hour minute second ms` | `int` |
-| `Time::fromUnixMs(i64 $ms)` | `static → Time` | Unix 毫秒 → 日历（UTC） |
+| `Time::fromUnixMs($ms: i64)` | `static → Time` | Unix 毫秒 → 日历（UTC） |
 | `unixMs(): i64` | 实例 | 日历 → Unix 毫秒 |
 
 ```php

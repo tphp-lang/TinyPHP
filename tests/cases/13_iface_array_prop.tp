@@ -7,19 +7,19 @@
 // both 1 x 1
 interface Tagged
 {
-    public string[] $tags = ["default"];
-    public int[] $ids;
+    public $tags: string[] = ["default"];
+    public $ids: int[];
 }
 
 class Impl implements Tagged
 {
-    public int[] $ids = [1, 2, 3];
+    public $ids: int[] = [1, 2, 3];
 }
 
 class Both implements Tagged
 {
-    public string[] $tags = ["x"];
-    public int[] $ids = [7];
+    public $tags: string[] = ["x"];
+    public $ids: int[] = [7];
 }
 
 function main(): void

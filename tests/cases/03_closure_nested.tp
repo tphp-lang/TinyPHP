@@ -9,9 +9,9 @@
 function main(): void
 {
     // 三层嵌套：每层把值经参数传入内层（捕获仅限直接外层，规范门控）
-    $a = fn(int $x): int => {
-        $b = fn(int $y): int => {
-            $c = fn(int $z): int => $z + 100;
+    $a = fn($x: int): int => {
+        $b = fn($y: int): int => {
+            $c = fn($z: int): int => $z + 100;
             return $c($y);
         };
         return $b($x) * 2;

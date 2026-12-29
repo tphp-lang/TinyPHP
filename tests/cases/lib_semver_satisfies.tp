@@ -37,7 +37,7 @@
 // Semver 约束匹配（^ ~ = >= > <= < != 通配 || AND 预发布规则；对齐 tphp pkg）
 use function Semver\satisfies;
 
-function p(bool $b): string {
+function p($b: bool): string {
     return strval($b);
 }
 

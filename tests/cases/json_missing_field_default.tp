@@ -5,9 +5,9 @@ use Json;
 
 struct User
 {
-    public string $name;
-    public int $age = 42;
-    public string $role = "guest";
+    public $name: string;
+    public $age: int = 42;
+    public $role: string = "guest";
 }
 
 function main(): void

@@ -13,9 +13,9 @@ interface Animal
 
 class Dog implements Animal
 {
-    public string $name;
+    public $name: string;
 
-    public function __construct(string $name)
+    public function __construct($name: string)
     {
         $this->name = $name;
     }
@@ -44,7 +44,7 @@ class Cat implements Animal
     }
 }
 
-function pick(bool $yes): ?Animal
+function pick($yes: bool): ?Animal
 {
     if ($yes) {
         return new Dog("旺财");

@@ -1,0 +1,4 @@
+// expect-error: must have a type after ':'
+// 规范 04 章：参数类型仍必填，形式为 $name: type
+function f($x): void {}
+function main(): void {}

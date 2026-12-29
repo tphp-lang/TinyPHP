@@ -17,19 +17,19 @@
 // 42
 // 5
 
-function sub(int $a, int $b): int
+function sub($a: int, $b: int): int
 {
     return $a - $b;
 }
 
-function apply(int $a, int $b, fn(int, int): int $f): int
+function apply($a: int, $b: int, $f: fn(int, int): int): int
 {
     return $f($a, $b);
 }
 
-function makeAdder(int $n): fn(int): int
+function makeAdder($n: int): fn(int): int
 {
-    return fn(int $x): int => $x + $n;
+    return fn($x: int): int => $x + $n;
 }
 
 function main(): void

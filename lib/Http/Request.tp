@@ -7,14 +7,14 @@ class Request {
     private const PRINTABLE = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~';
 
     public function __construct(
-        private string $method,   // 请求方法（GET/POST/…，构造时从连接拷出）
-        private string $uri,       // 请求路径（URL-decoded，如 /hello）
-        private string $query,     // 查询串（? 之后不含 ?，无则空串）
-        private string $body,      // 请求体（构造时一次性读入，无体为空串）
-        private string[] $headerNames,   // 请求头名（与 headerValues 平行；无头为空数组）
-        private string[] $headerValues,  // 请求头值
-        private string[] $paramNames,    // 路径参数名（路由 :id 段声明顺序；无参数为空数组）
-        private string[] $paramValues,   // 路径参数值
+        private $method: string,
+        private $uri: string,
+        private $query: string,
+        private $body: string,
+        private $headerNames: string[],
+        private $headerValues: string[],
+        private $paramNames: string[],
+        private $paramValues: string[]
     ) {
     }
 
@@ -54,7 +54,7 @@ class Request {
      * 获取请求头（HTTP 语义不区分大小写）
      * @return ?string 头值；未出现返回 null
      */
-    public function header(string $name): ?string {
+    public function header($name: string): ?string {
         $key = $name->toLower(); // 头名在构造时已小写化（dispatch 侧），只转输入一次
         for ($i = 0; $i < $this->headerNames->length(); $i = $i + 1) {
             if ($this->headerNames[$i] == $key) {
@@ -68,7 +68,7 @@ class Request {
      * 获取路径参数（路由 :id 段捕获，见 Web::route）
      * @return ?string 参数值；未出现返回 null
      */
-    public function param(string $name): ?string {
+    public function param($name: string): ?string {
         for ($i = 0; $i < $this->paramNames->length(); $i = $i + 1) {
             if ($this->paramNames[$i] == $name) {
                 return $this->paramValues[$i];
@@ -81,7 +81,7 @@ class Request {
      * 获取查询参数（按 & 分段取首个匹配；+ 还原空格，%XX 解码可打印 ASCII）
      * @return ?string 参数值；裸 key（?flag）为空串；未出现返回 null
      */
-    public function queryParam(string $name): ?string {
+    public function queryParam($name: string): ?string {
         $q = $this->query;
         if ($q == "") {
             return null;
@@ -101,7 +101,7 @@ class Request {
     // ---- 内部：URL 解码（字节扫描；+ 已在上一步还原空格；
     //      %XX 还原可打印 ASCII——其余字节序列保留原样，不做 UTF-8 拼合） ----
 
-    private static function decode(string $s): string {
+    private static function decode($s: string): string {
         $out = $s->replace("+", " ");
         $n = $out->length();
         for ($i = 0; $i + 2 < $n; $i = $i + 1) {
@@ -125,7 +125,7 @@ class Request {
         return $out;
     }
 
-    private static function hexVal(u8 $b): int {
+    private static function hexVal($b: u8): int {
         if ($b >= 48 && $b <= 57) {
             return $b - 48;    // 0-9
         }

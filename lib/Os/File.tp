@@ -16,12 +16,12 @@ namespace Os;
  */
 class File {
     /** 文件/目录路径 */
-    public string $path;
+    public $path: string;
 
     /**
      * @param string $path 文件路径
      */
-    public function __construct(string $path) {
+    public function __construct($path: string) {
         $this->path = $path;
     }
 
@@ -57,7 +57,7 @@ class File {
      * @param int $len 最多读取字节数
      * @return !u8[] 读到的字节数组；失败抛出异常
      */
-    public function readAt(int $offset, int $len): !u8[] {
+    public function readAt($offset: int, $len: int): !u8[] {
         return readAt($this->path, $offset, $len);
     }
 
@@ -68,7 +68,7 @@ class File {
      * @param fn(string, int): bool $fn 回调（行内容不含换行符, 行号 0 起）；返回 false 提前停止
      * @return !void 失败抛出异常
      */
-    public function eachLine(fn(string, int): bool $fn): !void {
+    public function eachLine($fn: fn(string, int): bool): !void {
         eachLine($this->path, $fn);
     }
 
@@ -78,7 +78,7 @@ class File {
      * @param fn(u8[], int): bool $fn 回调（缓冲区, 本块有效字节数）；返回 false 提前停止
      * @return !void 失败抛出异常
      */
-    public function eachChunk(int $chunkSize, fn(u8[], int): bool $fn): !void {
+    public function eachChunk($chunkSize: int, $fn: fn(u8[], int): bool): !void {
         eachChunk($this->path, $chunkSize, $fn);
     }
 
@@ -89,7 +89,7 @@ class File {
      * @param string $content 内容
      * @return !void 失败抛出异常
      */
-    public function write(string $content): !void {
+    public function write($content: string): !void {
         write($this->path, $content);
     }
 
@@ -98,7 +98,7 @@ class File {
      * @param string $content 追加内容
      * @return !void 失败抛出异常
      */
-    public function append(string $content): !void {
+    public function append($content: string): !void {
         append($this->path, $content);
     }
 
@@ -107,7 +107,7 @@ class File {
      * @param u8[] $data 字节内容
      * @return !void 失败抛出异常
      */
-    public function writeBytes(u8[] $data): !void {
+    public function writeBytes($data: u8[]): !void {
         writeBytes($this->path, $data);
     }
 
@@ -117,7 +117,7 @@ class File {
      * @param u8[] $data 要写入的字节
      * @return !void 失败抛出异常
      */
-    public function writeAt(int $offset, u8[] $data): !void {
+    public function writeAt($offset: int, $data: u8[]): !void {
         writeAt($this->path, $offset, $data);
     }
 
@@ -170,7 +170,7 @@ class File {
      * @param string $dst 目标路径（Windows 下目标已存在时失败；POSIX 覆盖）
      * @return !void 失败抛出异常
      */
-    public function renameTo(string $dst): !void {
+    public function renameTo($dst: string): !void {
         rename($this->path, $dst);
     }
 
@@ -179,7 +179,7 @@ class File {
      * @param string $dst 目标路径
      * @return !void 失败抛出异常
      */
-    public function copyTo(string $dst): !void {
+    public function copyTo($dst: string): !void {
         copyFile($this->path, $dst);
     }
 }

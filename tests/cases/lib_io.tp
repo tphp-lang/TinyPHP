@@ -45,7 +45,7 @@ function main(): void {
 
     $r = Reader::open("build/io_case.txt") or { error("open"); };
     $lines: string[] = [];
-    $r->eachLine(fn (string $l): bool => {
+    $r->eachLine(fn ($l: string): bool => {
         $lines->push($l);
         return true;
     }) or { error("each"); };

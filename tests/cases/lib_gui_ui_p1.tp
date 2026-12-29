@@ -22,7 +22,7 @@ use function Ui\drawFPS;
 use function Ui\asciiChar;
 use function Ui\utf8Decode;
 
-function countLit(Framebuffer $fb, int $x0, int $y0, int $w, int $h, u32 $bg): int
+function countLit($fb: Framebuffer, $x0: int, $y0: int, $w: int, $h: int, $bg: u32): int
 {
     $n = 0;
     for ($y = $y0; $y < $y0 + $h; $y = $y + 1) {

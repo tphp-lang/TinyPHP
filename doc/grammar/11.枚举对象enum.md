@@ -69,7 +69,7 @@ enum Color:string
     case Green = 'green';
     case Blue = 'blue';
 
-    public Color DEFAULT = Color::Red;  // 常量
+    public const DEFAULT: Color = Color::Red;  // 常量
 
     public function rgb(): int[] {
         return match($this) {
@@ -138,7 +138,7 @@ enum Color {
     case Blue;
 }
 
-function printColor(Color $color): void {
+function printColor($color: Color): void {
     println($color->name);
 }
 

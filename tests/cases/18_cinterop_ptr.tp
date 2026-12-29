@@ -8,13 +8,13 @@
 
 struct V2
 {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 }
 
-extern fn C_memcmp(voidptr $a, voidptr $b, int $n): int;
+extern fn C_memcmp($a: voidptr, $b: voidptr, $n: int): int;
 
-function shift(&V2 $pt, f64 $dx): void
+function shift($pt: &V2, $dx: f64): void
 {
     (*$pt)->x = (*$pt)->x + $dx;
 }

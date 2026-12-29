@@ -10,21 +10,21 @@ use Json;
 
 struct Inner
 {
-    public f64 $score;
-    public ?int $mid;
+    public $score: f64;
+    public $mid: ?int;
 }
 
 struct Addr
 {
-    public string $city;
-    public int $zip = 0;
+    public $city: string;
+    public $zip: int = 0;
 }
 
 struct Outer
 {
-    public string $id;
-    public Inner $sub;
-    public Addr $addr;
+    public $id: string;
+    public $sub: Inner;
+    public $addr: Addr;
 }
 
 function main(): void

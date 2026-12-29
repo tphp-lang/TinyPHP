@@ -17,9 +17,9 @@ use function Threads\spawn;
 use function Testing\assertTrue;
 
 class SharedBox {
-    public int[] $items;
+    public $items: int[];
 
-    public function __construct(public int $val) {
+    public function __construct(public $val: int) {
         $items: int[] = [];
         $items->push(11);
         $items->push(22);

@@ -24,14 +24,14 @@ BUF_SIZE:int = 8192;
 // ---- Reader（缓冲读） ----
 
 class Reader {
-    private i64 $h = 0;              // FILE* 整数化句柄（0 = 未开/已关）
-    private u8[] $buf = [];          // 读缓冲
-    private int $pos = 0;            // 下一个未消费字节下标
-    private int $len = 0;            // 缓冲有效字节数
-    private bool $closed = false;
+    private $h: i64 = 0;              // FILE* 整数化句柄（0 = 未开/已关）
+    private $buf: u8[] = [];          // 读缓冲
+    private $pos: int = 0;            // 下一个未消费字节下标
+    private $len: int = 0;            // 缓冲有效字节数
+    private $closed: bool = false;
 
     /** 打开只读流（"rb" 二进制安全；不存在/不可读 → error）。 */
-    public static function open(string $path): !Reader {
+    public static function open($path: string): !Reader {
         $r = new Reader();
         $r->h = C_io_fopen(cStr($path), cStr("rb"));
         if ($r->h == 0) {
@@ -72,7 +72,7 @@ class Reader {
      * 逐行迭代（行不含换行符；\r\n → 去 \r；无尾换行的末行正常产出）。
      * 回调返回 false 提前停止（流保持打开，后续 readChunk 从停点续读）。
      */
-    public function eachLine(fn(string): bool $fn): !void {
+    public function eachLine($fn: fn(string): bool): !void {
         if ($this->closed) {
             error("Io\Reader: already closed");
         }
@@ -115,7 +115,7 @@ class Reader {
     }
 
     /** 读一块至多 $max 字节（返回实际字节数；0 = EOF）。 */
-    public function readChunk(int $max): !int {
+    public function readChunk($max: int): !int {
         if ($this->closed) {
             error("Io\Reader: already closed");
         }
@@ -155,7 +155,7 @@ class Reader {
     }
 
     /** 读至调用方数组末尾（返回累计追加字节数；0 = EOF；二进制安全）。 */
-    public function readInto(u8[] $out, int $max): !int {
+    public function readInto($out: u8[], $max: int): !int {
         if ($this->closed) {
             error("Io\Reader: already closed");
         }
@@ -227,12 +227,12 @@ class Reader {
 // ---- Writer（缓冲写） ----
 
 class Writer {
-    private i64 $h = 0;              // FILE* 整数化句柄
-    private u8[] $buf = [];
-    private bool $closed = false;
+    private $h: i64 = 0;              // FILE* 整数化句柄
+    private $buf: u8[] = [];
+    private $closed: bool = false;
 
     /** 打开写流（"wb" 覆盖写；追加用 Os\\append 或 "ab" 形态 P1）。 */
-    public static function open(string $path): !Writer {
+    public static function open($path: string): !Writer {
         $w = new Writer();
         $w->h = C_io_fopen(cStr($path), cStr("wb"));
         if ($w->h == 0) {
@@ -244,7 +244,7 @@ class Writer {
     private function __construct() {}
 
     /** 写字符串（缓冲；≥ BUF_SIZE 触发冲刷）。 */
-    public function write(string $s): !void {
+    public function write($s: string): !void {
         if ($this->closed) {
             error("Io\Writer: already closed");
         }
@@ -258,7 +258,7 @@ class Writer {
     }
 
     /** 写字节（二进制安全；缓冲策略同 write）。 */
-    public function writeBytes(u8[] $data): !void {
+    public function writeBytes($data: u8[]): !void {
         if ($this->closed) {
             error("Io\Writer: already closed");
         }
@@ -326,7 +326,7 @@ class Writer {
 // ---- 辅助 ----
 
 /** 行字节 → 字符串（strFromC 语义：NUL 截断——文本行不该含 NUL）。 */
-function bytesToStr(u8[] $b): string {
+function bytesToStr($b: u8[]): string {
     $n = $b->length();
     if ($n == 0) {
         return "";
@@ -339,6 +339,6 @@ function bytesToStr(u8[] $b): string {
 }
 
 /** cAlloc 缓冲填充（C 桥：voidptr 不可 TP 索引赋值）。 */
-function fillNul(?voidptr $dst, u8[] $src, int $n): void {
+function fillNul($dst: ?voidptr, $src: u8[], $n: int): void {
     C_io_fill($dst, &$src[0], $n);
 }

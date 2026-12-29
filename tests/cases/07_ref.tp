@@ -12,25 +12,25 @@
 // 阶段 7 冒烟：引用参数（规范 16 章）—— 声明处标 &，调用处不写 &，
 // 实参必须是可写存储位置；修改反映到调用方
 
-function demo(int &$num): int
+function demo(&$num: int): int
 {
     $num++;
     return $num;
 }
 
-function swap(int &$a, int &$b): void
+function swap(&$a: int, &$b: int): void
 {
     $t = $a;
     $a = $b;
     $b = $t;
 }
 
-function addTo(int &$v, int $d): void
+function addTo(&$v: int, $d: int): void
 {
     $v = $v + $d;
 }
 
-function replace(int[] &$a): void
+function replace(&$a: int[]): void
 {
     // 引用类型经引用重赋值：调用方变量被整体替换（RC 正确性由 leaks=0 断言）
     $a = [7, 8];
@@ -38,11 +38,11 @@ function replace(int[] &$a): void
 
 class Counter
 {
-    public function __construct(public int $n = 0)
+    public function __construct(public $n: int = 0)
     {
     }
 
-    public function bump(int &$by): void
+    public function bump(&$by: int): void
     {
         $by = $by + $this->n;
     }
@@ -88,11 +88,11 @@ function main(): void
 
 struct Point
 {
-    public float $x;
-    public float $y;
+    public $x: float;
+    public $y: float;
 }
 
-function addX(Point &$p, float $d): void
+function addX(&$p: Point, $d: float): void
 {
     $p->x = $p->x + $d;
 }

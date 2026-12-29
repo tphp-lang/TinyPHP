@@ -24,39 +24,39 @@ LEVEL_ERROR:int = 3;
 /** 配置（静态；单实例全局日志，与 Go log 同款） */
 class Cfg {
     // 默认 info 起（压掉 debug）；属性默认值只能写字面量，LEVEL_INFO 语义同 1
-    public static int $minLevel = 1;
-    public static bool $timestamp = true;
+    public static $minLevel: int = 1;
+    public static $timestamp: bool = true;
 }
 
 /** 设置最低输出级别（LEVEL_DEBUG / LEVEL_INFO / LEVEL_WARN / LEVEL_ERROR） */
-function setLevel(int $minLevel): void {
+function setLevel($minLevel: int): void {
     Cfg::$minLevel = $minLevel;
 }
 
 /** 开/关行首时间戳（UTC，ISO 秒精度）；测试建议关掉以便 expect: 稳定 */
-function setTimestamp(bool $on): void {
+function setTimestamp($on: bool): void {
     Cfg::$timestamp = $on;
 }
 
-function debug(string $msg): void {
+function debug($msg: string): void {
     emit(LEVEL_DEBUG, "DEBUG", $msg);
 }
 
-function info(string $msg): void {
+function info($msg: string): void {
     emit(LEVEL_INFO, "INFO ", $msg);
 }
 
-function warn(string $msg): void {
+function warn($msg: string): void {
     emit(LEVEL_WARN, "WARN ", $msg);
 }
 
 /** 错误级日志（不是内建 error()——本函数不抛、不终止） */
-function err(string $msg): void {
+function err($msg: string): void {
     emit(LEVEL_ERROR, "ERROR", $msg);
 }
 
 /** 任意级别：`log(Log\LEVEL_WARN, "msg")` */
-function log(int $level, string $msg): void {
+function log($level: int, $msg: string): void {
     if ($level <= LEVEL_DEBUG) {
         debug($msg);
     } elseif ($level == LEVEL_INFO) {
@@ -70,7 +70,7 @@ function log(int $level, string $msg): void {
 
 // ---- 内部 ----
 
-function emit(int $level, string $tag, string $msg): void {
+function emit($level: int, $tag: string, $msg: string): void {
     if ($level < Cfg::$minLevel) {
         return;
     }

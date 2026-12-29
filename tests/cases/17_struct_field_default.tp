@@ -9,11 +9,11 @@
 // broken 5 [127.0.0.1]
 struct Config
 {
-    public string $host = "127.0.0.1";
-    public int $port = 3306;
-    public string $tag;
+    public $host: string = "127.0.0.1";
+    public $port: int = 3306;
+    public $tag: string;
 
-    public function __construct(int $port)
+    public function __construct($port: int)
     {
         $this->port = $port;
     }
@@ -21,11 +21,11 @@ struct Config
 
 struct Outer
 {
-    public Config $cfg;
-    public string $name = "o";
+    public $cfg: Config;
+    public $name: string = "o";
 }
 
-function make(bool $ok): !Config
+function make($ok: bool): !Config
 {
     if (!$ok) {
         error("boom");

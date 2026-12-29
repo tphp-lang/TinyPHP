@@ -120,7 +120,7 @@ https://github.com/acme/util:v1.2.0     → 分支 / tag / commit sha 皆可（r
   （同结构 JSON，优先于配置文件，适合测试/临时覆盖）：
 
   ```json
-  { "platforms": { "git.example.com": "https://git.example.com/{owner}/{repo}/archive/{ref}.zip" } }
+        { "platforms": { "git.example.com": "https://git.example.com/{owner}/{repo}/archive/{ref}.zip" } }
   ```
 
   模板占位符：`{owner}`（可含 GitLab 多段 group）、`{repo}`、`{ref}`（已 URL 编码）；模板也可用
@@ -196,7 +196,7 @@ Other/demo.tp        → namespace Demo\Hello\Other;  vendor/Demo/Hello/Other/de
 - 私有仓库：`~/.tinyphp/pkg.json` 写 `auth`（host → token）：
 
   ```json
-  { "auth": { "gitlab.example.com": "<token>" } }
+        { "auth": { "gitlab.example.com": "<token>" } }
   ```
 
   或环境变量 `TPHP_PKG_AUTH`（同结构 JSON，优先于配置文件）。HTTP(S) 请求（registry 与 git

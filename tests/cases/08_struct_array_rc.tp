@@ -15,8 +15,8 @@
 // filtered 1 c
 struct Item
 {
-    public string $name = "n";
-    public int[] $vals = [1];
+    public $name: string = "n";
+    public $vals: int[] = [1];
 }
 
 function main(): void
@@ -66,7 +66,7 @@ function main(): void
     println("clone " + strval($copy->length()) + " " + $copy[0]->name + " " + strval($copy[0]->vals->length()));
 
     // map（返回带堆字段 struct）/ filter
-    $mapped = $items->map(fn (Item $it): Item => Item{name: "x", vals: [1, 2]});
+    $mapped = $items->map(fn ($it: Item): Item => Item{name: "x", vals: [1, 2]});
     $acc2 = "";
     $mfirst = true;
     for ($mapped as $m) {
@@ -77,7 +77,7 @@ function main(): void
         $mfirst = false;
     }
     println("mapped " + strval($mapped->length()) + " " + $acc2);
-    $filtered = $items->filter(fn (Item $it): bool => $it->name == "c");
+    $filtered = $items->filter(fn ($it: Item): bool => $it->name == "c");
     if ($filtered->length() > 0) {
         println("filtered " + strval($filtered->length()) + " " + $filtered[0]->name);
     }

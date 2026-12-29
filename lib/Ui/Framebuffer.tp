@@ -9,38 +9,38 @@ use function Math\sqrt;
 // ---- 颜色工具 ----
 
 /** RGBA8888 颜色（alpha=255） */
-function rgb(int $r, int $g, int $b): u32 {
+function rgb($r: int, $g: int, $b: int): u32 {
     $v: i64 = 255;
     $v = $v * 16777216 + (i64)$r * 65536 + (i64)$g * 256 + (i64)$b;
     return (u32)$v;
 }
 
-function rgba(int $r, int $g, int $b, int $a): u32 {
+function rgba($r: int, $g: int, $b: int, $a: int): u32 {
     $v: i64 = (i64)$a;
     $v = $v * 16777216 + (i64)$r * 65536 + (i64)$g * 256 + (i64)$b;
     return (u32)$v;
 }
 
 /** 从 u32 提取 R/G/B/A 分量 */
-function colorR(u32 $c): int { return (int)(($c / 65536) % 256); }
-function colorG(u32 $c): int { return (int)(($c / 256) % 256); }
-function colorB(u32 $c): int { return (int)($c % 256); }
-function colorA(u32 $c): int { return (int)(($c / 16777216) % 256); }
+function colorR($c: u32): int { return (int)(($c / 65536) % 256); }
+function colorG($c: u32): int { return (int)(($c / 256) % 256); }
+function colorB($c: u32): int { return (int)($c % 256); }
+function colorA($c: u32): int { return (int)(($c / 16777216) % 256); }
 
 // ---- Framebuffer ----
 
 class Framebuffer {
-    public int $width;
-    public int $height;
-    public u32[] $pixels;
-    public int $clipX;
-    public int $clipY;
-    public int $clipW;
-    public int $clipH;
+    public $width: int;
+    public $height: int;
+    public $pixels: u32[];
+    public $clipX: int;
+    public $clipY: int;
+    public $clipW: int;
+    public $clipH: int;
     // 脏区追踪（CPUI 脏区优化）
-    public ?Region $dirty = null;
+    public $dirty: ?Region = null;
 
-    public function __construct(int $w, int $h) {
+    public function __construct($w: int, $h: int) {
         $this->width = $w;
         $this->height = $h;
         $this->pixels = [];
@@ -57,7 +57,7 @@ class Framebuffer {
     }
 
     /** 清全帧 */
-    public function clear(u32 $color): void {
+    public function clear($color: u32): void {
         $d = $this->dirty;
         if ($d != null) {
             $d->add(0, 0, $this->width, $this->height);
@@ -69,7 +69,7 @@ class Framebuffer {
     }
 
     /** 设置裁剪矩形 */
-    public function clipRect(int $x, int $y, int $w, int $h): void {
+    public function clipRect($x: int, $y: int, $w: int, $h: int): void {
         $this->clipX = $x;
         $this->clipY = $y;
         $this->clipW = $w;
@@ -85,7 +85,7 @@ class Framebuffer {
     }
 
     /** 写单像素（裁剪检查） */
-    public function setPixel(int $x, int $y, u32 $color): void {
+    public function setPixel($x: int, $y: int, $color: u32): void {
         if ($x < $this->clipX || $x >= $this->clipX + $this->clipW) {
             return;
         }
@@ -100,7 +100,7 @@ class Framebuffer {
     }
 
     /** 读单像素（无裁剪检查） */
-    public function getPixel(int $x, int $y): u32 {
+    public function getPixel($x: int, $y: int): u32 {
         if ($x < 0 || $x >= $this->width || $y < 0 || $y >= $this->height) {
             return 0;
         }
@@ -108,7 +108,7 @@ class Framebuffer {
     }
 
     /** 矩形填充：裁剪到「帧缓冲 ∩ 当前 clipRect」后行内直写（不逐像素走 setPixel） */
-    public function fill(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+    public function fill($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void {
         $d = $this->dirty;
         if ($d != null) {
             $d->add($rx, $ry, $rw, $rh);
@@ -136,7 +136,7 @@ class Framebuffer {
     }
 
     /** 矩形描边 */
-    public function stroke(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+    public function stroke($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void {
         $d = $this->dirty;
         if ($d != null) {
             $d->add($rx, $ry, $rw, $rh);
@@ -154,21 +154,21 @@ class Framebuffer {
     }
 
     /** 水平线 */
-    public function drawHLine(int $x1, int $x2, int $y, u32 $color): void {
+    public function drawHLine($x1: int, $x2: int, $y: int, $color: u32): void {
         for ($x = $x1; $x <= $x2; $x = $x + 1) {
             $this->setPixel($x, $y, $color);
         }
     }
 
     /** 垂直线 */
-    public function drawVLine(int $x, int $y1, int $y2, u32 $color): void {
+    public function drawVLine($x: int, $y1: int, $y2: int, $color: u32): void {
         for ($y = $y1; $y <= $y2; $y = $y + 1) {
             $this->setPixel($x, $y, $color);
         }
     }
 
     /** Alpha 混合单像素 */
-    public function blendPixel(int $x, int $y, u32 $color, int $alpha): void {
+    public function blendPixel($x: int, $y: int, $color: u32, $alpha: int): void {
         if ($x < 0 || $x >= $this->width || $y < 0 || $y >= $this->height) {
             return;
         }
@@ -191,7 +191,7 @@ class Framebuffer {
     }
 
     /** 圆角矩形填充（固定圆角半径 4，按逐行内缩逼近四分之一圆） */
-    public function fillRound(int $rx, int $ry, int $rw, int $rh, u32 $color): void {
+    public function fillRound($rx: int, $ry: int, $rw: int, $rh: int, $color: u32): void {
         $r = 4;
         if ($r > $rw / 2) { $r = $rw / 2; }
         if ($r > $rh / 2) { $r = $rh / 2; }
@@ -213,11 +213,11 @@ class Framebuffer {
 // ---- 脏区（Region：单矩形 P0，CPUI 最多 3 矩形） ----
 
 class Region {
-    public int $x;
-    public int $y;
-    public int $w;
-    public int $h;
-    public bool $empty;
+    public $x: int;
+    public $y: int;
+    public $w: int;
+    public $h: int;
+    public $empty: bool;
 
     public static function make(): Region {
         $r = new Region();
@@ -230,7 +230,7 @@ class Region {
     }
 
     /** 扩展脏区（并入新矩形） */
-    public function add(int $rx, int $ry, int $rw, int $rh): void {
+    public function add($rx: int, $ry: int, $rw: int, $rh: int): void {
         if ($rw <= 0 || $rh <= 0) {
             return;
         }

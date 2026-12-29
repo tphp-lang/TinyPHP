@@ -5,9 +5,9 @@ namespace Threads;
 // 底层复用 AtomicInt（值域 0/1，64 位原子槽，bridge.c §5 注记），随引用归零由 AtomicInt 自动释放。
 class AtomicBool {
 
-    private AtomicInt $a;
+    private $a: AtomicInt;
 
-    public function __construct(bool $init = false) {
+    public function __construct($init: bool = false) {
         $this->a = new AtomicInt($init ? 1 : 0);
     }
 
@@ -15,17 +15,17 @@ class AtomicBool {
         return $this->a->load() != 0;
     }
 
-    public function store(bool $v): void {
+    public function store($v: bool): void {
         $this->a->store($v ? 1 : 0);
     }
 
     /** 原子交换，返回旧值。 */
-    public function swap(bool $v): bool {
+    public function swap($v: bool): bool {
         return $this->a->swap($v ? 1 : 0) != 0;
     }
 
     /** 比较交换：旧值 == expect 时写入 v；返回是否成功。 */
-    public function cas(bool $expect, bool $v): bool {
+    public function cas($expect: bool, $v: bool): bool {
         return $this->a->cas($expect ? 1 : 0, $v ? 1 : 0);
     }
 }

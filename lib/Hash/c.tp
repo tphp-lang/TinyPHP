@@ -6,5 +6,5 @@ namespace Hash;
 // 逐位算术展开不可用，走 hash_impl.h 的 C 核心（「性能较优」例外）。
 #include "Hash/hash_impl.h"
 
-extern fn C_hash_crc32(voidptr $data, int $len): u32;
-extern fn C_hash_sha256(voidptr $data, int $len, voidptr $out): void;
+extern fn C_hash_crc32($data: voidptr, $len: int): u32;
+extern fn C_hash_sha256($data: voidptr, $len: int, $out: voidptr): void;

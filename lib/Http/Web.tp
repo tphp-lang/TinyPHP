@@ -8,30 +8,30 @@ namespace Http;
 // 在 route() 作用域释放后即悬空/双重释放。它们存于平行静态数组 routeSegs/routeNames
 // （string[][] 走 push_arr 增引用、数组释放递归减引用的完整 RC 通路）。
 struct Route {
-    public string $path;
-    public fn(Request):Response $handler;
+    public $path: string;
+    public $handler: fn(Request): Response;
 }
 
 class Web {
 
     // 注意：无 ctx 属性——规范 18 章 §6 指针只能活在局部变量，不入属性；
     // mg_context 移交 C 侧全局（http_opt.c 的 ctx_set/get）
-    private static ?Route[] $routes = null;  // 路由表（路径 → 处理器）
+    private static $routes: ?Route[] = null;  // 路由表（路径 → 处理器）
     // 预解析平行数组（与 $routes 同下标同步增删，见 Route 注释）：
     // 段模式路由免每请求重复 split（原先每候选路由 2N 次数组分配）
-    private static ?string[][] $routeSegs = null;  // 每路由 split("/")（通配路由为空数组）
-    private static ?string[][] $routeNames = null; // 每路由 :id 参数名（patternNames 同款）
-    private static bool $running = false;    // 单服务进程：run 防重复启动
-    private static int $maxBody = 65536;     // 请求体上限（start 时从实例配置同步；dispatch 超限 413）
+    private static $routeSegs: ?string[][] = null;  // 每路由 split("/")（通配路由为空数组）
+    private static $routeNames: ?string[][] = null; // 每路由 :id 参数名（patternNames 同款）
+    private static $running: bool = false;    // 单服务进程：run 防重复启动
+    private static $maxBody: int = 65536;     // 请求体上限（start 时从实例配置同步；dispatch 超限 413）
 
     public function __construct(
-        public int $port = 8080, // 端口
-        public string $root = ".", // 根目录
-        public int $thread = 50, // 最大线程数
-        public int $timeout = 30, // 超时秒数
-        public int $request_max_size = 65536, // 请求体大小（civetweb max_request_size 统管请求/上传）
-        public ?string $error_log_file = null, // 错误日志文件
-        public ?string $access_log_file = null, // 访问日志文件
+        public $port: int = 8080,
+        public $root: string = ".",
+        public $thread: int = 50,
+        public $timeout: int = 30,
+        public $request_max_size: int = 65536,
+        public $error_log_file: ?string = null,
+        public $access_log_file: ?string = null
     ) {
 
     }
@@ -55,7 +55,7 @@ class Web {
      * @return !self —— 启动后注册路由属数据竞争（工作线程并发读路由表），
      *   直接软 raise：调用方在 start()/run() 之前注册即可不触发
      */
-    public function route(string $path, fn(Request):Response $handler): !self {
+    public function route($path: string, $handler: fn(Request): Response): !self {
         if (self::$running) {
             error("Http\\Web: route() must be called before start()/run() (worker threads read the route table concurrently)");
         }
@@ -139,7 +139,7 @@ class Web {
         self::$running = true;
         // 兜底分发器（零捕获 cfun 闭包，规范 18 章 §3）：未命中返回 0 → 落回静态文件/404
         // 经 http_opt.c 适配层注册（cfun 与 mg_request_handler 二进制兼容，C 侧转型）
-        C_tphp_http_set_request_handler($ctx, cStr("/"), function (voidptr $conn, voidptr $cb): int {
+        C_tphp_http_set_request_handler($ctx, cStr("/"), function ($conn: voidptr, $cb: voidptr): int {
             return Web::dispatch($conn);
         }, null);
     }
@@ -162,7 +162,7 @@ class Web {
      * @param voidptr $conn civetweb 连接（借用，不入属性——18 章 §6 借用规则）
      * @return int 处理状态码；0 = 未命中（civetweb 落回静态/404）
      */
-    private static function dispatch(voidptr $conn): int {
+    private static function dispatch($conn: voidptr): int {
         $routes = self::$routes;
         $segsAll = self::$routeSegs;
         $namesAll = self::$routeNames;
@@ -251,7 +251,7 @@ class Web {
      * 响应头时不会被利用拆帧）。
      * @return int 实际写入的状态码
      */
-    private static function writeResponse(voidptr $conn, Response $resp): int {
+    private static function writeResponse($conn: voidptr, $resp: Response): int {
         $head = "HTTP/1.1 " + strval($resp->status) + " " + Web::statusText($resp->status) + "\r\n"
             + "Content-Type: " + $resp->content_type + "\r\n"
             + "Content-Length: " + strval($resp->body->length()) + "\r\n";
@@ -296,7 +296,7 @@ class Web {
     /** 路由匹配（段模式用注册期预解析的 $segs——免每请求重复 split；
      * 通配前缀按请求从 path 推导，仅通配候选各 1 次 substr，代价可忽略）：
      * 精确 → []；尾通配 → 前缀命中 → []；段模式 → 捕获值；不匹配 → null */
-    private static function matchRoute(Route $r, string[] $segs, string $uri): ?string[] {
+    private static function matchRoute($r: Route, $segs: string[], $uri: string): ?string[] {
         if ($r->path == $uri) {
             return [];
         }
@@ -331,7 +331,7 @@ class Web {
     }
 
     /** 路由模式的参数名列表（:id 段，按声明顺序） */
-    private static function patternNames(string $pattern): string[] {
+    private static function patternNames($pattern: string): string[] {
         $out: string[] = [];
         for ($pattern->split("/") as $seg) {
             if ($seg->startsWith(":")) {
@@ -342,7 +342,7 @@ class Web {
     }
 
     /** 常见状态短语；其余码返回空（状态行无短语合法） */
-    private static function statusText(int $status): string {
+    private static function statusText($status: int): string {
         if ($status == 200) { return "OK"; }
         if ($status == 201) { return "Created"; }
         if ($status == 204) { return "No Content"; }

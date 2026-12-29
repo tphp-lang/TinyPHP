@@ -31,7 +31,7 @@ enum Color
 const START = 1;
 const END = 10;
 
-function matchStatements(string $os): void
+function matchStatements($os: string): void
 {
     // match 语句式（规范 09 章：块体与裸表达式两种分支体）
     match ($os) {
@@ -42,7 +42,7 @@ function matchStatements(string $os): void
     }
 }
 
-function matchStringExpr(int $n): string
+function matchStringExpr($n: int): string
 {
     // match 表达式
     return match ($n) {
@@ -53,7 +53,7 @@ function matchStringExpr(int $n): string
     };
 }
 
-function matchCharRanges(string $c): string
+function matchCharRanges($c: string): string
 {
     // 范围模式：反引号字符字面量
     return match ($c) {
@@ -64,7 +64,7 @@ function matchCharRanges(string $c): string
     };
 }
 
-function matchConstRange(int $v): int
+function matchConstRange($v: int): int
 {
     // 常量范围模式
     return match ($v) {
@@ -98,7 +98,7 @@ function matchClasses(): void
     }
 }
 
-function matchEnum(Color $col): string
+function matchEnum($col: Color): string
 {
     // 枚举 case 模式 + 穷尽性（全 case 覆盖可省 else）
     return match ($col) {
@@ -108,7 +108,7 @@ function matchEnum(Color $col): string
     };
 }
 
-function matchMulti(int $x): string
+function matchMulti($x: int): string
 {
     // 多模式共享分支
     return match ($x) {
@@ -118,7 +118,7 @@ function matchMulti(int $x): string
     };
 }
 
-function matchBool(bool $flag): void
+function matchBool($flag: bool): void
 {
     // bool 主体穷尽（true/false 全覆盖可省 else）
     match ($flag) {
@@ -127,7 +127,7 @@ function matchBool(bool $flag): void
     }
 }
 
-function matchNegative(int $m): void
+function matchNegative($m: int): void
 {
     match ($m) {
         -3 => println("neg"),

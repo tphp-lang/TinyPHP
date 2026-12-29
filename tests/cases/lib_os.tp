@@ -86,12 +86,12 @@ use Os\File;
 
 #include <stdio.h>
 
-extern fn C_fopen(voidptr $path, voidptr $mode): ?C_FILE;
-extern fn C_fclose(?C_FILE $f): int;
-extern fn C_fputs(voidptr $s, ?C_FILE $f): int;
-extern fn C_system(voidptr $cmd): int;
+extern fn C_fopen($path: voidptr, $mode: voidptr): ?C_FILE;
+extern fn C_fclose($f: ?C_FILE): int;
+extern fn C_fputs($s: voidptr, $f: ?C_FILE): int;
+extern fn C_system($cmd: voidptr): int;
 
-function makeFile(string $path, string $content): void {
+function makeFile($path: string, $content: string): void {
     $f = C_fopen(cStr($path), cStr("w"));
     if ($f != null) {
         C_fputs(cStr($content), $f);
@@ -100,7 +100,7 @@ function makeFile(string $path, string $content): void {
 }
 
 // 字符串 → 字节串（writeAt 实参用）
-function bytesOf(string $s): u8[] {
+function bytesOf($s: string): u8[] {
     $out: u8[];
     for ($i = 0; $i < $s->length(); $i++) {
         $out->push($s->byteAt($i));
@@ -220,14 +220,14 @@ function main(): void
     write($tx, "aa\nbb\ncc");
     $seen = "";
     $lcnt = 0;
-    eachLine($tx, function (string $line, int $i) use (&$seen, &$lcnt): bool {
+    eachLine($tx, function ($line: string, $i: int) use (&$seen, &$lcnt): bool {
         $seen = $seen + strval($i) + ":" + $line + ";";
         $lcnt = $lcnt + 1;
         return true;
     });
     println($lcnt == 3 && $seen == "0:aa;1:bb;2:cc;" ? "eachline-ok" : "eachline-bad");
     $lstop = 0;
-    eachLine($tx, function (string $line, int $i) use (&$lstop): bool {
+    eachLine($tx, function ($line: string, $i: int) use (&$lstop): bool {
         $lstop = $lstop + 1;
         return $i < 0; // 首行后返回 false——提前停止
     });
@@ -236,7 +236,7 @@ function main(): void
     $ccnt = 0;
     $cfirst = 0;
     $clast = 0;
-    eachChunk($bin, 4, function (u8[] $buf, int $n) use (&$ccnt, &$cfirst, &$clast): bool {
+    eachChunk($bin, 4, function ($buf: u8[], $n: int) use (&$ccnt, &$cfirst, &$clast): bool {
         if ($ccnt == 0) {
             $cfirst = $buf[0];
         }
@@ -247,7 +247,7 @@ function main(): void
     // 14 字节 → 4,4,4,2 四块；首块首字节 '0'=48；末块 n=2
     println($ccnt == 4 && $cfirst == 48 && $clast == 2 ? "eachchunk-ok" : "eachchunk-bad");
     $cstop = 0;
-    eachChunk($bin, 4, function (u8[] $buf, int $n) use (&$cstop): bool {
+    eachChunk($bin, 4, function ($buf: u8[], $n: int) use (&$cstop): bool {
         $cstop = $cstop + 1;
         return false; // 首块后返回 false——提前停止
     });
@@ -261,13 +261,13 @@ function main(): void
     println($ff->read() == "AB2XYZ6789" ? "filewriteat-ok" : "filewriteat-bad"); // NUL 截断尾部
     $ftx = new File($tx);
     $flcnt = 0;
-    $ftx->eachLine(function (string $line, int $i) use (&$flcnt): bool {
+    $ftx->eachLine(function ($line: string, $i: int) use (&$flcnt): bool {
         $flcnt = $flcnt + 1;
         return true;
     });
     println($flcnt == 3 ? "fileeachline-ok" : "fileeachline-bad");
     $fccnt = 0;
-    $ff->eachChunk(4, function (u8[] $buf, int $n) use (&$fccnt): bool {
+    $ff->eachChunk(4, function ($buf: u8[], $n: int) use (&$fccnt): bool {
         $fccnt = $fccnt + 1;
         return true;
     });

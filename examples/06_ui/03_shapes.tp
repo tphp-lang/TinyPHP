@@ -23,7 +23,7 @@ use function Ui\clearClipRect;
 use function Ui\drawFPS;
 
 // 一张圆角卡片：底色 surface + 标题
-function card(int $x, int $y, int $w, int $h, string $title): void
+function card($x: int, $y: int, $w: int, $h: int, $title: string): void
 {
     drawRectangleRounded($x, $y, $w, $h, 12, Theme::$surface);
     drawLabel($x + 14, $y + 12, $title, Theme::$mutedForeground);

@@ -1,0 +1,18 @@
+// expect-warning: deprecated type-first
+// expect:
+// legacy 7 12 9
+class LegacyBox
+{
+    public int $n = 0;
+    public string const TAG = "L";
+}
+function legacyFn(int $a, int $b = 5): int
+{
+    return $a + $b;
+}
+function main(): void
+{
+    $b = new LegacyBox();
+    $b->n = 7;
+    println("legacy " + strval($b->n) + " " + strval(legacyFn(7)) + " " + strval(3 * 3));
+}

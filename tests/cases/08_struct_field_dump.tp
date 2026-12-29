@@ -12,13 +12,13 @@
 // Point{x: 3, y: 4}
 struct Point
 {
-    public int $x;
-    public int $y;
+    public $x: int;
+    public $y: int;
 }
 
 struct Box
 {
-    public Point $p;
+    public $p: Point;
 
     public function show(): void
     {

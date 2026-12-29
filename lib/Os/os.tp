@@ -36,7 +36,7 @@ function userArch(): string {
  * @param string $msg
  * @return void
  */
-function logOs(string $msg): void {
+function logOs($msg: string): void {
     println("os.log: " + $msg);
 }
 
@@ -65,7 +65,7 @@ function args(): string[] {
 /**
  * 读环境变量；未设置 → null（预期内，判空即可）。
  */
-function getenv(string $name): ?string {
+function getenv($name: string): ?string {
     $p = C_getenv(cStr($name));
     if ($p == null) {
         return null;
@@ -77,7 +77,7 @@ function getenv(string $name): ?string {
  * 立即结束进程（C exit：跑 atexit 清理链后退出）。
  * $code 为进程退出码（0 = 成功）。
  */
-function exit(int $code): void {
+function exit($code: int): void {
     C_exit($code);
 }
 
@@ -102,7 +102,7 @@ const IO_BUF = 65536;
  * @param string $path 文件路径
  * @return !string 文件内容，失败（不存在/不可读/超限）抛出异常
  */
-function readFile(string $path): !string {
+function readFile($path: string): !string {
     $f = C_fopen(cStr($path), cStr("rb"));
     if ($f == null) {
         error("cannot open file: " + $path);
@@ -139,7 +139,7 @@ function readFile(string $path): !string {
  * @param string $path 文件路径
  * @return !u8[] 字节数组，失败抛出异常
  */
-function readBytes(string $path): !u8[] {
+function readBytes($path: string): !u8[] {
     $f = C_fopen(cStr($path), cStr("rb"));
     if ($f == null) {
         error("cannot open file: " + $path);
@@ -181,7 +181,7 @@ function readBytes(string $path): !u8[] {
  * 句柄纯局部（规范 18 章 §6 借出指针不跨函数）——无状态随机访问，
  * 与 readBytes 同为「开-读-关」单函数形态。
  */
-function readAt(string $path, int $offset, int $len): !u8[] {
+function readAt($path: string, $offset: int, $len: int): !u8[] {
     if ($offset < 0 || $len < 0) {
         error("invalid offset/len (must be >= 0): " + $path);
     }
@@ -230,7 +230,7 @@ function readAt(string $path, int $offset, int $len): !u8[] {
  * @param string $line 行内容
  * @return string
  */
-function stripEol(string $line): string {
+function stripEol($line: string): string {
     if ($line->endsWith("\n")) {
         $line = $line->substrBytes(0, $line->length() - 1); // length() 字节 → 字节语义配对
     }
@@ -250,7 +250,7 @@ function stripEol(string $line): string {
  * CRLF→LF 由 libc 完成，POSIX 上的 CRLF 由 stripEol 剥 \r 兜底，双平台一致。
  * 超过 LINE_BUF 的超长行自动拼接续读；与 readFile 一致按文本处理（含 NUL 截断）。
  */
-function readLines(string $path): !string[] {
+function readLines($path: string): !string[] {
     $f = C_fopen(cStr($path), cStr("r"));
     if ($f == null) {
         error("cannot open file: " + $path);
@@ -299,7 +299,7 @@ function readLines(string $path): !string[] {
  * 行边界与 stripEol 规则同 readLines（超长行自动拼接；CRLF 双平台一致），
  * 区别仅在消费方式：readLines 收集成数组，eachLine 逐行回调。
  */
-function eachLine(string $path, fn(string, int): bool $fn): !void {
+function eachLine($path: string, $fn: fn(string, int): bool): !void {
     $f = C_fopen(cStr($path), cStr("r"));
     if ($f == null) {
         error("cannot open file: " + $path);
@@ -343,7 +343,7 @@ function eachLine(string $path, fn(string, int): bool $fn): !void {
  * $buf 长度恒为 $chunkSize（一次分配复用），仅前 $n 字节有效——末块
  * $n < $chunkSize。空文件不触发回调。
  */
-function eachChunk(string $path, int $chunkSize, fn(u8[], int): bool $fn): !void {
+function eachChunk($path: string, $chunkSize: int, $fn: fn(u8[], int): bool): !void {
     if ($chunkSize <= 0) {
         error("chunk size must be positive: " + $path);
     }
@@ -379,7 +379,7 @@ function eachChunk(string $path, int $chunkSize, fn(u8[], int): bool $fn): !void
  * @param string $content 内容
  * @return !void 失败（不可创建/不可写）抛出异常
  */
-function write(string $path, string $content): !void {
+function write($path: string, $content: string): !void {
     $f = C_fopen(cStr($path), cStr("wb")); // w：不存在则创建，已存在则截断
     if ($f == null) {
         error("cannot create file: " + $path);
@@ -397,7 +397,7 @@ function write(string $path, string $content): !void {
  * @param string $content 追加内容
  * @return !void 失败抛出异常
  */
-function append(string $path, string $content): !void {
+function append($path: string, $content: string): !void {
     $f = C_fopen(cStr($path), cStr("ab")); // a：定位到末尾，不存在则创建
     if ($f == null) {
         error("cannot open file for append: " + $path);
@@ -415,7 +415,7 @@ function append(string $path, string $content): !void {
  * @param u8[] $data 字节内容
  * @return !void 失败抛出异常
  */
-function writeBytes(string $path, u8[] $data): !void {
+function writeBytes($path: string, $data: u8[]): !void {
     $f = C_fopen(cStr($path), cStr("wb"));
     if ($f == null) {
         error("cannot create file: " + $path);
@@ -442,7 +442,7 @@ function writeBytes(string $path, u8[] $data): !void {
  * offset 超出现有文件尾时先补零扩展（二进制模式越界写为实现定义，
  * 主动补齐保证两平台结果一致）；offset+data 不会截断尾部既有内容。
  */
-function writeAt(string $path, int $offset, u8[] $data): !void {
+function writeAt($path: string, $offset: int, $data: u8[]): !void {
     if ($offset < 0) {
         error("invalid offset (must be >= 0): " + $path);
     }
@@ -509,7 +509,7 @@ function writeAt(string $path, int $offset, u8[] $data): !void {
  * 源=目标由 libc 行为决定（POSIX 上 fopen(dst,"wb") 已截断源，属调用方误用，
  * 文档注明不支持自复制）。
  */
-function copyFile(string $src, string $dst): !void {
+function copyFile($src: string, $dst: string): !void {
     $in = C_fopen(cStr($src), cStr("rb"));
     if ($in == null) {
         error("cannot open source file: " + $src);
@@ -551,7 +551,7 @@ function copyFile(string $src, string $dst): !void {
  * @param string $path 文件路径
  * @return !i64 大小；失败（不存在/不可读/超限）抛出异常
  */
-function fileSize(string $path): !i64 {
+function fileSize($path: string): !i64 {
     $f = C_fopen(cStr($path), cStr("rb"));
     if ($f == null) {
         error("cannot open file: " + $path);
@@ -581,7 +581,7 @@ function fileSize(string $path): !i64 {
  * @param string $path 路径
  * @return bool
  */
-function isFile(string $path): bool {
+function isFile($path: string): bool {
     $f = C_fopen(cStr($path), cStr("rb"));
     if ($f == null) {
         return false;
@@ -602,7 +602,7 @@ function isFile(string $path): bool {
  * @param string $path 路径
  * @return bool
  */
-function isDir(string $path): bool {
+function isDir($path: string): bool {
     if (C_access(cStr($path), 0) != 0) { // F_OK = 0：不存在
         return false;
     }
@@ -631,7 +631,7 @@ function isDir(string $path): bool {
  * 按 TPHP_OS 分支选择（编译期常量，零运行期开销）。POSIX 下 mode 是全量
  * 设置（不做读-改-写，无 stat 则读不到旧值）——要保留其它位须传完整权限位。
  */
-function chmod(string $path, int $mode): !void {
+function chmod($path: string, $mode: int): !void {
     if (C_chmod(cStr($path), $mode) != 0) {
         error("cannot change mode: " + $path);
     }
@@ -645,7 +645,7 @@ function chmod(string $path, int $mode): !void {
  * 探测实现：存在性 + `fopen("rb")`——不用 access(R_OK)：与 isWritable 保持
  * 同一双平台语义（按文件可写性判定，目录返回 false）。
  */
-function isReadable(string $path): bool {
+function isReadable($path: string): bool {
     if (C_access(cStr($path), 0) != 0) { // F_OK = 0：不存在
         return false;
     }
@@ -667,7 +667,7 @@ function isReadable(string $path): bool {
  * 而 fopen 写模式打开只读文件/无写权限文件在两平台都会失败，语义一致。
  * 注意按**文件**语义判定（目录返回 false），且不写入任何内容。
  */
-function isWritable(string $path): bool {
+function isWritable($path: string): bool {
     if (C_access(cStr($path), 0) != 0) { // F_OK = 0：不存在（ab 不存在会创建，必须先挡）
         return false;
     }
@@ -695,7 +695,7 @@ function isWritable(string $path): bool {
  * （要建整棵树用 mkdirAll）。此前 Windows 经 cmd `mkdir` 固有递归（等效
  * mkdirAll），POSIX 经 shell `mkdir`；现统一为单级，不再 spawn shell。
  */
-function mkdir(string $path): !void {
+function mkdir($path: string): !void {
     if (isDir($path)) {
         return; // 幂等
     }
@@ -712,7 +712,7 @@ function mkdir(string $path): !void {
  * 沿 dirname 逐级向上先建父目录再建本级（单级建目录见 mkdir），两平台同一份
  * 实现；路径含 %、引号、空格等字符均安全（不经 shell）。
  */
-function mkdirAll(string $path): !void {
+function mkdirAll($path: string): !void {
     if (isDir($path)) {
         return; // 幂等
     }
@@ -744,7 +744,7 @@ function cwd(): !string {
  * @param string $path 目标目录（须存在）
  * @return !void 失败抛出异常
  */
-function chdir(string $path): !void {
+function chdir($path: string): !void {
     if (C_chdir(cStr($path)) != 0) {
         error("cannot change directory: " + $path);
     }
@@ -762,7 +762,7 @@ function chdir(string $path): !void {
  * 已知限制：**非 UTF-8 环境下本地编码的文件名可能失真**（Windows 走 ANSI 接口，
  * 名字按系统代码页的字节透传，与库内其它 fopen 路径同一口径）。
  */
-function listDir(string $path): !string[] {
+function listDir($path: string): !string[] {
     if (!isDir($path)) {
         error("not a directory: " + $path);
     }
@@ -797,7 +797,7 @@ function listDir(string $path): !string[] {
  * @param string $dst 目标路径（Windows 下目标已存在时失败；POSIX 覆盖）
  * @return !void 失败抛出异常
  */
-function rename(string $src, string $dst): !void {
+function rename($src: string, $dst: string): !void {
     if (C_rename(cStr($src), cStr($dst)) != 0) {
         error("cannot rename: " + $src + " -> " + $dst);
     }
@@ -808,7 +808,7 @@ function rename(string $src, string $dst): !void {
  * @param string $path 文件路径
  * @return !void 失败（不存在/是目录）抛出异常
  */
-function rmFile(string $path): !void {
+function rmFile($path: string): !void {
     if (C_remove(cStr($path)) != 0) {
         error("cannot remove file: " + $path);
     }
@@ -819,7 +819,7 @@ function rmFile(string $path): !void {
  * @param string $path 目录路径
  * @return !void 失败抛出异常
  */
-function rmDir(string $path): !void {
+function rmDir($path: string): !void {
     if (C_rmdir(cStr($path)) != 0) {
         error("cannot remove directory: " + $path);
     }
@@ -835,7 +835,7 @@ function rmDir(string $path): !void {
  * **不跟随符号链接 / 目录联接**：树内或顶层路径是链接时只删链接本身，目标目录
  * 内容不动（与 `rm -rf` 同语义；`os_path_is_link` 不跟随探测）。
  */
-function rmDirAll(string $path): !void {
+function rmDirAll($path: string): !void {
     if (!isDir($path)) {
         error("not a directory: " + $path);
     }
@@ -850,7 +850,7 @@ function rmDirAll(string $path): !void {
  * rmDirAll 的递归体：清空并删除一个已确认存在的普通目录。
  * 每一项先判链接再判目录——目录链接的 isDir 也为真，顺序不能反。
  */
-function removeTree(string $path): !void {
+function removeTree($path: string): !void {
     $names = listDir($path) or { error(ERR); };
     for ($names as $name) {
         $full = join($path, $name);
@@ -870,7 +870,7 @@ function removeTree(string $path): !void {
  * Windows 下是目录形态，remove 失败后须 rmdir（RemoveDirectory 对重解析点
  * 只摘链接，不动目标内容）。
  */
-function removeLink(string $path): !void {
+function removeLink($path: string): !void {
     rmFile($path) or { rmDir($path) or { error(ERR); }; };
 }
 
@@ -884,7 +884,7 @@ function removeLink(string $path): !void {
  * @param string ...$parts 路径段
  * @return string 拼接结果（无有效段返回 ""）
  */
-function join(string ...$parts): string {
+function join(...$parts: string): string {
     $out = "";
     for ($i = 0; $i < $parts->length(); $i++) {
         $seg = $parts[$i];
@@ -909,7 +909,7 @@ function join(string ...$parts): string {
  * @param string $path 路径
  * @return string
  */
-function dirname(string $path): string {
+function dirname($path: string): string {
     $p = $path;
     // 去尾部分隔符（根 "/" 保留）
     for (true) {
@@ -936,7 +936,7 @@ function dirname(string $path): string {
  * @param string $path 路径
  * @return string
  */
-function basename(string $path): string {
+function basename($path: string): string {
     $p = $path;
     // 去尾部分隔符（根 "/" 保留）
     for (true) {
@@ -962,7 +962,7 @@ function basename(string $path): string {
  *
  * 前导点不算扩展（".gitignore" → ""），末尾点不算（"a." → ""）。
  */
-function ext(string $path): string {
+function ext($path: string): string {
     $name = basename($path);
     for ($i = $name->length() - 1; $i >= 1; $i--) { // i>=1：跳过前导点
         if ($name->byteAt($i) == 46) { // '.'
@@ -982,7 +982,7 @@ function ext(string $path): string {
  *
  * 盘符按 Windows 语义判定（纯字符规则，双平台返回一致）；空路径为 false。
  */
-function isAbs(string $path): bool {
+function isAbs($path: string): bool {
     if ($path == "") {
         return false;
     }

@@ -15,20 +15,20 @@ namespace Threads;
 // 结果返回用 spawnInt/spawnStr 或 Channel 组合（首版池不带返回值通道）。
 class ThreadPool {
 
-    private i64 $slot;
-    private bool $released = false;
-    private bool $stopped = false;
+    private $slot: i64;
+    private $released: bool = false;
+    private $stopped: bool = false;
 
     /** 起 N 个工作线程（≥1）+ 任务队列。queueCap <= 0 = 无界；> 0 = 队列容量
      *（满时 submit 阻塞，背压）。创建失败在 C 侧 panic（同 slot_nomem 哲学——
      * 构造器不能是 !T，15 章）。 */
-    public function __construct(int $workers, int $queueCap = 0) {
+    public function __construct($workers: int, $queueCap: int = 0) {
         $this->slot = C_threads_pool_new($workers, $queueCap);
     }
 
     /** 提交任务（无界立即返回；有界且队列满 → 阻塞至出队，停收唤醒拒收）；
      * 已 shutdown → error。字面量闭包 env 任务专属（worker 收尾回收，§7.1）。 */
-    public function submit(fn (): void $task): !void {
+    public function submit($task: fn(): void): !void {
         if ($this->released || C_threads_pool_submit($this->slot, &$task) != 0) {
             error("Threads\\ThreadPool: pool is shut down");
         }

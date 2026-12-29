@@ -43,10 +43,10 @@
 
 ```php
 struct Point {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 
-    public function __construct(f64 $x, f64 $y) {
+    public function __construct($x: f64, $y: f64) {
         $this->x = $x;
         $this->y = $y;
     }
@@ -76,10 +76,10 @@ struct Point {
 
 ```php
 struct Point {
-    public f64 $x;                  // 零值 0.0
-    public f64 $y;
-    public string $label = "p";     // 字段默认值
-    public int[] $ids = [1, 2];     // 数组字面量默认值（元素须为字面量）
+    public $x: f64;                  // 零值 0.0
+    public $y: f64;
+    public $label: string = "p";     // 字段默认值
+    public $ids: int[] = [1, 2];     // 数组字面量默认值（元素须为字面量）
 }
 
 $p:Point;               // 合法：x/y 零值，label 取默认值 "p" → {0.0, 0.0, "p"}
@@ -139,15 +139,15 @@ interface Shape {
 }
 
 struct Rect implements Shape {
-    public f64 $w;
-    public f64 $h;
+    public $w: f64;
+    public $h: f64;
 
     public function area(): f64 {
         return $this->w * $this->h;
     }
 }
 
-function printArea(Shape $s): void {
+function printArea($s: Shape): void {
     println($s->area());
 }
 
@@ -239,8 +239,8 @@ println($a->x);       // 1.0
 
 ```php
 struct Box {
-    public int $n;
-    public int[] $items;
+    public $n: int;
+    public $items: int[];
 }
 
 $a = Box{n: 1, items: [1, 2, 3]};
@@ -263,19 +263,19 @@ struct **不能按值包含自身**（直接或间接）：
 
 ```php
 struct Node {
-    public Node $next;      // Error: 无限大小
+    public $next: Node;      // Error: 无限大小
 }
 
-struct A { public B $b; }
-struct B { public A $a; }   // Error: 间接递归
+struct A { public $b: B; }
+struct B { public $a: A; }   // Error: 间接递归
 ```
 
 **可空形式同样受限**：`?T` 对 struct 采用**内联 tag**（`{ bool has; T v; }`），不引入指针，因此仍然无限大小：
 
 ```php
 struct Node {
-    public int $value;
-    public ?Node $next;     // Error: 仍然无限大小
+    public $value: int;
+    public $next: ?Node;     // Error: 仍然无限大小
 }
 ```
 
@@ -283,8 +283,8 @@ struct Node {
 
 ```php
 class Node {
-    public int $value = 0;
-    public ?Node $next;     // 合法，class 是引用，next 只是指针
+    public $value: int = 0;
+    public $next: ?Node;     // 合法，class 是引用，next 只是指针
 }
 ```
 
@@ -333,7 +333,7 @@ for (0..$points->length() - 1 as $i) {
 `&` 用于避免复制大 struct：
 
 ```php
-function normalize(Point &$p): void {
+function normalize(&$p: Point): void {
     $len = $p->length();
     $p->x = $p->x / $len;
     $p->y = $p->y / $len;
@@ -343,7 +343,7 @@ function normalize(Point &$p): void {
 | 传参方式 | 行为 | 适用 |
 | :--- | :--- | :--- |
 | `Point $p` | 复制整个 struct | 小 struct（≤ 16 字节） |
-| `Point &$p` | 不复制，可修改 | 大 struct，或需要修改 |
+| `&$p: Point` | 不复制，可修改 | 大 struct，或需要修改 |
 
 > 经验值：struct 超过 16–24 字节时，按值传递的复制成本超过指针间接成本，应改用 `&`。
 
@@ -355,8 +355,8 @@ struct 与 class、interface、enum 一样属于**类型**，遵循相同的命�
 namespace Geometry;
 
 struct Point {
-    public f64 $x;
-    public f64 $y;
+    public $x: f64;
+    public $y: f64;
 }
 ```
 
@@ -409,18 +409,18 @@ myproject/
 TPHP 采用**名义类型**（nominal typing）：类型由名字决定，不看结构。
 
 ```php
-class A { public int $x = 0; }
-class B { public int $x = 0; }
+class A { public $x: int = 0; }
+class B { public $x: int = 0; }
 
-function f(A $a): void { }
+function f($a: A): void { }
 f(new B());        // Error: B 不是 A
 ```
 
 匿名结构体没有名字，只能靠**结构**判断类型，这就引入了第二套类型规则：
 
 ```php
-$p = struct { public int $x; }{1};
-$q = struct { public int $x; }{2};
+$p = struct { public $x: int; }{1};
+$q = struct { public $x: int; }{2};
 // p 和 q 是同一类型吗？
 ```
 
@@ -441,8 +441,8 @@ $q = struct { public int $x; }{2};
 
 ```php
 struct Pair {
-    public int $first;
-    public int $second;
+    public $first: int;
+    public $second: int;
 }
 ```
 
@@ -456,10 +456,10 @@ interface Shape {
 }
 
 struct Rect implements Shape {
-    public f64 $w;
-    public f64 $h;
+    public $w: f64;
+    public $h: f64;
 
-    public function __construct(f64 $w, f64 $h) {
+    public function __construct($w: f64, $h: f64) {
         $this->w = $w;
         $this->h = $h;
     }
@@ -469,7 +469,7 @@ struct Rect implements Shape {
     }
 }
 
-function printArea(Shape $s): void {
+function printArea($s: Shape): void {
     println($s->area());
 }
 

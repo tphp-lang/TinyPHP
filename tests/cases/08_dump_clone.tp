@@ -15,15 +15,15 @@
 
 class Pet
 {
-    public function __construct(public string $name, public int $age, public ?Pet $friend = null)
+    public function __construct(public $name: string, public $age: int, public $friend: ?Pet = null)
     {
     }
 }
 
 struct Point
 {
-    public float $x;
-    public float $y;
+    public $x: float;
+    public $y: float;
 }
 
 enum Color

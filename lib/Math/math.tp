@@ -17,73 +17,73 @@ E:f64 = 2.71828182845904523536;
 // ---- 浮点（libm 直连，NaN/Inf 语义同 C）----
 
 /** 平方根；x < 0 → NaN（IEEE-754） */
-function sqrt(f64 $x): f64 {
+function sqrt($x: f64): f64 {
     return C_sqrt($x);
 }
 
 /** x 的 y 次幂 */
-function pow(f64 $x, f64 $y): f64 {
+function pow($x: f64, $y: f64): f64 {
     return C_pow($x, $y);
 }
 
 /** 向 -∞ 取整 */
-function floor(f64 $x): f64 {
+function floor($x: f64): f64 {
     return C_floor($x);
 }
 
 /** 向 +∞ 取整 */
-function ceil(f64 $x): f64 {
+function ceil($x: f64): f64 {
     return C_ceil($x);
 }
 
 /** 四舍五入到整数（半程远离零，C round 语义） */
-function round(f64 $x): f64 {
+function round($x: f64): f64 {
     return C_round($x);
 }
 
 /** 绝对值（fabs） */
-function abs(f64 $x): f64 {
+function abs($x: f64): f64 {
     return C_fabs($x);
 }
 
-function sin(f64 $x): f64 {
+function sin($x: f64): f64 {
     return C_sin($x);
 }
 
-function cos(f64 $x): f64 {
+function cos($x: f64): f64 {
     return C_cos($x);
 }
 
-function tan(f64 $x): f64 {
+function tan($x: f64): f64 {
     return C_tan($x);
 }
 
 /** atan2(y, x) —— 注意参数顺序与数学记法一致（y 在前） */
-function atan2(f64 $y, f64 $x): f64 {
+function atan2($y: f64, $x: f64): f64 {
     return C_atan2($y, $x);
 }
 
 /** sqrt(x*x + y*y)，避免中间溢出 */
-function hypot(f64 $x, f64 $y): f64 {
+function hypot($x: f64, $y: f64): f64 {
     return C_hypot($x, $y);
 }
 
-function exp(f64 $x): f64 {
+function exp($x: f64): f64 {
     return C_exp($x);
 }
 
 /** 自然对数；x <= 0 → -Inf / NaN（IEEE-754） */
-function log(f64 $x): f64 {
+function log($x: f64): f64 {
     return C_log($x);
 }
 
 /** 两数取小（fmin：NaN 传播规则同 C） */
-function min(f64 $a, f64 $b): f64 {
+function min($a: f64, $b: f64): f64 {
     return C_fmin($a, $b);
 }
 
 /** 两数取大（fmax） */
-function max(f64 $a, f64 $b): f64 {
+function max($a: f64, $b: f64): f64 {
     return C_fmax($a, $b);
 }
 
@@ -91,7 +91,7 @@ function max(f64 $a, f64 $b): f64 {
 //      调用方判空即可，不必进 error 通道）----
 
 /** 整数绝对值；i64 最小值无正数对应 → null */
-function absInt(i64 $x): ?i64 {
+function absInt($x: i64): ?i64 {
     if ($x < 0) {
         if ($x == -9223372036854775807 - 1) {
             return null;
@@ -101,11 +101,11 @@ function absInt(i64 $x): ?i64 {
     return $x;
 }
 
-function minInt(i64 $a, i64 $b): i64 {
+function minInt($a: i64, $b: i64): i64 {
     return $a < $b ? $a : $b;
 }
 
-function maxInt(i64 $a, i64 $b): i64 {
+function maxInt($a: i64, $b: i64): i64 {
     return $a > $b ? $a : $b;
 }
 
@@ -113,7 +113,7 @@ function maxInt(i64 $a, i64 $b): i64 {
  * 最大公约数，恒返回非负：负数按绝对值参与。
  * gcd(0, 0) = 0（退化定义）；任一操作数为 i64 最小值（无法取正）→ null。
  */
-function gcd(i64 $a, i64 $b): ?i64 {
+function gcd($a: i64, $b: i64): ?i64 {
     // i64 最小值先挡：取负是未定义/回绕，不能进欧几里得循环
     if ($a == -9223372036854775807 - 1 || $b == -9223372036854775807 - 1) {
         return null;
@@ -129,7 +129,7 @@ function gcd(i64 $a, i64 $b): ?i64 {
 }
 
 /** 把 $v 夹到 [lo, hi]；lo > hi → null（边界颠倒不静默换义） */
-function clampInt(i64 $v, i64 $lo, i64 $hi): ?i64 {
+function clampInt($v: i64, $lo: i64, $hi: i64): ?i64 {
     if ($lo > $hi) {
         return null;
     }

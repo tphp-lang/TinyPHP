@@ -3,7 +3,7 @@ namespace mymath;
 // main.tp 不经 use 导入，用全名 mymath\Logger 直接使用（规范 10「全名直接使用」）
 class Logger
 {
-    public function log(string $msg): void
+    public function log($msg: string): void
     {
         println("[log] " + $msg);
     }

@@ -9,10 +9,10 @@
 // opt lit
 class C
 {
-    public static string $name = "hello";
-    public static int $n = 7;
-    public static int[] $xs = [1, 2];
-    public static ?string $opt = null;
+    public static $name: string = "hello";
+    public static $n: int = 7;
+    public static $xs: int[] = [1, 2];
+    public static $opt: ?string = null;
 }
 
 function main(): void

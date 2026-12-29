@@ -2,14 +2,14 @@ namespace Net;
 
 // TCP 监听器（阻塞式，IPv4）——参考 Rust TcpListener / Go net.Listener。
 class TcpListener {
-    private i64 $h = -1;
+    private $h: i64 = -1;
 
     /**
      * 绑定并监听。`$host` 支持 IPv4 点分/主机名，空串 = 通配（0.0.0.0）；
      * `$port` 0 = 系统分配（用 `addr()` + `portOf()` 取回实际端口）；
      * `$backlog` <= 0 取 511。失败 → error（调用方 or{} 兜底）。
      */
-    public static function bind(string $host, int $port, int $backlog = 512): !TcpListener {
+    public static function bind($host: string, $port: int, $backlog: int = 512): !TcpListener {
         if ($port < 0 || $port > 65535) {
             error("Net\\TcpListener::bind: port out of range: " + strval($port));
         }

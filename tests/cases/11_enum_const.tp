@@ -10,7 +10,7 @@ enum Color: string
     case Red = 'red';
     case Green = 'green';
 
-    public Color DEFAULT = Color::Red;  // 枚举常量：值为枚举 case 引用
+    public const DEFAULT: Color = Color::Red;  // 枚举常量：值为枚举 case 引用
     public LABEL = "color";             // 枚举内常量（类型省 → 推导 string）
 
     public function label(): string

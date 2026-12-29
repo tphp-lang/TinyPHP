@@ -13,8 +13,8 @@
 class User
 {
     public function __construct(
-        public string $name,
-        private int $age = 0,
+        public $name: string,
+        private $age: int = 0
     ) {
         println("created {$this->name}");
     }
@@ -32,17 +32,17 @@ class User
 
 class Answer
 {
-    public function __construct(public int $value = 42) {}
+    public function __construct(public $value: int = 42) {}
 }
 
 struct Point
 {
-    public function __construct(public f64 $x, public f64 $y = 1.5) {}
+    public function __construct(public $x: f64, public $y: f64 = 1.5) {}
 }
 
 class Box
 {
-    public function __construct(public string $tag, public int[] $items) {}
+    public function __construct(public $tag: string, public $items: int[]) {}
 }
 
 function main(): void

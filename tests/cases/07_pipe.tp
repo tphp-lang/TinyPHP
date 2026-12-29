@@ -12,22 +12,22 @@
 
 // 阶段 7 冒烟：管道 |> 与占位符 ##（由 legacy 19_pipe 按新语法重建，规范 16 章）
 
-function twice(int $n): int
+function twice($n: int): int
 {
     return $n * 2;
 }
 
-function add(int $a, int $b): int
+function add($a: int, $b: int): int
 {
     return $a + $b;
 }
 
-function exclaim(string $s): string
+function exclaim($s: string): string
 {
     return $s + "!";
 }
 
-function power(int $base, int $exp): int
+function power($base: int, $exp: int): int
 {
     $r = 1;
     for ($i = 0; $i < $exp; $i++) {
@@ -36,7 +36,7 @@ function power(int $base, int $exp): int
     return $r;
 }
 
-function trimBoth(string $s): string
+function trimBoth($s: string): string
 {
     $a = 0;
     $b = $s->length();
@@ -61,7 +61,7 @@ function trimBoth(string $s): string
     return $r;
 }
 
-function replace(string $s, string $from, string $to): string
+function replace($s: string, $from: string, $to: string): string
 {
     $r = "";
     for ($i = 0; $i < $s->length(); $i++) {
@@ -76,12 +76,12 @@ function replace(string $s, string $from, string $to): string
 
 class Shout
 {
-    public function wrap(string $s): string
+    public function wrap($s: string): string
     {
         return "[" + $s + "]";
     }
 
-    public static function tag(string $s): string
+    public static function tag($s: string): string
     {
         return "<" + $s + ">";
     }

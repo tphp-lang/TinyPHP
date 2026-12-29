@@ -15,26 +15,26 @@
 // or 1 9
 // maybe 0 2
 // fx 1 2
-function show((?string)[] $xs): void
+function show($xs: (?string)[]): void
 {
     println("ps " + strval($xs->length()));
 }
 
 function emptyArr(): int[] { return []; }
 function pair(): (?string)[] { return ["a"]; }
-function mk(bool $ok): !int[] {
+function mk($ok: bool): !int[] {
     if (!$ok) {
         error("no");
     }
     return [1];
 }
-function maybe(bool $ok): ?int[] {
+function maybe($ok: bool): ?int[] {
     if ($ok) {
         return [1, 2];
     }
     return null;
 }
-function take(?int[] $xs): int {
+function take($xs: ?int[]): int {
     if ($xs == null) {
         return -1;
     }

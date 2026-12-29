@@ -15,10 +15,10 @@ interface Area
 
 struct Point implements Area
 {
-    public float $x;
-    public float $y;
+    public $x: float;
+    public $y: float;
 
-    public function __construct(float $x, float $y)
+    public function __construct($x: float, $y: float)
     {
         $this->x = $x;
         $this->y = $y;
@@ -35,7 +35,7 @@ struct Point implements Area
     }
 }
 
-function describe(Area $a): string
+function describe($a: Area): string
 {
     // 接口接收者：装箱值经 itab 动态分发
     return $a->name();

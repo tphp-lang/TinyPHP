@@ -2,7 +2,7 @@
 // assertNullStr 收到非空值的失败路径
 use function Testing\{assertNullStr};
 
-function find(int $id): ?string
+function find($id: int): ?string
 {
     if ($id > 0) {
         return "found";

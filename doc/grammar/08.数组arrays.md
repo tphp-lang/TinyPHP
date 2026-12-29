@@ -110,7 +110,7 @@ println($a[0]);    // 1  —— a 不受影响
 | 嵌套数组 | **深拷贝**，逐层复制 |
 
 ```php
-class Dog { public string $name = "旺财"; }
+class Dog { public $name: string = "旺财"; }
 
 $a = [new Dog()];
 $b = $a->clone();      // 数组是新的，但元素仍指向同一个 Dog
@@ -127,7 +127,7 @@ println($a[0]->name);  // 小黑 —— 对象被共享
 ## 参数传递
 
 ```php
-function printArray(int[] $arr) {
+function printArray($arr: int[]) {
     println($arr);
 }
 
@@ -137,7 +137,7 @@ printArray([1, 2, 3]); // [1, 2, 3]
 参数传递同样是**引用传递**：函数内修改数组，调用方的数组也会改变。
 
 ```php
-function addOne(int[] $arr) {
+function addOne($arr: int[]) {
     $arr[] = 1;
 }
 
@@ -149,7 +149,7 @@ println($nums->length());   // 3
 若希望函数不修改原数组，在函数内 `clone`，或在调用处传入副本：
 
 ```php
-function safeDo(int[] $arr) {
+function safeDo($arr: int[]) {
     $local = $arr->clone();
     $local[] = 1;           // 只改副本
 }
@@ -455,7 +455,7 @@ println($nums->count(1)); // 2
 
 ```php
 $nums = [1, 2, 3];
-$doubled = $nums->map(fn(int $n): int => $n * 2); // [2, 4, 6]
+$doubled = $nums->map(fn($n: int): int => $n * 2); // [2, 4, 6]
 ```
 
 ### `filter`
@@ -468,7 +468,7 @@ $doubled = $nums->map(fn(int $n): int => $n * 2); // [2, 4, 6]
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-$evens = $nums->filter(fn(int $n): bool => $n % 2 == 0); // [2, 4]
+$evens = $nums->filter(fn($n: int): bool => $n % 2 == 0); // [2, 4]
 ```
 
 ### `slice`
@@ -539,7 +539,7 @@ $sorted = $nums->sort(); // [1, 2, 3]
 
 ```php
 $words = ["ccc", "a", "bb"];
-$sorted = $words->sortBy(fn(string $s): int => $s->length()); // ["a", "bb", "ccc"]
+$sorted = $words->sortBy(fn($s: string): int => $s->length()); // ["a", "bb", "ccc"]
 ```
 
 ### `join`
@@ -601,7 +601,7 @@ println($empty->max()); // null
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-println($nums->reduce(fn(int $acc, int $n): int => $acc + $n, 0)); // 15
+println($nums->reduce(fn($acc: int, $n: int): int => $acc + $n, 0)); // 15
 ```
 
 ### `any`
@@ -614,7 +614,7 @@ println($nums->reduce(fn(int $acc, int $n): int => $acc + $n, 0)); // 15
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-println($nums->any(fn(int $n): bool => $n > 4)); // true
+println($nums->any(fn($n: int): bool => $n > 4)); // true
 ```
 
 ### `all`
@@ -627,7 +627,7 @@ println($nums->any(fn(int $n): bool => $n > 4)); // true
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-println($nums->all(fn(int $n): bool => $n > 0)); // true
+println($nums->all(fn($n: int): bool => $n > 0)); // true
 ```
 
 ### `find`
@@ -640,8 +640,8 @@ println($nums->all(fn(int $n): bool => $n > 0)); // true
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-println($nums->find(fn(int $n): bool => $n > 2)); // 3
-println($nums->find(fn(int $n): bool => $n > 9)); // null
+println($nums->find(fn($n: int): bool => $n > 2)); // 3
+println($nums->find(fn($n: int): bool => $n > 9)); // null
 ```
 
 ### `findIndex`
@@ -654,7 +654,7 @@ println($nums->find(fn(int $n): bool => $n > 9)); // null
 
 ```php
 $nums = [1, 2, 3, 4, 5];
-println($nums->findIndex(fn(int $n): bool => $n > 2)); // 2
+println($nums->findIndex(fn($n: int): bool => $n > 2)); // 2
 ```
 
 ### 复制

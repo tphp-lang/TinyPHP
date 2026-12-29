@@ -11,20 +11,20 @@ use Json;
 
 class C
 {
-    public string $name;
-    public int[] $ports = [80, 443];
+    public $name: string;
+    public $ports: int[] = [80, 443];
 }
 
 struct S
 {
-    public string $name = "s";
-    public int[] $ids = [1, 2];
+    public $name: string = "s";
+    public $ids: int[] = [1, 2];
 }
 
 struct Holder
 {
-    public string $tag;
-    public int[] $nums = [5];
+    public $tag: string;
+    public $nums: int[] = [5];
 }
 
 function main(): void

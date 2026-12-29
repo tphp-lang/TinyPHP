@@ -69,7 +69,7 @@ function main(): void {
     println("rnd-zero = " + strval(randomBytes(0)->length()));
 }
 
-function strToBytes(string $s): u8[] {
+function strToBytes($s: string): u8[] {
     $b: u8[] = [];
     for (0..$s->length() - 1 as $i) {
         $b->push($s->byteAt($i));

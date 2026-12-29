@@ -3,9 +3,9 @@
 
 function main(): void
 {
-    $d1 = fn(int $x): int => { $x * 2 };
-    $d2 = fn(int $x): int => { $x * 2; };
-    $d3 = fn(int $x): int => { return $x * 2; };
+    $d1 = fn($x: int): int => { $x * 2 };
+    $d2 = fn($x: int): int => { $x * 2; };
+    $d3 = fn($x: int): int => { return $x * 2; };
     print($d1(21));
     print(" ");
     print($d2(10));

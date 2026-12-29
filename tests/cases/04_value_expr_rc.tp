@@ -9,12 +9,12 @@
 // arg 1 2 1 1 2 1
 // orstmt ok
 // interp 71 65
-function take(int[] $x): int
+function take($x: int[]): int
 {
     return $x->length();
 }
 
-function maybe(bool $ok): ?int[]
+function maybe($ok: bool): ?int[]
 {
     if ($ok) {
         return [1, 2];
@@ -49,7 +49,7 @@ function main(): void
     println("matchnull " + ($mv or { "none" }) + " " + ($mn or { "none" }));
 
     // 组合值表达式作实参（三元/or/match/for/闭包调用/if 表达式）：结果必须自有且释放
-    $inv = fn(int $x): int[] => [$x, $x];
+    $inv = fn($x: int): int[] => [$x, $x];
     println("arg "
         + strval(take(true ? [1] : [2])) + " "
         + strval(take(maybe(true) or { [] })) + " "

@@ -3,8 +3,8 @@
 
 class Shape
 {
-    public string $name;
-    public function __construct(string $name)
+    public $name: string;
+    public function __construct($name: string)
     {
         $this->name = $name;
     }
@@ -20,8 +20,8 @@ class Shape
 
 class Circle extends Shape
 {
-    public f64 $radius;
-    public function __construct(f64 $radius)
+    public $radius: f64;
+    public function __construct($radius: f64)
     {
         parent::__construct("circle");
         $this->radius = $radius;
@@ -34,9 +34,9 @@ class Circle extends Shape
 
 class Rect extends Shape
 {
-    public f64 $w;
-    public f64 $h;
-    public function __construct(f64 $w, f64 $h)
+    public $w: f64;
+    public $h: f64;
+    public function __construct($w: f64, $h: f64)
     {
         parent::__construct("rect");
         $this->w = $w;
@@ -50,7 +50,7 @@ class Rect extends Shape
 
 class Counter
 {
-    public static int $instances = 0;
+    public static $instances: int = 0;
     public function __construct()
     {
         Counter::$instances += 1;

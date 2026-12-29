@@ -5,7 +5,7 @@
 // Db\Sqlite: connection slot table full
 use Db\Sqlite\Connection;
 
-function keep(string[] $b, string $m): void
+function keep($b: string[], $m: string): void
 {
     $b->push($m);
 }

@@ -6,11 +6,11 @@ namespace Threads;
 // body 契约 fn (): void；**同实例递归 run = 死锁**（调用方契约，Go 同款）。
 class Once {
 
-    private Mutex $m;
-    private CondVar $cv;
-    private bool $running = false;
-    private bool $done = false;
-    private bool $released = false;
+    private $m: Mutex;
+    private $cv: CondVar;
+    private $running: bool = false;
+    private $done: bool = false;
+    private $released: bool = false;
 
     public function __construct() {
         $this->m = new Mutex();
@@ -18,7 +18,7 @@ class Once {
     }
 
     /** 首调执行 $body；并发调用等待其完成后返回；后续调用直接返回。 */
-    public function run(fn (): void $body): void {
+    public function run($body: fn(): void): void {
         $this->m->lock();
         for ($this->running) {
             $this->m->waitFor($this->cv); // 另一线程执行中——等它完成

@@ -9,7 +9,7 @@ function main(): void
 {
     $w = new Web(18935, ".", 4, 30, 65536);
     $w->start();
-    $w->route("/late", function (Request $req): Response {
+    $w->route("/late", function ($req: Request): Response {
         return new Response(200, "late", "text/plain; charset=utf-8", []);
     });
 }

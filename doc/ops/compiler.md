@@ -178,7 +178,7 @@ API 只有两个，由**编译器内建特判**实现（无对应类符号，Che
 ```php
 use Json;
 
-struct User { public string $name; public int[] $ver; public bool $ok; }
+struct User { public $name: string; public $ver: int[]; public $ok: bool; }
 
 function main(): void {
     $str = "{\"name\":\"Tiny\",\"ver\":[1,0,3],\"ok\":true}";

@@ -17,7 +17,7 @@ use function Math\floor;
 
 /** 状态（f64；0 = 未播种）。Park-Miller 有效域 1..2147483646 */
 class Rng {
-    public static f64 $state = 0.0;
+    public static $state: f64 = 0.0;
 }
 
 /** PM 模数（素数）与乘子 */
@@ -27,7 +27,7 @@ PM_MUL:f64 = 16807.0;
 /**
  * 设定种子（u64）。同种子 → 同序列（可复现测试）。
  */
-function seed(u64 $s): void {
+function seed($s: u64): void {
     $mod = 2147483646;
     $mix = (int)(($s % (u64)$mod) + 1);
     Rng::$state = (f64)$mix;
@@ -52,7 +52,7 @@ function nextPm(): f64 {
  * 均匀整数，**半开区间 [lo, hi)**（roadmap §7-3 定案）。
  * `lo >= hi` → error（边界显式报错不静默）。
  */
-function intIn(i64 $lo, i64 $hi): !i64 {
+function intIn($lo: i64, $hi: i64): !i64 {
     if ($lo >= $hi) {
         error("Rand\\intIn: lo >= hi (expected [lo, hi))");
     }
@@ -79,7 +79,7 @@ function coin(): bool {
 }
 
 /** $n 个伪随机字节；$n < 0 → error */
-function bytes(int $n): !u8[] {
+function bytes($n: int): !u8[] {
     if ($n < 0) {
         error("Rand\\bytes: n < 0");
     }
@@ -93,7 +93,7 @@ function bytes(int $n): !u8[] {
 }
 
 /** 原地 Fisher-Yates 洗牌（int[]；无泛型，其他类型按同型自写或用下标交换） */
-function shuffleInt(int[] $a): void {
+function shuffleInt($a: int[]): void {
     $i = $a->length() - 1;
     for ($i > 0) {
         $j = intIn(0, $i + 1);

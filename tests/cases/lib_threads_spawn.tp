@@ -11,8 +11,8 @@ use function Threads\scope;
 use function Threads\currentId;
 
 class Ctx {
-    public static AtomicInt $n;
-    public static AtomicInt $m2;
+    public static $n: AtomicInt;
+    public static $m2: AtomicInt;
 }
 
 function worker10(): void {

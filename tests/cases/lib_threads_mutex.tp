@@ -10,12 +10,12 @@ use Threads\AtomicBool;
 use function Threads\spawn;
 
 class Counter {
-    public static Mutex $m;
-    public static int $v = 0;
+    public static $m: Mutex;
+    public static $v: int = 0;
 }
 
 class Probe {
-    public static AtomicBool $held;
+    public static $held: AtomicBool;
 }
 
 function main(): void {

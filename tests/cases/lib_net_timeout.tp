@@ -14,7 +14,7 @@ use Net\UdpSocket;
 use function Net\portOf;
 
 /** 字符串 → 字节（ASCII，测试助手） */
-function bytesOf(string $s): u8[]
+function bytesOf($s: string): u8[]
 {
     $out: u8[] = [];
     for (0..$s->charLength() - 1 as $i) {
@@ -34,7 +34,7 @@ function dialTimeoutFails(): bool
 }
 
 /** 读超时探测：超时 = true；意外读到数据 = false */
-function readTimesOut(TcpStream $cl): bool
+function readTimesOut($cl: TcpStream): bool
 {
     $buf: u8[] = [];
     for (0..15 as $i) {
@@ -47,7 +47,7 @@ function readTimesOut(TcpStream $cl): bool
 }
 
 /** UDP 接收超时探测：超时 = true；意外收到数据报 = false */
-function udpTimesOut(UdpSocket $u): bool
+function udpTimesOut($u: UdpSocket): bool
 {
     $ub: u8[] = [];
     for (0..7 as $i) {

@@ -53,7 +53,7 @@ println("Hello World"); // 也可以放在语句后面
  * @param string $name 用户名
  * @return string 返回问候语
  */
-function sayHello(string $name): string {
+function sayHello($name: string): string {
 
     return "Hello, $name";
 }

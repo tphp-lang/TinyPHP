@@ -10,11 +10,11 @@
 
 class Dog
 {
-    public string const TYPE = "狗";  // 类型 + const
-    public string NAME = "旺财";       // 类型，const 省
+    public const TYPE: string = "狗";  // 类型 + const
+    public const NAME: string = "旺财";       // 类型，const 省
     public LEGS = 4;                  // 类型省、const 省 → 推导 int
     LEGS2 = 5;                        // 可见性省（≡ public）
-    private int const SECRET = 7;     // private + 类型 + const（规范槽位）
+    private const SECRET: int = 7;     // private + 类型 + const（规范槽位）
 
     public function describe(): string
     {

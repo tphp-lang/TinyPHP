@@ -9,15 +9,15 @@ namespace Net;
 /** 地址拆分结果（splitAddr 返回值） */
 struct Addr
 {
-    public string $ip;
-    public int $port;
+    public $ip: string;
+    public $port: int;
 }
 
 /**
  * 拆分 "ip:port"；非法形态（无冒号/非数字端口/端口越界）→ null
  * （预期内的坏输入，不走 error 通道——与 Encoding\hexDecode 同约定）。
  */
-function splitAddr(string $addr): ?Addr {
+function splitAddr($addr: string): ?Addr {
     $n = $addr->charLength();
     $pos = -1;
     for (0..$n - 1 as $i) {
@@ -48,7 +48,7 @@ function splitAddr(string $addr): ?Addr {
  * 取 "ip:port" 的端口；非法形态 → -1。
  * 典型用法：`bind(host, 0)` 系统分配端口后 `portOf($ln->addr())` 取回。
  */
-function portOf(string $addr): int {
+function portOf($addr: string): int {
     $a = splitAddr($addr);
     if ($a == null) {
         return -1;
@@ -68,7 +68,7 @@ function addrBuf(): u8[] {
 }
 
 /** 内部：本地地址 "ip:port"（getsockname） */
-function localAddrOf(i64 $h): !string {
+function localAddrOf($h: i64): !string {
     $ab = addrBuf();
     if (C_net_localaddr($h, &$ab[0], $ab->length()) < 0) {
         error("Net: getsockname: " + strFromC(C_net_errmsg()));
@@ -77,7 +77,7 @@ function localAddrOf(i64 $h): !string {
 }
 
 /** 内部：对端地址 "ip:port"（getpeername） */
-function peerAddrOf(i64 $h): !string {
+function peerAddrOf($h: i64): !string {
     $ab = addrBuf();
     if (C_net_peeraddr($h, &$ab[0], $ab->length()) < 0) {
         error("Net: getpeername: " + strFromC(C_net_errmsg()));

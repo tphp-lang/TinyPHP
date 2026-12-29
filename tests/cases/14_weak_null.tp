@@ -11,10 +11,10 @@
 // true
 class Node
 {
-    public function __construct(public int $val) {}
+    public function __construct(public $val: int) {}
 }
 
-function show(weak<Node> $n): void
+function show($n: weak<Node>): void
 {
     $up = $n->upgrade();
     if ($up != null) {

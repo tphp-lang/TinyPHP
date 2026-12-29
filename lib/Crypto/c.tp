@@ -6,5 +6,5 @@ namespace Crypto;
 // 无需额外链接旗标。
 #include "Crypto/crypto_impl.h"
 
-extern fn C_crypto_hmac_sha256(voidptr $key, int $keyLen, voidptr $data, int $dataLen, voidptr $out): void;
-extern fn C_crypto_random_bytes(voidptr $buf, int $n): void;
+extern fn C_crypto_hmac_sha256($key: voidptr, $keyLen: int, $data: voidptr, $dataLen: int, $out: voidptr): void;
+extern fn C_crypto_random_bytes($buf: voidptr, $n: int): void;

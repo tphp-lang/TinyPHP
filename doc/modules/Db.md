@@ -32,15 +32,15 @@ Mysql/Pg 侧同理（`Db\Mysql\Config` / `Db\Pg\Config` 同形）；Redis 侧
 | 方法 | 越界/缺列 | SQL NULL | 非 NULL |
 | ---- | ---- | ---- | ---- |
 | `count(): int` | — | — | 列数 |
-| `name(int $i): !string` | error | — | 列名 |
+| `name($i: int): !string` | error | — | 列名 |
 | `names(): string[]` | — | — | 列名数组副本 |
-| `val(int $i): !string` | error | `""`（配 `isNull`） | 文本值 |
-| `isNull(int $i): !bool` | error | `true` | `false` |
-| `has(string $col): bool` | `false`（永不失败） | — | `true` |
-| `get(string $col): !string` | error | `""` | 文本值 |
-| `getNull(string $col): ?string` | **`null`** | `null` | 文本值 |
-| `getInt(int $i): !i64` | error | error | 严格整串解析，非法 → error |
-| `getF64(int $i): !f64` | error | error | 严格数值串解析，非法 → error |
+| `val($i: int): !string` | error | `""`（配 `isNull`） | 文本值 |
+| `isNull($i: int): !bool` | error | `true` | `false` |
+| `has($col: string): bool` | `false`（永不失败） | — | `true` |
+| `get($col: string): !string` | error | `""` | 文本值 |
+| `getNull($col: string): ?string` | **`null`** | `null` | 文本值 |
+| `getInt($i: int): !i64` | error | error | 严格整串解析，非法 → error |
+| `getF64($i: int): !f64` | error | error | 严格数值串解析，非法 → error |
 
 语义说明：
 
@@ -56,14 +56,14 @@ Mysql/Pg 侧同理（`Db\Mysql\Config` / `Db\Pg\Config` 同形）；Redis 侧
 
 ```php
 class Connection {
-    public function __construct(string $path, int $busyTimeoutMs = 5000);
+    public function __construct($path: string, $busyTimeoutMs: int = 5000);
     public function open(): !void;        // 幂等：已打开直接返回
     public function isOpen(): bool;
     public function close(): void;        // 幂等：未打开为 no-op
 
-    public function exec(string $sql, (?string)[] $params = []): !i64;
-    public function query(string $sql, (?string)[] $params = []): !Db\Row[];
-    public function queryOne(string $sql, (?string)[] $params = []): !Db\Row;
+    public function exec($sql: string, $params: (?string)[] = []): !i64;
+    public function query($sql: string, $params: (?string)[] = []): !Db\Row[];
+    public function queryOne($sql: string, $params: (?string)[] = []): !Db\Row;
 
     public function lastInsertId(): !i64;
     public function affectedRows(): i64;
@@ -72,10 +72,10 @@ class Connection {
     public function commit(): !void;
     public function rollback(): !void;
 
-    public function journalMode(string $mode): !string;  // 白名单：wal/delete/…
+    public function journalMode($mode: string): !string;  // 白名单：wal/delete/…
 }
 
-function connect(string $path): !Connection;
+function connect($path: string): !Connection;
 ```
 
 - **构造器不做 IO**（与 `Http\Web` 同款）：`__construct` 只存配置，首次操作惰性
@@ -93,22 +93,22 @@ function connect(string $path): !Connection;
 
 ```php
 struct Config {
-    public string $host;      // 缺省 "127.0.0.1"（connect() 判空补）
-    public int $port;         // 缺省 3306（判 0 补）
-    public string $user;      // 必填
-    public string $password;
-    public string $db;
-    public string $charset;   // 缺省 "utf8mb4"（判空补）
+    public $host: string;      // 缺省 "127.0.0.1"（connect() 判空补）
+    public $port: int;         // 缺省 3306（判 0 补）
+    public $user: string;      // 必填
+    public $password: string;
+    public $db: string;
+    public $charset: string;   // 缺省 "utf8mb4"（判空补）
 }
 
 class Connection {
-    public function __construct(Config $config);
+    public function __construct($config: Config);
     // 生命周期/exec/query/queryOne/事务与 Sqlite 同签名，另加：
-    public function escape(string $s): !string;    // 迁移旧代码保留，优先 prepared
+    public function escape($s: string): !string;    // 迁移旧代码保留，优先 prepared
     public function serverInfo(): !string;
 }
 
-function connect(Config $config): !Connection;     // new + 补缺省 + open
+function connect($config: Config): !Connection;     // new + 补缺省 + open
 ```
 
 - 依赖：Linux `default-libmysqlclient-dev`（`#pkgconfig mysqlclient`；MariaDB
@@ -155,13 +155,13 @@ $db->close();
 | --- | --- | --- |
 | `connect(Config): !Connection` | 工厂：判空补 host/port 后打开（`db` 空 = 库名同用户名） |
 | `open() / isOpen() / close()` | 同 Sqlite/Mysql（close 幂等） |
-| `exec(string $sql, (?string)[] $params = []): !i64` | 执行并返回影响行数 |
-| `query(string $sql, (?string)[] $params = []): !Db\Row[]` | 查询全部行；无结果集语句返回空数组 |
-| `queryOne(string $sql, (?string)[] $params = []): !Db\Row` | 单行；无行 → error |
+| `exec($sql: string, $params: (?string)[] = []): !i64` | 执行并返回影响行数 |
+| `query($sql: string, $params: (?string)[] = []): !Db\Row[]` | 查询全部行；无结果集语句返回空数组 |
+| `queryOne($sql: string, $params: (?string)[] = []): !Db\Row` | 单行；无行 → error |
 | `begin() / commit() / rollback()` | 事务（重复 begin / 无事务 commit → error） |
 | `lastInsertId(): !i64` | 本会话最近序列值（`lastval()`；尚无 nextval → error） |
 | `affectedRows(): i64` | 最近 exec 的影响行数（缓存值） |
-| `escape(string $s): !string` | 转义（迁移旧代码保留；优先参数绑定） |
+| `escape($s: string): !string` | 转义（迁移旧代码保留；优先参数绑定） |
 | `serverInfo(): !string` | 服务器版本串（如 `"16.16"`） |
 
 ### 与 Sqlite/Mysql 的差异
@@ -252,17 +252,17 @@ $r->close();
 | `connect(Config): !Connection` | 工厂：判空补 host/port；`password` 非空自动 `AUTH`，`db != 0` 自动 `SELECT` |
 | `open() / isOpen() / close()` | 同其他后端（close 幂等） |
 | `ping(): !string` | 状态串（`"PONG"`） |
-| `get(string $key): !string` | 值；**键不存在 → error**（判在场用 `exists`，或 `command` 查 `KIND_NULL`） |
-| `set(string $key, string $value): !string` | 状态（通常 `"OK"`） |
-| `del(string ...$keys): !i64` | 删除个数 |
-| `exists(string ...$keys): !i64` | 存在个数 |
-| `incr(string $key): !i64` / `decr(string $key): !i64` | 自增/自减后的值 |
-| `expire(string $key, int $seconds): !bool` | 是否设置过期 |
-| `hset(string $key, string $field, string $value): !i64` | 新字段个数（字段已存在为 0） |
-| `hget(string $key, string $field): !string` | 字段值；**字段不存在 → error**（同 `get`） |
-| `lpush(string $key, string ...$values): !i64` / `rpush(...)` | 追加后列表长度 |
-| `lrange(string $key, int $start, int $stop): !string[]` | 闭区间元素（含 stop） |
-| `command(string ...$args): !Reply` | 通用命令（如 `command("TTL", "k")`）；服务器 `-ERR` → error 通道 |
+| `get($key: string): !string` | 值；**键不存在 → error**（判在场用 `exists`，或 `command` 查 `KIND_NULL`） |
+| `set($key: string, $value: string): !string` | 状态（通常 `"OK"`） |
+| `del(...$keys: string): !i64` | 删除个数 |
+| `exists(...$keys: string): !i64` | 存在个数 |
+| `incr($key: string): !i64` / `decr($key: string): !i64` | 自增/自减后的值 |
+| `expire($key: string, $seconds: int): !bool` | 是否设置过期 |
+| `hset($key: string, $field: string, $value: string): !i64` | 新字段个数（字段已存在为 0） |
+| `hget($key: string, $field: string): !string` | 字段值；**字段不存在 → error**（同 `get`） |
+| `lpush($key: string, ...$values: string): !i64` / `rpush(...)` | 追加后列表长度 |
+| `lrange($key: string, $start: int, $stop: int): !string[]` | 闭区间元素（含 stop） |
+| `command(...$args: string): !Reply` | 通用命令（如 `command("TTL", "k")`）；服务器 `-ERR` → error 通道 |
 
 ### Reply（`command` 返回值）
 

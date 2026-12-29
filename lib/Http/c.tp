@@ -33,73 +33,73 @@ namespace Http;
     #flag -pthread -lm;
 }
 
-extern fn C_mg_init_library(u32 $features): u32;
+extern fn C_mg_init_library($features: u32): u32;
 extern fn C_mg_exit_library(): u32;
 
 // ---- 服务器生命周期（callbacks/user_data/options 可传 null；options 经 http_opt.c 构造） ----
-extern fn C_mg_start(?voidptr $callbacks, ?voidptr $user_data, ?voidptr $options): ?voidptr;
-extern fn C_mg_stop(voidptr $ctx): void;
+extern fn C_mg_start($callbacks: ?voidptr, $user_data: ?voidptr, $options: ?voidptr): ?voidptr;
+extern fn C_mg_stop($ctx: voidptr): void;
 
 // ---- 请求处理器注册：经 http_opt.c 适配层（TPHP 的 cfun 与 civetweb 的
 // mg_request_handler 二进制兼容但 C 类型不兼容，C 侧显式转型消除警告）；
 // handler 走 cfun（TPHP 侧传零捕获闭包，规范 18 章 §3） ----
-extern fn C_tphp_http_set_request_handler(?voidptr $ctx, voidptr $uri, cfun(voidptr, voidptr): int $handler, ?voidptr $cbdata): void;
+extern fn C_tphp_http_set_request_handler($ctx: ?voidptr, $uri: voidptr, $handler: cfun(voidptr, voidptr): int, $cbdata: ?voidptr): void;
 
 // ---- 请求侧访问（连接与请求信息） ----
-extern fn C_mg_get_request_info(voidptr $conn): voidptr;
-extern fn C_mg_get_header(voidptr $conn, voidptr $name): ?voidptr;
-extern fn C_mg_write(voidptr $conn, voidptr $buf, int $len): int;
-extern fn C_mg_read(voidptr $conn, voidptr $buf, int $len): int;
+extern fn C_mg_get_request_info($conn: voidptr): voidptr;
+extern fn C_mg_get_header($conn: voidptr, $name: voidptr): ?voidptr;
+extern fn C_mg_write($conn: voidptr, $buf: voidptr, $len: int): int;
+extern fn C_mg_read($conn: voidptr, $buf: voidptr, $len: int): int;
 
 // ---- 请求侧读取助手（http_opt.c：TPHP 禁指针算术，深镜像中间字段由 C 侧直取） ----
-extern fn C_tphp_http_content_length(voidptr $conn): int;
-extern fn C_tphp_http_read_body(voidptr $conn, voidptr $buf, int $len): int;
-extern fn C_tphp_http_num_headers(voidptr $conn): int;
+extern fn C_tphp_http_content_length($conn: voidptr): int;
+extern fn C_tphp_http_read_body($conn: voidptr, $buf: voidptr, $len: int): int;
+extern fn C_tphp_http_num_headers($conn: voidptr): int;
 // 头对拷：$pairs 指向 TPHP HeaderPair[] 数据区（每元素两个 const char* 槽）
-extern fn C_tphp_http_copy_headers(voidptr $conn, voidptr $pairs, int $max): int;
+extern fn C_tphp_http_copy_headers($conn: voidptr, $pairs: voidptr, $max: int): int;
 
 // ---- 客户端（出站请求/自测回环） ----
-extern fn C_mg_connect_client(voidptr $host, int $port, int $use_ssl, voidptr $errbuf, int $errlen): ?voidptr;
-extern fn C_mg_get_response(voidptr $conn, voidptr $errbuf, int $errlen, int $timeout): int;
-extern fn C_mg_get_response_info(voidptr $conn): voidptr;
-extern fn C_mg_close_connection(voidptr $conn): void;
+extern fn C_mg_connect_client($host: voidptr, $port: int, $use_ssl: int, $errbuf: voidptr, $errlen: int): ?voidptr;
+extern fn C_mg_get_response($conn: voidptr, $errbuf: voidptr, $errlen: int, $timeout: int): int;
+extern fn C_mg_get_response_info($conn: voidptr): voidptr;
+extern fn C_mg_close_connection($conn: voidptr): void;
 
 // ---- 工具 ----
 extern fn C_mg_version(): ?voidptr;
 
 // ---- options 数组构造（http_opt.c：NULL 终止 key/value 对，最多 8 对；key 为 null 或值为空串的对跳过） ----
-extern fn C_tphp_http_options(?voidptr $k1, ?voidptr $v1, ?voidptr $k2, ?voidptr $v2, ?voidptr $k3, ?voidptr $v3, ?voidptr $k4, ?voidptr $v4, ?voidptr $k5, ?voidptr $v5, ?voidptr $k6, ?voidptr $v6, ?voidptr $k7, ?voidptr $v7, ?voidptr $k8, ?voidptr $v8): ?voidptr;
-extern fn C_tphp_http_options_free(?voidptr $o): void;
+extern fn C_tphp_http_options($k1: ?voidptr, $v1: ?voidptr, $k2: ?voidptr, $v2: ?voidptr, $k3: ?voidptr, $v3: ?voidptr, $k4: ?voidptr, $v4: ?voidptr, $k5: ?voidptr, $v5: ?voidptr, $k6: ?voidptr, $v6: ?voidptr, $k7: ?voidptr, $v7: ?voidptr, $k8: ?voidptr, $v8: ?voidptr): ?voidptr;
+extern fn C_tphp_http_options_free($o: ?voidptr): void;
 
 // ---- 服务器上下文的 C 侧持有（18 章 §6：指针不入 TPHP 属性） ----
-extern fn C_tphp_http_ctx_set(?voidptr $ctx): void;
+extern fn C_tphp_http_ctx_set($ctx: ?voidptr): void;
 extern fn C_tphp_http_ctx_get(): ?voidptr;
 
 // ---- C 结构体镜像（规范 18 章 §5：字段顺序/类型/对齐与 civetweb.h 一致，由用户保证；
 // 只声明所需前缀字段——request_info 的 char[48]/头数组在后方，前缀指针字段偏移不受影响） ----
 struct RequestInfo
 {
-    public ?voidptr $request_method;
-    public ?voidptr $request_uri;
-    public ?voidptr $local_uri_raw;
-    public ?voidptr $local_uri;
-    public ?voidptr $http_version;
-    public ?voidptr $query_string;
-    public ?voidptr $remote_user;
+    public $request_method: ?voidptr;
+    public $request_uri: ?voidptr;
+    public $local_uri_raw: ?voidptr;
+    public $local_uri: ?voidptr;
+    public $http_version: ?voidptr;
+    public $query_string: ?voidptr;
+    public $remote_user: ?voidptr;
 }
 
 struct ResponseInfo
 {
-    public int $status_code;
-    public voidptr $status_text;   // 占位：布局与 civetweb.h 严格对齐（x64 指针 8 字节）
-    public voidptr $http_version;
-    public i64 $content_length;
-    public int $num_headers;       // 偏移 32——镜像必须按字段顺序声明到所需字段（规范 18 章 §5）
+    public $status_code: int;
+    public $status_text: voidptr;   // 占位：布局与 civetweb.h 严格对齐（x64 指针 8 字节）
+    public $http_version: voidptr;
+    public $content_length: i64;
+    public $num_headers: int;       // 偏移 32——镜像必须按字段顺序声明到所需字段（规范 18 章 §5）
 }
 
 // 请求头对（http_opt.c copy_headers 直接往 HeaderPair[] 数据区写两个 const char* 槽）
 struct HeaderPair
 {
-    public ?voidptr $name;
-    public ?voidptr $value;
+    public $name: ?voidptr;
+    public $value: ?voidptr;
 }

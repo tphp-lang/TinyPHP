@@ -1,7 +1,7 @@
 
 // 控制流：if / for（match 与 for 六式的完整形式随阶段 5/9 落地）
 
-function fizzbuzz(int $n): string
+function fizzbuzz($n: int): string
 {
     if ($n % 15 == 0) {
         return "FizzBuzz";

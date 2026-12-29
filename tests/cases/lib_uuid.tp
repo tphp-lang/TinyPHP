@@ -15,7 +15,7 @@ use const Uuid\NS_DNS;
 use const Uuid\NS_URL;
 
 /** 规范形态：36 字符、8-4-4-4-12、全小写十六进制、版本/变体位正确 */
-function isCanon(string $s, string $ver): bool {
+function isCanon($s: string, $ver: string): bool {
     if ($s->length() != 36) {
         return false;
     }

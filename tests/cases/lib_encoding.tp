@@ -13,7 +13,7 @@ use function Encoding\base64Decode;
 use function Encoding\hexEncode;
 use function Encoding\hexDecode;
 
-function bytes3(int $a, int $b, int $c): u8[] {
+function bytes3($a: int, $b: int, $c: int): u8[] {
     $x: u8[] = [];
     $x->push((u8)$a);
     $x->push((u8)$b);

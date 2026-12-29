@@ -29,31 +29,31 @@ namespace Db\Pg;
 }
 
 // ---- 槽表与连接（pg_opt.c；18 章 §6：PGconn* 活在 C 侧槽表，TPHP 侧只持 i64 slot） ----
-extern fn C_tphp_db_pg_slot_set(i64 $id, ?C_PGconn $handle): int;
-extern fn C_tphp_db_pg_slot_get(i64 $id): ?C_PGconn;
-extern fn C_tphp_db_pg_slot_take(i64 $id): ?C_PGconn;
+extern fn C_tphp_db_pg_slot_set($id: i64, $handle: ?C_PGconn): int;
+extern fn C_tphp_db_pg_slot_get($id: i64): ?C_PGconn;
+extern fn C_tphp_db_pg_slot_take($id: i64): ?C_PGconn;
 extern fn C_tphp_db_pg_last_error(): ?voidptr;
-extern fn C_tphp_db_pg_open(voidptr $host, int $port, voidptr $user, voidptr $pass, voidptr $db): ?C_PGconn;
-extern fn C_tphp_db_pg_conn_status(?C_PGconn $c): int;
-extern fn C_tphp_db_pg_conn_error(?C_PGconn $c): ?voidptr;
-extern fn C_tphp_db_pg_close(?C_PGconn $c): void;
-extern fn C_tphp_db_pg_server_version(?C_PGconn $c): ?voidptr;
+extern fn C_tphp_db_pg_open($host: voidptr, $port: int, $user: voidptr, $pass: voidptr, $db: voidptr): ?C_PGconn;
+extern fn C_tphp_db_pg_conn_status($c: ?C_PGconn): int;
+extern fn C_tphp_db_pg_conn_error($c: ?C_PGconn): ?voidptr;
+extern fn C_tphp_db_pg_close($c: ?C_PGconn): void;
+extern fn C_tphp_db_pg_server_version($c: ?C_PGconn): ?voidptr;
 
 // ---- 执行构建器（无参 → 简单协议支持事务命令/多语句；带参 → PQexecParams 文本绑定） ----
-extern fn C_tphp_db_pg_pbegin(?C_PGconn $c, voidptr $sql, int $sqlen, int $nparams): int;
-extern fn C_tphp_db_pg_padd(int $idx, ?voidptr $text, int $len): int;
+extern fn C_tphp_db_pg_pbegin($c: ?C_PGconn, $sql: voidptr, $sqlen: int, $nparams: int): int;
+extern fn C_tphp_db_pg_padd($idx: int, $text: ?voidptr, $len: int): int;
 extern fn C_tphp_db_pg_pexec(): ?C_PGresult;
 extern fn C_tphp_db_pg_pfree(): void;
 
 // ---- 结果集（PGresult* 只活 TPHP 局部变量，用后即 clear） ----
-extern fn C_tphp_db_pg_res_status(?C_PGresult $r): int;
-extern fn C_tphp_db_pg_res_error(?C_PGresult $r): ?voidptr;
-extern fn C_tphp_db_pg_res_clear(?C_PGresult $r): void;
-extern fn C_tphp_db_pg_res_nfields(?C_PGresult $r): int;
-extern fn C_tphp_db_pg_res_fname(?C_PGresult $r, int $i): ?voidptr;
-extern fn C_tphp_db_pg_res_ntuples(?C_PGresult $r): int;
-extern fn C_tphp_db_pg_res_value(?C_PGresult $r, int $row, int $col): ?voidptr;
-extern fn C_tphp_db_pg_res_vallen(?C_PGresult $r, int $row, int $col): int;
-extern fn C_tphp_db_pg_res_isnull(?C_PGresult $r, int $row, int $col): int;
-extern fn C_tphp_db_pg_res_cmdtuples(?C_PGresult $r): i64;
-extern fn C_tphp_db_pg_escape(?C_PGconn $c, voidptr $src, int $srclen, voidptr $dst, int $cap): int;
+extern fn C_tphp_db_pg_res_status($r: ?C_PGresult): int;
+extern fn C_tphp_db_pg_res_error($r: ?C_PGresult): ?voidptr;
+extern fn C_tphp_db_pg_res_clear($r: ?C_PGresult): void;
+extern fn C_tphp_db_pg_res_nfields($r: ?C_PGresult): int;
+extern fn C_tphp_db_pg_res_fname($r: ?C_PGresult, $i: int): ?voidptr;
+extern fn C_tphp_db_pg_res_ntuples($r: ?C_PGresult): int;
+extern fn C_tphp_db_pg_res_value($r: ?C_PGresult, $row: int, $col: int): ?voidptr;
+extern fn C_tphp_db_pg_res_vallen($r: ?C_PGresult, $row: int, $col: int): int;
+extern fn C_tphp_db_pg_res_isnull($r: ?C_PGresult, $row: int, $col: int): int;
+extern fn C_tphp_db_pg_res_cmdtuples($r: ?C_PGresult): i64;
+extern fn C_tphp_db_pg_escape($c: ?C_PGconn, $src: voidptr, $srclen: int, $dst: voidptr, $cap: int): int;

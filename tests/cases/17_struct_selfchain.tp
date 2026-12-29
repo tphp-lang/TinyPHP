@@ -7,16 +7,16 @@
 
 struct Vec2
 {
-    public int $x;
-    public int $y;
+    public $x: int;
+    public $y: int;
 
-    public function withX(int $x): !self
+    public function withX($x: int): !self
     {
         $this->x = $x;
         return $this;
     }
 
-    public function withY(int $y): !self
+    public function withY($y: int): !self
     {
         $this->y = $y;
         return $this;

@@ -6,7 +6,7 @@
 
 class User
 {
-    public string $name = "guest";
+    public $name: string = "guest";
 
     public function id(): int
     {
@@ -16,7 +16,7 @@ class User
 
 class Box
 {
-    public int $v = 7;
+    public $v: int = 7;
 }
 
 function main(): void

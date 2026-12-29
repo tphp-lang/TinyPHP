@@ -20,7 +20,7 @@ use function Http\C_mg_close_connection;
 function main(): void
 {
     $w = new Web(18924);
-    $w->route("/", function (Request $req): Response {
+    $w->route("/", function ($req: Request): Response {
         return new Response(200, "home:" + $req->method() + " " + $req->uri(), "text/plain; charset=utf-8", []);
     });
     $w->start();   // 非阻塞启动：主线程随后回环自测（阻塞版是 run()）

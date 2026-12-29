@@ -20,7 +20,7 @@ use function Db\Redis\pushBytes;
 use const Db\Redis\KIND_NULL;
 
 /** 把一个字符串回复写给客户端（mock 侧助手） */
-function sendStr(TcpStream $t, string $s): !void {
+function sendStr($t: TcpStream, $s: string): !void {
     $b: u8[] = [];
     pushBytes($b, $s);
     $t->write($b) or { error(ERR); };
