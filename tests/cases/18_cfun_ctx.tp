@@ -1,6 +1,7 @@
 // 规范 18 章 §3 方向 A'：cfun+ctx 自动配对——带捕获闭包直接作 C 回调，
 // 末位 voidptr ctx 实参省略，调用点自动装箱 {fn,env}（V lang 同款体验）。
-// 覆盖三种形态：少末位参数（ctx 语言接管）/ 全参数（闭包自收 ctx）/ 零捕获
+// 覆盖三种形态：少末位参数（ctx 语言接管）/ 全参数（闭包自收 ctx）/ 零捕获。
+// ctx_set/ctx_fire 的 C 原型由 18_cfun_ctx.h 提供（相对生成 C 位置 build/tests/）。
 // expect:
 // sum=30
 // full=41
@@ -8,6 +9,7 @@
 
 #flag "18_cfun_ctx.c";
 #include <stdio.h>
+#include "../../tests/cases/18_cfun_ctx.h"
 
 extern fn C_ctx_set(cfun(int, voidptr): void $fn, ?voidptr $ctx): void;
 extern fn C_ctx_fire(int $v): void;
