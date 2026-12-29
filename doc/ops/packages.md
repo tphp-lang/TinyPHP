@@ -53,7 +53,7 @@ tphp run main.tp
 选项说明：
 
 - `--registry <url>` 与 `--verbose` 是所有子命令都接受的全局选项（无需者忽略）；
-- `--scripts` / `--yes` 对 `add` / `remove` / `install` / `update` 生效（见「生命周期钩子」）；
+- `--no-scripts` 对 `add` / `remove` / `install` / `update` 生效（钩子默认自动执行，见「生命周期钩子」）；
 - `--with-git` 对 `add` / `remove` / `install` / `update` 生效（见「`--with-git` 兜底」）；
 - `--offline` 只在 `install` 上有实际语义：`add` 会直接报错（新依赖元数据需要网络），
   `update` 也会直接报错（重新解析需要网络/registry）；
@@ -308,8 +308,8 @@ tphp build src/main.tp
 { "scripts": { "install": "scripts/install.tp", "remove": "scripts/remove.tp" } }
 ```
 
-- **默认关闭**：安装期零代码执行是默认行为；`--scripts` opt-in 后执行（交互终端逐包 y/N 确认，
-  `--yes` 跳过）；CI 的 `--frozen` 不带 `--scripts` 则跳过并提示；
+- **默认自动执行**：`add`/`install` 执行 `install` 钩子、`remove`/`update` 执行 `remove` 钩子
+  （含 CI 的 `--frozen`）；`--no-scripts` 跳过并提示（`--scripts`/`--yes` 保留为 no-op 兼容旧命令行）；
 - 脚本路径必须是**包内相对路径**（不含 `..`、不绝对、不用反斜杠）——清单层直接拒绝越界路径；
 - 脚本由宿主编译器 AOT 编译（cwd = 包根，多文件模式可 use 本包代码；`scripts/` 下其它钩子
   脚本各是入口、不互相并入），按脚本源哈希缓存于 `TPHP_PKG_CACHE/scripts/`；执行注入
@@ -317,7 +317,7 @@ tphp build src/main.tp
 - 锁记录各脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
 - 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；
 - **卸载钩子 `remove`**：包将被移除或升级替换时，在包目录删除**之前**执行（哈希基线取改锁前的
-  旧锁记录）；失败 = 整体失败且磁盘状态不变，修复后重跑同一条命令即重试；不带 `--scripts` 时
+  旧锁记录）；失败 = 整体失败且磁盘状态不变，修复后重跑同一条命令即重试；`--no-scripts` 时
   照常卸载（提示并跳过钩子）；
 - 前置 API：`Os\execute` 与 `Os\Process` 实体（无 shell 直执行 + start/wait/kill/timeoutMs，
   见 [Os.md](../modules/Os.md)「Process」节）。
@@ -362,7 +362,7 @@ tphp build src/main.tp
 | 约束语法 | `^`/`~`/范围/通配/`\|\|` + 两段式（`^0.2`）与单段（`>=2`，npm 语义）；仅 v1 registry 管道 |
 | registry | 静态 HTTPS/HTTP + file://，无发布 API；不设默认地址（三级显式配置）；可配 Bearer auth |
 | git 源与兜底 | 四平台（GitHub/Gitee/GitLab/Bitbucket）归档直下；自建平台用 `platforms` 配置；未知 host 显式 `--with-git` 才调宿主 git，锁记 `git-clone` |
-| 信任模型 | 安装期零代码执行；锁 SHA-256 为信任锚；钩子默认关闭、`--scripts` opt-in；token 不落锁不进日志 |
+| 信任模型 | 锁 SHA-256 为信任锚；钩子默认自动执行（脚本源哈希与锁比对，篡改即拒）、`--no-scripts` 可关；token 不落锁不进日志 |
 | 缓存 | 归档内容寻址（`TPHP_PKG_CACHE`）；C payload `.o` 源旁边；build 产物独立 `.tphp-build/` + stamp |
 | build 镜像 | build 声明镜像进锁；编译期激活比对——vendor 手改或锁过期显式报错；install 期工具链缺失只警告 |
 | vendor 清理 | 孤儿包目录删除（带警告），包内未知文件保留 |

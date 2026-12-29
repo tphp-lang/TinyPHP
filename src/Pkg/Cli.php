@@ -12,8 +12,9 @@ use Tphp\Builder\CxxBuild;
  *
  * 错误前缀统一 `tphp pkg: error: `，底层错误自带 `[类别]` 稳定词（RFC §14）。
  * registry：file:// / 裸路径 / HTTP(S)（可选 Bearer auth，见 doc/ops/packages.md）。
- * 安装期零代码执行是默认行为；生命周期钩子 scripts（install / remove，RFC §13.2）
- * 默认关闭，`--scripts` opt-in 后执行（`--yes` 跳过逐包确认）。
+ * 生命周期钩子 scripts（install / remove，RFC §13.2）默认自动执行（锁哈希审计，
+ * 脚本源被篡改即拒绝）；`--no-scripts` 关闭（`--scripts` / `--yes` 保留为 no-op
+ * 兼容旧命令行）。
  */
 final class Cli
 {
@@ -63,8 +64,8 @@ binary needed: GitHub / Gitee / GitLab / Bitbucket); entries without a url use t
 cached; installs then read the cache - the default path never needs git).
 Registry: --registry <url> option > TPHP_REGISTRY env > ~/.tinyphp/pkg.json "registry".
 Local file:// registries and HTTPS/HTTP static registries are supported.
-Lifecycle scripts: add / remove / install / update accept --scripts (opt in to running
-package scripts; --yes skips the per-package confirmation) - see doc/ops/packages.md.
+Lifecycle scripts: install/remove hooks run automatically (source hash audited against
+the lockfile); --no-scripts skips them - see doc/ops/packages.md.
 Options: --verbose prints request URLs and diagnostics (stderr).
 
 TXT;
@@ -221,7 +222,7 @@ TXT;
      * 调用方改写清单/锁**之前**执行（见各命令的 runRemoveHooks 调用）。
      * @param bool $frozen --frozen：锁是唯一事实来源，**不改锁**（脚本哈希基线即锁内现值）
      */
-    private function installFromLock(Manifest $manifest, Lockfile $lock, Registry $reg, ?string &$err, bool $scripts = false, bool $assumeYes = false, bool $frozen = false): int
+    private function installFromLock(Manifest $manifest, Lockfile $lock, Registry $reg, ?string &$err, bool $frozen = false): int
     {
         $cacheErr = null;
         $cache = Cache::open($cacheErr);
@@ -278,9 +279,9 @@ TXT;
             }
         }
 
-        // 安装钩子（RFC §13.2，v1.1）：默认关闭——opt-in（--scripts）才执行；
+        // 安装钩子（RFC §13.2）：默认自动执行（--no-scripts 关闭）；
         // 脚本载体为 .tp（Cargo build.rs 模式），AOT 编译后运行，cwd = 包根
-        $hookErr = $this->runInstallHooks($root, $pkgs, $cache, $scripts, $assumeYes);
+        $hookErr = $this->runInstallHooks($root, $pkgs, $cache);
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
@@ -290,12 +291,12 @@ TXT;
     }
 
     /**
-     * 钩子执行前的审计与确认：包根清单声明的脚本路径 + 脚本现值哈希须与锁内哈希
-     * 一致（vendor 手改脚本 → 拒绝），非 --yes 时逐包 y/N 确认。
+     * 钩子执行前的审计：包根清单声明的脚本路径 + 脚本现值哈希须与锁内哈希
+     * 一致（vendor 手改脚本 → 拒绝）。执行与否由 --no-scripts 决定，无交互确认。
      * @param string $wantSha 锁内记录的脚本源哈希
-     * @return bool|null true = 执行；false = 用户跳过；null = 审计失败（$err 带原因）
+     * @return bool|null true = 执行；null = 审计失败（$err 带原因）
      */
-    private function approveHook(string $name, string $event, string $pkgRoot, string $wantSha, bool $assumeYes, ?string &$scriptRel, ?string &$err): ?bool
+    private function approveHook(string $name, string $event, string $pkgRoot, string $wantSha, ?string &$scriptRel, ?string &$err): ?bool
     {
         $scriptRel = null;
         $err = null;
@@ -313,28 +314,17 @@ TXT;
                     : ' the installed package was modified; nothing removed');
             return null;
         }
-        if (!$assumeYes) {
-            echo "package {$name} wants to run its {$event} script: {$scriptRel}\n";
-            echo "  content hash: {$wantSha}\n";
-            echo "execute? [y/N] ";
-            $line = trim((string)fgets(STDIN));
-            if (strcasecmp($line, 'y') !== 0 && strcasecmp($line, 'yes') !== 0) {
-                echo "  skipped.\n";
-                return false;
-            }
-        } else {
-            echo "package {$name} runs its {$event} script (--yes): {$scriptRel}\n";
-        }
+        echo "package {$name} runs its {$event} script: {$scriptRel}\n";
         return true;
     }
 
     /**
-     * 执行锁内包的 scripts.install（RFC §13.2）：默认跳过并提示；opt-in 后
+     * 执行锁内包的 scripts.install（RFC §13.2）：默认自动执行（--no-scripts 跳过）；
      * 编译（AOT、缓存）+ 执行（cwd=包根、60s 上限），失败回滚该包目录并整体失败。
      * @param array<string, array> $pkgs 锁记录（含脚本哈希）
      * @return null|string null = 全部成功/跳过；string = 错误消息（回滚已完成）
      */
-    private function runInstallHooks(string $root, array $pkgs, ?Cache $cache, bool $optIn, bool $assumeYes): ?string
+    private function runInstallHooks(string $root, array $pkgs, ?Cache $cache): ?string
     {
         $pending = [];
         foreach ($pkgs as $name => $rec) {
@@ -345,16 +335,15 @@ TXT;
         if ($pending === []) {
             return null;
         }
-        if (!$optIn) {
-            fwrite(STDERR, "tphp pkg: " . count($pending) . " package(s) declare install scripts;"
-                . " re-run with --scripts (and confirm) to execute them (RFC 13.2)\n");
+        if ($this->flag('--no-scripts')) {
+            fwrite(STDERR, "tphp pkg: " . count($pending) . " package(s) install hooks skipped (--no-scripts)\n");
             return null;
         }
         foreach ($pending as $name => $rec) {
             $pkgRoot = $root . '/vendor/' . $name;
             $scriptRel = null;
             $auditErr = null;
-            $approved = $this->approveHook($name, 'install', $pkgRoot, $rec['scripts']['install'], $assumeYes, $scriptRel, $auditErr);
+            $approved = $this->approveHook($name, 'install', $pkgRoot, $rec['scripts']['install'], $scriptRel, $auditErr);
             if ($approved === null) {
                 return $auditErr;
             }
@@ -384,13 +373,13 @@ TXT;
      *
      * 调用时机：各命令**写清单/写锁之前**——新锁已无被移除包的记录，哈希基线只能取
      * 改锁前的旧锁记录（$prevPackages）；且必须先于包目录删除（脚本就在那个目录里）。
-     * 默认跳过并提示；opt-in 后审计 + 确认 + 编译执行（cwd=包根、60s 上限）。
+     * 默认自动执行（--no-scripts 跳过）；审计 + 编译执行（cwd=包根、60s 上限）。
      * 失败 → 整体失败：磁盘状态未变，修复后重跑同一条命令即重试。
      * @param array<string, array> $prevPackages 改锁前的锁 packages
      * @param array<string, array> $nextPackages 新解析结果（只看 version）
      * @return null|string null = 全部成功/跳过；string = 错误消息
      */
-    private function runRemoveHooks(string $root, array $prevPackages, array $nextPackages, ?Cache $cache, bool $optIn, bool $assumeYes): ?string
+    private function runRemoveHooks(string $root, array $prevPackages, array $nextPackages, ?Cache $cache): ?string
     {
         $pending = [];
         foreach ($prevPackages as $name => $rec) {
@@ -406,16 +395,15 @@ TXT;
         if ($pending === []) {
             return null;
         }
-        if (!$optIn) {
-            fwrite(STDERR, "tphp pkg: " . count($pending) . " package(s) declare remove scripts;"
-                . " re-run with --scripts (and confirm) to execute them before removal (RFC 13.2)\n");
+        if ($this->flag('--no-scripts')) {
+            fwrite(STDERR, "tphp pkg: " . count($pending) . " package(s) remove hooks skipped (--no-scripts)\n");
             return null;
         }
         foreach ($pending as $name => $rec) {
             $pkgRoot = $root . '/vendor/' . $name;
             $scriptRel = null;
             $auditErr = null;
-            $approved = $this->approveHook($name, 'remove', $pkgRoot, $rec['scripts']['remove'], $assumeYes, $scriptRel, $auditErr);
+            $approved = $this->approveHook($name, 'remove', $pkgRoot, $rec['scripts']['remove'], $scriptRel, $auditErr);
             if ($approved === null) {
                 return $auditErr;
             }
@@ -461,25 +449,9 @@ TXT;
         if (is_file($exe)) {
             return $exe; // 编译缓存命中
         }
-        // 多文件模式（免 import 直接可见）：脚本为入口 + 本包全部 .tp
+        // 钩子入口单文件编译：本包代码经 use 按需拉取（包根注册为包根后
+        // loadInstallLibs 解析）——不整包并入，包的 C payload 不参与钩子链接
         $inputs = [$scriptPath];
-        $it = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($pkgRoot, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::LEAVES_ONLY
-        );
-        foreach ($it as $f) {
-            if (!$f->isFile() || !str_ends_with($f->getPathname(), '.tp')) {
-                continue;
-            }
-            $rel = str_replace('\\', '/', substr(str_replace('\\', '/', $f->getPathname()), strlen($pkgRoot) + 1));
-            if (str_starts_with($rel, 'vendor/') || str_starts_with($rel, '.tphp-build/') || str_starts_with($rel, 'scripts/')) {
-                continue; // 依赖/构建产物不入；scripts/ 下其它钩子脚本各是入口（都有自己的 main），不得并入
-            }
-            if (strcasecmp(str_replace('\\', '/', $f->getPathname()), str_replace('\\', '/', $scriptPath)) === 0) {
-                continue; // 脚本本体已在 inputs 首位（入口），避免重复列出
-            }
-            $inputs[] = str_replace('\\', '/', $f->getPathname());
-        }
         $argv = array_merge(['tphp', 'build'], $inputs, ['-o', $exe]);
         $pref = \Tphp\Pref\Pref::parse($argv);
         $code = (new \Tphp\Builder\Builder($pref))->run();
@@ -614,7 +586,7 @@ TXT;
     private function cmdAdd(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--with-git'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--no-scripts', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -717,7 +689,7 @@ TXT;
         $previous = $this->previousPackages($root);
         $resolved = self::preserveLockMeta($resolved, $previous);
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
@@ -764,7 +736,7 @@ TXT;
                 fwrite(STDERR, "tphp pkg: warning: {$name}@{$rec['version']} is deprecated: {$depr}\n");
             }
         }
-        $rc = $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        $rc = $this->installFromLock($m2, $lock, $reg, $err);
         if ($rc !== 0) {
             $restoreAddState();
         }
@@ -886,7 +858,7 @@ TXT;
     private function cmdRemove(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--scripts', '--yes', '--with-git'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--scripts', '--yes', '--no-scripts', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -950,7 +922,7 @@ TXT;
         $previous = $this->previousPackages($root);
         $resolved = self::preserveLockMeta($resolved, $previous);
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
@@ -965,13 +937,13 @@ TXT;
             return $this->error($err2 ?? 'cannot reload manifest');
         }
         $lock = Lockfile::fromPackages($root, $resolved);
-        return $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        return $this->installFromLock($m2, $lock, $reg, $err);
     }
 
     private function cmdInstall(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline', '--scripts', '--yes', '--with-git'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--frozen', '--offline', '--scripts', '--yes', '--no-scripts', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -1038,7 +1010,7 @@ TXT;
                 $resolved = self::preserveLockMeta($resolved, $prev);
                 // 卸载钩子（重解析后被移除/替换的包）先于改锁：哈希基线 = 旧锁
                 $cacheErr = null;
-                $hookErr = $this->runRemoveHooks($root, $prev, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+                $hookErr = $this->runRemoveHooks($root, $prev, $resolved, Cache::open($cacheErr));
                 if ($hookErr !== null) {
                     return $this->error($hookErr);
                 }
@@ -1068,7 +1040,7 @@ TXT;
                 fwrite(STDERR, "tphp pkg: warning: {$name}@{$rec['version']} is deprecated: {$depr}\n");
             }
         }
-        return $this->installFromLock($manifest, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'), $frozen);
+        return $this->installFromLock($manifest, $lock, $reg, $err, $frozen);
     }
 
     /** 锁内是否含 v1 管道条目（非 git 源标记）——决定是否需要 registry 配置。 */
@@ -1135,7 +1107,7 @@ TXT;
     private function cmdUpdate(array $args): int
     {
         $rest = [];
-        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--with-git'], $rest);
+        $e = $this->parseArgs($args, ['--registry'], ['--offline', '--scripts', '--yes', '--no-scripts', '--with-git'], $rest);
         if ($e !== null) {
             return $this->failUsage($e);
         }
@@ -1194,7 +1166,7 @@ TXT;
         $reg ??= Registry::fetcher($this->flag('--verbose'));
         // 卸载钩子（升级/降级被替换的包）先于改锁：哈希基线在旧锁里
         $cacheErr = null;
-        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr), $this->flag('--scripts'), $this->flag('--yes'));
+        $hookErr = $this->runRemoveHooks($root, $previous, $resolved, Cache::open($cacheErr));
         if ($hookErr !== null) {
             return $this->error($hookErr);
         }
@@ -1240,7 +1212,7 @@ TXT;
             }
         }
         $lock = Lockfile::fromPackages($root, $resolved);
-        $rc = $this->installFromLock($m2, $lock, $reg, $err, $this->flag('--scripts'), $this->flag('--yes'));
+        $rc = $this->installFromLock($m2, $lock, $reg, $err);
         if ($rc !== 0) {
             $restoreUpdateState(); // 安装失败回滚清单+锁，避免半提交
         }

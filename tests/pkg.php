@@ -1023,33 +1023,33 @@ if (!$hasCxx) {
 $hookProj = $workspace . '/hookproj';
 @mkdir($hookProj, 0777, true);
 runInDir($hookProj, $pkgCmd($hookProj, 'init --name demo/hookapp'));
-[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hook'), 90);
-if ($code !== 0) { fwrite(STDERR, "T21-DBG exit={$code} out={$out}
-"); }
-$noRun = $code === 0 && !is_file($hookProj . '/vendor/demo/hook/build/hooked.txt');
-ok($noRun && str_contains($out, 'declare install scripts'), 'hooks default off (no execution, notice printed)');
-$lockJson = json_decode((string)file_get_contents($hookProj . '/tphp.lock'), true);
-ok(isset($lockJson['packages']['demo/hook']['scripts']['install']), 'scripts hash recorded in lockfile');
-[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 120);
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hook'), 120);
+if ($code !== 0) { fwrite(STDERR, "T21-DBG exit={$code} out={$out}\n"); }
 $hooked = is_file($hookProj . '/vendor/demo/hook/build/hooked.txt')
     && str_contains((string)file_get_contents($hookProj . '/vendor/demo/hook/build/hooked.txt'), 'hooked-by-install:from-pkg');
-ok($code === 0 && $hooked && str_contains($out, 'hook-ok'), 'opt-in hook executes (file written, package code usable)');
+ok($code === 0 && $hooked && str_contains($out, 'hook-ok'), 'hooks run automatically by default');
+$lockJson = json_decode((string)file_get_contents($hookProj . '/tphp.lock'), true);
+ok(isset($lockJson['packages']['demo/hook']['scripts']['install']), 'scripts hash recorded in lockfile');
+// --no-scripts 跳过执行
+@unlink($hookProj . '/vendor/demo/hook/build/hooked.txt');
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --no-scripts'), 90);
+ok($code === 0 && !is_file($hookProj . '/vendor/demo/hook/build/hooked.txt') && str_contains($out, '--no-scripts'),
+    '--no-scripts skips hooks (notice printed)');
 $hookScriptPath = $hookProj . '/vendor/demo/hook/scripts/install.tp';
 $hookScriptSrc = (string)file_get_contents($hookScriptPath);
 file_put_contents($hookScriptPath, $hookScriptSrc . "\n// tampered");
-[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 90);
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install'), 90);
 ok($code !== 0 && str_contains($out, '[integrity]') && str_contains($out, 'hash mismatch'),
     'tampered hook script rejected by lock hash');
 file_put_contents($hookScriptPath, $hookScriptSrc); // 恢复后继续测试钩子失败回滚
-[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hookfail'), 90);
-ok($code === 0, 'failing hook package installs (default off)');
+// 钩子失败：add 默认执行 → 直接失败并回滚该包
+[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'add demo/hookfail'), 120);
+ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'rolled back'),
+    'failing hook fails add and rolls back package directory');
+ok(!is_dir($hookProj . '/vendor/demo/hookfail'), 'rolled-back package absent from vendor');
 $lockJson = json_decode((string)file_get_contents($hookProj . '/tphp.lock'), true);
 ok(isset($lockJson['packages']['demo/hook']['scripts']['install']),
-    'pkg add re-resolution preserves existing scripts hash baseline');
-[$out, $code] = runInDirT($hookProj, $pkgCmd($hookProj, 'install --scripts --yes'), 120);
-ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'rolled back'),
-    'failing hook rolls back package directory');
-ok(!is_dir($hookProj . '/vendor/demo/hookfail'), 'rolled-back package absent from vendor');
+    'failed add re-resolution preserves existing scripts hash baseline');
 
 // ---------------------------------------------------------------- T22 卸载钩子 scripts.remove
 // 卸载钩子须先于包目录删除执行；哈希基线 = 改锁前的旧锁记录（新锁已无该包）
@@ -1057,27 +1057,30 @@ $rmProj = $workspace . '/rmproj';
 @mkdir($rmProj, 0777, true);
 runInDir($rmProj, $pkgCmd($rmProj, 'init --name demo/rmapp'));
 $rmMarker = $rmProj . '/vendor/demo/hookrm.removed.txt';
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0'), 90);
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0'), 120);
 $lockJson = json_decode((string)file_get_contents($rmProj . '/tphp.lock'), true);
 ok($code === 0 && isset($lockJson['packages']['demo/hookrm']['scripts']['remove']),
     'remove script hash recorded in lockfile');
-ok(!is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt'), 'install hook skipped by default (add without --scripts)');
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm'), 90);
-ok($code === 0 && str_contains($out, 'declare remove scripts') && !is_file($rmMarker)
-    && !is_dir($rmProj . '/vendor/demo/hookrm'), 'remove hook skipped by default (notice printed, package removed)');
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0 --scripts --yes'), 120);
-ok($code === 0 && is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt'), 'add --scripts --yes runs install hook');
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm --scripts --yes'), 120);
+ok(is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt'), 'install hook runs automatically by default');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm'), 120);
 ok($code === 0 && str_contains($out, 'remove-ok') && is_file($rmMarker)
-    && (string)file_get_contents($rmMarker) === 'removed', 'remove --scripts --yes runs remove hook before directory removal');
-ok(!is_dir($rmProj . '/vendor/demo/hookrm'), 'package directory removed after remove hook');
+    && (string)file_get_contents($rmMarker) === 'removed'
+    && !is_dir($rmProj . '/vendor/demo/hookrm'), 'remove hook runs automatically before directory removal');
+// --no-scripts 跳过两个方向的钩子
+@unlink($rmMarker); // 清掉上一轮 remove 钩子写的标记
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0 --no-scripts'), 90);
+ok($code === 0 && !is_file($rmProj . '/vendor/demo/hookrm/build/installed.txt')
+    && str_contains($out, '--no-scripts'), 'add --no-scripts skips install hook');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm --no-scripts'), 90);
+ok($code === 0 && !is_file($rmMarker) && !is_dir($rmProj . '/vendor/demo/hookrm'),
+    'remove --no-scripts skips hook, package removed');
 // 篡改已装包的 remove 脚本 → 审计拒绝、整体失败、目录保留
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0 --scripts --yes'), 120);
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrm@0.1.0'), 120);
 @unlink($rmMarker);
 $rmScript = $rmProj . '/vendor/demo/hookrm/scripts/remove.tp';
 $rmScriptSrc = (string)file_get_contents($rmScript);
 file_put_contents($rmScript, $rmScriptSrc . "\n// tampered");
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm --scripts --yes'), 90);
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrm'), 90);
 ok($code !== 0 && str_contains($out, '[integrity]') && str_contains($out, 'nothing removed')
     && is_dir($rmProj . '/vendor/demo/hookrm') && !is_file($rmMarker), 'tampered remove script rejected, nothing removed');
 file_put_contents($rmScript, $rmScriptSrc);
@@ -1085,18 +1088,18 @@ file_put_contents($rmScript, $rmScriptSrc);
 $rmManifest = json_decode((string)file_get_contents($rmProj . '/tphp.json'), true);
 $rmManifest['require']['demo/hookrm'] = '>=0.1.0';
 file_put_contents($rmProj . '/tphp.json', json_encode($rmManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'update demo/hookrm --scripts --yes'), 120);
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'update demo/hookrm'), 120);
 $lockJson = json_decode((string)file_get_contents($rmProj . '/tphp.lock'), true);
 ok($code === 0 && is_file($rmMarker) && ($lockJson['packages']['demo/hookrm']['version'] ?? '') === '0.2.0',
     'update runs old version remove hook before replacing the package');
-// remove 钩子失败 → 整体失败、目录保留；不带 --scripts 的 remove 照常卸载
+// remove 钩子失败 → 整体失败、目录保留；--no-scripts 的 remove 照常卸载
 [$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookrmfail'), 90);
-ok($code === 0, 'failing-remove-hook package installs (default off)');
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail --scripts --yes'), 120);
+ok($code === 0, 'remove-only hook package installs (no install hook declared)');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail'), 120);
 ok($code !== 0 && str_contains($out, '[hook]') && str_contains($out, 'nothing removed')
     && is_dir($rmProj . '/vendor/demo/hookrmfail'), 'failing remove hook aborts removal');
-[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail'), 90);
-ok($code === 0 && !is_dir($rmProj . '/vendor/demo/hookrmfail'), 'remove without --scripts removes the package');
+[$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'remove demo/hookrmfail --no-scripts'), 90);
+ok($code === 0 && !is_dir($rmProj . '/vendor/demo/hookrmfail'), 'remove --no-scripts removes the package');
 // 钩子路径逃逸（.. 段）→ 清单层拒绝
 [$out, $code] = runInDirT($rmProj, $pkgCmd($rmProj, 'add demo/hookescape'), 90);
 ok($code !== 0 && str_contains($out, 'package-relative') && !is_dir($rmProj . '/vendor/demo/hookescape'),

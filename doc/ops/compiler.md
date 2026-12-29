@@ -144,7 +144,7 @@ tphp pkg validate                        # 清单/锁/vendor 一致性校验（C
   git 源支持 GitHub / Gitee / GitLab / Bitbucket 归档直下，自建平台配 `platforms`
   （`~/.tinyphp/pkg.json` 的 `platforms` 或 `TPHP_PKG_PLATFORMS`），未知 host 可显式
   `--with-git` 兜底；声明式包构建（`build`，C++ payload）与 `.tp` 生命周期钩子（`scripts`，
-  install / remove，默认关闭、`--scripts` opt-in）均已落地——详见 [packages.md](packages.md)
+  install / remove，默认自动执行、`--no-scripts` 可关）均已落地——详见 [packages.md](packages.md)
 
 ## Json 基础库
 

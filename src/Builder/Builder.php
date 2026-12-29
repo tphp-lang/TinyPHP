@@ -134,7 +134,39 @@ final class Builder
 
         // namespace 目录映射校验（规范 10 章）：先校验用户文件——公共根只算用户文件
         // （库文件随后并入，安装根不在用户文件的公共路径上，混算会把根拉爆）。
-        if (!$this->validateNamespaceMapping($files)) {
+        // 输入中直接携带的包文件（如钩子编译把整包 .tp 列为输入）：文件向上最近的
+        // tphp.json 若是包清单（type 非 app——钩子编译的"项目"就是包自身，应用根
+        // 即包根的场景同样成立）则按包根+包名前缀单独校验，不参与用户公共根计算
+        //（与下方 loadInstallLibs 拉入的包文件同规则；不依赖 pkgRoots——包自身清单
+        // require 为空时该列表不会注册包根）。
+        $userFiles = [];
+        $directPkgFiles = [];
+        foreach ($files as $f) {
+            $fp = str_replace('\\', '/', (string)$f->path);
+            $pkgRoot = null;
+            $probe = dirname($fp);
+            while (true) {
+                if (is_file($probe . '/tphp.json')) {
+                    $pm0 = null;
+                    $pe0 = null;
+                    if (Manifest::load($probe . '/tphp.json', $pm0, $pe0) && $pm0->type !== 'app') {
+                        $pkgRoot = $probe;
+                    }
+                    break;
+                }
+                $parent = dirname($probe);
+                if ($parent === $probe) {
+                    break;
+                }
+                $probe = $parent;
+            }
+            if ($pkgRoot !== null) {
+                $directPkgFiles[$pkgRoot][] = $f;
+            } else {
+                $userFiles[] = $f;
+            }
+        }
+        if (!$this->validateNamespaceMapping($userFiles)) {
             return 1;
         }
 
@@ -149,7 +181,11 @@ final class Builder
         if ($libFiles !== [] && !$this->validateNamespaceMapping($libFiles, $libRoot)) {
             return 1;
         }
-        // 包文件按各自包根校验 namespace 映射（RFC §11.2：包根即命名空间根）
+        // 包文件按各自包根校验 namespace 映射（RFC §11.2：包根即命名空间根）；
+        // 输入中直接携带的包文件与 use 自动拉入的合并同规则校验
+        foreach ($directPkgFiles as $pr => $fs) {
+            $pkgFilesByRoot[$pr] = array_merge($pkgFilesByRoot[$pr] ?? [], $fs);
+        }
         foreach ($pkgFilesByRoot as $pkgRoot => $pkgFiles) {
             $pm = null;
             $pe = null;
@@ -592,7 +628,14 @@ final class Builder
             return false;
         }
         if ($manifest->require === []) {
-            return true; // 清单存在但无依赖：无包可加载
+            // 清单存在但无依赖：应用无包可加载；**已安装包**（vendor/ 下，如包内
+            // 钩子编译以包为项目）注册为包根，use 本包代码可按需拉取（包根即
+            // 命名空间根）。应用根即使 type=lib 也不注册——防其与自身用户文件
+            // 在 detectPkgNsConflicts 中自相冲突。
+            if ($manifest->type !== 'app' && preg_match('#/vendor/#', '/' . $projectRoot . '/') === 1) {
+                $pkgRoots[] = $projectRoot;
+            }
+            return true;
         }
         $projectRoot = $manifest->dir();
         $lockRes = Lockfile::load($projectRoot, $lock, $err);
