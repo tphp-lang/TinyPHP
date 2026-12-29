@@ -16,6 +16,9 @@ TinyPHP 编译器的发布形态：**单文件 `tphp[.exe]`**（`micro.sfx` + `t
 tphp-<os>-<arch>/
   tphp[.exe]     编译器本体：micro.sfx + tphp.phar 拼接
   runtime/       C 运行时头文件（TCC -I 需要，必须是真文件）
+    cacert.pem   HTTPS CA bundle（Mozilla）：micro 构建无默认 CA，pkg 网络层
+                 显式指定它做 TLS 验证；`SSL_CERT_FILE` 环境变量可覆盖
+                 （指向自定义/系统根导出，企业代理与 HTTPS 拦截场景）
   lib/           安装库（Os/Http/Json/Db/Sleep，真文件；自动加载按 <根>/lib 定位）
     （库源旁）    **预编译 .o**（打包期预热：yyjson/civetweb/sqlite3 等自包含
                  C payload 编到各库源旁边，如 sqlite3.<os>-<arch>.o——git 不带走，

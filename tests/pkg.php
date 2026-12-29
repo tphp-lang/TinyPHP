@@ -409,6 +409,7 @@ $pkgCmd = static fn (string $dir, string $args): string
     => escapeshellarg($php) . ' ' . escapeshellarg($main) . ' pkg ' . $args . ' --registry ' . escapeshellarg($registryUrl);
 
 // ---------------------------------------------------------------- T1 SemVer
+require $root . '/src/Install/Paths.php'; // Registry 网络层的 CA 定位用（本入口无 autoloader）
 require $root . '/src/Pkg/SemVer.php';
 require $root . '/src/Pkg/Manifest.php';
 require $root . '/src/Pkg/Registry.php';

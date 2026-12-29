@@ -100,6 +100,18 @@ jobs:
           download "${{ matrix.php_cli }}" "${{ env.PHP_REL }}"
           download "${{ matrix.php_micro }}" "${{ env.PHP_REL }}"
           download "${{ matrix.tcc_zip }}" "${{ env.TCC_BASE }}"
+          # CA bundle 更新到最新（根证书会过期/轮换，固定版本会逐渐验不过新证书链）。
+          # 不做固定 SHA（失去"最新"意义），做健全性检查：非空 + 证书数 > 100；
+          # 下载失败回退仓库自带版本（源码态同款，不阻断打包）
+          if curl -fsSL --retry 3 $REVOKE_OPT --max-time 60 -o runtime/cacert.pem.tmp https://curl.se/ca/cacert.pem \
+             && grep -q -- "-----BEGIN CERTIFICATE-----" runtime/cacert.pem.tmp \
+             && [ "$(grep -c -- "-----BEGIN CERTIFICATE-----" runtime/cacert.pem.tmp)" -gt 100 ]; then
+            mv runtime/cacert.pem.tmp runtime/cacert.pem
+            echo "cacert.pem updated: $(grep -c -- "-----BEGIN CERTIFICATE-----" runtime/cacert.pem) certs"
+          else
+            rm -f runtime/cacert.pem.tmp
+            echo "cacert.pem download failed, using repo copy ($(grep -c -- "-----BEGIN CERTIFICATE-----" runtime/cacert.pem) certs)"
+          fi
 
       - name: 解压构建用 PHP（unix）
         if: runner.os != 'Windows'

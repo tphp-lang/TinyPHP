@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tphp\Pkg;
 
+use Tphp\Install\Paths;
+
 /**
  * 注册表客户端（RFC §8）：静态 registry。
  *
@@ -260,9 +262,20 @@ final class Registry
             $opts['proxy'] = $proxy;
             $opts['request_fulluri'] = true;
         }
+        $ssl = ['verify_peer' => true, 'verify_peer_name' => true];
+        // CA bundle 随包分发（runtime/cacert.pem）：micro 精简构建无默认 CA，
+        // 缺失时 certificate verify failed（Failed to open stream: operation failed）。
+        // SSL_CERT_FILE 用户显式指定时优先（PHP stream 不读该环境变量，需转成 cafile）。
+        $ca = getenv('SSL_CERT_FILE');
+        if ($ca === false || $ca === '') {
+            $ca = Paths::root() . '/runtime/cacert.pem';
+        }
+        if (is_file($ca)) {
+            $ssl['cafile'] = $ca;
+        }
         return stream_context_create([
             'http' => $opts,
-            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+            'ssl' => $ssl,
         ]);
     }
 
