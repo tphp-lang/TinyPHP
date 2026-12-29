@@ -1,0 +1,33 @@
+// 规范 17 章：struct 方法体内 $this->method() 互调——方法体内 $this 已是指针（self），
+// Gen 不得再取址（&self 会双重取址成 T**，实参错位读到栈垃圾）。
+// expect:
+// 2
+// 3
+// 5
+
+struct Calc
+{
+    public int $n;
+
+    public function inc(): !self
+    {
+        $this->n = $this->n + 1;
+        return $this;
+    }
+
+    public function twice(): !self
+    {
+        $this->inc();   // 方法体内 $this->method()
+        $this->inc();
+        return $this;
+    }
+}
+
+function main(): void
+{
+    $c = Calc{n: 0};
+    $c->twice();
+    println($c->n);             // 2
+    println($c->inc()->n);      // 链式后取字段：3
+    println($c->twice()->n);    // 链式互调：5
+}

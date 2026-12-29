@@ -2135,7 +2135,8 @@ trait GenExprTrait
             $objText = $this->rcHoist($e->obj);
         }
         $selfArg = $recv->isStruct
-            ? '&(' . $objText . ')'
+            // 方法体内 $this 已是指针（含闭包捕获的 env->self），不取址
+            ? ($e->obj instanceof ThisExpr ? $objText : '&(' . $objText . ')')
             : $this->castedSelf($objText, $recv, $owner);
         $args = $selfArg . $this->genArgsSuffix($this->padDefaultArgs($e->args, $fn),
             array_map(fn ($p) => $p->type, $fn->params), $this->variadicOf($fn), $this->byRefOf($fn));
