@@ -87,7 +87,7 @@ v1 map 形态仍可读（`"require": { "acme/math": "^0.1.0" }`）；`pkg migrat
 | `version` | 可选；存在时须为合法 SemVer。git 源包必须声明（`pkg add` 读它写进清单/锁）；v2 中只作自述与冲突诊断，**不参与求解** |
 | `type` | `lib`（缺省）或 `app`；`lib` 包根级 `.tp` 必须声明包名对应的 namespace，`app` 额外允许包根级无 namespace 的全局入口（`main.tp`） |
 | `require` | v2 数组条目 `{name, version, url?}`，或 v1 map `name → 约束`；有 `url` → git 归档管道，无 `url` → registry 管道 |
-| `scripts` | `.tp` 钩子：`install` / `remove`（`uninstall` 为 `remove` 别名），默认关闭 |
+| `scripts` | `.tp` 钩子：`install` / `remove`（`uninstall` 为 `remove` 别名），默认自动执行（`--no-scripts` 关闭） |
 | `ignore` | 黑名单（`dir/` 结尾为目录）：不进编译输入、不进 `pkg pack`。默认同时忽略 `scripts/`、`tests/`、`.tphp-build/` 作为**编译输入**；打包时默认排除 `tests/` 与 `ignore` 条目，但 **`scripts/` 保留**（否则安装钩子无法执行） |
 | `engines` | 可选 `{ "tphp": "约束" }`；不满足当前编译器版本时安装/校验/编译均报 `[engines]` |
 | `build` | 可选；C++ payload 声明式构建（见「包构建与生命周期钩子」） |
