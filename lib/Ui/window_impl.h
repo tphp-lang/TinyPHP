@@ -499,9 +499,34 @@ static Display *gui_dpy;
 static Window gui_win;
 static GC gui_gc;
 static XImage *gui_img;
+static int gui_img_w, gui_img_h; /* gui_img 缓冲实际尺寸（与 poll 更新的 gui_w/h 分开跟踪） */
 static int gui_w, gui_h;
 static int gui_closed;
 static Atom gui_wm_delete;
+
+static void gui_win_close(void);
+
+/* 保证 gui_img 缓冲尺寸为 w×h；尺寸变化时释放旧图（XDestroyImage 同时释放 data）重建 */
+static int gui_img_ensure(int w, int h)
+{
+    if (w <= 0 || h <= 0) return -1;
+    if (gui_img && gui_img_w == w && gui_img_h == h) return 0;
+    if (gui_img) {
+        XDestroyImage(gui_img); /* 会释放 image->data 及结构本身，不可再单独 free data */
+        gui_img = NULL;
+    }
+    char *data = (char *)malloc((size_t)w * (size_t)h * 4u);
+    if (!data) return -1;
+    gui_img = XCreateImage(gui_dpy, DefaultVisual(gui_dpy, DefaultScreen(gui_dpy)),
+        24, ZPixmap, 0, data, w, h, 32, w * 4);
+    if (!gui_img) {
+        free(data);
+        return -1;
+    }
+    gui_img_w = w;
+    gui_img_h = h;
+    return 0;
+}
 
 static int gui_win_open(int w, int h, const char *title)
 {
@@ -521,19 +546,27 @@ static int gui_win_open(int w, int h, const char *title)
     gui_w = w;
     gui_h = h;
     gui_closed = 0;
+    gui_img = NULL;
+    gui_img_w = gui_img_h = 0;
 
-    char *data = (char *)malloc((size_t)(w * h * 4));
-    gui_img = XCreateImage(gui_dpy, DefaultVisual(gui_dpy, scr),
-        24, ZPixmap, 0, data, w, h, 32, w * 4);
+    if (!gui_gc || gui_img_ensure(w, h) != 0) {
+        if (gui_gc) { XFreeGC(gui_dpy, gui_gc); gui_gc = NULL; }
+        XDestroyWindow(gui_dpy, gui_win);
+        gui_win_close();
+        return -1;
+    }
     return 0;
 }
 
 static void gui_win_close(void)
 {
     if (gui_img) {
-        free(gui_img->data);
-        XDestroyImage(gui_img);
+        XDestroyImage(gui_img); /* XDestroyImage 内部释放 data，再 free 一次会 double free */
         gui_img = NULL;
+    }
+    if (gui_gc && gui_dpy) {
+        XFreeGC(gui_dpy, gui_gc);
+        gui_gc = NULL;
     }
     if (gui_dpy) {
         XCloseDisplay(gui_dpy);
@@ -543,8 +576,9 @@ static void gui_win_close(void)
 
 static void gui_win_present(const uint32_t *pixels, int w, int h)
 {
-    if (!gui_dpy || !gui_img) return;
-    memcpy(gui_img->data, pixels, (size_t)(w * h * 4));
+    if (!gui_dpy || !gui_win) return;
+    if (gui_img_ensure(w, h) != 0 || !gui_img) return;
+    memcpy(gui_img->data, pixels, (size_t)w * (size_t)h * 4u);
     XPutImage(gui_dpy, gui_win, gui_gc, gui_img, 0, 0, 0, 0, w, h);
     XFlush(gui_dpy);
 }
@@ -552,9 +586,11 @@ static void gui_win_present(const uint32_t *pixels, int w, int h)
 static void gui_win_present_rect(const uint32_t *pixels, int x, int y, int w, int h)
 {
     if (!gui_dpy || !gui_img) return;
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > gui_img_w || y + h > gui_img_h) return;
+    int stride = (int)(gui_img->bytes_per_line);
     for (int iy = 0; iy < h; iy++) {
-        memcpy(gui_img->data + (size_t)((y + iy) * gui_w * 4) + (size_t)(x * 4),
-            pixels + (size_t)((y + iy) * w + x), (size_t)(w * 4));
+        memcpy(gui_img->data + (size_t)(y + iy) * (size_t)stride + (size_t)(x * 4),
+            pixels + (size_t)((y + iy) * gui_img_w + x), (size_t)(w * 4));
     }
     XPutImage(gui_dpy, gui_win, gui_gc, gui_img, x, y, x, y, w, h);
     XFlush(gui_dpy);
@@ -605,7 +641,7 @@ static int gui_win_poll_event(void)
             gui_h = gui_last_event.height;
             break;
         default:
-            return 0;
+            return gui_win_poll_event(); /* 跳过未知事件继续读队列，避免 Map/Expose 提前中断轮询 */
     }
     return gui_last_event.type != GUI_EVENT_NONE;
 }
