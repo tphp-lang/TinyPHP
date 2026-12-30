@@ -1,0 +1,43 @@
+// Process 多参数直执行（无 shell 语义污染）：运行时动态生成的 SSO 短串参数
+// 回归覆盖：Process.tp 两段式 push 曾借出循环内临时 __cs 栈变量的 cStr 指针，
+// SSO 串内联在临时栈槽中，下一轮循环即被覆写，导致 argv 全部串成同一值。
+// expect:
+// status=0
+// argv-ok
+
+use Os\Process;
+use TPHP_OS;
+
+function main(): void
+{
+    $parts: string[] = [];
+    for ($i = 0; $i < 20; $i++) {
+        // 运行时拼接的 SSO 短串（≤23B）：会按值拷进循环内同一个临时栈槽
+        $parts[] = "arg" + strval($i) + "v";
+    }
+    $args: string[] = [];
+    if (TPHP_OS == "windows") {
+        $args[] = "/c";
+        $args[] = "echo";
+    }
+    for ($i = 0; $i < $parts->length(); $i++) {
+        $args[] = $parts[$i];
+    }
+    $p = new Process(TPHP_OS == "windows" ? "cmd.exe" : "echo", $args);
+    $r = $p->run() or { panic("process failed"); };
+    println("status=" + strval($r->exitCode));
+
+    $expected = "";
+    for ($i = 0; $i < $parts->length(); $i++) {
+        if ($i > 0) {
+            $expected = $expected + " ";
+        }
+        $expected = $expected + $parts[$i];
+    }
+    $got = $r->out->trim();
+    if ($got == $expected) {
+        println("argv-ok");
+    } else {
+        panic("argv mismatch: [" + $got + "] != [" + $expected + "]");
+    }
+}

@@ -41,6 +41,7 @@
 #define OSPROC_IMPL_H
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -83,15 +84,33 @@ static int osproc_exit_code(int rc)
 static char *osproc_argv[OSPROC_MAX_ARGS + 2];
 static int osproc_argc = 1;
 
-static void osproc_args_reset(void)
+/* 释放 push 时拷贝的参数副本（argv[0] 为 file 借用不释放） */
+static void osproc_args_free_copies(void)
 {
-    osproc_argc = 1;
+    int i;
+    for (i = 1; i < osproc_argc; i++) {
+        if (osproc_argv[i] != NULL) {
+            free(osproc_argv[i]);
+            osproc_argv[i] = NULL;
+        }
+    }
+    osproc_argc = 1; /* 复位计数使重复调用幂等，杜绝二次释放 */
 }
 
-static void osproc_args_push(const char *s) /* cStr 借用的 char*，start 调用栈内消费 */
+static void osproc_args_reset(void)
+{
+    osproc_args_free_copies(); /* 兜底释放上次 push 后未 start 的残留 */
+}
+
+static void osproc_args_push(const char *s) /* 必须拷贝：调用方的 cStr 缓冲在语句末即失效 */
 {
     if (osproc_argc < OSPROC_MAX_ARGS + 1) {
-        osproc_argv[osproc_argc++] = (char *)(size_t)s; /* 存位 execvp 需 char*；语义只读 */
+        size_t n = strlen(s);
+        char *p = (char *)malloc(n + 1);
+        if (p != NULL) {
+            memcpy(p, s, n + 1);
+            osproc_argv[osproc_argc++] = p;
+        }
     }
 }
 
@@ -219,6 +238,7 @@ static void osproc_drain_eof(HANDLE rd, FILE *f)
         osproc_cmdline_append(cmdline, sizeof(cmdline), &pos, osproc_argv[i]);
     }
     cmdline[pos] = '\0';
+    osproc_args_free_copies(); /* cmdline 已拼好，后续所有 return 路径均不再需要副本 */
     strncpy(slot->outF, outF, sizeof(slot->outF) - 1);
     slot->outF[sizeof(slot->outF) - 1] = '\0';
     strncpy(slot->errF, errF, sizeof(slot->errF) - 1);
@@ -268,6 +288,9 @@ static void osproc_drain_eof(HANDLE rd, FILE *f)
     osproc_argv[0] = (char *)file; /* argv[0] = 程序名（NULL 会致 sh 等行为未定义） */
     fflush(NULL);
     pid = fork();
+    if (pid != 0) {
+        osproc_args_free_copies(); /* 父进程释放副本；子进程持有 COW 独立内存页 */
+    }
     if (pid < 0) {
         return -1;
     }
