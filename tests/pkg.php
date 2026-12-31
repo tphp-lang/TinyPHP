@@ -1019,6 +1019,27 @@ if (!$hasCxx) {
     ok($okArBad === false && $ue2 !== null && str_contains($ue2, 'AR'), 'AR env override honored (invalid explicit AR fails explicitly)');
 }
 
+// 钩子缓存工具链源指纹：lib/runtime 源文件变动须改变指纹（避免命中陈旧钩子二进制）
+require_once $root . '/src/Pkg/Cache.php';
+$fpRoot = sys_get_temp_dir() . '/tphp-pkg-fp-' . getmypid();
+@mkdir($fpRoot . '/lib/Sub', 0777, true);
+@mkdir($fpRoot . '/runtime', 0777, true);
+file_put_contents($fpRoot . '/lib/Sub/A.tp', 'namespace Sub;');
+file_put_contents($fpRoot . '/lib/Sub/impl.h', '#define A 1');
+file_put_contents($fpRoot . '/runtime/prelude.h', '#define R 1');
+file_put_contents($fpRoot . '/lib/Sub/readme.txt', 'doc');
+$fp1 = \Tphp\Pkg\Cache::toolchainHash($fpRoot);
+$fp2 = \Tphp\Pkg\Cache::toolchainHash($fpRoot . '/');
+ok($fp1 === $fp2 && preg_match('/^[0-9a-f]{64}$/', $fp1) === 1, 'toolchain hash deterministic');
+file_put_contents($fpRoot . '/lib/Sub/readme.txt', 'doc changed');
+ok(\Tphp\Pkg\Cache::toolchainHash($fpRoot) === $fp1, 'toolchain hash ignores non-source files');
+file_put_contents($fpRoot . '/lib/Sub/impl.h', '#define A 2');
+$fp3 = \Tphp\Pkg\Cache::toolchainHash($fpRoot);
+ok($fp3 !== $fp1, 'toolchain hash changes when lib header changes');
+file_put_contents($fpRoot . '/runtime/prelude.h', '#define R 2');
+ok(\Tphp\Pkg\Cache::toolchainHash($fpRoot) !== $fp3, 'toolchain hash changes when runtime header changes');
+\Tphp\Pkg\Installer::rmDirAll($fpRoot);
+
 // ---------------------------------------------------------------- T21 scripts 钩子（默认关闭 + opt-in）
 $hookProj = $workspace . '/hookproj';
 @mkdir($hookProj, 0777, true);

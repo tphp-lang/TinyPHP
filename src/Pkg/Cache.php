@@ -64,4 +64,39 @@ final class Cache
         }
         return $n;
     }
+
+    /**
+     * 工具链源指纹（lib 与 runtime 下 TP/C 源文件内容哈希）：钩子可执行文件按
+     * 「脚本源哈希 + 工具链源指纹」联合缓存，避免升级编译器/标准库后复用
+     * 旧 lib/runtime 编译出的陈旧钩子二进制。
+     */
+    public static function toolchainHash(string $root): string
+    {
+        $exts = ['.tp' => true, '.h' => true, '.inl' => true, '.c' => true, '.cc' => true, '.cpp' => true, '.hpp' => true];
+        $entries = [];
+        foreach (['lib', 'runtime'] as $sub) {
+            $base = rtrim(str_replace('\\', '/', $root), '/') . '/' . $sub;
+            if (!is_dir($base)) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($base, \FilesystemIterator::SKIP_DOTS),
+            );
+            foreach ($it as $f) {
+                if (!$f->isFile()) {
+                    continue;
+                }
+                $p = str_replace('\\', '/', (string)$f->getPathname());
+                $dot = strrpos($p, '.');
+                $ext = $dot === false ? '' : strtolower(substr($p, $dot));
+                if (!isset($exts[$ext])) {
+                    continue;
+                }
+                $rel = substr($p, strlen($base) + 1);
+                $entries[$sub . '/' . $rel] = (string)hash_file('sha256', $p);
+            }
+        }
+        ksort($entries, SORT_STRING);
+        return hash('sha256', (string)json_encode($entries));
+    }
 }

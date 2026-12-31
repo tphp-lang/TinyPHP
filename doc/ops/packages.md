@@ -312,7 +312,8 @@ tphp build src/main.tp
   （含 CI 的 `--frozen`）；`--no-scripts` 跳过并提示（`--scripts`/`--yes` 保留为 no-op 兼容旧命令行）；
 - 脚本路径必须是**包内相对路径**（不含 `..`、不绝对、不用反斜杠）——清单层直接拒绝越界路径；
 - 脚本由宿主编译器 AOT 编译（cwd = 包根，多文件模式可 use 本包代码；`scripts/` 下其它钩子
-  脚本各是入口、不互相并入），按脚本源哈希缓存于 `TPHP_PKG_CACHE/scripts/`；执行注入
+  脚本各是入口、不互相并入），按脚本源哈希与工具链源指纹（`lib`/`runtime` 源文件内容哈希）
+  联合哈希缓存于 `TPHP_PKG_CACHE/scripts/`（升级编译器/标准库后自动重编，不复用旧二进制）；执行注入
   `TPHP_PKG_NAME/VERSION/ROOT/TARGET_OS`；
 - 锁记录各脚本源哈希（锁 diff 审查即见钩子；vendor 手改脚本 → 哈希不符拒绝）；
 - 钩子失败（非零退出/超时 60s）→ 该包目录回滚、整体失败；

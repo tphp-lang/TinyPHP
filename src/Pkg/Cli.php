@@ -425,11 +425,13 @@ TXT;
         return null;
     }
 
-    /** 编译钩子脚本（多文件模式：脚本 + 本包全部 .tp → 脚本可 use 本包代码）；产物按脚本源哈希缓存。 */
+    /** 编译钩子脚本（脚本内 use 按需拉取本包代码）；产物按脚本源哈希 + 工具链源指纹联合缓存。 */
     private function compileHookScript(string $pkgRoot, string $scriptRel, ?Cache $cache, ?string &$err): ?string
     {
         $scriptPath = $pkgRoot . '/' . $scriptRel;
-        $sha = hash('sha256', (string)file_get_contents($scriptPath));
+        static $toolHash = null;
+        $toolHash ??= Cache::toolchainHash(\Tphp\Install\Paths::root());
+        $sha = hash('sha256', (string)file_get_contents($scriptPath) . ':' . $toolHash);
         $ext = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
         $cacheDir = null;
         if ($cache !== null) {
