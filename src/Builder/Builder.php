@@ -170,6 +170,25 @@ final class Builder
             return 1;
         }
 
+        // 包内本地测试自测（如 type: lib 仓库根下 tphp run ./tests/01demo.tp）：
+        // 显式输入归属的非 app 包根若尚未在 vendor 查找根中，追加到包根列表末尾——
+        // 在 detectPkgNsConflicts 之后追加，避免本包输入与自身公共根扫描误报自冲突；
+        // use 查找优先级仍低于安装库 lib/ 与既有 vendor 依赖（追加在 $pkgRoots 尾部）。
+        $knownPkgRoots = [];
+        foreach ($pkgRoots as $pr0) {
+            $abs0 = rtrim(str_replace('\\', '/', (string)(realpath($pr0) ?: $pr0)), '/');
+            $knownPkgRoots[strtolower($abs0)] = true;
+        }
+        foreach (array_keys($directPkgFiles) as $ownRoot) {
+            $absOwn = rtrim(str_replace('\\', '/', (string)(realpath($ownRoot) ?: $ownRoot)), '/');
+            $ownKey = strtolower($absOwn);
+            if ($absOwn === '' || isset($knownPkgRoots[$ownKey])) {
+                continue;
+            }
+            $knownPkgRoots[$ownKey] = true;
+            $pkgRoots[] = $absOwn;
+        }
+
         // 安装库自动加载（架构行为，见 doc/ops/compiler.md）：
         // use 指向的 ns 前缀在 <安装根>/lib/ 下有目录 → 并入该目录全部顶层 .tp，
         // 库文件自身的 use 继续入队，迭代至不动点。
@@ -979,12 +998,49 @@ final class Builder
      */
     private function validateNamespaceMapping(array $files, ?string $root = null, string $nsPrefix = ''): bool
     {
+        if ($files === []) {
+            return true;
+        }
+        if ($root === null && count($files) <= 1) {
+            return true; // 单文件编译不做映射校验（无目录结构语义）
+        }
+        // packages.md：scripts/、tests/、ignore 命中的文件不参与布局校验（允许测试脚本
+        // 为无 namespace 的全局 main 入口）。rel 经 realpath 归一后相对基准目录计算，
+        // 兼容显式输入带 ./ 相对路径或绝对路径两种形态。
+        $baseForRel = $root !== null ? $root : $this->commonRootDir($files);
+        $absBase = rtrim(str_replace('\\', '/', (string)(realpath($baseForRel) ?: $baseForRel)), '/');
+        $ignoreList = [];
+        $probeDir = $absBase;
+        for ($i = 0; $i < 64; $i++) {
+            if ($probeDir !== '' && is_file($probeDir . '/tphp.json')) {
+                $pmIg = null;
+                $peIg = null;
+                if (Manifest::load($probeDir . '/tphp.json', $pmIg, $peIg) && $pmIg !== null) {
+                    $ignoreList = $pmIg->ignore;
+                }
+                break;
+            }
+            $parent = str_replace('\\', '/', dirname($probeDir));
+            if ($parent === $probeDir || $probeDir === '') {
+                break;
+            }
+            $probeDir = rtrim($parent, '/');
+        }
+        $isIgnored = static function (string $filePath) use ($absBase, $ignoreList): bool {
+            $absFile = str_replace('\\', '/', (string)(realpath($filePath) ?: $filePath));
+            $rel = str_starts_with($absFile, $absBase . '/') ? substr($absFile, strlen($absBase) + 1) : $filePath;
+            return Manifest::matchBuildIgnore($rel, $ignoreList);
+        };
+
         if ($root !== null) {
             // 安装库：每个文件相对 lib/ 的目录段即期望 namespace；
             // v2 包：包根即命名空间根（期望 = 包名 + 相对目录段）
             $base = rtrim(str_replace('\\', '/', $root), '/');
             $rootLen = strlen($base) + 1;
             foreach ($files as $file) {
+                if ($isIgnored($file->path)) {
+                    continue;
+                }
                 $p = str_replace('\\', '/', $file->path);
                 if (!str_starts_with($p, $base . '/')) {
                     continue;
@@ -1019,6 +1075,9 @@ final class Builder
         $rootSegs = self::commonDirSegs($paths);
         $rootLen = count($rootSegs);
         foreach ($files as $file) {
+            if ($isIgnored($file->path)) {
+                continue;
+            }
             $rel = explode('/', str_replace('\\', '/', $file->path));
             $rel = array_slice($rel, $rootLen, -1); // 去根前缀与文件名 → 目录段
             // scripts/ 与 .tphp-build/ 非命名空间目录（RFC §13.2）：钩子脚本为全局

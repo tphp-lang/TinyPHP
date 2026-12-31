@@ -1518,6 +1518,42 @@ ok($code === 0 && !in_array('Draft/Local.tp', $packNames, true)
     && in_array('MyLib/Keep.tp', $packNames, true),
     'v2 pack: ignore entries and tests/ excluded, package files kept');
 
+// 本地 type: lib 包源码根直接 tphp run ./tests/xx.tp 自测本包源码 + tests/ ignore 布局豁免
+$libSelf = $workspace . '/libselftest';
+@mkdir($libSelf . '/tests', 0777, true);
+@mkdir($libSelf . '/Extra', 0777, true);
+@mkdir($libSelf . '/Draft', 0777, true);
+file_put_contents($libSelf . '/tphp.json', json_encode([
+    'name' => 'GreetSelf',
+    'version' => '1.0.0',
+    'type' => 'lib',
+    'ignore' => ['Draft/'],
+], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+file_put_contents($libSelf . '/Lib.tp', "namespace GreetSelf;\nfunction add(\$a: int, \$b: int): int\n{\n    return \$a + \$b;\n}\n");
+file_put_contents($libSelf . '/Extra/Calc.tp', "namespace GreetSelf\\Extra;\nfunction twice(\$v: int): int\n{\n    return \$v * 2;\n}\n");
+file_put_contents($libSelf . '/tests/01demo.tp',
+    "use function GreetSelf\\add;\nuse function GreetSelf\\Extra\\twice;\n\n"
+    . "function main(): void\n{\n    println(\"selftest-\" + strval(twice(add(20, 1))));\n}\n");
+file_put_contents($libSelf . '/tests/BrokenOther.tp', "namespace wrong layout and broken\nfunction main(): void { \$x: int = \"bad\"; }\n");
+[$out, $code] = runInDir($libSelf, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' run ./tests/01demo.tp');
+if ($code !== 0) {
+    echo $out . "\n";
+}
+ok($code === 0 && str_contains($out, 'selftest-42'),
+    'lib self-test: tphp run ./tests/01demo.tp inside local type:lib repo compiles own package via use and ignores sibling tests');
+
+file_put_contents($libSelf . '/Draft/Wip.tp', "function draftHelper(): int\n{\n    return 1;\n}\n");
+[$out, $code] = runInDir($libSelf, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' build ./Draft/Wip.tp --no-main --emit-c');
+if ($code !== 0) {
+    echo $out . "\n";
+}
+ok($code === 0, 'layout exempt: explicit file inside manifest ignore dir skips namespace mapping check');
+
+file_put_contents($libSelf . '/BadRootNs.tp', "namespace WrongNs;\nfunction badNs(): int\n{\n    return 1;\n}\n");
+[$out, $code] = runInDir($libSelf, escapeshellarg($php) . ' ' . escapeshellarg($main) . ' build ./BadRootNs.tp --no-main --emit-c');
+ok($code !== 0 && str_contains($out, 'namespace mapping mismatch'),
+    'layout guard kept: non-ignored root package file with wrong namespace still rejected', $out);
+
 // ---------------------------------------------------------------- T27 pkg migrate（v1 map → v2 数组）
 $migProj = $workspace . '/migproj';
 @mkdir($migProj, 0777, true);

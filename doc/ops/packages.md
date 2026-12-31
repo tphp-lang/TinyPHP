@@ -165,6 +165,12 @@ Other/demo.tp        → namespace Demo\Hello\Other;  vendor/Demo/Hello/Other/de
 - `type: app` 额外允许包根级**无 namespace** 的 `.tp` 作为全局入口（如 `main.tp`）；
   `type: lib` 的包根级 `.tp` 仍必须声明包名命名空间；
 - `scripts/`、`tests/`、`ignore` 命中的文件不参与布局校验与编译输入；
+- **包内本地自测**：在 `type: lib` 包源码根目录可直接运行测试脚本，例如
+  `tphp run ./tests/01demo.tp`。测试脚本不写 `namespace`（声明全局
+  `function main(): void` 作为入口），可用 `use` 引入本包源码（包根目录及其
+  子命名空间目录的 `.tp` 按需收集）与 `vendor/`、安装库代码；同一 `tests/` 下的
+  其它测试文件、`ignore` 目录不会被一并编译。包安装到 `vendor/` 后，也可在消费方
+  `app` 项目的 `tests/` 下写测试脚本经 `use` 测试该依赖包；
 - v1 registry 包（小写名）**豁免**以上 v2 布局/命名规则，沿用 v1 映射与编译期校验。
 
 ### 锁与可复现
