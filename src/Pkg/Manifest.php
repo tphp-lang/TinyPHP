@@ -87,8 +87,14 @@ final class Manifest
     /** 相对路径是否被编译输入忽略（默认集 + 清单 ignore，§4）。 */
     public function ignoredFromBuild(string $rel): bool
     {
+        return self::matchBuildIgnore($rel, $this->ignore);
+    }
+
+    /** 静态版编译输入忽略判定：供目录输入展开（tphp build .）在尚无清单实例时使用。 */
+    public static function matchBuildIgnore(string $rel, array $ignore = []): bool
+    {
         return self::matchIgnore($rel, self::DEFAULT_BUILD_IGNORE)
-            || self::matchIgnore($rel, $this->ignore);
+            || self::matchIgnore($rel, $ignore);
     }
 
     /** 打包排除（§4）：默认 tests/ + 清单 ignore；scripts/ 需随包分发以支持钩子（§13.2）。 */

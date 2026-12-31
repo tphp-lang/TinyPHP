@@ -44,7 +44,8 @@ tphp build index.tp             # 单文件（build 为默认，可省略）
 tphp run index.tp               # 编译并立即运行
 
 tphp build index.tp config.tp ...   # 多文件（其余 *.tp 免 import 直接可见）
-tphp run .                      # 当前目录递归的全部 *.tp 文件
+tphp build . -o app             # 目录输入：当前目录递归收集项目 *.tp（跳过 ignore 目录）
+tphp run .                      # 目录输入并立即运行
 tphp pkg init|add|remove|install|update|list   # 项目包管理（见“项目包”节）
 ```
 
@@ -68,6 +69,13 @@ tphp build main.tp --no-main        # 库模式：不生成 main()，只输出 C
 - 入口文件用 `use` 导入其他命名空间的类/函数/常量（支持 `as` 别名、
   `function` / `const` 前缀与 `use A\{B, C as D, function f, const K}` 分组语法），
   也可直接写全限定名
+- 单文件输入（如 `tphp build main.tp`）只编译显式列出的 `.tp`（`use` 自动收集仅限
+  安装库 `lib/` 与 `vendor/` 包根，见下节）；项目内多文件用显式列文件或目录输入 `.`
+- **目录输入 `.` 的跳过规则**：跳过 `vendor/`、`build/`、`ext/`、`.git/` 与隐藏目录，
+  并跳过 `tphp.json` 的 `ignore` 黑名单（以最近 `tphp.json` 所在目录为相对基准，
+  如 `"ignore": ["examples/"]`）与默认编译忽略 `scripts/`、`tests/`、`.tphp-build/`；
+  无 `tphp.json` 时仍应用默认编译忽略。被忽略目录里的示例或测试源码即使含
+  `function main` 或刻意不符合布局也不会进入编译输入
 
 ## 安装库自动加载
 

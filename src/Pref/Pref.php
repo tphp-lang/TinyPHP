@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tphp\Pref;
 
+use Tphp\Pkg\Manifest;
+
 /**
  * 编译选项。
  *
@@ -11,7 +13,8 @@ namespace Tphp\Pref;
  *   tphp [build|run] [file.tp ... | .] [指令]
  *
  * 动作命令为位置参数（非 .tp 后缀的 build/run 词）；缺省 = build。
- * `.` 展开为当前目录的全部 *.tp 文件（按名称排序）。
+ * `.` 展开为当前目录的全部 *.tp 文件（跳过 vendor/build/ext/.git/隐藏目录、
+ * tphp.json 的 ignore 条目以及默认 scripts/、tests/、.tphp-build/，按名称排序）。
  */
 final class Pref
 {
@@ -206,6 +209,8 @@ final class Pref
     {
         $out = [];
         $skipDirs = ['vendor', 'build', 'ext', '.git'];
+        $baseDir = str_replace('\\', '/', realpath($dir) ?: (string)getcwd());
+        [$manifestRoot, $ignoreList] = self::resolveBuildIgnoreConfig($baseDir);
         $it = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::LEAVES_ONLY
@@ -222,12 +227,51 @@ final class Pref
                     break;
                 }
             }
-            if (!$skip) {
+            if ($skip) {
+                continue;
+            }
+            // 目录输入与包清单同一黑名单口径（doc/ops/packages.md §4）：
+            // 默认 scripts/ tests/ .tphp-build/ + 清单 tphp.json 的 ignore
+            $scanRel = (string)preg_replace('#^\./#', '', $path);
+            $absPath = $baseDir . '/' . $scanRel;
+            $rel = ($manifestRoot !== '' && str_starts_with($absPath, $manifestRoot . '/'))
+                ? substr($absPath, strlen($manifestRoot) + 1)
+                : $scanRel;
+            if (!Manifest::matchBuildIgnore($rel, $ignoreList)) {
                 $out[] = $path;
             }
         }
         sort($out);
         return $out;
+    }
+
+    /**
+     * 从扫描目录向上找最近的 tphp.json，返回 [清单所在目录, ignore 列表]。
+     * 无清单返回 ['', []]；清单格式非法时不在此报错（由 Builder 统一报清晰诊断），按默认忽略处理。
+     *
+     * @return array{0:string, 1:array}
+     */
+    private static function resolveBuildIgnoreConfig(string $startDir): array
+    {
+        $dir = rtrim($startDir, '/');
+        while (true) {
+            if (is_file($dir . '/tphp.json')) {
+                $m = null;
+                $err = null;
+                if (Manifest::load($dir . '/tphp.json', $m, $err) && $m !== null) {
+                    return [$dir, $m->ignore];
+                }
+                return [$dir, []];
+            }
+            $parent = str_replace('\\', '/', dirname($dir));
+            if ($parent === $dir || $dir === '') {
+                return ['', []];
+            }
+            $dir = rtrim($parent, '/');
+            if ($dir === '' && str_starts_with($parent, '/')) {
+                $dir = '/';
+            }
+        }
     }
 
     /** @return array{string, string} */
@@ -276,6 +320,9 @@ TXT;
         return echoRgb($logo, 222, 41, 16) . <<<TXT
 
 Usage: tphp [command] [file.tp ... | .] [options]
+
+Input:        . (directory mode) collects all project .tp files except vendor/build/ext, dot dirs,
+              tphp.json ignore entries, and default scripts/, tests/, .tphp-build/
 
 Commands:
     build         compile to an executable (default)

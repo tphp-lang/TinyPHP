@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 /**
  * `.` 指令测试：递归收集当前目录全部 *.tp（含子目录），
- * 跳过 vendor / build / .git 与隐藏目录，入口按全局 function main 判定（产物以入口命名）。
+ * 跳过 vendor / build / .git 与隐藏目录，并遵守 tphp.json 的 ignore 与默认 scripts/tests/.tphp-build 忽略；
+ * 入口按全局 function main 判定（产物以入口命名）。
  *
  *   1) 建临时目录树：main.tp（入口）+ lib.tp + sub/helper.tp + ignored/vendor/x.tp
  *   2) 在该目录内 `php main.php run .`
@@ -101,6 +102,81 @@ array_map('unlink', array_merge(
 @rmdir($dir . '/ignored');
 @rmdir($dir . '/build');
 @rmdir($dir);
+
+// ---------------------------------------------------------------- 第二组：`.` 输入遵守 ignore 与默认忽略
+function removeTree(string $p): void
+{
+    if (!is_dir($p)) {
+        return;
+    }
+    foreach (scandir($p) ?: [] as $f) {
+        if ($f === '.' || $f === '..') {
+            continue;
+        }
+        $fp = $p . '/' . $f;
+        if (is_dir($fp)) {
+            removeTree($fp);
+        } else {
+            @unlink($fp);
+        }
+    }
+    @rmdir($p);
+}
+
+$dir2 = $root . '/build/tests/dot_ignore_src';
+removeTree($dir2);
+@mkdir($dir2 . '/examples', 0777, true);
+@mkdir($dir2 . '/Draft', 0777, true);
+@mkdir($dir2 . '/tests', 0777, true);
+@mkdir($dir2 . '/scripts', 0777, true);
+file_put_contents($dir2 . '/tphp.json', json_encode([
+    'name' => 'Local/DotIgnore',
+    'version' => '0.1.0',
+    'type' => 'app',
+    'ignore' => ['examples/', 'Draft/'],
+], JSON_UNESCAPED_SLASHES));
+file_put_contents($dir2 . '/main.tp', <<<'TP'
+function main(): void
+{
+    println("dot-ignore-ok " + strval(dot_helper()));
+}
+TP);
+file_put_contents($dir2 . '/helper.tp', <<<'TP'
+function dot_helper(): int
+{
+    return 42;
+}
+TP);
+// 以下 .tp 若被误收集会导致编译失败（重复 main / 语法错误 / 命名空间与路径不符）
+file_put_contents($dir2 . '/examples/demo.tp', "function main(): void\n{\n    println(\"wrong\");\n}\n");
+file_put_contents($dir2 . '/Draft/Bad.tp', "function broken( { not tp\n");
+file_put_contents($dir2 . '/tests/Broken.tp', "namespace this is not valid tp\n");
+file_put_contents($dir2 . '/scripts/Hook.tp', "namespace this is not valid tp\n");
+
+$cmd2 = 'cd ' . escapeshellarg($dir2) . ' && ' . escapeshellarg($php) . ' '
+    . escapeshellarg($root . '/main.php') . ' run . 2>&1';
+$out2 = shell_exec($cmd2) ?? '';
+check('`.` 收集遵守 tphp.json ignore（examples/、Draft/ 被排除）且自动并入其余根级 .tp',
+    str_contains($out2, 'dot-ignore-ok 42'), $out2);
+check('`.` 默认跳过 tests/ 与 scripts/ 下的 .tp',
+    str_contains($out2, 'dot-ignore-ok 42'), $out2);
+
+// 无 tphp.json 场景：默认 scripts/ tests/ 忽略同样生效
+$dir3 = $root . '/build/tests/dot_default_ignore';
+removeTree($dir3);
+@mkdir($dir3 . '/tests', 0777, true);
+@mkdir($dir3 . '/scripts', 0777, true);
+file_put_contents($dir3 . '/main.tp', "function main(): void\n{\n    println(\"default-ignore-ok\");\n}\n");
+file_put_contents($dir3 . '/tests/Broken.tp', "namespace this is not valid tp\n");
+file_put_contents($dir3 . '/scripts/Hook.tp', "namespace this is not valid tp\n");
+$cmd3 = 'cd ' . escapeshellarg($dir3) . ' && ' . escapeshellarg($php) . ' '
+    . escapeshellarg($root . '/main.php') . ' run . 2>&1';
+$out3 = shell_exec($cmd3) ?? '';
+check('无 tphp.json 时 `.` 仍默认跳过 tests/ 与 scripts/',
+    str_contains($out3, 'default-ignore-ok'), $out3);
+
+removeTree($dir2);
+removeTree($dir3);
 
 echo "\n{$pass} 通过, {$fail} 失败\n";
 exit($fail === 0 ? 0 : 1);
