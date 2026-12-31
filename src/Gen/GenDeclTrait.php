@@ -1375,6 +1375,9 @@ trait GenDeclTrait
         $this->w('{');
         if ($hostedMain && $this->targetOs !== 'android') {
             $this->w('    tphp_set_args(argc, argv);');
+            // 可选无缓冲开关（playground 等管道捕获子进程场景：超时强杀时已 print 内容不丢；
+            // 未设置环境变量时行为完全不变）
+            $this->w('    if (getenv("TPHP_UNBUFFERED") != NULL) { setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0); }');
         }
         if ($this->staticPropInits !== []) {
             $this->w('    tphp_static_props_init();');
